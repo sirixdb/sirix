@@ -136,6 +136,18 @@ class CreateOrReplacePreconditionTest {
         assertThrows(IllegalArgumentException::class.java) { CreatePreconditions.of(contextWith(null, "W/\"*\"")) }
     }
 
+    /** The legacy request `ETag` header is not a precondition on this route (REST-214). */
+    @Test
+    fun theLegacyETagHeaderIsNotReadOnCreation() {
+        val request = Mockito.mock(HttpServerRequest::class.java)
+        Mockito.`when`(request.getHeader("If-None-Match")).thenReturn(null)
+        Mockito.`when`(request.getHeader("If-Match")).thenReturn(null)
+        Mockito.`when`(request.getHeader("ETag")).thenReturn("\"6253518718...\"")
+        val ctx = Mockito.mock(RoutingContext::class.java)
+        Mockito.`when`(ctx.request()).thenReturn(request)
+        assertEquals(CreatePreconditions.NONE, CreatePreconditions.of(ctx))
+    }
+
     /** Both headers: `If-None-Match` decides first (RFC 9110 §13.2.2). */
     @Test
     fun createOnlyWinsOverReplaceOnly() {
@@ -154,7 +166,6 @@ class CreateOrReplacePreconditionTest {
         val request = Mockito.mock(HttpServerRequest::class.java)
         Mockito.`when`(request.getHeader("If-None-Match")).thenReturn(ifNoneMatch)
         Mockito.`when`(request.getHeader("If-Match")).thenReturn(ifMatch)
-        Mockito.`when`(request.getHeader(io.vertx.core.http.HttpHeaders.ETAG)).thenReturn(null)
         val ctx = Mockito.mock(RoutingContext::class.java)
         Mockito.`when`(ctx.request()).thenReturn(request)
         return ctx

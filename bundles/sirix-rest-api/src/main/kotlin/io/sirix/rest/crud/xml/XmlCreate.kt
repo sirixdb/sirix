@@ -46,6 +46,7 @@ class XmlCreate(
             ctx.request().pipeTo(file).coAwait()
             withContext(Dispatchers.IO) {
                 var body: Buffer? = null
+                var created = false
                 val sirixDBUser = SirixDBUser.create(ctx)
                 Databases.openXmlDatabase(dbFile, sirixDBUser).use { database ->
                     val hashType = ctx.queryParam("hashType").getOrNull(0) ?: "NONE"
@@ -67,8 +68,7 @@ class XmlCreate(
                         ctx.get<VertxUser>("user")!!,
                         ctx.pathParam("database")!!,
                         preconditions,
-                        // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-214).
-                        { created -> ctx.response().setStatusCode(if (created) 201 else 200) }
+                        { isCreation -> created = isCreation }
                     ) { target ->
                         database.beginResourceSession(target).use { manager ->
                             val maxNodeKey = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
@@ -78,6 +78,9 @@ class XmlCreate(
                         }
                     }
                 }
+                // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-214). The
+                // status is set here because the serializer sets 200 for the body it writes.
+                ctx.response().setStatusCode(if (created) 201 else 200)
                 if (body != null) {
                     ctx.response().end(body)
                 } else {

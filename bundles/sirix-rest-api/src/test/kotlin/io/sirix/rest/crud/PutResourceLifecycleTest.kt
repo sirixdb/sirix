@@ -63,7 +63,8 @@ class PutResourceLifecycleTest {
                 val response = client.put(port, "127.0.0.1", "/auth/doc?commitTimestamp=2024-01-01T00:00:00Z&useDeweyIDs=${!large}")
                     .putHeader("content-type", if (xml) "application/xml" else "application/json")
                     .sendBuffer(Buffer.buffer(content)).coAwait()
-                assertEquals(200, response.statusCode(), response.bodyAsString())
+                // RFC 9110: the first PUT creates the resource (201), the second replaces it (200).
+                assertEquals(if (attempt == 1) 201 else 200, response.statusCode(), response.bodyAsString())
                 if (large) assertEquals(0, response.body()?.length() ?: 0)
                 else {
                     val body = requireNotNull(response.bodyAsString())

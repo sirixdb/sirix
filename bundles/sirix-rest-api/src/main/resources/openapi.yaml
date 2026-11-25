@@ -624,7 +624,7 @@ paths:
         - name: If-Match
           in: header
           required: false
-          description: "Only `*` is accepted for now: replace-only, answered 412 when the resource does not exist. A conditional-write token is rejected with 400 until the server issues one."
+          description: "Only `*` is accepted for now: replace-only, answered 412 when the resource does not exist. A conditional-write token is rejected with 400 until the server issues one. The legacy request `ETag` header is not a precondition on this route."
           schema: { type: string, enum: ['*'] }
       requestBody:
         required: true

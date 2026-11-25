@@ -589,7 +589,7 @@ class QueryMutationAuthorizationTest {
         }
         val before = databaseWitness(target)
         val input = "'{}'"
-        val query = "jn:$function('auth','fresh',($input,$input),false())"
+        val query = "jn:$function('auth','fresh',($input,$input))"
         withRoles("auth-view", "create") { fixture ->
             run(fixture, query, Mockito.mock(OAuth2Auth::class.java))
         }

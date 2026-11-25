@@ -1,6 +1,5 @@
 package io.sirix.rest.crud
 
-import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 
@@ -14,6 +13,11 @@ import io.vertx.ext.web.handler.HttpException
  * deployment does not issue yet (it depends on the FMT-209 incarnation id). A supplied token would
  * therefore be compared against nothing, so it is refused as a client error rather than silently
  * ignored: a client must not believe it holds a protection the server cannot give.
+ *
+ * The legacy request `ETag` header, which REST-204 keeps as an alias of `If-Match` on update and
+ * delete, is not read here: this route never evaluated a precondition before, so no caller ever got
+ * one from that header, and refusing the node hashes clients send on PUT today would break requests
+ * that are correct under the current contract. `If-Match` is the one header this route reads.
  */
 data class CreatePreconditions(val requireAbsent: Boolean, val requirePresent: Boolean) {
 
@@ -29,7 +33,7 @@ data class CreatePreconditions(val requireAbsent: Boolean, val requirePresent: B
          */
         fun of(ctx: RoutingContext): CreatePreconditions {
             val ifNoneMatch = ctx.request().getHeader("If-None-Match")?.trim()
-            val ifMatch = (ctx.request().getHeader("If-Match") ?: ctx.request().getHeader(HttpHeaders.ETAG))?.trim()
+            val ifMatch = ctx.request().getHeader("If-Match")?.trim()
 
             if (ifNoneMatch != null && ifNoneMatch != ANY) {
                 throw IllegalArgumentException(

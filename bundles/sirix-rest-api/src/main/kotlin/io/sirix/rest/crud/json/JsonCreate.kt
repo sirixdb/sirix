@@ -76,6 +76,7 @@ class JsonCreate(
 
         withContext(Dispatchers.IO) {
             var body: Buffer? = null
+            var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
             val database = Databases.openJsonDatabase(dbFile, sirixDBUser)
 
@@ -117,8 +118,7 @@ class JsonCreate(
                     ctx.get<VertxUser>("user")!!,
                     ctx.pathParam("database")!!,
                     preconditions,
-                    // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-214).
-                    { created -> ctx.response().setStatusCode(if (created) 201 else 200) }
+                    { isCreation -> created = isCreation }
                 ) { target ->
                     val manager = database.beginResourceSession(target)
 
@@ -132,6 +132,9 @@ class JsonCreate(
                 }
             }
 
+            // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-214). The
+            // status is set here because the serializer sets 200 for the body it writes.
+            ctx.response().setStatusCode(if (created) 201 else 200)
             if (body != null) {
                 ctx.response().end(body)
             } else {
