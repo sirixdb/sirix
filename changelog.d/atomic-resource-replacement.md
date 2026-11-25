@@ -15,5 +15,7 @@ section: Added
   and 200 for a replacement, and accepts `If-None-Match: *` (create-only) and `If-Match: *`
   (replace-only), each answered 412 without effect
   ([REST-214](spec/REST-api.md#rest-214--resource-create-or-replace-preconditions)). `xn:drop-resource`
-  joins `jn:drop-resource` so the XML functions can remove a resource too
+  joins `jn:drop-resource` so the XML functions can remove a resource too, and both now require
+  DELETE from an embedded caller's authorizer as well and refuse an absent database or resource with
+  `SIRIXDBF0007` instead of "No valid arguments specified"
   ([specification](docs/STORE_LOAD_FUNCTIONS_SPEC.md)).

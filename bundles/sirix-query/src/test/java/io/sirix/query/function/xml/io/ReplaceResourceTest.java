@@ -12,6 +12,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -63,12 +64,21 @@ final class ReplaceResourceTest {
   }
 
   @Test
-  void theCommitMessageReachesThePublishedResource() {
+  void theCommitMessageAndTimestampReachThePublishedResource() {
     withDatabase("replace-message", (chain, context, store) -> {
       run(chain, context, "xn:replace-resource('db','first',<v>replaced</v>,'swapped')");
       try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("first")) {
         assertEquals(List.of("swapped"),
             session.getHistory().stream().map(revision -> revision.getCommitMessage().orElse("")).toList());
+      }
+
+      run(chain, context,
+          "xn:replace-resource('db','first',<v>stamped</v>,'stamped',xs:dateTime('2024-01-01T00:00:00Z'))");
+      try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("first")) {
+        assertEquals(List.of("stamped"),
+            session.getHistory().stream().map(revision -> revision.getCommitMessage().orElse("")).toList());
+        assertEquals(Instant.parse("2024-01-01T00:00:00Z"), session.getHistory().getFirst().getRevisionTimestamp(),
+            "the fifth argument is the commit timestamp of the published revision");
       }
     });
   }
@@ -80,6 +90,46 @@ final class ReplaceResourceTest {
           () -> run(chain, context, "xn:replace-resource('db','missing',<v>replaced</v>)"));
       assertEquals(XMLFun.ERR_RESOURCE_NOT_FOUND, refused.getCode(), refused.getMessage());
       assertEquals("SIRIXDBF0007", refused.getCode().getLocalName());
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  /** The caller's own read does not block its replacement, as in the JSON family. */
+  @Test
+  void aReplacementAfterTheCallersOwnReadSucceeds() {
+    withDatabase("replace-after-read", (chain, context, store) -> {
+      assertTrue(run(chain, context, "xn:doc('db','first')").contains("first-2"), "read it first");
+      run(chain, context, "xn:replace-resource('db','first',<v>replaced</v>)");
+      assertTrue(run(chain, context, "xn:doc('db','first')").contains("replaced"));
+      assertEquals(1, revisions(store, "first"));
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  /** An absent database, and an absent resource for the {@code -from} variant. */
+  @Test
+  void anAbsentDatabaseAndTheFromVariantAreRefused() {
+    withDatabase("replace-absent-db", (chain, context, store) -> {
+      final QueryException absentDatabase = assertThrows(QueryException.class,
+          () -> run(chain, context, "xn:replace-resource('nodb','first',<v>replaced</v>)"));
+      assertEquals(XMLFun.ERR_RESOURCE_NOT_FOUND, absentDatabase.getCode(), absentDatabase.getMessage());
+      final String source = sources.resolve("replacement.xml").toUri().toString();
+      final QueryException absentResource = assertThrows(QueryException.class,
+          () -> run(chain, context, "xn:replace-resource-from('db','missing','" + source + "')"));
+      assertEquals(XMLFun.ERR_RESOURCE_NOT_FOUND, absentResource.getCode(), absentResource.getMessage());
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  /** Malformed content leaves the replaced resource as it was. */
+  @Test
+  void malformedContentLeavesTheResourceUnchanged() throws IOException {
+    Files.writeString(sources.resolve("broken.xml"), "<broken");
+    withDatabase("replace-broken", (chain, context, store) -> {
+      assertThrows(QueryException.class, () -> run(chain, context,
+          "xn:replace-resource-from('db','first','" + sources.resolve("broken.xml").toUri() + "')"));
+      assertTrue(run(chain, context, "xn:doc('db','first')").contains("first-2"));
+      assertEquals(2, revisions(store, "first"));
       assertEquals(List.of("first", "other"), resources(store));
     });
   }

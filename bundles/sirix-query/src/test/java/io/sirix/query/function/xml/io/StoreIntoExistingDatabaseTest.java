@@ -52,15 +52,13 @@ final class StoreIntoExistingDatabaseTest {
   @ParameterizedTest
   @ValueSource(strings = {"store", "load"})
   void aNewResourceNameAddsTheResourceAndKeepsTheRest(final String function) {
-    for (final String flag : new String[] {""}) {
-      withDatabase(function + flag, (chain, context, store) -> {
-        final Witness before = witness(chain, context, store);
-        run(chain, context, call(function, "added", flag));
-        assertEquals(List.of("added", "first", "other"), resources(store));
-        assertEquals("<v>new</v>", run(chain, context, "xn:doc('db','added')"));
-        assertEquals(before, witness(chain, context, store), function + flag);
-      });
-    }
+    withDatabase(function, (chain, context, store) -> {
+      final Witness before = witness(chain, context, store);
+      run(chain, context, call(function, "added"));
+      assertEquals(List.of("added", "first", "other"), resources(store));
+      assertEquals("<v>new</v>", run(chain, context, "xn:doc('db','added')"));
+      assertEquals(before, witness(chain, context, store), function);
+    });
   }
 
   /**
@@ -71,19 +69,17 @@ final class StoreIntoExistingDatabaseTest {
   @ParameterizedTest
   @ValueSource(strings = {"store", "load"})
   void anExistingNameIsRefusedUnchanged(final String function) {
-    for (final String flag : new String[] {""}) {
-      withDatabase(function + flag, (chain, context, store) -> {
-        final Witness before = witness(chain, context, store);
-        final QueryException refused = assertThrows(QueryException.class,
-            () -> run(chain, context, call(function, "first", flag)), function + flag);
-        assertEquals(XMLFun.ERR_RESOURCE_EXISTS, refused.getCode(), refused.getMessage());
-        assertEquals("SIRIXDBF0006", refused.getCode().getLocalName());
-        assertEquals(List.of("first", "other"), resources(store), function + flag);
-        assertEquals("<v>first-2</v>", run(chain, context, "xn:doc('db','first')"), function + flag);
-        assertEquals(2, revisions(store, "first"), function + flag);
-        assertEquals(before, witness(chain, context, store), function + flag);
-      });
-    }
+    withDatabase(function, (chain, context, store) -> {
+      final Witness before = witness(chain, context, store);
+      final QueryException refused =
+          assertThrows(QueryException.class, () -> run(chain, context, call(function, "first")), function);
+      assertEquals(XMLFun.ERR_RESOURCE_EXISTS, refused.getCode(), refused.getMessage());
+      assertEquals("SIRIXDBF0006", refused.getCode().getLocalName());
+      assertEquals(List.of("first", "other"), resources(store), function);
+      assertEquals("<v>first-2</v>", run(chain, context, "xn:doc('db','first')"), function);
+      assertEquals(2, revisions(store, "first"), function);
+      assertEquals(before, witness(chain, context, store), function);
+    });
   }
 
   @ParameterizedTest
@@ -103,15 +99,14 @@ final class StoreIntoExistingDatabaseTest {
     });
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {""})
-  void aNamedMultiInputLoadUsesNewAutomaticNames(final String flag) throws IOException {
+  @Test
+  void aNamedMultiInputLoadUsesNewAutomaticNames() throws IOException {
     Files.writeString(content.resolve("second.xml"), "<w>second</w>");
     final String inputs =
         "('" + content.resolve("new.xml").toUri() + "','" + content.resolve("second.xml").toUri() + "')";
-    withDatabase("named-multi" + flag, (chain, context, store) -> {
+    withDatabase("named-multi", (chain, context, store) -> {
       final Witness before = witness(chain, context, store);
-      run(chain, context, "xn:load('db','first'," + inputs + flag + ")");
+      run(chain, context, "xn:load('db','first'," + inputs + ")");
       assertEquals(2, revisions(store, "first"));
       assertEquals("<v>first-2</v>", run(chain, context, "xn:doc('db','first')"));
       assertEquals(List.of("first", "other", "resource3", "resource4"), resources(store));
@@ -149,9 +144,9 @@ final class StoreIntoExistingDatabaseTest {
   @Test
   void loadReturnsTheCollectionItLoadedInto() {
     withDatabase("load-result", (chain, context, store) -> {
-      assertEquals("true", run(chain, context, "exists(" + call("load", "added", "") + ")"));
+      assertEquals("true", run(chain, context, "exists(" + call("load", "added") + ")"));
       assertEquals("true",
-          run(chain, context, "exists(" + call("load", "first", "").replace("'db'", "'created'") + ")"));
+          run(chain, context, "exists(" + call("load", "first").replace("'db'", "'created'") + ")"));
     });
   }
 
@@ -168,7 +163,7 @@ final class StoreIntoExistingDatabaseTest {
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       final Thread caller;
       try (var gate = MutationGate.acquireDatabase(store.databaseDirectory("db"))) {
-        caller = new Thread(() -> run(chain, context, call(function, "added", "")));
+        caller = new Thread(() -> run(chain, context, call(function, "added")));
         caller.start();
         // Without the hold the caller would create the database now; with it, it parks.
         while (caller.getState() != Thread.State.WAITING && caller.isAlive()) {
@@ -233,11 +228,11 @@ final class StoreIntoExistingDatabaseTest {
         run(chain, context, "xn:find-path-index(" + OTHER + ",'/v')"));
   }
 
-  private String call(final String function, final String resource, final String flag) {
+  private String call(final String function, final String resource) {
     final String input = "store".equals(function)
         ? "<v>new</v>"
         : "'" + content.resolve("new.xml").toUri() + "'";
-    return "xn:" + function + "('db','" + resource + "'," + input + flag + ")";
+    return "xn:" + function + "('db','" + resource + "'," + input + ")";
   }
 
   private interface Body {

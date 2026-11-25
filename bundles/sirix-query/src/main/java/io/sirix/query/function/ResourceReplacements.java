@@ -49,7 +49,7 @@ public final class ResourceReplacements {
     Objects.requireNonNull(resourceName, "resourceName");
     MutationAuthorization.requireCreate(ctx, collectionName, resourceName);
     MutationAuthorization.requireWritable(ctx, collectionName, resourceName);
-    MutationAuthorization.requireDelete(collectionName);
+    MutationAuthorization.requireDelete(ctx, collectionName);
   }
 
   /**

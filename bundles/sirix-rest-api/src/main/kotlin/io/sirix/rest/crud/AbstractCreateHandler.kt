@@ -41,7 +41,9 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          * a crash therefore leaves the replaced resource with its revisions, content and indexes
          * intact. [preconditions] are evaluated inside the resource's hold, after authorization and
          * before anything is read from the body, written or removed (REST-214); [onOutcome] is
-         * called there too, with `true` for a creation, so the caller can answer 201 or 200.
+         * called there too, with `true` for a creation, so the caller can answer 201 or 200. A
+         * replacement's MODIFY and DELETE are checked before the precondition is evaluated, so an
+         * unauthorized caller is answered 403 rather than 412.
          */
         fun <R> createAndWriteResource(
             database: Database<*>,
@@ -55,6 +57,13 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         ): R {
             MutationGate.acquireResource(database.databaseConfig.databaseFile, resPathName).use {
                 val exists = database.existsResource(resPathName)
+                if (exists) {
+                    // Replacing discards a history, so MODIFY and DELETE are checked before the
+                    // precondition decides: an unauthorized caller is answered 403, not 412
+                    // (REST-210, REST-214).
+                    Auth.checkIfAuthorized(user, databaseName, AuthRole.MODIFY)
+                    Auth.checkIfAuthorized(user, databaseName, AuthRole.DELETE)
+                }
                 preconditions.check(resPathName, exists)
                 onOutcome(!exists)
                 if (!exists) {
@@ -72,8 +81,6 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                         throw failure
                     }
                 }
-                Auth.checkIfAuthorized(user, databaseName, AuthRole.MODIFY)
-                Auth.checkIfAuthorized(user, databaseName, AuthRole.DELETE)
                 database.beginResourceReplacement(resPathName).use { replacement ->
                     val staged = replacement.stagedResourceName()
                     check(database.createResource(resConfig(staged))) {

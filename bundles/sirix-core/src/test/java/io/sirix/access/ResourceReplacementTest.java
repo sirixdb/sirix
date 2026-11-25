@@ -13,14 +13,20 @@ import io.sirix.io.StorageType;
 import io.sirix.io.SuperblockValidator;
 import io.sirix.utils.SirixFiles;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static io.sirix.access.InMemoryLifetimeFixture.commitFirstValue;
 import static io.sirix.access.InMemoryLifetimeFixture.createDatabase;
@@ -37,12 +43,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * TXN-405 (spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement): a replacement
  * publishes a complete new history or changes nothing observable, is refused while a session holds
- * the target, hides its internal names, and leaves no leftover after an interrupted publish.
+ * the target or when the resource is in memory, hides its internal names, and leaves the database
+ * with one complete resource and no leftover after any interrupted publish.
  *
  * <p>
- * The interrupted publishes are built on disk between two database instances, which is exactly the
- * state a crash leaves: the on-disk entries plus the publish marker are what the recovery decision
- * is taken from.
+ * The interrupted publishes are the on-disk states TXN-405 enumerates, built between two database
+ * instances — which is what a crash leaves behind, since the recovery decision is taken from disk
+ * alone. What the tests assert afterwards is read through the public API.
  * </p>
  */
 final class ResourceReplacementTest {
@@ -80,7 +87,9 @@ final class ResourceReplacementTest {
         assertEquals(1, session.getMostRecentRevisionNumber(), "the published history starts over");
         assertEquals(NEW, firstValue(session), "the target must hold the staged content");
       }
+      assertNoLeftovers();
     }
+    assertSurvivesReopen(NEW, 1);
   }
 
   /** Clause 1: an abandoned replacement leaves the replaced resource and no staged leftover. */
@@ -106,24 +115,50 @@ final class ResourceReplacementTest {
         assertEquals(1, session.getMostRecentRevisionNumber());
         assertEquals(OLD, firstValue(session), "the replaced resource must be untouched");
       }
+      assertNoLeftovers();
     }
+    assertSurvivesReopen(OLD, 1);
   }
 
-  /** Clause: refused before anything is written while another session holds the target. */
-  @Test
-  void replacementIsRefusedWhileASessionHoldsTheTarget() {
+  /** Clause: refused before anything is written while a reader or a writer holds the target. */
+  @ParameterizedTest
+  @EnumSource(Holder.class)
+  void replacementIsRefusedWhileASessionHoldsTheTarget(final Holder holder) throws Exception {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       createResource(database, TARGET, StorageType.FILE_CHANNEL);
-      try (ResourceSession<?, ?> holder = database.beginResourceSession(TARGET)) {
-        commitFirstValue(holder, Model.JSON, OLD);
+      try (ResourceSession<?, ?> writer = database.beginResourceSession(TARGET)) {
+        commitFirstValue(writer, Model.JSON, OLD);
+      }
+      try (Database<? extends ResourceSession<?, ?>> otherCaller = open(Model.JSON, databasePath);
+          ResourceSession<?, ?> held = otherCaller.beginResourceSession(TARGET);
+          AutoCloseable transaction = holder == Holder.WRITER
+              ? held.beginNodeTrx()
+              : held.beginNodeReadOnlyTrx()) {
+        assertNotNull(transaction);
         final SirixUsageException refusal =
             assertThrows(SirixUsageException.class, () -> database.beginResourceReplacement(TARGET));
         assertTrue(refusal.getMessage().contains(TARGET), "the refusal must name the held resource");
         assertEquals(Set.of(TARGET), resourceNames(database), "nothing may be staged");
-        assertEquals(OLD, firstValue(holder), "the target must be unchanged");
       }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(OLD, firstValue(session), "the target must be unchanged");
+      }
+      // The refusal is about the holder, not the resource: once it is gone, the retry publishes.
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        replacement.publish();
+      }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(NEW, firstValue(session), "the retry must publish");
+      }
+      assertNoLeftovers();
     }
+  }
+
+  /** Which kind of session another caller holds while the replacement is attempted. */
+  enum Holder {
+    READER, WRITER
   }
 
   /** Clause: a replacement of an absent resource is refused, and so is a publish with no content. */
@@ -143,6 +178,60 @@ final class ResourceReplacementTest {
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
         assertEquals(OLD, firstValue(session), "a refused publish leaves the target alone");
       }
+      assertNoLeftovers();
+    }
+  }
+
+  /**
+   * Clause: an in-memory resource cannot be replaced — its committed state lives in the process
+   * keyed by its path and does not move with the resource (TXN-615) — and stays as it was.
+   */
+  @Test
+  void anInMemoryResourceCannotBeReplaced() {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      createResource(database, TARGET, StorageType.IN_MEMORY);
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        commitFirstValue(session, Model.JSON, OLD);
+      }
+      final SirixUsageException refusal =
+          assertThrows(SirixUsageException.class, () -> database.beginResourceReplacement(TARGET));
+      assertTrue(refusal.getMessage().contains(TARGET), "the refusal must name the resource: " + refusal.getMessage());
+      assertEquals(Set.of(TARGET), resourceNames(database), "nothing may be staged");
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(OLD, firstValue(session), "the resource must be unchanged");
+      }
+    }
+  }
+
+  /**
+   * Clause: concurrent replacements of one name serialise on the target, so the database ends with
+   * one complete resource holding one of the two contents and no leftover.
+   */
+  @Test
+  void concurrentReplacementsOfOneNameLeaveOneCompleteResource() throws Exception {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      createResource(database, TARGET, StorageType.FILE_CHANNEL);
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        commitFirstValue(session, Model.JSON, OLD);
+      }
+      final CountDownLatch ready = new CountDownLatch(2);
+      final CompletableFuture<String> first = replaceConcurrently(database, "first-writer", ready);
+      final CompletableFuture<String> second = replaceConcurrently(database, "second-writer", ready);
+      assertTrue(ready.await(30, TimeUnit.SECONDS), "both replacements must start");
+      final String firstOutcome = first.get(120, TimeUnit.SECONDS);
+      final String secondOutcome = second.get(120, TimeUnit.SECONDS);
+      assertTrue(firstOutcome.startsWith("published") || secondOutcome.startsWith("published"),
+          "at least one replacement must publish: " + firstOutcome + " / " + secondOutcome);
+
+      assertEquals(Set.of(TARGET), resourceNames(database), "no leftover may be listed");
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(1, session.getMostRecentRevisionNumber(), "the surviving history starts at 1");
+        assertTrue(Set.of("first-writer", "second-writer").contains(firstValue(session)),
+            "the target must hold one of the two staged contents");
+      }
+      assertNoLeftovers();
     }
   }
 
@@ -178,65 +267,93 @@ final class ResourceReplacementTest {
   }
 
   /**
-   * Clause: a publish interrupted after its decision record is completed when the database is
-   * reopened — before the replaced resource was moved aside, and after it was.
+   * Clause: every on-disk state TXN-405's recovery table enumerates yields one complete resource
+   * under the target name, with no staged resource, no superseded resource and no record left.
    */
-  @Test
-  void aRecordedPublishIsCompletedOnReopen() {
-    final String staged = prepareInterruptedPublish(true, false);
-    assertRecovered(NEW, staged);
-
-    cleanDatabasePath();
-    final String movedAside = prepareInterruptedPublish(true, true);
-    assertRecovered(NEW, movedAside);
-  }
-
-  /** Clause: a staged resource without a decision record is discarded, leaving the target alone. */
-  @Test
-  void anUnrecordedStagingResourceIsDiscardedOnReopen() {
-    final String staged = prepareInterruptedPublish(false, false);
-    assertRecovered(OLD, staged);
-  }
-
-  /** Clause: leftovers of a completed publish are removed; a target-less one is restored. */
-  @Test
-  void supersededLeftoversAreResolvedOnReopen() {
-    // The publish moved the replaced resource aside and renamed the staged one into place, then
-    // crashed before the leftovers went: the new content stays and the leftover is removed.
-    final String staged = prepareInterruptedPublish(true, true);
-    renameResource(staged, TARGET);
-    forgetProcessCachesFor(TARGET);
+  @ParameterizedTest
+  @EnumSource(InterruptedPublish.class)
+  void anInterruptedPublishIsResolvedOnReopen(final InterruptedPublish state) {
+    final String expected = buildInterruptedPublish(state);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
-      assertEquals(Set.of(TARGET), resourceNames(database));
+      assertEquals(Set.of(TARGET), resourceNames(database), state + ": only the target must remain");
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
-        assertEquals(NEW, firstValue(session));
+        assertEquals(1, session.getMostRecentRevisionNumber(), state.toString());
+        assertEquals(expected, firstValue(session), state.toString());
       }
     }
     assertNoLeftovers();
+    // The resolution is durable: a second open finds nothing left to do and the same content.
+    assertSurvivesReopen(expected, 1);
+  }
 
-    // The replaced resource was moved aside and nothing else survived: it comes back.
-    cleanDatabasePath();
-    prepareInterruptedPublish(false, true);
-    deleteStagingResources();
-    forgetProcessCachesFor(TARGET);
-    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
-      assertEquals(Set.of(TARGET), resourceNames(database));
-      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
-        assertEquals(OLD, firstValue(session), "the replaced resource must come back");
-      }
+  /** The states TXN-405's recovery table enumerates, each with the content it must resolve to. */
+  enum InterruptedPublish {
+    /** A staged resource, no publish record: the publish was never decided. */
+    STAGED_WITHOUT_RECORD(OLD),
+    /** A staged resource with a record, target present: the decision stands. */
+    RECORDED_BEFORE_THE_MOVE(NEW),
+    /** A staged resource with a record, target moved aside: the decision stands. */
+    RECORDED_AFTER_THE_MOVE(NEW),
+    /** The published resource plus the resource it superseded. */
+    PUBLISHED_WITH_SUPERSEDED_LEFT(NEW),
+    /** The superseded resource alone: nothing was published. */
+    SUPERSEDED_ALONE(OLD),
+    /** The published resource still carrying the record. */
+    PUBLISHED_WITH_RECORD_LEFT(NEW),
+    /** A staged resource whose own write was torn off mid-revision, with no record. */
+    TORN_STAGED_WRITE(OLD);
+
+    private final String expected;
+
+    InterruptedPublish(final String expected) {
+      this.expected = expected;
     }
-    assertNoLeftovers();
   }
 
   /**
-   * Build a database whose target holds {@link #OLD} and whose staging resource holds {@link #NEW},
-   * then leave the on-disk state a crash would leave.
-   *
-   * @param recorded whether the publish marker was written before the crash
-   * @param targetMovedAside whether the replaced resource was already moved aside
-   * @return the staging resource's name
+   * Implementation detail, not a spec clause: the names and the record this engine uses. Kept as a
+   * separate, labelled test so the spec-level tests above do not depend on them.
    */
-  private String prepareInterruptedPublish(final boolean recorded, final boolean targetMovedAside) {
+  @Test
+  @Tag("implementation")
+  void thePublishUsesHiddenNamesAndARecordThatDoesNotSurviveIt() {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      createResource(database, TARGET, StorageType.FILE_CHANNEL);
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        commitFirstValue(session, Model.JSON, OLD);
+      }
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        final String staged = replacement.stagedResourceName();
+        assertTrue(ReplacementNames.isStagedName(staged), staged);
+        assertEquals(TARGET, ReplacementNames.targetOf(staged));
+        stage(database, staged, NEW);
+        ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+        assertEquals(TARGET, ReplacementNames.readPublishMarker(resourceDirectory(staged)));
+        replacement.publish();
+      }
+      assertFalse(Files.exists(resourceDirectory(TARGET).resolve(ReplacementNames.PUBLISH_MARKER_FILE)),
+          "the published resource must not keep the record");
+    }
+  }
+
+  /**
+   * FMT-209 conformance gap: the incarnation id TXN-405 requires a replacement to draw does not
+   * exist in any engine yet, so no test can assert that a token from the replaced resource fails.
+   * Enabled with the FMT-209 implementation; recorded here so the gap cannot be forgotten.
+   */
+  @Test
+  @Disabled("FMT-209: no engine persists an incarnation id yet, so there is no token to invalidate")
+  void aPublishedReplacementDrawsANewIncarnationId() {
+    throw new UnsupportedOperationException("enable with FMT-209");
+  }
+
+  /**
+   * Build one of TXN-405's interrupted on-disk states and return the content the resolution must
+   * leave under the target name. The states are built between two database instances: a crash is
+   * what leaves them, and recovery reads nothing but the disk.
+   */
+  private String buildInterruptedPublish(final InterruptedPublish state) {
     createDatabase(Model.JSON, databasePath);
     final String staged = ReplacementNames.stagedName(TARGET);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
@@ -250,31 +367,76 @@ final class ResourceReplacementTest {
       }
     }
     // The staging resource is the content a replacement wrote; renaming it into the internal name
-    // is what `publish` does, so the recovered state is the one a crash leaves behind.
+    // is what the publish does, so what remains is the state a crash leaves.
     renameResource("pending", staged);
-    if (recorded) {
-      ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+    switch (state) {
+      case STAGED_WITHOUT_RECORD -> {
+        // nothing further: the record was never written
+      }
+      case RECORDED_BEFORE_THE_MOVE -> ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+      case RECORDED_AFTER_THE_MOVE -> {
+        ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+        renameResource(TARGET, ReplacementNames.supersededName(TARGET));
+      }
+      case PUBLISHED_WITH_SUPERSEDED_LEFT -> {
+        renameResource(TARGET, ReplacementNames.supersededName(TARGET));
+        renameResource(staged, TARGET);
+        forgetProcessCachesFor(TARGET);
+      }
+      case SUPERSEDED_ALONE -> {
+        renameResource(TARGET, ReplacementNames.supersededName(TARGET));
+        SirixFiles.recursiveRemove(resourceDirectory(staged));
+      }
+      case PUBLISHED_WITH_RECORD_LEFT -> {
+        ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+        renameResource(TARGET, ReplacementNames.supersededName(TARGET));
+        renameResource(staged, TARGET);
+        forgetProcessCachesFor(TARGET);
+      }
+      case TORN_STAGED_WRITE -> truncateDataFile(staged);
     }
-    if (targetMovedAside) {
-      renameResource(TARGET, ReplacementNames.supersededName(TARGET));
-    }
-    return staged;
+    return state.expected;
   }
 
-  private void assertRecovered(final String expectedValue, final String stagedName) {
+  private CompletableFuture<String> replaceConcurrently(final Database<? extends ResourceSession<?, ?>> database,
+      final String content, final CountDownLatch ready) {
+    return CompletableFuture.supplyAsync(() -> {
+      ready.countDown();
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), content);
+        replacement.publish();
+        return "published " + content;
+      } catch (final RuntimeException refused) {
+        return "refused " + content + ": " + refused.getMessage();
+      }
+    });
+  }
+
+  /** Reopen the database and assert the resource reads back with the expected content. */
+  private void assertSurvivesReopen(final String expectedValue, final int revisions) {
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
-      assertEquals(Set.of(TARGET), resourceNames(database), "only the target must remain");
+      assertEquals(Set.of(TARGET), resourceNames(database), "a reopen must find only the target");
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(revisions, session.getMostRecentRevisionNumber());
         assertEquals(expectedValue, firstValue(session));
       }
     }
-    assertFalse(Files.exists(resourceDirectory(stagedName)), "no staging resource may remain");
-    assertNoLeftovers();
   }
 
+  /**
+   * No leftover: every resource directory belongs to a listed resource or to its derived companion,
+   * and none of them carries a publish record.
+   */
   private void assertNoLeftovers() {
+    final Set<String> listed;
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      listed = resourceNames(database);
+    }
     for (final Path resource : resourceDirectories()) {
       final String name = resource.getFileName().toString();
+      final boolean belongsToAListedResource =
+          listed.contains(name) || listed.stream().anyMatch(resourceName -> name.startsWith(resourceName + "$"));
+      assertTrue(belongsToAListedResource, "leftover resource " + name + " beside " + listed);
       assertFalse(ReplacementNames.isReplacementName(name), "leftover resource " + name);
       assertFalse(Files.exists(resource.resolve(ReplacementNames.PUBLISH_MARKER_FILE)),
           "leftover publish record in " + name);
@@ -338,39 +500,20 @@ final class ResourceReplacementTest {
     SuperblockValidator.invalidateUnder(resource);
   }
 
+  /** Cut a staged resource's data file short: the write a crash interrupted mid-revision. */
+  private void truncateDataFile(final String resourceName) {
+    final Path dataFile = resourceDirectory(resourceName).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                                                         .resolve(IOStorage.FILENAME);
+    try (final var channel = java.nio.channels.FileChannel.open(dataFile, java.nio.file.StandardOpenOption.WRITE)) {
+      channel.truncate(Math.max(1L, channel.size() / 2));
+    } catch (final IOException e) {
+      throw new AssertionError(e);
+    }
+  }
+
   private void renameResource(final String from, final String to) {
     try {
       Files.move(resourceDirectory(from), resourceDirectory(to), StandardCopyOption.ATOMIC_MOVE);
-    } catch (final IOException e) {
-      throw new AssertionError(e);
-    }
-  }
-
-  private void deleteStagingResources() {
-    for (final Path resource : resourceDirectories()) {
-      if (ReplacementNames.isStagedName(resource.getFileName().toString())) {
-        SirixFiles.recursiveRemove(resource);
-      }
-    }
-  }
-
-  private void cleanDatabasePath() {
-    SirixFiles.recursiveRemove(databasePath);
-    try {
-      Files.createDirectories(databasePath);
-    } catch (final IOException e) {
-      throw new AssertionError(e);
-    }
-  }
-
-  /** Readable evidence in a failure message: the marker's recorded target. */
-  @SuppressWarnings("unused")
-  private String recordedTarget(final String resourceName) {
-    final Path marker = resourceDirectory(resourceName).resolve(ReplacementNames.PUBLISH_MARKER_FILE);
-    try {
-      return Files.exists(marker)
-          ? Files.readString(marker, StandardCharsets.UTF_8)
-          : "<none>";
     } catch (final IOException e) {
       throw new AssertionError(e);
     }

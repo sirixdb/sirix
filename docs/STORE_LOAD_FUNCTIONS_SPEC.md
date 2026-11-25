@@ -97,10 +97,13 @@ variants take a file or URI source, matching the input kinds of `load`. Both rep
 named resource of an existing database.
 
 The result MUST be a resource with a **fresh history**: the replaced resource's
-revisions are discarded, the new content is revision 1 of a new history, and the new
-resource draws a new incarnation id (FMT-209), so conditional-write tokens issued
+revisions are discarded and the new content is revision 1 of a new history. The new
+resource MUST draw a new incarnation id (FMT-209), so conditional-write tokens issued
 against the replaced resource fail under REST-204 and TXN-311 rather than being
-satisfied by an unrelated revision of the same number.
+satisfied by an unrelated revision of the same number; that clause is **planned** until
+FMT-209 lands, because no engine persists an incarnation id yet, and its conformance
+case is recorded as a disabled test
+(`ResourceReplacementTest.aPublishedReplacementDrawsANewIncarnationId`).
 
 The replacement MUST be **atomic** as specified by TXN-405: the old resource stays
 complete and readable until the new content is fully written and durable, the publish
@@ -171,7 +174,9 @@ any part of the query is evaluated, with an error naming
 `jn:replace-resource`/`xn:replace-resource` and
 `jn:drop-resource`/`xn:drop-resource`. A call whose fourth argument is statically a
 boolean MUST be refused the same way at compile time; every documented legacy call has
-that shape, since the flag was written `true()` or `false()`. Because function resolution
+that shape, since the flag was written `true()` or `false()`. The error MUST name the removed
+argument as well as the replacement functions: a caller reading it must see both what went and
+what to call instead. Because function resolution
 binds a call by name and arity only, a fourth argument that is a boolean merely at run
 time MUST be refused with the same message before any database, resource or source
 content is touched, rather than being read as `$options` (`jn`) or the commit message
@@ -187,6 +192,7 @@ replace or a no-op.
 | `store`/`load` with a taken `$res` | `SIRIXDBF0006`, nothing written |
 | `store`/`load` automatic naming hits a failure that is not a name collision | reported, not retried under another name |
 | `replace-resource*` with an absent database or `$res` | `SIRIXDBF0007`, nothing written |
+| `drop-resource` with an absent database or `$res` | `SIRIXDBF0007`, nothing removed |
 | `replace-resource*` while another session holds the resource | refused naming the resource, resource unchanged |
 | `replace-resource*` on an `IN_MEMORY` resource | refused, resource unchanged |
 | `replace-resource*` fails or crashes while writing | old resource intact and readable, staged content discarded (TXN-405) |
@@ -198,8 +204,9 @@ replace or a no-op.
 ## Verification
 
 The suites that carry these clauses today are `ResourceReplacementTest` (engine),
-`RetiredStoreFlagTest`, `ReplaceResourceTest` (one per node model), `DropResourceTest`,
-the two `StoreIntoExistingDatabaseTest` suites and, for the REST route,
+`RetiredStoreFlagTest`, `ReplaceResourceTest` and `DropResourceTest` (one of each per node
+model), `ReplaceAndDropAuthorizationTest`, the two `StoreIntoExistingDatabaseTest` suites
+and, for the REST route, `PutPreconditionHttpTest`, `PutResourceLifecycleTest`,
 `CreateOrReplacePreconditionTest` and `CreateOrReplaceResourceAuthorizationTest`.
 
 Behaviour tests MUST be derived from the clauses above, not from the implementation, and

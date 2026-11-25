@@ -99,6 +99,28 @@ public final class MutationAuthorization {
     }
   }
 
+  /**
+   * Authorize removing data from {@code databaseName} — a drop, or the history a replacement
+   * discards — through the context's store, as {@link #requireCreate} authorizes creation.
+   *
+   * <p>
+   * The {@link #requireDelete(String)} overload reads the scoped authorizer the REST decorators
+   * bind, which an embedded query does not have; a query function must therefore ask the context.
+   * </p>
+   *
+   * @param ctx the query context the function was handed
+   * @param databaseName the target's full collection name used for REST roles
+   * @throws RuntimeException if the caller may not remove data from it
+   */
+  public static void requireDelete(final QueryContext ctx, final String databaseName) {
+    Objects.requireNonNull(ctx, "ctx");
+    Objects.requireNonNull(databaseName, "databaseName");
+    final MutationAuthorizer authorizer = authorizerOf(ctx);
+    if (authorizer != null) {
+      authorizer.authorizeDelete(databaseName);
+    }
+  }
+
   public static void requireCreate(final QueryContext ctx, final String databaseName,
       final @Nullable String resourceName) {
     Objects.requireNonNull(ctx, "ctx");

@@ -49,13 +49,81 @@ final class RetiredStoreFlagTest {
   /** A retired XML call is refused the same way, naming the XML functions. */
   @ParameterizedTest
   @ValueSource(strings = {"xn:store('db','added',<a/>,false())", "xn:store('db','added',<a/>,true())",
-      "xn:store('db','added',<a/>,true(),'message')", "xn:load('db','added','<a/>',false())"})
+      "xn:store('db','added',<a/>,true(),'message')",
+      "xn:store('db','added',<a/>,true(),'message',xs:dateTime('2024-01-01T00:00:00Z'))",
+      "xn:load('db','added','<a/>',false())",
+      "xn:load('db','added','<a/>',true(),'message',xs:dateTime('2024-01-01T00:00:00Z'))"})
   void aRetiredXmlCallIsRefusedBeforeAnythingIsWritten(final String query) {
     withXmlDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
         final QueryException refused = assertThrows(QueryException.class, () -> run(chain, context, query));
         assertNamesTheReplacements(refused, "xn:replace-resource", "xn:drop-resource");
+        assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
+      }
+    });
+  }
+
+  /**
+   * A retired call anywhere in the query refuses the whole query before it runs, so a store that
+   * would have come first writes nothing either.
+   */
+  @Test
+  void aRetiredCallRefusesTheWholeQueryBeforeAnyPartOfItRuns() {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
+        final QueryException refused = assertThrows(QueryException.class, () -> run(chain, context,
+            "(jn:store('db','x','{\"v\":1}'), jn:store('db','y','{\"v\":2}',true()))"));
+        assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
+        assertEquals(List.of("first"), resources(store), "neither store may have run");
+      }
+    });
+  }
+
+  /** A dynamically boolean fourth argument is refused before any effect for load as well. */
+  @Test
+  void aDynamicallyBooleanFourthArgumentOfLoadIsRefusedBeforeAnyEffect() {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
+        final QueryException refused = assertThrows(QueryException.class, () -> run(chain, context,
+            "let $flag := (1 = 1) return jn:load('db','added','{\"v\":1}',$flag)"));
+        assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
+        assertEquals(List.of("first"), resources(store), "a refused call writes nothing");
+      }
+    });
+  }
+
+  /**
+   * The XML functions carry the commit message in that position, so a boolean that is only known
+   * at run time is refused as a type error — before any effect, which is what the clause requires.
+   */
+  @Test
+  void aDynamicallyBooleanFourthXmlArgumentIsRefusedBeforeAnyEffect() {
+    withXmlDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+        assertThrows(QueryException.class, () -> run(chain, context,
+            "let $flag := (1 = 1) return xn:store('db','added',<a/>,$flag)"));
+        assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
+      }
+    });
+  }
+
+  /** A fourth argument that is neither an options object nor the retired flag is a type error. */
+  @ParameterizedTest
+  @ValueSource(strings = {"jn:store('db','added','{\"v\":1}','not-an-object')",
+      "jn:store('db','added','{\"v\":1}',42)", "jn:load('db','added','{\"v\":1}','not-an-object')"})
+  void aFourthArgumentOfTheWrongKindIsATypeError(final String query) {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
+        final QueryException refused = assertThrows(QueryException.class, () -> run(chain, context, query), query);
+        final String message = String.valueOf(refused.getMessage()) + " " + refused.getCode();
+        assertTrue(message.contains("options") || message.contains("XPTY0004") || message.contains("type"),
+            "the refusal must be a type error, not an add: " + message);
+        assertEquals(List.of("first"), resources(store), "a refused call writes nothing");
       }
     });
   }
@@ -130,6 +198,16 @@ final class RetiredStoreFlagTest {
       }
       body.accept(store);
     }
+  }
+
+  private static List<String> xmlResources(final BasicXmlDBStore store) {
+    return store.lookup("db")
+                .getDatabase()
+                .listResources()
+                .stream()
+                .map(path -> path.getFileName().toString())
+                .sorted()
+                .toList();
   }
 
   private static List<String> resources(final BasicJsonDBStore store) {

@@ -142,7 +142,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.MutationAuthorization"
-tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest"]
+tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest"]
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
@@ -161,7 +161,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 # classes is specified by one suite whose name matches none of them.
 [[association]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
-tests = ["io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
+tests = ["io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlCreate"
@@ -333,8 +333,13 @@ tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.io.DropResource"
-tests = ["io.sirix.query.function.xml.io.DropResourceTest"]
+tests = ["io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreatePreconditions"
-tests = ["io.sirix.rest.crud.CreateOrReplacePreconditionTest"]
+tests = ["io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.PutPreconditionHttpTest"]
+
+# Authorization and the drop functions (docs/STORE_LOAD_FUNCTIONS_SPEC.md, "Authorization"/"Drop").
+[[association]]
+class = "io.sirix.query.function.jn.io.DropResource"
+tests = ["io.sirix.query.function.jn.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest"]

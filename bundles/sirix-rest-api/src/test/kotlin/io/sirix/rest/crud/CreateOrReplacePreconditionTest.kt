@@ -115,6 +115,27 @@ class CreateOrReplacePreconditionTest {
         }
     }
 
+    /**
+     * Authorization decides before the precondition: a caller who may not replace the resource is
+     * answered 403 even when `If-None-Match: *` would also have failed, so a 412 never reveals a
+     * resource the caller may not touch (REST-214).
+     */
+    @Test
+    fun authorizationIsCheckedBeforeThePrecondition() {
+        withDatabase { database ->
+            val refused = assertThrows(HttpException::class.java) {
+                AbstractCreateHandler.createAndWriteResource(
+                    database, ::config, "doc", userWith("create"), "auth",
+                    CreatePreconditions(requireAbsent = true, requirePresent = false)
+                ) { _ -> }
+            }
+            assertEquals(403, refused.statusCode, "the missing role decides, not the precondition")
+            assertEquals(setOf("doc"), resources(database))
+            assertEquals(2, revisions(database, "doc"))
+            assertEquals(2, value(database, "doc"))
+        }
+    }
+
     /** Only `*` is evaluated on this route; any other value is a client error (400). */
     @Test
     fun onlyTheWildcardPreconditionIsAccepted() {

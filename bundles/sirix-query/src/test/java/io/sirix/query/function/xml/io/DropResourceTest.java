@@ -2,6 +2,8 @@ package io.sirix.query.function.xml.io;
 
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
+import io.sirix.access.Databases;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.xml.XMLFun;
@@ -52,6 +54,24 @@ final class DropResourceTest {
       final QueryException absentDatabase =
           assertThrows(QueryException.class, () -> run(chain, context, "xn:drop-resource('nodb','first')"));
       assertEquals(XMLFun.ERR_RESOURCE_NOT_FOUND, absentDatabase.getCode(), absentDatabase.getMessage());
+    });
+  }
+
+  /** A session another caller holds refuses the drop, and the resource keeps its history. */
+  @Test
+  void aHeldResourceIsRefusedAndKeptIntact() {
+    withDatabase((chain, context, store) -> {
+      final Path databasePath = store.lookup("db").getDatabase().getDatabaseConfig().getDatabaseFile();
+      try (final var otherCaller = Databases.openXmlDatabase(databasePath);
+          final XmlResourceSession holder = otherCaller.beginResourceSession("first")) {
+        assertEquals(1, holder.getMostRecentRevisionNumber());
+        final Throwable refused =
+            assertThrows(Throwable.class, () -> run(chain, context, "xn:drop-resource('db','first')"));
+        assertTrue(String.valueOf(refused.getMessage()).contains("first")
+            || String.valueOf(refused.getCause()).contains("first"), "the refusal must name the resource: " + refused);
+      }
+      assertEquals(List.of("first", "other"), resources(store), "the resource must survive the refusal");
+      assertTrue(run(chain, context, "xn:doc('db','first')").contains("first"));
     });
   }
 

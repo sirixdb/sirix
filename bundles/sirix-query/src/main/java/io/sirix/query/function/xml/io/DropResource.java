@@ -59,7 +59,7 @@ public final class DropResource extends AbstractFunction {
     final String resourceName = FunUtil.getString(args, 1, "resName", null, null, true);
 
     // Dropping discards a history, so it needs DELETE before anything is removed.
-    MutationAuthorization.requireDelete(collectionName);
+    MutationAuthorization.requireDelete(ctx, collectionName);
 
     final XmlDBCollection collection = ((XmlDBStore) ctx.getNodeStore()).lookup(collectionName);
     if (collection == null) {

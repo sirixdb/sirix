@@ -2,6 +2,8 @@ package io.sirix.query.function.jn.io;
 
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.api.RevisionInfo;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.SirixCompileChain;
@@ -127,6 +129,51 @@ final class ReplaceResourceTest {
     });
   }
 
+  /**
+   * The new incarnation is configured by this call's options, not by the configuration of the
+   * resource it replaces: without options it takes the store's settings.
+   */
+  @Test
+  void aReplacementWithoutOptionsTakesTheStoresSettingsNotTheReplacedResources() {
+    withDatabase("replace-defaults", (chain, context, store) -> {
+      run(chain, context, "jn:store('db','hashed','{\"v\":1}',{\"hashType\":\"ROLLING\"})");
+      assertEquals(HashType.ROLLING, hashType(store, "hashed"), "the fixture must differ from the default");
+
+      run(chain, context, "jn:replace-resource('db','hashed','{\"v\":2}')");
+      assertEquals(ResourceConfiguration.DEFAULT_HASH_TYPE, hashType(store, "hashed"),
+          "a replacement without options must not inherit the replaced resource's configuration");
+
+      run(chain, context, "jn:replace-resource('db','hashed','{\"v\":3}',{\"hashType\":\"ROLLING\"})");
+      assertEquals(HashType.ROLLING, hashType(store, "hashed"), "options must configure the new incarnation");
+    });
+  }
+
+  /** A replacement of an absent resource is refused by the {@code -from} variant too. */
+  @Test
+  void theFromVariantRefusesAnAbsentResourceAndAnAbsentDatabase() {
+    withDatabase("replace-from-absent", (chain, context, store) -> {
+      final String source = sources.resolve("replacement.json").toUri().toString();
+      final QueryException absentResource = assertThrows(QueryException.class,
+          () -> run(chain, context, "jn:replace-resource-from('db','missing','" + source + "')"));
+      assertEquals(JNFun.ERR_RESOURCE_NOT_FOUND, absentResource.getCode(), absentResource.getMessage());
+      final QueryException absentDatabase = assertThrows(QueryException.class,
+          () -> run(chain, context, "jn:replace-resource-from('nodb','first','" + source + "')"));
+      assertEquals(JNFun.ERR_RESOURCE_NOT_FOUND, absentDatabase.getCode(), absentDatabase.getMessage());
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  /** The functions are declared {@code json-item()?} and publish without returning a document. */
+  @Test
+  void aReplacementReturnsTheEmptySequence() {
+    withDatabase("replace-result", (chain, context, store) -> {
+      assertEquals("", run(chain, context, "jn:replace-resource('db','first','{\"v\":\"replaced\"}')"));
+      assertEquals("", run(chain, context,
+          "jn:replace-resource-from('db','first','" + sources.resolve("replacement.json").toUri() + "')"));
+      assertEquals("{\"v\":\"from-source\"}", run(chain, context, "jn:doc('db','first')"));
+    });
+  }
+
   /** Invalid content is refused before the replaced resource is touched. */
   @Test
   void invalidContentLeavesTheResourceUnchanged() {
@@ -163,6 +210,12 @@ final class ReplaceResourceTest {
                 .map(path -> path.getFileName().toString())
                 .sorted()
                 .toList();
+  }
+
+  private static HashType hashType(final BasicJsonDBStore store, final String resource) {
+    try (final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession(resource)) {
+      return session.getResourceConfig().hashType;
+    }
   }
 
   private static int revisions(final BasicJsonDBStore store, final String resource) {
