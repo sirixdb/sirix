@@ -60,11 +60,11 @@ final class XmlDBCollectionAutomaticNamesTest {
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       final XmlDBCollection collection = store.create("db", "resource1", new DocumentParser("<kept/>"));
-      run(chain, context, "xn:store('db','resource3',<kept/>,false())");
+      run(chain, context, "xn:store('db','resource3',<kept/>)");
       switch (entryPoint) {
-        case "xn:store" -> run(chain, context, "xn:store('db',(),(<a/>,<b/>),false())");
+        case "xn:store" -> run(chain, context, "xn:store('db',(),(<a/>,<b/>))");
         case "xn:load" ->
-          run(chain, context, "xn:load('db',(),('" + first.toUri() + "','" + second.toUri() + "'),false())");
+          run(chain, context, "xn:load('db',(),('" + first.toUri() + "','" + second.toUri() + "'))");
         case "addAll" -> collection.addAll(List.of(new DocumentParser("<a/>"), new DocumentParser("<b/>")));
         default -> throw new IllegalArgumentException(entryPoint);
       }
@@ -85,7 +85,7 @@ final class XmlDBCollectionAutomaticNamesTest {
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       final XmlDBCollection collection = store.create("db", "resource1", new DocumentParser("<kept/>"));
-      run(chain, context, "xn:store('db','resource3',<kept/>,false())");
+      run(chain, context, "xn:store('db','resource3',<kept/>)");
       final XmlDBNode added = collection.add(new DocumentParser("<added/>"));
       assertEquals("resource4", added.getTrx().getResourceSession().getResourceConfig().getName(),
           "add returns the document it stored");

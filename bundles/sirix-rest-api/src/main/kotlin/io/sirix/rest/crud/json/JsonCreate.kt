@@ -23,6 +23,7 @@ import io.sirix.api.json.JsonResourceSession
 import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.JsonNumber
@@ -94,27 +95,38 @@ class JsonCreate(
                     else -> null
                 }
 
-                val resConfigBuilder = ResourceConfiguration.Builder(resPathName)
-                    .useDeweyIDs(useDeweyIDs)
-                    .hashKind(HashType.valueOf(hashType.uppercase()))
-                    .customCommitTimestamps(commitTimestampAsString != null)
+                // One configuration per target name: a replacement writes under its staging name
+                // and is published over the target atomically (TXN-405).
+                val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                    val resConfigBuilder = ResourceConfiguration.Builder(name)
+                        .useDeweyIDs(useDeweyIDs)
+                        .hashKind(HashType.valueOf(hashType.uppercase()))
+                        .customCommitTimestamps(commitTimestampAsString != null)
 
-                if (validTimeConfig != null) {
-                    resConfigBuilder.validTimeConfig(validTimeConfig)
+                    if (validTimeConfig != null) {
+                        resConfigBuilder.validTimeConfig(validTimeConfig)
+                    }
+                    resConfigBuilder.build()
                 }
 
-                val resConfig = resConfigBuilder.build()
-
-                createAndWriteResource(database, resConfig, resPathName, ctx.get<VertxUser>("user")!!, ctx.pathParam("database")!!) {
-                    val manager = database.beginResourceSession(resPathName)
+                val preconditions = CreatePreconditions.of(ctx)
+                createAndWriteResource(
+                    database,
+                    resConfigOf,
+                    resPathName,
+                    ctx.get<VertxUser>("user")!!,
+                    ctx.pathParam("database")!!,
+                    preconditions,
+                    // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-214).
+                    { created -> ctx.response().setStatusCode(if (created) 201 else 200) }
+                ) { target ->
+                    val manager = database.beginResourceSession(target)
 
                     manager.use {
                         val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile?.fileName?.toString())
 
                         if (maxNodeKey < MAX_NODES_TO_SERIALIZE) {
                             body = serializeResource(manager, ctx)
-                        } else {
-                            ctx.response().setStatusCode(200)
                         }
                     }
                 }

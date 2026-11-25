@@ -189,7 +189,7 @@ class ContentImportAuthorizationTest {
      */
     @Test
     fun xmlLoadNeverWritesIntoAnExistingResource() {
-        val query = "xn:load('auth','doc','<added/>',false())"
+        val query = "xn:load('auth','doc','<added/>')"
         for (roles in listOf(arrayOf("view", "create"), arrayOf("view", "create", "modify"))) {
             withStore(false, roles) { fixture ->
                 assertStatus(400) { fixture.run(query) }
@@ -206,7 +206,7 @@ class ContentImportAuthorizationTest {
     @Test
     fun repeatedXmlLoadInputsCloseEachWriter() {
         withStore(false, arrayOf("view", "create")) { fixture ->
-            fixture.run("xn:load('auth','many',('<a/>','<b/>'),false())")
+            fixture.run("xn:load('auth','many',('<a/>','<b/>'))")
             assertEquals(setOf("doc", "resource2", "resource3"), fixture.resources())
             for ((resource, expected) in listOf("resource2" to "a", "resource3" to "b")) {
                 assertEquals(1, fixture.revision(resource))
@@ -223,11 +223,11 @@ class ContentImportAuthorizationTest {
     fun xmlLoadThenImportCanReuseTheSameContext(resource: String) {
         withStore(false, arrayOf("view", "create", "modify", "delete")) { fixture ->
             if (resource == "doc") {
-                assertStatus(400) { fixture.run("xn:load('auth','$resource','<loaded/>',true())") }
+                assertStatus(400) { fixture.run("xn:load('auth','$resource','<loaded/>')") }
                 assertEquals(1, fixture.revision(resource))
                 assertFalse(fixture.hasWriter(resource))
             } else {
-                fixture.run("xn:load('auth','$resource','<loaded/>',true())")
+                fixture.run("xn:load('auth','$resource','<loaded/>')")
             }
             fixture.run(call("xn:import", resource, "<imported/>"))
             assertEquals(2, fixture.revision(resource))
@@ -249,16 +249,15 @@ class ContentImportAuthorizationTest {
             assertStatus(400) { fixture.run("$function('auth','doc','$content',true())") }
             assertEquals(setOf("doc"), fixture.resources())
             assertEquals(1, fixture.revision())
-            fixture.run("$function('auth','fresh','$content',true())")
+            fixture.run("$function('auth','fresh','$content')")
             assertEquals(setOf("doc", "fresh"), fixture.resources())
             assertEquals(1, fixture.revision())
         }
     }
 
-    private fun call(function: String, resource: String, content: String): String {
-        val flag = if (function.endsWith(":load")) ",false()" else ""
-        return "$function('auth','$resource','${content.replace("'", "''")}'$flag)"
-    }
+    private fun call(function: String, resource: String, content: String): String =
+        "$function('auth','$resource','${content.replace("'", "''")}')"
+
 
     private class Fixture(
         val context: SirixQueryContext,

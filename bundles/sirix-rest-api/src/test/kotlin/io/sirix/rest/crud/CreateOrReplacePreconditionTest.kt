@@ -1,0 +1,219 @@
+package io.sirix.rest.crud
+
+import io.sirix.access.DatabaseConfiguration
+import io.sirix.access.Databases
+import io.sirix.access.ResourceConfiguration
+import io.sirix.api.Database
+import io.sirix.api.json.JsonNodeReadOnlyTrx
+import io.sirix.api.json.JsonResourceSession
+import io.sirix.io.StorageType
+import io.sirix.service.json.shredder.JsonShredder
+import io.vertx.core.http.HttpServerRequest
+import io.vertx.ext.auth.User
+import io.vertx.ext.auth.authorization.RoleBasedAuthorization
+import io.vertx.ext.web.RoutingContext
+import io.vertx.ext.web.handler.HttpException
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.mockito.Mockito
+import java.nio.file.Path
+
+/**
+ * REST-214 (spec/REST-api.md#rest-214--resource-create-or-replace-preconditions) and TXN-405: PUT
+ * stays create-or-replace, `If-None-Match: *` makes it create-only and `If-Match: *` replace-only,
+ * each answered 412 without effect; the replacement itself is atomic, so a failed write leaves the
+ * resource it would have replaced complete.
+ */
+@Tag("offline")
+class CreateOrReplacePreconditionTest {
+    @TempDir
+    lateinit var directory: Path
+
+    /** `If-None-Match: *` on an existing resource: 412, and the resource keeps its history. */
+    @Test
+    fun createOnlyIsRefusedOnAnExistingResource() {
+        withDatabase { database ->
+            val refused = assertThrows(HttpException::class.java) {
+                AbstractCreateHandler.createAndWriteResource(
+                    database, ::config, "doc", userWith("create|modify|delete"), "auth",
+                    CreatePreconditions(requireAbsent = true, requirePresent = false)
+                ) { _ -> }
+            }
+            assertEquals(412, refused.statusCode)
+            assertEquals(setOf("doc"), resources(database))
+            assertEquals(2, revisions(database, "doc"))
+            assertEquals(2, value(database, "doc"))
+        }
+    }
+
+    /** `If-None-Match: *` on a free name creates the resource and reports a creation. */
+    @Test
+    fun createOnlyCreatesAFreeName() {
+        withDatabase { database ->
+            val outcomes = mutableListOf<Boolean>()
+            AbstractCreateHandler.createAndWriteResource(
+                database, ::config, "fresh", userWith("create"), "auth",
+                CreatePreconditions(requireAbsent = true, requirePresent = false), outcomes::add
+            ) { target -> writeValue(database, target, 7) }
+            assertEquals(listOf(true), outcomes, "a creation must be reported as one (201)")
+            assertEquals(setOf("doc", "fresh"), resources(database))
+            assertEquals(7, value(database, "fresh"))
+        }
+    }
+
+    /** `If-Match: *` on an absent resource: 412, and nothing is created. */
+    @Test
+    fun replaceOnlyIsRefusedOnAnAbsentResource() {
+        withDatabase { database ->
+            val refused = assertThrows(HttpException::class.java) {
+                AbstractCreateHandler.createAndWriteResource(
+                    database, ::config, "missing", userWith("create|modify|delete"), "auth",
+                    CreatePreconditions(requireAbsent = false, requirePresent = true)
+                ) { _ -> }
+            }
+            assertEquals(412, refused.statusCode)
+            assertEquals(setOf("doc"), resources(database))
+        }
+    }
+
+    /** `If-Match: *` on an existing resource replaces it with a fresh history, reported as 200. */
+    @Test
+    fun replaceOnlyPublishesANewHistory() {
+        withDatabase { database ->
+            val outcomes = mutableListOf<Boolean>()
+            AbstractCreateHandler.createAndWriteResource(
+                database, ::config, "doc", userWith("create|modify|delete"), "auth",
+                CreatePreconditions(requireAbsent = false, requirePresent = true), outcomes::add
+            ) { target -> writeValue(database, target, 9) }
+            assertEquals(listOf(false), outcomes, "a replacement must be reported as one (200)")
+            assertEquals(setOf("doc"), resources(database))
+            assertEquals(1, revisions(database, "doc"), "the replaced history is discarded")
+            assertEquals(9, value(database, "doc"))
+        }
+    }
+
+    /** A failed replacement leaves the resource it would have replaced complete (TXN-405). */
+    @Test
+    fun aFailedReplacementKeepsTheReplacedResource() {
+        withDatabase { database ->
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                AbstractCreateHandler.createAndWriteResource(
+                    database, ::config, "doc", userWith("create|modify|delete"), "auth"
+                ) { target ->
+                    writeValue(database, target, 42)
+                    throw IllegalArgumentException("invalid body")
+                }
+            }
+            assertEquals("invalid body", failure.message)
+            assertEquals(setOf("doc"), resources(database), "no staging resource may be left behind")
+            assertEquals(2, revisions(database, "doc"), "the replaced resource keeps its history")
+            assertEquals(2, value(database, "doc"), "the replaced resource keeps its content")
+        }
+    }
+
+    /** Only `*` is evaluated on this route; any other value is a client error (400). */
+    @Test
+    fun onlyTheWildcardPreconditionIsAccepted() {
+        assertEquals(CreatePreconditions.NONE, CreatePreconditions.of(contextWith(null, null)))
+        assertEquals(
+            CreatePreconditions(requireAbsent = true, requirePresent = false),
+            CreatePreconditions.of(contextWith("*", null))
+        )
+        assertEquals(
+            CreatePreconditions(requireAbsent = false, requirePresent = true),
+            CreatePreconditions.of(contextWith(null, "*"))
+        )
+        // A conditional-write token is not issued yet (REST-204 depends on FMT-209), so a client
+        // must not be told its token was honoured.
+        assertThrows(IllegalArgumentException::class.java) {
+            CreatePreconditions.of(contextWith(null, "\"0123456789abcdef.3\""))
+        }
+        assertThrows(IllegalArgumentException::class.java) { CreatePreconditions.of(contextWith("\"etag\"", null)) }
+        assertThrows(IllegalArgumentException::class.java) { CreatePreconditions.of(contextWith(null, "W/\"*\"")) }
+    }
+
+    /** Both headers: `If-None-Match` decides first (RFC 9110 §13.2.2). */
+    @Test
+    fun createOnlyWinsOverReplaceOnly() {
+        val both = CreatePreconditions.of(contextWith("*", "*"))
+        assertTrue(both.requireAbsent)
+        assertTrue(both.requirePresent)
+        val refused = assertThrows(HttpException::class.java) { both.check("doc", true) }
+        assertEquals(412, refused.statusCode)
+        assertTrue(
+            refused.payload?.contains("If-None-Match") == true,
+            "the refusal must name the decisive header: ${refused.payload}"
+        )
+    }
+
+    private fun contextWith(ifNoneMatch: String?, ifMatch: String?): RoutingContext {
+        val request = Mockito.mock(HttpServerRequest::class.java)
+        Mockito.`when`(request.getHeader("If-None-Match")).thenReturn(ifNoneMatch)
+        Mockito.`when`(request.getHeader("If-Match")).thenReturn(ifMatch)
+        Mockito.`when`(request.getHeader(io.vertx.core.http.HttpHeaders.ETAG)).thenReturn(null)
+        val ctx = Mockito.mock(RoutingContext::class.java)
+        Mockito.`when`(ctx.request()).thenReturn(request)
+        return ctx
+    }
+
+    private fun writeValue(database: Database<*>, name: String, value: Int) {
+        database.beginResourceSession(name).use { session ->
+            (session as JsonResourceSession).beginNodeTrx().use { writer ->
+                JsonShredder.createStringReader("{\"v\":$value}").use { reader ->
+                    writer.insertSubtreeAsFirstChild(reader)
+                }
+            }
+        }
+    }
+
+    /** Database `auth` holding resource `doc` with two revisions and value 2. */
+    private fun withDatabase(body: (Database<JsonResourceSession>) -> Unit) {
+        val path = directory.resolve("auth")
+        Databases.createJsonDatabase(DatabaseConfiguration(path))
+        Databases.openJsonDatabase(path).use { database ->
+            database.createResource(config("doc"))
+            database.beginResourceSession("doc").use { session ->
+                session.beginNodeTrx().use { writer ->
+                    writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"v\":1}"))
+                    writer.moveToDocumentRoot()
+                    writer.moveToFirstChild()
+                    writer.moveToFirstChild()
+                    writer.moveToFirstChild()
+                    writer.setNumberValue(2)
+                    writer.commit()
+                }
+            }
+            body(database)
+        }
+    }
+
+    private fun config(name: String): ResourceConfiguration =
+        ResourceConfiguration.newBuilder(name).storageType(StorageType.FILE_CHANNEL).build()
+
+    private fun resources(database: Database<JsonResourceSession>): Set<String> =
+        database.listResources().map { it.fileName.toString() }.toSet()
+
+    private fun revisions(database: Database<JsonResourceSession>, name: String): Int =
+        database.beginResourceSession(name).use { it.mostRecentRevisionNumber }
+
+    private fun value(database: Database<JsonResourceSession>, name: String): Int =
+        database.beginResourceSession(name).use { session ->
+            session.beginNodeReadOnlyTrx().use { reader ->
+                reader.moveToDocumentRoot()
+                reader.moveToFirstChild()
+                reader.moveToFirstChild()
+                reader.moveToFirstChild()
+                (reader as JsonNodeReadOnlyTrx).numberValue.toInt()
+            }
+        }
+
+    private fun userWith(roles: String): User {
+        val user = User.fromName("precondition-test")
+        user.authorizations().put("test", roles.split('|').map { RoleBasedAuthorization.create(it) }.toSet())
+        return user
+    }
+}

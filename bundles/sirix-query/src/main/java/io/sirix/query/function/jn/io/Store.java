@@ -2,6 +2,7 @@ package io.sirix.query.function.jn.io;
 
 import com.google.gson.stream.JsonReader;
 import io.brackit.query.QueryContext;
+import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
@@ -15,6 +16,7 @@ import io.brackit.query.jdm.json.Object;
 import io.brackit.query.jdm.type.AnyJsonItemType;
 import io.brackit.query.jdm.type.AtomicType;
 import io.brackit.query.jdm.type.Cardinality;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.SequenceType;
 import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.module.StaticContext;
@@ -23,6 +25,7 @@ import io.brackit.query.util.annotation.FunctionAnnotation;
 import io.sirix.access.MutationGate;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.function.FunUtil;
+import io.sirix.query.function.RetiredStoreFlag;
 import io.sirix.query.function.ImportInput;
 import io.sirix.query.function.jn.JNFun;
 import io.sirix.query.function.FreeResourceName;
@@ -42,8 +45,18 @@ import java.util.List;
  * </p>
  *
  * <pre>
- * <code>jn:store($coll as xs:string, $res as xs:string, $fragment as xs:string, $create-new as xs:boolean?) as json-item()</code>
+ * <code>jn:store($coll as xs:string, $res as xs:string?, $fragments as xs:string*) as json-item()?</code>
+ * <code>jn:store($coll as xs:string, $res as xs:string?, $fragments as xs:string*, $options as object()?) as json-item()?</code>
  * </pre>
+ *
+ * <p>
+ * The function adds a resource: a name that is already taken is refused with
+ * {@code SIRIXDBF0006} and nothing is written. Replacing one is
+ * {@code jn:replace-resource}; the removed {@code $create-new} argument is refused with a
+ * migration message (docs/STORE_LOAD_FUNCTIONS_SPEC.md). The fourth parameter is declared
+ * {@code item()?} rather than {@code object()?} for exactly that reason: the function must see a
+ * boolean there to answer with that message instead of a bare type error.
+ * </p>
  *
  * @author Johannes Lichtenberger
  *
@@ -52,40 +65,46 @@ import java.util.List;
     description = "Store the given fragments in a collection. "
         + "A missing collection is created. In an existing collection a new resource name is added "
         + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 "
-        + "without writes, whatever $create-new says. "
-        + "Several fragments are added under new automatic names. No call drops a collection: "
-        + "use drop-database first to replace one, and import to write into an existing resource.",
-    parameters = {"$coll", "$res", "$fragments", "$create-new"})
+        + "without writes. "
+        + "Several fragments are added under new automatic names. No call drops a collection or "
+        + "replaces a resource: use jn:replace-resource to replace one, jn:drop-resource to remove "
+        + "one, and jn:import to write into an existing resource.",
+    parameters = {"$coll", "$res", "$fragments", "$options"})
 public final class Store extends AbstractFunction {
 
   /** Store function name. */
   public final static QNm STORE = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "store");
 
-  /**
-   * Constructor.
-   *
-   * @param createIfNotExists whether this overload omits the explicit {@code $create-new} argument
-   */
-  public Store(final boolean createIfNotExists) {
-    this(STORE, createIfNotExists);
+  /** Constructor for the three-argument form. */
+  public Store() {
+    this(STORE);
   }
 
   /**
-   * Constructor.
+   * Constructor for the three-argument form.
    *
    * @param name the function name
-   * @param createIfNotExists whether this overload omits the explicit {@code $create-new} argument
    */
-  public Store(final QNm name, final boolean createIfNotExists) {
-    super(name, createIfNotExists
-        ? new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany))
-        : new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One)),
-        true);
+  public Store(final QNm name) {
+    super(name, baseSignature(), true);
+  }
+
+  /** The three-argument signature: collection, resource and the fragments to add. */
+  public static Signature baseSignature() {
+    return new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany));
+  }
+
+  /** The four-argument signature: the fourth argument is the options object, never a flag. */
+  public static Signature optionsSignature() {
+    return new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
+        // item()? rather than object()?: the removed $create-new argument sat in this position, so
+        // the function must see a boolean here and answer with the migration message instead of
+        // letting the signature's type conversion refuse it with a bare type error.
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
   /**
@@ -112,8 +131,15 @@ public final class Store extends AbstractFunction {
         throw new QueryException(new QNm("No sequence of nodes specified!"));
       }
 
-      if (args.length >= 5) {
-        options = (Object) args[4];
+      if (args.length >= 4 && args[3] != null) {
+        // The fourth argument used to be $create-new: refuse the retired call rather than reading
+        // a flag as the options object (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+        RetiredStoreFlag.refuseBooleanOption(args[3], "jn:store");
+        if (!(args[3] instanceof Object object)) {
+          throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
+              "The fourth argument of jn:store is the options object", args[3]);
+        }
+        options = object;
       } else {
         options = new ArrayObject(new QNm[0], new Sequence[0]);
       }

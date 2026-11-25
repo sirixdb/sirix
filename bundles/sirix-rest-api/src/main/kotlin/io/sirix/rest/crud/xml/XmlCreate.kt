@@ -17,6 +17,7 @@ import io.sirix.api.Database
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -50,17 +51,29 @@ class XmlCreate(
                     val hashType = ctx.queryParam("hashType").getOrNull(0) ?: "NONE"
                     val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
                     val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
-                    val resConfig = ResourceConfiguration.Builder(resPathName)
-                        .hashKind(HashType.valueOf(hashType.uppercase()))
-                        .useDeweyIDs(useDeweyIDs)
-                        .customCommitTimestamps(commitTimestampAsString != null).build()
-                    createAndWriteResource(database, resConfig, resPathName, ctx.get<VertxUser>("user")!!, ctx.pathParam("database")!!) {
-                        database.beginResourceSession(resPathName).use { manager ->
+                    // One configuration per target name: a replacement writes under its staging
+                    // name and is published over the target atomically (TXN-405).
+                    val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                        ResourceConfiguration.Builder(name)
+                            .hashKind(HashType.valueOf(hashType.uppercase()))
+                            .useDeweyIDs(useDeweyIDs)
+                            .customCommitTimestamps(commitTimestampAsString != null).build()
+                    }
+                    val preconditions = CreatePreconditions.of(ctx)
+                    createAndWriteResource(
+                        database,
+                        resConfigOf,
+                        resPathName,
+                        ctx.get<VertxUser>("user")!!,
+                        ctx.pathParam("database")!!,
+                        preconditions,
+                        // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-214).
+                        { created -> ctx.response().setStatusCode(if (created) 201 else 200) }
+                    ) { target ->
+                        database.beginResourceSession(target).use { manager ->
                             val maxNodeKey = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
                             if (maxNodeKey < MAX_NODES_TO_SERIALIZE) {
                                 body = serializeResource(manager, ctx)
-                            } else {
-                                ctx.response().setStatusCode(200)
                             }
                         }
                     }

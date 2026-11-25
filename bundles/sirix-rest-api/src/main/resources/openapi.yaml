@@ -573,9 +573,19 @@ paths:
       description: |
         Stores the body as the initial revision of the resource; the
         `Content-Type` (`application/json` or `application/xml`) must match
-        the database type. **An existing resource of the same name is removed
-        and re-created** (revision history is discarded). The database is
+        the database type. **An existing resource of the same name is
+        replaced atomically**: the new content is written beside it and
+        published over it in one step, so the resource that was there stays
+        complete and readable until then and survives a failed request
+        unchanged. The replacement starts a new revision history (the old
+        revisions are discarded) and needs the CREATE, MODIFY and DELETE
+        roles, while creating a resource needs only CREATE. A replacement is
+        refused while another session holds the resource. The database is
         created on the fly if missing.
+
+        `If-None-Match: *` makes the request create-only and answers 412 when
+        the resource already exists; `If-Match: *` makes it replace-only and
+        answers 412 when it does not. A refused precondition changes nothing.
 
         JSON bodies are shredded streamingly, so resources larger than memory
         can be imported; `maxNodes` (EXPERIMENTAL) bounds the per-auto-commit
@@ -606,6 +616,16 @@ paths:
           in: query
           description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision).'
           schema: { type: boolean, default: true }
+        - name: If-None-Match
+          in: header
+          required: false
+          description: "Only `*` is meaningful: create-only, answered 412 when the resource exists."
+          schema: { type: string, enum: ['*'] }
+        - name: If-Match
+          in: header
+          required: false
+          description: "Only `*` is accepted for now: replace-only, answered 412 when the resource does not exist. A conditional-write token is rejected with 400 until the server issues one."
+          schema: { type: string, enum: ['*'] }
       requestBody:
         required: true
         content:
@@ -616,8 +636,20 @@ paths:
       responses:
         '200':
           description: |
-            Resource stored. Small resources (max node key ≤ 5000) are echoed
-            back serialized; larger ones return an empty 200.
+            Existing resource replaced. Small resources (max node key ≤ 5000)
+            are echoed back serialized; larger ones return an empty 200.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema: {}
+            application/xml:
+              schema: { type: string }
+        '201':
+          description: |
+            Resource created. Small resources (max node key ≤ 5000) are echoed
+            back serialized; larger ones return an empty 201.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -629,6 +661,13 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '412':
+          description: |
+            A precondition failed: `If-None-Match: *` on an existing resource,
+            or `If-Match: *` on an absent one. Nothing was written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [resource]

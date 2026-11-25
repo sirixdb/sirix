@@ -33,8 +33,8 @@ import static org.mockito.Mockito.withSettings;
  */
 final class StoreAuthorizationTest {
   private static final List<String> EVERY_PATH =
-      List.of("xn:store('fresh','r',<a/>)", "xn:store('existing','added',<a/>,false())",
-          "xn:store('existing','resource1',<a/>,false())", "xn:store('sequence',(),(<a/>,<b/>))");
+      List.of("xn:store('fresh','r',<a/>)", "xn:store('existing','added',<a/>)",
+          "xn:store('existing','resource1',<a/>)", "xn:store('sequence',(),(<a/>,<b/>))");
 
   @TempDir
   Path directory;
@@ -63,7 +63,7 @@ final class StoreAuthorizationTest {
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
       store.create("existing", new DocumentParser("<root/>"));
       run(store, authorizer, "xn:store('fresh','r',<a/>)");
-      run(store, authorizer, "xn:store('existing','added',<a/>,false())");
+      run(store, authorizer, "xn:store('existing','added',<a/>)");
       run(store, authorizer, "xn:store('sequence',(),(<a/>,<b/>))");
       verify((MutationAuthorizer) authorizer).authorizeCreate("fresh", "r");
       verify((MutationAuthorizer) authorizer).authorizeCreate("existing", "added");

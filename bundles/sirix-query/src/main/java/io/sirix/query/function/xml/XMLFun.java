@@ -16,7 +16,10 @@ import io.sirix.query.function.xml.index.scan.ScanPathIndex;
 import io.sirix.query.function.xml.io.Doc;
 import io.sirix.query.function.xml.io.DocByPointInTime;
 import io.sirix.query.function.xml.io.Import;
+import io.sirix.query.function.xml.io.DropResource;
 import io.sirix.query.function.xml.io.Load;
+import io.sirix.query.function.xml.io.ReplaceResource;
+import io.sirix.query.function.xml.io.ReplaceResourceFrom;
 import io.sirix.query.function.xml.io.OpenRevisions;
 import io.sirix.query.function.xml.io.Store;
 import io.sirix.query.function.xml.trx.GetAttributeCount;
@@ -24,6 +27,8 @@ import io.sirix.query.function.xml.trx.GetNamespaceCount;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.type.AnyJsonItemType;
+import io.brackit.query.jdm.type.AnyNodeType;
+import io.brackit.query.jdm.type.ElementType;
 import io.brackit.query.jdm.type.AtomicType;
 import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.SequenceType;
@@ -59,9 +64,17 @@ public final class XMLFun {
 
   /**
    * {@code xn:store} or {@code xn:load} named a resource that already exists in the target database;
-   * nothing was written, whatever {@code $create-new} says.
+   * nothing was written. Replacing a resource is the separate replace-resource operation.
    */
   public static final QNm ERR_RESOURCE_EXISTS = new QNm(XML_NSURI, XML_PREFIX, "SIRIXDBF0006");
+
+  /**
+   * Error code raised when a function that works on an existing resource — {@code xn:replace-resource},
+   * its {@code -from} variant or {@code xn:drop-resource} — names one that does not exist. Adding a
+   * resource is {@code xn:store}/{@code xn:load}, which refuse a taken name with
+   * {@link #ERR_RESOURCE_EXISTS}.
+   */
+  public static final QNm ERR_RESOURCE_NOT_FOUND = new QNm(XML_NSURI, XML_PREFIX, "SIRIXDBF0007");
 
   public static void register() {
     // dummy function to cause static block
@@ -75,39 +88,49 @@ public final class XMLFun {
     Functions.predefine(
         new SortByDocOrder(SortByDocOrder.SORT, new Signature(SequenceType.ITEM_SEQUENCE, SequenceType.ITEM_SEQUENCE)));
 
-    // store
-    Functions.predefine(new Store(false));
-    Functions.predefine(new Store(true));
-    Functions.predefine(new Store(Store.STORE, false));
-    Functions.predefine(new Store(Store.STORE, true));
-    Functions.predefine(new Store(Store.STORE,
-        new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
-            new SequenceType(AtomicType.DATI, Cardinality.One))));
-    Functions.predefine(new Store(Store.STORE,
-        new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One))));
+    // store: adds a resource; the retired $create-new argument is gone, so the fourth argument is
+    // the commit message and the fifth its timestamp (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+    Functions.predefine(new Store(Store.STORE));
+    Functions.predefine(new Store(Store.STORE, Store.commitMessageSignature()));
+    Functions.predefine(new Store(Store.STORE, Store.commitTimestampSignature()));
 
-    // load
-    Functions.predefine(new Load(false));
-    Functions.predefine(new Load(true));
-    Functions.predefine(new Load(Load.LOAD, false));
-    Functions.predefine(new Load(Load.LOAD, true));
-    Functions.predefine(new Load(Load.LOAD,
-        new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+    // load: as store.
+    Functions.predefine(new Load(Load.LOAD));
+    Functions.predefine(new Load(Load.LOAD, Load.commitMessageSignature()));
+    Functions.predefine(new Load(Load.LOAD, Load.commitTimestampSignature()));
+
+    // replace-resource: replaces one resource atomically, with a fresh history (TXN-405).
+    Functions.predefine(new ReplaceResource(ReplaceResource.REPLACE_RESOURCE,
+        new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany))));
+    Functions.predefine(new ReplaceResource(ReplaceResource.REPLACE_RESOURCE,
+        new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany),
+            new SequenceType(AtomicType.STR, Cardinality.One))));
+    Functions.predefine(new ReplaceResource(ReplaceResource.REPLACE_RESOURCE,
+        new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One))));
+    Functions.predefine(new ReplaceResourceFrom(ReplaceResourceFrom.REPLACE_RESOURCE_FROM,
+        new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.STR, Cardinality.One))));
+    Functions.predefine(new ReplaceResourceFrom(ReplaceResourceFrom.REPLACE_RESOURCE_FROM,
+        new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One))));
+    Functions.predefine(new ReplaceResourceFrom(ReplaceResourceFrom.REPLACE_RESOURCE_FROM,
+        new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
             new SequenceType(AtomicType.DATI, Cardinality.One))));
-    Functions.predefine(new Load(Load.LOAD,
-        new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One))));
+
+    // drop-resource: the XML counterpart of jn:drop-resource, named by the migration message.
+    Functions.predefine(new DropResource(DropResource.DROP_RESOURCE,
+        new Signature(SequenceType.EMPTY_SEQUENCE, SequenceType.STRING, SequenceType.STRING)));
 
     // doc
     Functions.predefine(new Doc(Doc.DOC,

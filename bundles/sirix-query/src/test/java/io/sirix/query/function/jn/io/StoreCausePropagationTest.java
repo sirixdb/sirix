@@ -63,7 +63,7 @@ final class StoreCausePropagationTest {
     final SirixIOException asyncCommitFailure = new SirixIOException("Async commit failed", background);
     final FailingJsonDBStore store = new FailingJsonDBStore(asyncCommitFailure);
 
-    final QueryException thrown = assertThrows(QueryException.class, () -> new Store(true).execute(NO_STATIC_CONTEXT,
+    final QueryException thrown = assertThrows(QueryException.class, () -> new Store(Store.STORE).execute(NO_STATIC_CONTEXT,
         SirixQueryContext.createWithJsonStore(store), storeArguments()));
 
     assertNotNull(thrown.getCause(), "jn:store must attach a cause, not render the failure into its message");
@@ -82,7 +82,7 @@ final class StoreCausePropagationTest {
     final SirixIOException storageFailure = new SirixIOException("could not append to the data file");
     final FailingJsonDBStore store = new FailingJsonDBStore(storageFailure);
 
-    final QueryException thrown = assertThrows(QueryException.class, () -> new Store(true).execute(NO_STATIC_CONTEXT,
+    final QueryException thrown = assertThrows(QueryException.class, () -> new Store(Store.STORE).execute(NO_STATIC_CONTEXT,
         SirixQueryContext.createWithJsonStore(store), storeArguments()));
 
     assertSame(storageFailure, deepestCause(thrown),

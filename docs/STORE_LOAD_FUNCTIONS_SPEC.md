@@ -55,9 +55,17 @@ jn:drop-resource($coll as xs:string, $res as xs:string) as empty-sequence()
 
 `xn:store`, `xn:load`, `xn:replace-resource`, `xn:replace-resource-from` and
 `xn:drop-resource` take the same arguments with XML node or URI inputs and return
-`node()?`. The removed `$create-new as xs:boolean` argument MUST NOT appear in any
-signature; `$options` is the fourth argument of `store` and `load` and the fourth
-argument of the replace functions.
+`node()?`, except that the XML functions carry the commit metadata the JSON options
+object carries: their fourth argument is `$commit-message as xs:string` and their fifth
+`$commit-timestamp as xs:dateTime`. The removed `$create-new as xs:boolean` argument
+MUST NOT appear in any signature; the fourth argument of `jn:store`, `jn:load` and the
+JSON replace functions is `$options`.
+
+`jn:store` and `jn:load` MUST declare that fourth parameter as `item()?` rather than
+`object()?`, so the function itself sees a boolean there and answers with the migration
+message below; a fourth argument that is neither an options object nor the retired
+boolean MUST be refused as a type error. The replace functions, which never carried the
+flag, declare `object()?`.
 
 ## Behaviour
 
@@ -98,13 +106,22 @@ The replacement MUST be **atomic** as specified by TXN-405: the old resource sta
 complete and readable until the new content is fully written and durable, the publish
 step is a single atomic operation, and no failure, crash or abort may leave the name
 holding partial content, no content or a mixture of both histories. A replacement MUST
-be refused, before anything is written, while any other session holds the target
-resource; the refusal MUST name the holders and MUST leave the resource unchanged.
+be refused, before anything is written, while a session holds the target resource; the
+refusal MUST name the resource and MUST leave it unchanged. The query functions MUST
+first release the session their own store holds for the target, as `jn:drop-resource`
+does before removing a resource, so a caller's earlier read of the resource does not
+block its replacement; a session another caller holds still refuses it. Reading the
+replaced content inside the same call is therefore not promised: updating a resource
+while keeping its history is `jn:import`/`xn:import`.
 
 `$coll` MUST exist and `$res` MUST name an existing resource: a replace of an absent
 name MUST be refused with `SIRIXDBF0007` rather than silently creating the resource,
 because a client that wanted creation asks `store`/`load` and is entitled to the
 `SIRIXDBF0006` refusal when the name is taken.
+
+An `IN_MEMORY` resource MUST be refused: its committed state lives in the process keyed
+by its path and does not move with the resource, so there is nothing to publish
+atomically (TXN-615). Dropping and storing it again is the operation that works there.
 
 `$options` MUST be interpreted exactly as for `store`/`load`, so a replacement may
 change the new incarnation's configuration (versioning, hashes, valid-time paths,
@@ -148,13 +165,17 @@ The same table holds for `xn:store`, `jn:load` and `xn:load`, with
 `xn:replace-resource`, `jn:replace-resource-from` and `xn:replace-resource-from` as the
 corresponding replacements.
 
-A retired five-argument call MUST be refused when the query is compiled, before any part
-of the query is evaluated, with an error naming `jn:replace-resource`/`xn:replace-resource`
-and `jn:drop-resource`/`xn:drop-resource`. A four-argument call whose fourth argument is
-statically a boolean MUST be refused the same way at compile time. Because function
-resolution binds a call by name and arity only, a fourth argument that is a boolean
-merely at run time MUST be refused with the same message before any database, resource
-or source content is touched, rather than being read as `$options`.
+A call with an arity only the flag made legal — `jn:store`/`jn:load` with five arguments
+and `xn:store`/`xn:load` with six — MUST be refused when the query is compiled, before
+any part of the query is evaluated, with an error naming
+`jn:replace-resource`/`xn:replace-resource` and
+`jn:drop-resource`/`xn:drop-resource`. A call whose fourth argument is statically a
+boolean MUST be refused the same way at compile time; every documented legacy call has
+that shape, since the flag was written `true()` or `false()`. Because function resolution
+binds a call by name and arity only, a fourth argument that is a boolean merely at run
+time MUST be refused with the same message before any database, resource or source
+content is touched, rather than being read as `$options` (`jn`) or the commit message
+(`xn`).
 
 A retired call MUST NOT be silently reinterpreted: it MUST NOT behave as an add, a
 replace or a no-op.
@@ -166,13 +187,20 @@ replace or a no-op.
 | `store`/`load` with a taken `$res` | `SIRIXDBF0006`, nothing written |
 | `store`/`load` automatic naming hits a failure that is not a name collision | reported, not retried under another name |
 | `replace-resource*` with an absent database or `$res` | `SIRIXDBF0007`, nothing written |
-| `replace-resource*` while another session holds the resource | refused naming the holders, resource unchanged |
+| `replace-resource*` while another session holds the resource | refused naming the resource, resource unchanged |
+| `replace-resource*` on an `IN_MEMORY` resource | refused, resource unchanged |
 | `replace-resource*` fails or crashes while writing | old resource intact and readable, staged content discarded (TXN-405) |
 | missing CREATE for `store`/`load`; missing CREATE, MODIFY or DELETE for a replace; missing DELETE for a drop | refused before any effect |
-| retired `$create-new` call | compile-time refusal naming the replace and drop functions, or a pre-effect refusal with that message when the argument is only dynamically a boolean |
+| retired `$create-new` call (`jn:store`, `jn:load`) | compile-time refusal naming the replace and drop functions, or a pre-effect refusal with that message when the argument is only dynamically a boolean |
+| retired `$create-new` call (`xn:store`, `xn:load`) | compile-time refusal as above; a dynamically boolean fourth argument is refused as a type error against `$commit-message`, before any effect |
 | `load`/`replace-resource-from` source unavailable | refused before target preparation; existing content and revisions unchanged |
 
 ## Verification
+
+The suites that carry these clauses today are `ResourceReplacementTest` (engine),
+`RetiredStoreFlagTest`, `ReplaceResourceTest` (one per node model), `DropResourceTest`,
+the two `StoreIntoExistingDatabaseTest` suites and, for the REST route,
+`CreateOrReplacePreconditionTest` and `CreateOrReplaceResourceAuthorizationTest`.
 
 Behaviour tests MUST be derived from the clauses above, not from the implementation, and
 MUST include at least:
@@ -181,10 +209,12 @@ MUST include at least:
   existing resource keeps its revisions, content and indexes;
 - a replacement whose history restarts at revision 1, whose incarnation id differs, and
   after which a token from the replaced resource fails;
-- a replacement interrupted by an injected failure at each stage (before the staged
-  write, during it, after it and between publish steps) and by a simulated crash,
-  asserting after cold reopen that the old resource is complete and readable and that no
-  staged leftover is listed or openable;
+- a replacement interrupted at each stage (before the staged write, during it, after it
+  and between publish steps), asserting after reopen that one complete resource is
+  readable and that no staged or superseded leftover and no publish record remain. A
+  replacement interrupted by a real crash is a planned conformance case: this repository
+  runs no crash harness in CI, so the interrupted publishes are built as on-disk state
+  between two database instances;
 - a replacement refused while a reader session is open, asserting the error names the
   holder and the resource is unchanged;
 - authorization refusals for each missing role, asserting no effect;

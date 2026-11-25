@@ -433,10 +433,10 @@ final class ConstructedXmlNamespaceTest {
     // The collection.add versioning follow-up extends added-resource coverage beyond SLIDING_SNAPSHOT.
     final List<String> oracle = oracle(versioning);
     run(versioning, "xn:store('added','seed',<seed/>)");
-    run(versioning, "xn:store('added','element'," + XML + ",false())");
-    run(versioning, "xn:store('added','document',document { " + XML + " },false())");
+    run(versioning, "xn:store('added','element'," + XML + ")");
+    run(versioning, "xn:store('added','document',document { " + XML + " })");
     run(versioning, "xn:store('added-sequence','seed',<seed/>)");
-    run(versioning, "xn:store('added-sequence',(),(" + XML + ",document { " + XML + " }),false())");
+    run(versioning, "xn:store('added-sequence',(),(" + XML + ",document { " + XML + " }))");
     assertAll(() -> assertEquals(oracle, names(versioning, "added", "element")),
         () -> assertEquals(oracle, names(versioning, "added", "document")),
         () -> assertEquals(oracle, names(versioning, "added-sequence", "resource2")),

@@ -30,6 +30,7 @@ import io.sirix.query.MutationAuthorization;
 import io.sirix.query.function.FreeResourceName;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.FunUtil;
+import io.sirix.query.function.RetiredStoreFlag;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBStore;
@@ -54,10 +55,11 @@ import org.jspecify.annotations.Nullable;
     description = "Store the given fragments in a collection. "
         + "A missing collection is created. In an existing collection a new resource name is added "
         + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 "
-        + "without writes, whatever $create-new says. "
-        + "Several fragments are added under new automatic names. No call drops a collection: "
-        + "use drop-database first to replace one, and import to write into an existing resource.",
-    parameters = {"$coll", "$res", "$fragments", "$create-new"})
+        + "without writes. "
+        + "Several fragments are added under new automatic names. No call drops a collection or "
+        + "replaces a resource: use xn:replace-resource to replace one, xn:drop-resource to remove "
+        + "one, and xn:import to write into an existing resource.",
+    parameters = {"$coll", "$res", "$fragments", "$commit-message", "$commit-timestamp"})
 public final class Store extends AbstractFunction {
 
   /**
@@ -67,31 +69,41 @@ public final class Store extends AbstractFunction {
 
   private final DateTimeToInstant dateTimeToInstant = new DateTimeToInstant();
 
-  /**
-   * Constructor.
-   *
-   * @param createNew whether this overload omits the explicit {@code $create-new} argument
-   */
-  public Store(final boolean createNew) {
-    this(STORE, createNew);
+  /** Constructor for the three-argument form. */
+  public Store() {
+    this(STORE);
   }
 
   /**
-   * Constructor.
+   * Constructor for the three-argument form.
    *
    * @param name the function name
-   * @param createNew whether this overload omits the explicit {@code $create-new} argument
    */
-  public Store(final QNm name, final boolean createNew) {
-    super(name, createNew
-        ? new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany))
-        : new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One)),
-        true);
+  public Store(final QNm name) {
+    super(name, baseSignature(), true);
+  }
+
+  /** The three-argument signature: collection, resource and the nodes to add. */
+  public static Signature baseSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany));
+  }
+
+  /** The four-argument signature: the fourth argument is the commit message, never a flag. */
+  public static Signature commitMessageSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany),
+        new SequenceType(AtomicType.STR, Cardinality.One));
+  }
+
+  /** The five-argument signature: commit message and commit timestamp. */
+  public static Signature commitTimestampSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One));
   }
 
   /**
@@ -114,16 +126,20 @@ public final class Store extends AbstractFunction {
         throw new QueryException(new QNm("No sequence of nodes specified!"));
       }
 
-      final String commitMessage = args.length >= 5
-          ? FunUtil.getString(args, 4, "commitMessage", null, null, false)
+      if (args.length >= 4 && args[3] != null) {
+        // The fourth argument used to be $create-new (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+        RetiredStoreFlag.refuseBooleanOption(args[3], "xn:store");
+      }
+      final String commitMessage = args.length >= 4
+          ? FunUtil.getString(args, 3, "commitMessage", null, null, false)
           : null;
 
-      final DateTime dateTime = args.length == 6
-          ? (DateTime) args[5]
+      final DateTime dateTime = args.length >= 5
+          ? (DateTime) args[4]
           : null;
-      final Instant commitTimesstamp = args.length == 6
-          ? dateTimeToInstant.convert(dateTime)
-          : null;
+      final Instant commitTimesstamp = dateTime == null
+          ? null
+          : dateTimeToInstant.convert(dateTime);
 
       // Store is an ordinary function call, so authorize CREATE before touching the store, as
       // xn:load and jn:store do; the query-level updating-expression check does not cover it.
@@ -181,7 +197,8 @@ public final class Store extends AbstractFunction {
     }
   }
 
-  private static class StoreParser implements NodeSubtreeParser {
+  /** Package-private so {@link ReplaceResource} parses a node exactly as a store does. */
+  static class StoreParser implements NodeSubtreeParser {
 
     private final NodeStreamSubtreeParser parser;
     private final boolean intercept;

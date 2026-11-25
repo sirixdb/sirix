@@ -59,7 +59,7 @@ tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest"]
 
 # FMT-209 spans public lifecycle operations and kind-local revision-root metadata.
 [[association]]
@@ -308,3 +308,33 @@ tests = ["io.sirix.io.DurableFilesTest"]
 [[association]]
 class = "io.sirix.io.ChannelOpener"
 tests = ["io.sirix.io.DurableFilesTest", "io.sirix.io.PosixDirectoryBarriersTest"]
+
+# Store/replace/drop API without $create-new (docs/STORE_LOAD_FUNCTIONS_SPEC.md, TXN-405): the
+# atomic replacement and the retired flag are specified by these suites.
+[[association]]
+class = "io.sirix.access.ReplacementNames"
+tests = ["io.sirix.access.ResourceReplacementTest"]
+
+[[association]]
+class = "io.sirix.query.function.RetiredStoreFlag"
+tests = ["io.sirix.query.function.RetiredStoreFlagTest"]
+
+[[association]]
+class = "io.sirix.query.function.ResourceReplacements"
+tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.io.ReplaceResource"
+tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.io.ReplaceResourceFrom"
+tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.io.DropResource"
+tests = ["io.sirix.query.function.xml.io.DropResourceTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.CreatePreconditions"
+tests = ["io.sirix.rest.crud.CreateOrReplacePreconditionTest"]

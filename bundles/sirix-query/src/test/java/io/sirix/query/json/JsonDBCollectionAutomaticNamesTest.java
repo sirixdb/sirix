@@ -70,11 +70,11 @@ final class JsonDBCollectionAutomaticNamesTest {
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
       final JsonDBCollection collection = store.create("db", "resource2", "{\"v\":\"kept\"}");
-      run(chain, context, "jn:store('db','resource21','{\"v\":\"kept\"}',false())");
+      run(chain, context, "jn:store('db','resource21','{\"v\":\"kept\"}')");
       switch (entryPoint) {
-        case "jn:store" -> run(chain, context, "jn:store('db',(),('{\"v\":\"a\"}','{\"v\":\"b\"}'),false())");
+        case "jn:store" -> run(chain, context, "jn:store('db',(),('{\"v\":\"a\"}','{\"v\":\"b\"}'))");
         case "jn:load" ->
-          run(chain, context, "jn:load('db',(),('" + first.toUri() + "','" + second.toUri() + "'),false())");
+          run(chain, context, "jn:load('db',(),('" + first.toUri() + "','" + second.toUri() + "'))");
         case "addAll" -> collection.addAll(List.of(reader("{\"v\":\"a\"}"), reader("{\"v\":\"b\"}")),
             new ArrayObject(new QNm[0], new Sequence[0]));
         default -> throw new IllegalArgumentException(entryPoint);
@@ -96,7 +96,7 @@ final class JsonDBCollectionAutomaticNamesTest {
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
       final JsonDBCollection collection = store.create("db", "resource1", "{\"v\":\"kept\"}");
-      run(chain, context, "jn:store('db','resource3','{\"v\":\"kept\"}',false())");
+      run(chain, context, "jn:store('db','resource3','{\"v\":\"kept\"}')");
       final JsonDBItem added = collection.add("{\"v\":\"added\"}");
       assertEquals("resource4", added.getResourceSession().getResourceConfig().getName(),
           "add returns the document it stored");

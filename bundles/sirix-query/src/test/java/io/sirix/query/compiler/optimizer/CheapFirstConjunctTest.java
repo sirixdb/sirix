@@ -121,8 +121,8 @@ final class CheapFirstConjunctTest {
          {"id":20,"category":"y","retail":999,"vf":"2023-01-01T00:00:00Z","vt":"2024-05-30T00:00:00Z"}]
         """;
     final String options = "{\"commitTimestamp\":\"2024-01-01T00:00:00Z\"}";
-    runFresh("jn:store('bt','contracts','" + contracts + "',true()," + options + ")");
-    runFresh("jn:store('bt','products','" + products + "',false()," + options + ")");
+    runFresh("jn:store('bt','contracts','" + contracts + "', " + options + ")");
+    runFresh("jn:store('bt','products','" + products + "', " + options + ")");
     final String query = BitemporalQueries.all().stream().filter(q -> q.index() == 10).findFirst().orElseThrow().text();
     final String expected = "{\"category\":\"a\",\"contracts\":3,\"min_margin\":11,\"max_margin\":15} "
         + "{\"category\":\"b\",\"contracts\":1,\"min_margin\":23,\"max_margin\":23} "

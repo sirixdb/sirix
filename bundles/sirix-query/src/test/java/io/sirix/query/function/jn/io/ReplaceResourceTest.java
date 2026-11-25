@@ -1,0 +1,181 @@
+package io.sirix.query.function.jn.io;
+
+import io.brackit.query.Query;
+import io.brackit.query.QueryException;
+import io.sirix.api.RevisionInfo;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
+import io.sirix.query.function.jn.JNFun;
+import io.sirix.query.json.BasicJsonDBStore;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * {@code jn:replace-resource} and {@code jn:replace-resource-from}
+ * (docs/STORE_LOAD_FUNCTIONS_SPEC.md, TXN-405): they replace one named resource with a fresh
+ * history, atomically; they refuse an absent resource with {@code SIRIXDBF0007} and a resource a
+ * session holds; and they leave every other resource alone.
+ */
+final class ReplaceResourceTest {
+
+  @TempDir
+  private Path directory;
+
+  private Path sources;
+
+  @BeforeEach
+  void writeSources() throws IOException {
+    sources = Files.createDirectories(directory.resolve("input"));
+    Files.writeString(sources.resolve("replacement.json"), "{\"v\":\"from-source\"}");
+  }
+
+  /** A published replacement holds the new content under the old name, with a new history. */
+  @Test
+  void aReplacementPublishesANewHistoryUnderTheSameName() {
+    withDatabase("replace", (chain, context, store) -> {
+      run(chain, context, "jn:replace-resource('db','first','{\"v\":\"replaced\"}')");
+      assertEquals(List.of("first", "other"), resources(store), "no resource is added or removed");
+      assertEquals("{\"v\":\"replaced\"}", run(chain, context, "jn:doc('db','first')"));
+      assertEquals(1, revisions(store, "first"), "the replaced history is discarded");
+      assertEquals("{\"v\":\"other-2\"}", run(chain, context, "jn:doc('db','other')"), "the rest is untouched");
+      assertEquals(2, revisions(store, "other"));
+    });
+  }
+
+  /** The {@code -from} variant takes a source, as {@code jn:load} does. */
+  @Test
+  void aReplacementFromASourcePublishesThatDocument() {
+    withDatabase("replace-from", (chain, context, store) -> {
+      run(chain, context,
+          "jn:replace-resource-from('db','first','" + sources.resolve("replacement.json").toUri() + "')");
+      assertEquals("{\"v\":\"from-source\"}", run(chain, context, "jn:doc('db','first')"));
+      assertEquals(1, revisions(store, "first"));
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  /** The options object reaches the published resource: it configures the new incarnation. */
+  @Test
+  void aReplacementAppliesItsOptions() {
+    withDatabase("replace-options", (chain, context, store) -> {
+      run(chain, context,
+          "jn:replace-resource('db','first','{\"v\":\"replaced\"}',{\"commitMessage\":\"swapped\"})");
+      assertEquals("{\"v\":\"replaced\"}", run(chain, context, "jn:doc('db','first')"));
+      try (final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("first")) {
+        assertEquals(List.of("swapped"),
+            session.getHistory().stream().map(RevisionInfo::getCommitMessage).flatMap(Optional::stream).toList(),
+            "the options object must reach the write");
+      }
+    });
+  }
+
+  /** A replacement never creates: an absent resource is refused with SIRIXDBF0007, unchanged. */
+  @Test
+  void anAbsentResourceIsRefusedAndNothingIsWritten() {
+    withDatabase("replace-absent", (chain, context, store) -> {
+      final QueryException refused = assertThrows(QueryException.class,
+          () -> run(chain, context, "jn:replace-resource('db','missing','{\"v\":\"replaced\"}')"));
+      assertEquals(JNFun.ERR_RESOURCE_NOT_FOUND, refused.getCode(), refused.getMessage());
+      assertEquals("SIRIXDBF0007", refused.getCode().getLocalName());
+      assertEquals(List.of("first", "other"), resources(store), "nothing is created");
+
+      final QueryException absentDatabase = assertThrows(QueryException.class,
+          () -> run(chain, context, "jn:replace-resource('nodb','first','{\"v\":\"replaced\"}')"));
+      assertEquals(JNFun.ERR_RESOURCE_NOT_FOUND, absentDatabase.getCode(), absentDatabase.getMessage());
+    });
+  }
+
+  /**
+   * The caller's own read does not block its replacement: the function releases the session its
+   * store holds for the target first, as {@code jn:drop-resource} does before removing a resource.
+   * A session another caller holds still refuses the replacement — that refusal is specified at the
+   * engine level by {@code ResourceReplacementTest.replacementIsRefusedWhileASessionHoldsTheTarget}.
+   */
+  @Test
+  void aReplacementAfterTheCallersOwnReadSucceeds() {
+    withDatabase("replace-after-read", (chain, context, store) -> {
+      assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"), "read it first");
+      run(chain, context, "jn:replace-resource('db','first','{\"v\":\"replaced\"}')");
+      assertEquals("{\"v\":\"replaced\"}", run(chain, context, "jn:doc('db','first')"));
+      assertEquals(1, revisions(store, "first"));
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  /** An unreadable source leaves the replaced resource alone: sources are acquired first. */
+  @Test
+  void anUnavailableSourceLeavesTheResourceUnchanged() {
+    withDatabase("replace-bad-source", (chain, context, store) -> {
+      assertThrows(QueryException.class, () -> run(chain, context,
+          "jn:replace-resource-from('db','first','" + sources.resolve("absent.json").toUri() + "')"));
+      assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
+      assertEquals(2, revisions(store, "first"));
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  /** Invalid content is refused before the replaced resource is touched. */
+  @Test
+  void invalidContentLeavesTheResourceUnchanged() {
+    withDatabase("replace-bad-content", (chain, context, store) -> {
+      assertThrows(QueryException.class,
+          () -> run(chain, context, "jn:replace-resource('db','first','{\"v\":')"));
+      assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
+      assertEquals(2, revisions(store, "first"));
+    });
+  }
+
+  private interface Body {
+    void run(SirixCompileChain chain, SirixQueryContext context, BasicJsonDBStore store);
+  }
+
+  /** Database {@code db}: {@code first} and {@code other}, each with two revisions. */
+  private void withDatabase(final String name, final Body body) {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory.resolve(name)).build();
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
+      run(chain, context, "jn:store('db','first','{\"v\":\"first-1\"}')");
+      run(chain, context, "jn:store('db','other','{\"v\":\"other-1\"}')");
+      run(chain, context, "replace json value of jn:doc('db','first').v with 'first-2'");
+      run(chain, context, "replace json value of jn:doc('db','other').v with 'other-2'");
+      body.run(chain, context, store);
+    }
+  }
+
+  private static List<String> resources(final BasicJsonDBStore store) {
+    return store.lookup("db")
+                .getDatabase()
+                .listResources()
+                .stream()
+                .map(path -> path.getFileName().toString())
+                .sorted()
+                .toList();
+  }
+
+  private static int revisions(final BasicJsonDBStore store, final String resource) {
+    try (final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession(resource)) {
+      return session.getMostRecentRevisionNumber();
+    }
+  }
+
+  private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String query) {
+    final StringWriter out = new StringWriter();
+    try (final PrintWriter writer = new PrintWriter(out)) {
+      new Query(chain, query).serialize(context, writer);
+    }
+    return out.toString();
+  }
+}

@@ -3,6 +3,7 @@ package io.sirix.access;
 import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.Transaction;
 import io.sirix.exception.SirixThreadedException;
@@ -73,6 +74,13 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
     }
     owner.localDatabase.finishResourceOpen(opened);
     return opened.session();
+  }
+
+  @Override
+  public ResourceReplacement beginResourceReplacement(final String resourceName) {
+    owner.localDatabase.getNotifications().assertNotInCallback();
+    Objects.requireNonNull(resourceName, "resourceName");
+    return database().beginResourceReplacement(resourceName);
   }
 
   @Override

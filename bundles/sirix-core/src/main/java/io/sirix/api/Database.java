@@ -94,6 +94,23 @@ public interface Database<T extends ResourceSession<? extends NodeReadOnlyTrx, ?
   T beginResourceSession(String resourceName);
 
   /**
+   * Begin an atomic replacement of one resource (TXN-405): the new content is written under the
+   * returned handle's staging name and becomes {@code resourceName} when the handle publishes it.
+   *
+   * <p>
+   * The replaced resource stays complete and readable until the publish, so a failed, abandoned or
+   * interrupted replacement leaves it untouched. The handle holds the resource's mutation hold, so
+   * it must be closed; closing it without publishing discards the staged content.
+   * </p>
+   *
+   * @param resourceName the resource to replace
+   * @return the staged replacement
+   * @throws io.sirix.exception.SirixUsageException if the resource does not exist, is internal or
+   *         in-memory, or is held by an open resource session
+   */
+  ResourceReplacement beginResourceReplacement(String resourceName);
+
+  /**
    * Truncating a resource. This includes the removal of all data stored within this resource.
    *
    * @param resourceName resource name

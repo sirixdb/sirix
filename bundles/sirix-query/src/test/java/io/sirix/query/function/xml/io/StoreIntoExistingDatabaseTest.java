@@ -32,9 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * {@code xn:store} and {@code xn:load} into an existing database (#1384), with the same rule as
  * {@code jn:store} and {@code jn:load}: a free resource name adds the resource; a name that is
- * taken is refused with {@code SIRIXDBF0006} and nothing is written, whatever {@code $create-new}
- * says. No call drops the database or replaces a resource in place, and every other resource keeps
- * its content, revisions and indexes.
+ * taken is refused with {@code SIRIXDBF0006} and nothing is written. No call drops the database or
+ * replaces a resource in place, and every other resource keeps its content, revisions and indexes.
  */
 final class StoreIntoExistingDatabaseTest {
   private static final String OTHER = "xn:doc('db','other')";
@@ -53,7 +52,7 @@ final class StoreIntoExistingDatabaseTest {
   @ParameterizedTest
   @ValueSource(strings = {"store", "load"})
   void aNewResourceNameAddsTheResourceAndKeepsTheRest(final String function) {
-    for (final String flag : new String[] {"", ",true()", ",false()"}) {
+    for (final String flag : new String[] {""}) {
       withDatabase(function + flag, (chain, context, store) -> {
         final Witness before = witness(chain, context, store);
         run(chain, context, call(function, "added", flag));
@@ -66,12 +65,13 @@ final class StoreIntoExistingDatabaseTest {
 
   /**
    * A name that is already taken is refused with {@code SIRIXDBF0006} and nothing is written, for
-   * every spelling of {@code $create-new}: these functions never replace a resource in place.
+   * these functions never replace a resource in place; replacing one is
+   * {@code jn:replace-resource}/{@code xn:replace-resource}.
    */
   @ParameterizedTest
   @ValueSource(strings = {"store", "load"})
-  void anExistingNameIsRefusedUnchangedWhateverCreateNewSays(final String function) {
-    for (final String flag : new String[] {"", ",true()", ",false()"}) {
+  void anExistingNameIsRefusedUnchanged(final String function) {
+    for (final String flag : new String[] {""}) {
       withDatabase(function + flag, (chain, context, store) -> {
         final Witness before = witness(chain, context, store);
         final QueryException refused = assertThrows(QueryException.class,
@@ -104,7 +104,7 @@ final class StoreIntoExistingDatabaseTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", ",true()", ",false()"})
+  @ValueSource(strings = {""})
   void aNamedMultiInputLoadUsesNewAutomaticNames(final String flag) throws IOException {
     Files.writeString(content.resolve("second.xml"), "<w>second</w>");
     final String inputs =
@@ -201,8 +201,8 @@ final class StoreIntoExistingDatabaseTest {
           : "'" + source.toUri() + "'";
       if ("load".equals(function)) {
         final Str uri = new Str(source.toUri().toString());
-        new Load(true).execute(null, context, new Sequence[] {new Str("db"), new Str("named"), uri});
-        new Load(true).execute(null, context, new Sequence[] {new Str("db"), null, new ItemSequence(uri, uri)});
+        new Load(Load.LOAD).execute(null, context, new Sequence[] {new Str("db"), new Str("named"), uri});
+        new Load(Load.LOAD).execute(null, context, new Sequence[] {new Str("db"), null, new ItemSequence(uri, uri)});
       } else {
         new Query(chain, "xn:store('db','named'," + argument + ")").evaluate(context);
         new Query(chain, "xn:store('db',(),(" + argument + "," + argument + "))").evaluate(context);
@@ -252,7 +252,7 @@ final class StoreIntoExistingDatabaseTest {
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       run(chain, context, "xn:store('db','first',<v>first-1</v>)");
-      run(chain, context, "xn:store('db','other',<v>other-1</v>,false())");
+      run(chain, context, "xn:store('db','other',<v>other-1</v>)");
       run(chain, context, "replace value of node xn:doc('db','first')/v with 'first-2'");
       run(chain, context, "replace value of node " + OTHER + "/v with 'other-2'");
       run(chain, context,

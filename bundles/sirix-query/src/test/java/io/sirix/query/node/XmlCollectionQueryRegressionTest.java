@@ -35,7 +35,7 @@ class XmlCollectionQueryRegressionTest {
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       final XmlDBCollection collection = store.create("collection", new DocumentParser("<value>seed</value>"));
-      new Query(chain, "xn:load('collection',(),('" + first.toUri() + "','" + second.toUri() + "'),false())").evaluate(
+      new Query(chain, "xn:load('collection',(),('" + first.toUri() + "','" + second.toUri() + "'))").evaluate(
           context);
       assertEquals(3, collection.getDocumentCount());
       assertEquals("seed", value(chain, context, "resource1", ""));
@@ -63,7 +63,7 @@ class XmlCollectionQueryRegressionTest {
     try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT);
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
-      new Query(chain, "xn:load('collection',(),('" + first.toUri() + "','" + second.toUri() + "'),false())").evaluate(
+      new Query(chain, "xn:load('collection',(),('" + first.toUri() + "','" + second.toUri() + "'))").evaluate(
           context);
       assertEquals(2, store.lookup("collection").getDocumentCount());
       assertEquals("first", value(chain, context, "resource1", ""));
@@ -84,7 +84,7 @@ class XmlCollectionQueryRegressionTest {
       store.create("collection", new DocumentParser("<value>seed</value>"));
       assertThrows(QueryException.class,
           () -> new Query(chain,
-              "xn:load('collection',(),('" + invalid.toUri() + "','" + valid.toUri() + "'),false())").evaluate(
+              "xn:load('collection',(),('" + invalid.toUri() + "','" + valid.toUri() + "'))").evaluate(
                   context));
     }
     try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT);

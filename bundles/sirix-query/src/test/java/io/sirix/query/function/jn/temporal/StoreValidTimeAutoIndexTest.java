@@ -51,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * END-TO-END test for creating a resource with valid-time support and an AUTO-CREATED valid-time
- * interval index purely via JSONiq: {@code jn:store($coll, $res, $data, true(), $options)} with the
+ * interval index purely via JSONiq: {@code jn:store($coll, $res, $data, $options)} with the
  * options {@code validFromPath}/{@code validToPath} (or {@code useConventionalValidTime}). No Java
  * API calls are needed to configure the resource — the options object drives the
  * {@link ValidTimeConfig} and the interval index is created in the same transaction/revision as the
@@ -92,7 +92,7 @@ public final class StoreValidTimeAutoIndexTest {
     final List<Record> records = buildDataset();
     final String json = toJson(records, VALID_FROM, VALID_TO);
 
-    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', true(), " + "{\"validFromPath\": \"" + VALID_FROM
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"validFromPath\": \"" + VALID_FROM
         + "\", \"validToPath\": \"" + VALID_TO + "\"})");
 
     // COLD reopen: the valid-time config and the interval index must be persisted, and data + index
@@ -148,7 +148,7 @@ public final class StoreValidTimeAutoIndexTest {
     final String json = toJson(records, "_validFrom", "_validTo");
 
     storeViaQuery(
-        "jn:store('" + DB + "','" + RES + "','" + json + "', true(), " + "{\"useConventionalValidTime\": true()})");
+        "jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"useConventionalValidTime\": true()})");
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(sirixPath.resolve(DB));
         JsonResourceSession session = database.beginResourceSession(RES)) {
@@ -181,7 +181,7 @@ public final class StoreValidTimeAutoIndexTest {
     final List<Record> records = buildDataset();
     final String json = toJson(records, VALID_FROM, VALID_TO);
 
-    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', true(), " + "{\"validFromPath\": \"" + VALID_FROM
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"validFromPath\": \"" + VALID_FROM
         + "\", \"validToPath\": \"" + VALID_TO + "\", " + "\"autoCreateValidTimeIndex\": false()})");
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(sirixPath.resolve(DB));
@@ -219,7 +219,7 @@ public final class StoreValidTimeAutoIndexTest {
   void validTimePathOptionsMustBePaired() {
     assertThrows(QueryException.class,
         () -> storeViaQuery(
-            "jn:store('" + DB + "','" + RES + "','[]', true(), " + "{\"validFromPath\": \"" + VALID_FROM + "\"})"),
+            "jn:store('" + DB + "','" + RES + "','[]', " + "{\"validFromPath\": \"" + VALID_FROM + "\"})"),
         "specifying only one of validFromPath/validToPath must fail");
   }
 
@@ -229,7 +229,7 @@ public final class StoreValidTimeAutoIndexTest {
     final List<Record> records = new ArrayList<>(buildDataset());
     final String json = toJson(records, VALID_FROM, VALID_TO);
 
-    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', true(), " + "{\"validFromPath\": \"" + VALID_FROM
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"validFromPath\": \"" + VALID_FROM
         + "\", \"validToPath\": \"" + VALID_TO + "\"})");
 
     // Insert a record in a LATER revision — the listener registered from the persisted index
@@ -279,7 +279,7 @@ public final class StoreValidTimeAutoIndexTest {
     final String json1 = toJson(records.subList(0, 3), VALID_FROM, VALID_TO);
     final String json2 = toJson(records.subList(3, records.size()), VALID_FROM, VALID_TO);
 
-    storeViaQuery("jn:store('" + DB + "', (), ('" + json1 + "', '" + json2 + "'), true(), " + "{\"validFromPath\": \""
+    storeViaQuery("jn:store('" + DB + "', (), ('" + json1 + "', '" + json2 + "'), " + "{\"validFromPath\": \""
         + VALID_FROM + "\", \"validToPath\": \"" + VALID_TO + "\"})");
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(sirixPath.resolve(DB))) {
@@ -304,7 +304,7 @@ public final class StoreValidTimeAutoIndexTest {
   void stringBooleanOptionValuesAreParsedTextually() {
     final String json = toJson(buildDataset(), VALID_FROM, VALID_TO);
 
-    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', true(), " + "{\"validFromPath\": \"" + VALID_FROM
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"validFromPath\": \"" + VALID_FROM
         + "\", \"validToPath\": \"" + VALID_TO + "\", " + "\"autoCreateValidTimeIndex\": \"false\"})");
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(sirixPath.resolve(DB));
@@ -324,7 +324,7 @@ public final class StoreValidTimeAutoIndexTest {
     final String json = "[{\"id\": 1, \"meta\": {\"validFrom\": \"2020-01-01T00:00:00Z\", "
         + "\"validTo\": \"2021-01-01T00:00:00Z\"}}]";
 
-    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', true(), "
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', "
         + "{\"validFromPath\": \"$.meta.validFrom\", \"validToPath\": \"$.meta.validTo\"})");
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(sirixPath.resolve(DB));
@@ -345,7 +345,7 @@ public final class StoreValidTimeAutoIndexTest {
   void explicitCreateAfterAutoCreateIsIdempotent() {
     final String json = toJson(buildDataset(), VALID_FROM, VALID_TO);
 
-    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', true(), " + "{\"validFromPath\": \"" + VALID_FROM
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"validFromPath\": \"" + VALID_FROM
         + "\", \"validToPath\": \"" + VALID_TO + "\"})");
 
     // The documented explicit workflow, run on an already auto-indexed resource.
@@ -367,7 +367,7 @@ public final class StoreValidTimeAutoIndexTest {
   void versionTypeOptionIsHonored() {
     final String json = toJson(buildDataset(), VALID_FROM, VALID_TO);
 
-    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', true(), " + "{\"versionType\": \"FULL\"})");
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"versionType\": \"FULL\"})");
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(sirixPath.resolve(DB));
         JsonResourceSession session = database.beginResourceSession(RES)) {
@@ -379,7 +379,7 @@ public final class StoreValidTimeAutoIndexTest {
   @Test
   @DisplayName("store an empty resource with valid-time options: index definition persisted for future data")
   void storeEmptyResourcePersistsIndexDefinition() {
-    storeViaQuery("jn:store('" + DB + "','" + RES + "','', true(), " + "{\"validFromPath\": \"" + VALID_FROM
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','', " + "{\"validFromPath\": \"" + VALID_FROM
         + "\", \"validToPath\": \"" + VALID_TO + "\"})");
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(sirixPath.resolve(DB));
