@@ -1,0 +1,211 @@
+# Store, load, replace and drop functions: specification
+
+Status: normative for `jn:store`, `xn:store`, `jn:load`, `xn:load`,
+`jn:replace-resource`, `xn:replace-resource`, `jn:replace-resource-from`,
+`xn:replace-resource-from`, `jn:drop-resource` and `xn:drop-resource`
+(issue [#1384](https://github.com/sirixdb/sirix/issues/1384); the 1.0 decision record is
+[spec/CHANGELOG.md](../spec/CHANGELOG.md)).
+Requirement identity for the clauses below lives in the specification chapters:
+query store/load boundaries and the REST routes in
+[REST-210](../spec/REST-api.md#rest-210--resource-creation-and-query-import-boundaries)
+and [REST-217](../spec/REST-api.md#rest-217--resource-create-or-replace-preconditions),
+atomic replacement in
+[TXN-405](../spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement),
+resource identity in [FMT-209](../spec/FMT-disk-format.md#fmt-209--conditional-write-resource-metadata).
+This document is the function-level contract those requirements are read through; it
+introduces no requirement ID of its own.
+
+## Domain
+
+A JSONiq/XQuery *collection* is a Sirix database. A collection member is a *resource*: a
+document with its own revision history, configuration, indexes and conditional-write
+identity (FMT-209). A resource name is unique inside its database and is the directory
+name under the database's `data` directory, so a resource name denotes exactly one
+history at a time.
+
+Four operations are distinguished throughout, because 1.0 gives each its own function
+rather than a flag:
+
+| Operation | Effect on an existing name | Effect on history |
+| --- | --- | --- |
+| add (`store`, `load`) | refused | — |
+| replace (`replace-resource`, `replace-resource-from`) | new content under the same name | old history discarded, new history starts at revision 1 |
+| update (`import`) | new revision on the existing resource | history preserved |
+| drop (`drop-resource`) | resource removed | history removed |
+
+## Function inventory
+
+```text
+jn:store($coll as xs:string, $res as xs:string?, $fragments as xs:string*) as json-item()?
+jn:store($coll as xs:string, $res as xs:string?, $fragments as xs:string*,
+         $options as object()?) as json-item()?
+jn:load($coll as xs:string, $res as xs:string?, $sources as xs:string*) as json-item()?
+jn:load($coll as xs:string, $res as xs:string?, $sources as xs:string*,
+        $options as object()?) as json-item()?
+jn:replace-resource($coll as xs:string, $res as xs:string,
+                    $fragment as xs:string) as json-item()?
+jn:replace-resource($coll as xs:string, $res as xs:string, $fragment as xs:string,
+                    $options as object()?) as json-item()?
+jn:replace-resource-from($coll as xs:string, $res as xs:string,
+                         $source as xs:string) as json-item()?
+jn:replace-resource-from($coll as xs:string, $res as xs:string, $source as xs:string,
+                         $options as object()?) as json-item()?
+jn:drop-resource($coll as xs:string, $res as xs:string) as empty-sequence()
+```
+
+`xn:store`, `xn:load`, `xn:replace-resource`, `xn:replace-resource-from` and
+`xn:drop-resource` take the same arguments with XML node or URI inputs and return
+`node()?`. The removed `$create-new as xs:boolean` argument MUST NOT appear in any
+signature; `$options` is the fourth argument of `store` and `load` and the fourth
+argument of the replace functions.
+
+## Behaviour
+
+### Add: store and load
+
+`store` and `load` add one resource per input and never replace one.
+
+The target database MUST be created when it is missing and MUST NOT be dropped,
+recreated or otherwise altered when it exists. Every resource of an existing database
+MUST keep its content, revisions, configuration and indexes.
+
+A supplied `$res` that is already taken MUST be refused with `SIRIXDBF0006`
+(`err:SIRIXDBF0006` in the `jn`/`xml` namespace) before any database, resource or
+source content is written, and the refused call MUST leave the database exactly as it
+was. The refusal MUST NOT depend on the content, on the kind of input sequence or on
+whether the database was created by the same call.
+
+Several inputs, and an absent `$res`, use automatic `resourceN` names as specified by
+REST-210: automatic naming MUST skip names already in use, including names claimed
+concurrently, and MUST report any creation failure that is not a name collision.
+
+A `load` MUST acquire and retain every source before preparing a target or writing, so
+that an unavailable source leaves existing content and revisions unchanged (REST-210).
+
+### Replace: replace-resource and replace-resource-from
+
+`jn:replace-resource`/`xn:replace-resource` take the new content inline; the `-from`
+variants take a file or URI source, matching the input kinds of `load`. Both replace one
+named resource of an existing database.
+
+The result MUST be a resource with a **fresh history**: the replaced resource's
+revisions are discarded, the new content is revision 1 of a new history, and the new
+resource draws a new incarnation id (FMT-209), so conditional-write tokens issued
+against the replaced resource fail under REST-204 and TXN-311 rather than being
+satisfied by an unrelated revision of the same number.
+
+The replacement MUST be **atomic** as specified by TXN-405: the old resource stays
+complete and readable until the new content is fully written and durable, the publish
+step is a single atomic operation, and no failure, crash or abort may leave the name
+holding partial content, no content or a mixture of both histories. A replacement MUST
+be refused, before anything is written, while any other session holds the target
+resource; the refusal MUST name the holders and MUST leave the resource unchanged.
+
+`$coll` MUST exist and `$res` MUST name an existing resource: a replace of an absent
+name MUST be refused with `SIRIXDBF0007` rather than silently creating the resource,
+because a client that wanted creation asks `store`/`load` and is entitled to the
+`SIRIXDBF0006` refusal when the name is taken.
+
+`$options` MUST be interpreted exactly as for `store`/`load`, so a replacement may
+change the new incarnation's configuration (versioning, hashes, valid-time paths,
+indexes). An absent `$options` MUST use the store's configured resource settings, not
+the replaced resource's settings, because the replaced configuration is part of the
+history being discarded; a caller that wants the old settings states them.
+
+### Drop
+
+`jn:drop-resource`/`xn:drop-resource` remove one named resource and its history. A drop
+MUST be refused while another session holds the resource, and MUST leave every other
+resource of the database untouched. `xn:drop-resource` MUST exist with the same contract
+as `jn:drop-resource`, so that the XML functions have the operation their migration
+message names.
+
+### Authorization
+
+`store` and `load` MUST require CREATE on the target database, checked before the store,
+the target or any input source is touched.
+
+`replace-resource` and `replace-resource-from` discard a history, so they MUST require
+CREATE, MODIFY and DELETE on the target database, all checked before anything is
+written or removed (REST-210). A refusal MUST leave the resource's content and revisions
+unchanged.
+
+`drop-resource` MUST require DELETE on the target database.
+
+### Removed `$create-new` and migration
+
+The `$create-new` argument is removed in 1.0. Its call shapes migrate as follows:
+
+| Retired call | 1.0 replacement |
+| --- | --- |
+| `jn:store($c, $r, $f, true())` on a free name | `jn:store($c, $r, $f)` |
+| `jn:store($c, $r, $f, true())` on a taken name | `jn:replace-resource($c, $r, $f)` |
+| `jn:store($c, $r, $f, false())` | `jn:store($c, $r, $f)` |
+| `jn:store($c, $r, $f, $flag, $options)` | `jn:store($c, $r, $f, $options)` |
+| drop and recreate under the same name | `jn:drop-resource($c, $r)` then `jn:store($c, $r, $f)`, or `jn:replace-resource($c, $r, $f)` |
+
+The same table holds for `xn:store`, `jn:load` and `xn:load`, with
+`xn:replace-resource`, `jn:replace-resource-from` and `xn:replace-resource-from` as the
+corresponding replacements.
+
+A retired five-argument call MUST be refused when the query is compiled, before any part
+of the query is evaluated, with an error naming `jn:replace-resource`/`xn:replace-resource`
+and `jn:drop-resource`/`xn:drop-resource`. A four-argument call whose fourth argument is
+statically a boolean MUST be refused the same way at compile time. Because function
+resolution binds a call by name and arity only, a fourth argument that is a boolean
+merely at run time MUST be refused with the same message before any database, resource
+or source content is touched, rather than being read as `$options`.
+
+A retired call MUST NOT be silently reinterpreted: it MUST NOT behave as an add, a
+replace or a no-op.
+
+## Error cases
+
+| Condition | Outcome |
+| --- | --- |
+| `store`/`load` with a taken `$res` | `SIRIXDBF0006`, nothing written |
+| `store`/`load` automatic naming hits a failure that is not a name collision | reported, not retried under another name |
+| `replace-resource*` with an absent database or `$res` | `SIRIXDBF0007`, nothing written |
+| `replace-resource*` while another session holds the resource | refused naming the holders, resource unchanged |
+| `replace-resource*` fails or crashes while writing | old resource intact and readable, staged content discarded (TXN-405) |
+| missing CREATE for `store`/`load`; missing CREATE, MODIFY or DELETE for a replace; missing DELETE for a drop | refused before any effect |
+| retired `$create-new` call | compile-time refusal naming the replace and drop functions, or a pre-effect refusal with that message when the argument is only dynamically a boolean |
+| `load`/`replace-resource-from` source unavailable | refused before target preparation; existing content and revisions unchanged |
+
+## Verification
+
+Behaviour tests MUST be derived from the clauses above, not from the implementation, and
+MUST include at least:
+
+- add onto a taken name, for each input kind, asserting `SIRIXDBF0006` and that the
+  existing resource keeps its revisions, content and indexes;
+- a replacement whose history restarts at revision 1, whose incarnation id differs, and
+  after which a token from the replaced resource fails;
+- a replacement interrupted by an injected failure at each stage (before the staged
+  write, during it, after it and between publish steps) and by a simulated crash,
+  asserting after cold reopen that the old resource is complete and readable and that no
+  staged leftover is listed or openable;
+- a replacement refused while a reader session is open, asserting the error names the
+  holder and the resource is unchanged;
+- authorization refusals for each missing role, asserting no effect;
+- each retired `$create-new` shape, asserting compile-time refusal (or pre-effect
+  refusal for a dynamic boolean), the migration message content, and that nothing was
+  written;
+- the XML and JSON forms of every case above, since the two function families share the
+  contract.
+
+## Rationale (informative)
+
+The flag is inherited from Brackit's `bit:store($name, $fragments, $create-new)`, where a
+collection is a set of documents in one store and "create new" means *this call owns the
+collection*. Sirix maps a collection onto a database and a document onto a resource with
+its own history, so the same flag came to mean *drop this database*, which is why
+`true()` could destroy unrelated resources (#1384) and why `false()` was the safe value
+nobody could infer from the name.
+
+BrackitDB, the storage engine Brackit was written against, never had the ambiguity: its
+metadata manager's `create` asserts the target path is free and fails with
+`"%s already exists."` inside the transaction, and removal is the separate `drop`
+operation. The 1.0 functions restore that split — add, replace, update, drop — and give
+replacement the atomicity a database is expected to provide, rather than a boolean whose
+two values differ by whether data survives.

@@ -149,6 +149,27 @@
   the authoritative directory-entry durability contract, including barrier placement, platform
   requirements, failure handling and lifecycle retries. Update the related marker-loss requirement
   in TXN-602 and the settings guarantees in CONF-101 and CONF-103.
+- Remove `$create-new` from the store and load functions and give replacement its own
+  operation. `jn:store`, `xn:store`, `jn:load` and `xn:load` keep three arguments plus the
+  options object and only ever add a resource; a taken name stays the `SIRIXDBF0006` refusal
+  of [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries). New
+  `jn:replace-resource`/`xn:replace-resource`, with `-from` variants for file and URI sources,
+  replace one named resource with a fresh history, require CREATE, MODIFY and DELETE, and are
+  refused while another session holds the target. New
+  [TXN-405](TXN-transactions-durability.md#txn-405--atomic-resource-replacement) makes every
+  replacement atomic — staged name, one publish step, no partial or missing resource after a
+  failure or crash, cleanup of an interrupted publish at the next open, a new incarnation id
+  published before the old data goes, and no cached state of the replaced incarnation served to
+  the new one — which also replaces REST PUT's remove-then-create sequence. New
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) keeps PUT the
+  standard create-or-replace route and adds `If-None-Match: *` for create-only and `If-Match` on
+  the REST-204 token, both answered 412 without effect, with 201 for a creation and 200 for a
+  replacement. [FMT-209](FMT-disk-format.md#fmt-209--conditional-write-resource-metadata) now
+  names TXN-405 as the replacement that draws a fresh incarnation id. The function-level contract,
+  the retired call shapes and their replacements are in
+  [the store/load function specification](../docs/STORE_LOAD_FUNCTIONS_SPEC.md); the removed
+  fourth argument is refused when the query is compiled wherever it is statically a boolean, and
+  before any effect otherwise.
 
 - Record the structural validator as evidence for
   [FMT-304](FMT-disk-format.md#fmt-304--hot-mutation-leaf-lifetime). Clause 3 forbids a mutation from
