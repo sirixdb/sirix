@@ -1104,3 +1104,46 @@ programs. The only resource that branch names, /native/linux-aarch64/libsirix_lz
 (src/main/resources/native holds linux-x86_64 only), so on every host where the programs differ both reach
 a missing resource and return null, and the Java decoder runs. Re-review when a linux-aarch64 library is
 bundled (issue 1450)."""
+
+# HOTPostingFrame (FMT-214): boundaries that are unreachable or decide nothing.
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTPostingFrame"
+method = "encodeIfSmaller"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IILjava/lang/foreign/MemorySegment;I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """length < 2 becomes length <= 2. The only input that changes arm is length == 2, which the original
+also rejects one statement later: the count byte it then reads is either 0 or makes 2 + count * 8 differ
+from 2, and both return 0, the 'keep the source form' result. The mutant returns the same 0 earlier,
+without that read; nothing is written in either program."""
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTPostingFrame"
+method = "encodeIfSmaller"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IILjava/lang/foreign/MemorySegment;I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [129]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """packedLength >= length becomes packedLength > length; they differ only when the packed frame is exactly
+as long as its source. That input cannot occur: the source is 2 + 8c bytes for c ordinals and the frame
+5 + (c - 1)w with w = 0 only for c = 1 and w in {1, 2} otherwise, and 5 = 10, 4 + c = 2 + 8c and
+3 + 2c = 2 + 8c have no solution in positive integers. Every reachable input takes the same arm."""
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTPostingFrame"
+method = "indexOf"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [53]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """bit < wanted becomes bit <= wanted; they differ only when bit == wanted, and the statement just before
+returns middle for that input, so the mutated comparison never sees it. Every reachable input takes the
+same arm."""

@@ -299,3 +299,8 @@ tests = ["io.sirix.page.SirixLZ77NativeContractTest", "io.sirix.page.ProjectionO
 [[association]]
 class = "io.sirix.page.ByteRunCodec"
 tests = ["io.sirix.page.ProjectionOverflowEncodingTest"]
+
+# FMT-214 posting frames reach the delta reader and the intersection through packed-leaf posting tests.
+[[association]]
+class = "io.sirix.index.hot.NodeReferencesSerializer"
+tests = ["io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.PostingDeltaLeafBatchTest"]
