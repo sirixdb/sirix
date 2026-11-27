@@ -118,6 +118,14 @@
   budgets. The chapter's [decisions](QRY-query-execution.md#decisions-captain-2026-11-28)
   record the captain's choices on representation and landing order, default activation,
   projection-index scope and acceptance gates. No product behavior changes with this entry.
+- Record step 1 of [MEM](MEM-memory-pool.md) (MEM-101 to MEM-109, MEM-401, MEM-402) as
+  implemented, moving those requirements from `proposed` to `partial` without changing requirement
+  text: a refused reservation transfers budget from recycled frames of other classes in 2 MiB
+  batches before pressure fires, returned slots are re-charged before minting, each class reserves
+  the whole frame limit with version metadata materialized on mint, and the pressure listener
+  receives the requesting class, the shortfall kind and its amount. Their *Verified by* entries name
+  the spec-derived tests, which exist and pass; the status stays below `enforced` until CONV-104's
+  trace tooling records a default-lane result. Steps 2 and 3 stay `proposed`.
 - Schedule the nightly trend tier and give it a hosted-runner class
   ([CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record),
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). A run row may name its `runner`
