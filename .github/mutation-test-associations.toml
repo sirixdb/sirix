@@ -279,7 +279,7 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest"]
+tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"

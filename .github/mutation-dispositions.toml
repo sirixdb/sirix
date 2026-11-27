@@ -1279,3 +1279,251 @@ justification = """count > MAX_SIDE_REFERENCES becomes >=; the only input that c
 MAX_SIDE_REFERENCES = 512 x 65,536 side references, which the mutant refuses. Reading one needs a
 512 MiB side-reference block; no page the writer produces carries it, so the arms are equivalent in
 practice. Captain decision (key pit-cost-boundaries-2, 2026-11-27)."""
+
+# Cost-only or equally valid writer choices approved by the captain (pit-cost-boundaries-3).
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTProjectionImage"
+method = "indexPackedWordSlots"
+descriptor = "()[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [17]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
+packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
+the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
+turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
+8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
+searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTProjectionImage"
+method = "indexPackedWordSlots"
+descriptor = "()[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [19]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
+packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
+the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
+turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
+8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
+searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTProjectionImage"
+method = "indexPackedWordSlots"
+descriptor = "()[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
+packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
+the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
+turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
+8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
+searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [17]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """hash() only places a value in the sharing table; every sharing decision is confirmed by
+valueLengths equality and a full MemorySegment.mismatch comparison, so the owners chosen, the bitmap and
+the written frame are identical for every input. A weaker or constant hash only adds collisions and probe
+steps (at worst O(count^2) comparisons for count <= 512, at serialization). Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [30]
+description = "Replaced XOR with AND"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """hash() only places a value in the sharing table; every sharing decision is confirmed by
+valueLengths equality and a full MemorySegment.mismatch comparison, so the owners chosen, the bitmap and
+the written frame are identical for every input. A weaker or constant hash only adds collisions and probe
+steps (at worst O(count^2) comparisons for count <= 512, at serialization). Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [56]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """hash() only places a value in the sharing table; every sharing decision is confirmed by
+valueLengths equality and a full MemorySegment.mismatch comparison, so the owners chosen, the bitmap and
+the written frame are identical for every input. A weaker or constant hash only adds collisions and probe
+steps (at worst O(count^2) comparisons for count <= 512, at serialization). Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [57]
+description = "Replaced XOR with AND"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """hash() only places a value in the sharing table; every sharing decision is confirmed by
+valueLengths equality and a full MemorySegment.mismatch comparison, so the owners chosen, the bitmap and
+the written frame are identical for every input. A weaker or constant hash only adds collisions and probe
+steps (at worst O(count^2) comparisons for count <= 512, at serialization). Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [68]
+description = "Replaced long multiplication with division"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """hash() only places a value in the sharing table; every sharing decision is confirmed by
+valueLengths equality and a full MemorySegment.mismatch comparison, so the owners chosen, the bitmap and
+the written frame are identical for every input. A weaker or constant hash only adds collisions and probe
+steps (at worst O(count^2) comparisons for count <= 512, at serialization). Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [75]
+description = "Replaced Unsigned Shift Right with Shift Left"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """hash() only places a value in the sharing table; every sharing decision is confirmed by
+valueLengths equality and a full MemorySegment.mismatch comparison, so the owners chosen, the bitmap and
+the written frame are identical for every input. A weaker or constant hash only adds collisions and probe
+steps (at worst O(count^2) comparisons for count <= 512, at serialization). Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [76]
+description = "Replaced XOR with AND"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """hash() only places a value in the sharing table; every sharing decision is confirmed by
+valueLengths equality and a full MemorySegment.mismatch comparison, so the owners chosen, the bitmap and
+the written frame are identical for every input. A weaker or constant hash only adds collisions and probe
+steps (at worst O(count^2) comparisons for count <= 512, at serialization). Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.PrimitiveReturnsMutator"
+indexes = [78]
+description = "replaced int return with 0 for io/sirix/index/hot/page/HOTLeafBodyWriter::hash"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """hash() only places a value in the sharing table; every sharing decision is confirmed by
+valueLengths equality and a full MemorySegment.mismatch comparison, so the owners chosen, the bitmap and
+the written frame are identical for every input. A weaker or constant hash only adds collisions and probe
+steps (at worst O(count^2) comparisons for count <= 512, at serialization). Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "selectSharing"
+descriptor = "(Ljava/lang/foreign/MemorySegment;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [215]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Linear probing steps to cell - 1 instead of cell + 1 (masked, so it still visits every cell of a table
+twice as large as the entries). Insertion and lookup use the same sequence, only the first of equal values
+is ever inserted, so each later equal value finds that same owner; owners, bitmap and frame are identical.
+Only the probe order and counts differ. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "selectGroups"
+descriptor = "(Ljava/lang/foreign/MemorySegment;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [35]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """A singleton last group (count % 16 == 1) also gets a group prefix of min(255, keyLength) bytes. The
+same key bytes move from the slot into the group's prefix region, so the frame keeps its size, except
+when that key exceeds 255 bytes and every other stored suffix fits one byte: then the mutant can select
+one-byte key lengths and write a smaller frame. Both frames are valid FMT-213 frames and decode to the same
+entries; readers accept either. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "selectGroups"
+descriptor = "(Ljava/lang/foreign/MemorySegment;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [33]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """A singleton last group (count % 16 == 1) also gets a group prefix of min(255, keyLength) bytes. The
+same key bytes move from the slot into the group's prefix region, so the frame keeps its size, except
+when that key exceeds 255 bytes and every other stored suffix fits one byte: then the mutant can select
+one-byte key lengths and write a smaller frame. Both frames are valid FMT-213 frames and decode to the same
+entries; readers accept either. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+# HOTLeafPage: decision 102's cost-only boundary class.
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "msdbWith"
+descriptor = "(I[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [46]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is i == max(keyLength, otherLen): the mutant runs one
+more iteration in which both operands are past their ends and read as zero, so the difference is zero and
+the loop ends as before, returning or refusing exactly as the original."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "readKeyIntBE"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [27]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is pos == commonPrefixLen: the original reads the
+four bytes as the first word of the packed key tail, the mutant assembles the same four key bytes one by
+one through packedKeyByte; both return the same big-endian int."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "insertAtSuffixSegmentRange"
+descriptor = "(I[BIILjava/lang/foreign/MemorySegment;JIZ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [172]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input
+is an empty value (valueLen == 0): the mutant calls MemorySegment.copy for zero bytes, which writes nothing;
+its offsets are in range (callers check valueOff + valueLen against the source, and the slot space was
+reserved before this point), so no exception differs either."""
