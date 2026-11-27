@@ -806,3 +806,85 @@ BUILD FAILED in 2m 57s'''
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.java"
 sha256 = "25dd015d2325ec33c46128873c960d8fc57e400bca49613f8645bf90b2bb0c02"
+
+# SirixLZ77Codec Java fallback: loosened extension bounds that refuse the same frames later.
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [83]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The literal-extension bound (long) litLen + b > uncompressed - outPos becomes litLen - b > rem. An
+iteration then passes only while the previous sum is at most rem + 255, so the finished literal length is
+at most rem + 510 and, for declared sizes below 2^31 - 511 bytes, never wraps. Every length the original
+refuses in the loop is refused by the mutant either at most two extension bytes later or by the literal
+checks that follow the loop (outPos + litLen > uncompressed, inPos + litLen > inEnd), with the same
+IllegalStateException. Valid frames take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [86]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The literal-extension bound litLen + b > uncompressed - outPos becomes litLen + b > uncompressed +
+outPos. The finished literal length is then at most uncompressed + outPos, so for declared sizes below
+(2^31 - 17) / 3 = 715,827,877 bytes no length or the sums outPos + litLen (+ 16) that the following checks
+compute can wrap, and the literal checks after the loop (outPos + litLen > uncompressed, inPos + litLen >
+inEnd) refuse every frame the original refuses in the loop, with the same IllegalStateException. Valid
+frames take identical steps. On a refused frame the mutant reads at most ceil(2 * outPos / 255) + 2 more
+extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [313]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The match-extension bound (long) matchLen + b + MIN_MATCH > uncompressed - outPos becomes matchLen - b
++ MIN_MATCH > rem. An iteration passes only while the previous sum is at most rem + 251, so the finished
+match length (after adding MIN_MATCH) is at most rem + 510 and, for declared sizes below 2^31 - 511 bytes,
+never wraps. The check after the loop (outPos + matchLen > uncompressed) refuses every frame the original
+refuses in the loop, with the same IllegalStateException, at most two extension bytes later. Valid frames
+take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [315]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The match-extension bound (long) matchLen + b + MIN_MATCH > uncompressed - outPos becomes matchLen + b -
+MIN_MATCH > rem, eight bytes looser. The finished match length is then at most rem + 8, which cannot wrap
+for declared sizes below 2^31 - 511 bytes, and the check after the loop (outPos + matchLen > uncompressed)
+refuses every frame the original refuses in the loop, with the same IllegalStateException, at most one
+extension byte later. Valid frames take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [318]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The match-extension bound matchLen + b + MIN_MATCH > uncompressed - outPos becomes ... > uncompressed +
+outPos. The finished match length is then at most uncompressed + outPos, so for declared sizes below
+(2^31 - 17) / 3 = 715,827,877 bytes neither it nor outPos + matchLen (+ 16) can wrap, and the check after
+the loop (outPos + matchLen > uncompressed) refuses every frame the original refuses in the loop, with the
+same IllegalStateException. Valid frames take identical steps. On a refused frame the mutant reads at most
+ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
