@@ -8844,9 +8844,10 @@ public enum PageKind {
         : Integer.MAX_VALUE;
 
     final int bestLen = Math.min(v0Len, Math.min(v2Len, v3Len));
-    // The 5 bytes of compressed framing (stored length + codec byte) cost more than the 1 byte the
-    // stored form pays, so a codec must beat the raw payload by more than the difference to be worth
-    // electing. Tie order mirrors emitSmallestBody: LZ77 > ByteRun > ZeroRun.
+    // A compressed image carries five envelope bytes the raw one does not (the stored length and the
+    // codec byte), so a codec must shrink the payload by more than five bytes to make the page smaller.
+    // At exactly five both images are the same size and the raw one is kept: it reads back without a
+    // decode. Tie order mirrors emitSmallestBody: LZ77 > ByteRun > ZeroRun.
     if (bestLen >= totalBytes - PAYLOAD_COMPRESSION_MARGIN) {
       return false;
     }

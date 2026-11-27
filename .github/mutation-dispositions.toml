@@ -1232,3 +1232,50 @@ checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
 justification = """count < 0 becomes count <= 0; the only input that changes arm is zero, and the single caller,
 deserializeSegmentRefs, returns before the call when the count is zero. Zero never reaches the method,
 so every reachable input takes the same arm."""
+
+# Cost-only or practically unreachable boundaries approved by the captain.
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTPostingFrame"
+method = "intersect"
+descriptor = "(Ljava/lang/foreign/MemorySegment;ILjava/lang/foreign/MemorySegment;ILjava/util/function/IntConsumer;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [65]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """a <= b becomes a < b; the only input that changes arm is a == b, just after that ordinal was emitted.
+The original then advances both sides, the mutant advances only the right side and advances the left
+on the next iteration (both postings are strictly ascending, so the new right ordinal exceeds a), or
+returns when the right side is exhausted, where no later left ordinal could match. The same ordinals
+are emitted in the same order; each equal pair costs one extra constant-time loop iteration. Captain
+decision (key pit-cost-boundaries-2, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "hotLeafSideReferenceKeyScratch"
+descriptor = "(I)[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """required > MAX_SIDE_REFERENCES becomes >=; the only input that changes arm is a leaf with exactly
+MAX_SIDE_REFERENCES = 512 x 65,536 side references, which the mutant refuses. Serializing such a leaf
+needs that many overflow segments and a 512 MiB side-reference block; no HOT leaf the writer builds
+reaches it, so the arms are equivalent in practice. Captain decision (key pit-cost-boundaries-2,
+2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "hotLeafSideReferencePairScratch"
+descriptor = "(I)[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """count > MAX_SIDE_REFERENCES becomes >=; the only input that changes arm is a page declaring exactly
+MAX_SIDE_REFERENCES = 512 x 65,536 side references, which the mutant refuses. Reading one needs a
+512 MiB side-reference block; no page the writer produces carries it, so the arms are equivalent in
+practice. Captain decision (key pit-cost-boundaries-2, 2026-11-27)."""

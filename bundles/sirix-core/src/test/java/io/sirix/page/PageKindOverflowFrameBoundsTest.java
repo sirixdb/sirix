@@ -67,6 +67,27 @@ final class PageKindOverflowFrameBoundsTest {
   }
 
   /**
+   * At exactly five bytes of saving the compressed and raw images are the same size (twelve envelope
+   * bytes plus the frame against seven plus the payload), and the raw form is kept. The payload is
+   * 189 distinct nonzero bytes and eleven zeros: by FMT-216's opcode tables a zero-run or Byte-run
+   * frame is the marker, a two-byte size, two literal opcodes, the 189 literals and one short zero
+   * run, 195 bytes, and no four-byte sequence repeats for LZ77 to match.
+   */
+  @Test
+  void aPayloadSavingExactlyTheFramingIsStoredRaw() throws Exception {
+    final byte[] payload = new byte[200];
+    for (int i = 0; i < 189; i++) {
+      payload[i] = (byte) (i + 1);
+    }
+    try (MemorySegmentBytesOut out = new MemorySegmentBytesOut()) {
+      PageKind.OVERFLOWPAGE.serializePage(CONFIG, out, new OverflowPage(payload), SerializationType.DATA);
+      final byte[] wire = out.toByteArray();
+      assertEquals(7 + payload.length, wire.length, "raw envelope plus payload");
+      assertEquals(0, wire[2], "no flag: the payload is stored raw");
+    }
+  }
+
+  /**
    * Compressed framing costs five more envelope bytes than the raw form (stored length and codec ID),
    * so a payload no codec shrinks by more than that is stored raw: the image is the raw fixture's
    * layout, seven envelope bytes and the payload, with no flag set.
