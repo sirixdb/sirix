@@ -34,6 +34,7 @@ final class PosixVirtualMemory implements VirtualMemory {
   private static final MethodHandle MMAP;
   private static final MethodHandle MUNMAP;
   private static final MethodHandle MADVISE;
+  private static final @Nullable MethodHandle GETPAGESIZE;
 
   private static final int PROT_READ = 0x1;
   private static final int PROT_WRITE = 0x2;
@@ -45,6 +46,20 @@ final class PosixVirtualMemory implements VirtualMemory {
       ? 0
       : 0x4000;
   private static final int MADV_POPULATE_WRITE = 23;
+  /** Linux: drop the pages; the next touch faults in zero-filled ones. */
+  private static final int MADV_DONTNEED = 4;
+  /**
+   * macOS: the pages leave the footprint and the kernel may reclaim them; contents are zeros or the
+   * old bytes. {@code MADV_DONTNEED} on Darwin only deactivates pages (MEM-106), so it is never used.
+   */
+  private static final int MADV_FREE_REUSABLE = 7;
+  /** macOS: a run discarded with {@link #MADV_FREE_REUSABLE} is in use again. */
+  private static final int MADV_FREE_REUSE = 8;
+  /**
+   * Used when the page size cannot be read: every supported page size divides it, so a run aligned to
+   * it is whole pages on any of them.
+   */
+  private static final long FALLBACK_PAGE_BYTES = 64L * 1024;
   private static final int ENOMEM = 12;
   private static final int EINVAL = 22;
   private static final @Nullable MethodHandle ERRNO_LOCATION;
@@ -67,6 +82,29 @@ final class PosixVirtualMemory implements VirtualMemory {
       errnoLocation = bind("__error", FunctionDescriptor.of(ValueLayout.ADDRESS));
     }
     ERRNO_LOCATION = errnoLocation;
+    GETPAGESIZE = bind("getpagesize", FunctionDescriptor.of(ValueLayout.JAVA_INT));
+  }
+
+  /** The OS page size, read once: it cannot change while the process runs. */
+  private static final long PAGE_BYTES = readPageBytes();
+
+  private static long readPageBytes() {
+    if (GETPAGESIZE == null) {
+      LOGGER.warn("getpagesize is unavailable; assuming {}-byte pages for frame release", FALLBACK_PAGE_BYTES);
+      return FALLBACK_PAGE_BYTES;
+    }
+    try {
+      final long pageBytes = (int) GETPAGESIZE.invokeExact();
+      if (pageBytes >= 4096L && Long.bitCount(pageBytes) == 1) {
+        return pageBytes;
+      }
+      LOGGER.warn("getpagesize returned {}; assuming {}-byte pages for frame release", pageBytes,
+          FALLBACK_PAGE_BYTES);
+    } catch (final Throwable t) {
+      LOGGER.warn("getpagesize failed ({}); assuming {}-byte pages for frame release", t.getMessage(),
+          FALLBACK_PAGE_BYTES);
+    }
+    return FALLBACK_PAGE_BYTES;
   }
 
   private static MethodHandle bind(final String symbol, final FunctionDescriptor descriptor) {
@@ -147,6 +185,51 @@ final class PosixVirtualMemory implements VirtualMemory {
     } catch (final Throwable _) {
       return -1;
     }
+  }
+
+  @Override
+  public long osPageBytes() {
+    return PAGE_BYTES;
+  }
+
+  @Override
+  public int discard(final MemorySegment run) {
+    return advise(run, OS.isMacOSX()
+        ? MADV_FREE_REUSABLE
+        : MADV_DONTNEED);
+  }
+
+  @Override
+  public int reuse(final MemorySegment run) {
+    return OS.isMacOSX()
+        ? advise(run, MADV_FREE_REUSE)
+        : 0;
+  }
+
+  @Override
+  public boolean requiresReuseAdvice() {
+    return OS.isMacOSX();
+  }
+
+  /** {@code madvise(run, advice)}: {@code 0}, or the negated {@code errno} ({@code -1} if unknown). */
+  private static int advise(final MemorySegment run, final int advice) {
+    if (MADVISE == null) {
+      return -1;
+    }
+    final int rc;
+    try {
+      rc = (int) MADVISE.invokeExact(run, run.byteSize(), advice);
+    } catch (final Throwable t) {
+      LOGGER.debug("madvise({}) failed: {}", advice, t.getMessage());
+      return -1;
+    }
+    if (rc == 0) {
+      return 0;
+    }
+    final int errno = errno();
+    return errno > 0
+        ? -errno
+        : -1;
   }
 
   @Override

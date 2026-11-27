@@ -111,6 +111,17 @@ public interface CacheablePage {
     // No-op by default — implementations that want the O(1) ownership probe store it.
   }
 
+  /**
+   * Whether evicting this page would recycle a page frame of size class {@code classIdx} — what
+   * slot relief asks for (MEM-103: a slot shortfall evicts frames of the requesting class only). The
+   * default reads the page's weight as its one frame, which holds for a page whose weight is exactly
+   * the frame it owns; a page with a different layout overrides it.
+   */
+  default boolean holdsFrameOfClass(final int classIdx) {
+    final long bytes = getActualMemorySize();
+    return bytes > 0L && FrameSlotAllocator.indexForSize(bytes) == classIdx;
+  }
+
   int getRevision();
 
   IndexType getIndexType();

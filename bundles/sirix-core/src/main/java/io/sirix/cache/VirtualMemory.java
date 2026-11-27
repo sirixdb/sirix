@@ -25,6 +25,10 @@ import java.lang.foreign.MemorySegment;
  * reserved pages must be committed explicitly or the first touch faults.</li>
  * <li>Once committed, a slot STAYS committed across recycle cycles — nothing here decommits, so
  * recycled slots are always touch-safe on every platform.</li>
+ * <li>{@link #discard} gives the physical memory of whole OS pages back without unmapping or
+ * decommitting them (MEM-106): the address range stays readable and writable, and a read returns
+ * zeros or the old contents. The allocator calls it only on the refusal path of a reservation
+ * (MEM-103), never on allocate, release or an optimistic read.</li>
  * </ul>
  */
 public interface VirtualMemory {
@@ -58,6 +62,38 @@ public interface VirtualMemory {
   default boolean populate(final MemorySegment segment) {
     return false;
   }
+
+  /**
+   * The OS page size in bytes, read from the platform (never assumed: macOS arm64 uses 16 KiB, some
+   * Linux arm64 kernels 64 KiB). A run passed to {@link #discard} or {@link #reuse} starts and ends
+   * on a multiple of it.
+   */
+  long osPageBytes();
+
+  /**
+   * Give the physical memory of {@code run} back to the OS while keeping its addresses reserved,
+   * committed, readable and writable (MEM-104, MEM-106): Linux {@code madvise(MADV_DONTNEED)}, macOS
+   * {@code madvise(MADV_FREE_REUSABLE)}, Windows {@code VirtualAlloc(MEM_RESET)}. Never
+   * {@code munmap}, {@code MEM_DECOMMIT} or {@code OfferVirtualMemory}: a stale optimistic reader may
+   * still touch the run.
+   *
+   * @param run whole OS pages inside one reserved region, page-aligned at both ends
+   * @return {@code 0} on success, otherwise a negative value: the negated OS error code, or {@code -1}
+   *         when the platform reports none
+   */
+  int discard(MemorySegment run);
+
+  /**
+   * Advise the OS that {@code run}, given back by {@link #discard}, is in use again (macOS
+   * {@code MADV_FREE_REUSE}, which re-enters the pages into the process footprint). Called only when
+   * {@link #requiresReuseAdvice()} is {@code true}.
+   *
+   * @return {@code 0} on success, otherwise a negative value as for {@link #discard}
+   */
+  int reuse(MemorySegment run);
+
+  /** Whether a discarded run must be passed to {@link #reuse} before it is handed out again. */
+  boolean requiresReuseAdvice();
 
   /** The backend for the OS this JVM runs on. */
   static VirtualMemory forCurrentPlatform() {

@@ -321,7 +321,7 @@ final class FrameSlotAllocatorSlabTest {
     final FrameSlotAllocator allocator = new FrameSlotAllocator(BUDGET);
     final AtomicInteger pressure = new AtomicInteger();
     final FrameSlotAllocator.PressureListener previous = FrameSlotAllocator.pressureListener();
-    FrameSlotAllocator.setPressureListener(pressure::incrementAndGet);
+    FrameSlotAllocator.setPressureListener((requestingClass, shortfall, amount) -> pressure.incrementAndGet());
     try {
       assertNull(allocator.allocateSlab(BUDGET + 1), "a refusal, not an error, and no pressure");
       final MemorySegment first = allocator.allocateSlab(BUDGET / 2);

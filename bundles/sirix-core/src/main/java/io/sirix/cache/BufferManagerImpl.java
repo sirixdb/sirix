@@ -278,6 +278,61 @@ public final class BufferManagerImpl implements BufferManager {
         maxNamesCacheSize, maxPathSummaryCacheSize, heapBudget, true);
   }
 
+  /**
+   * The pressure listener's work: evict the page caches on allocator exhaustion. Synchronous eviction
+   * avoids the 500 ms ClockSweeper cadence under hot-scan pressure that otherwise surfaces as
+   * OutOfMemoryError in MemorySegmentAllocator.allocate. Frames it frees enter their class's recycled
+   * set; for a byte shortfall the allocator then moves their budget to the requesting class
+   * (MEM-103). The log names the shortfall and the bytes each frame tier freed (MEM-402).
+   */
+  private void evictUnderAllocatorPressure(final int requestingClass, final FrameSlotAllocator.Shortfall shortfall,
+      final long amount) {
+    final long recordPagesBefore = recordPageCache.getCurrentWeightBytes();
+    final long fragmentsBefore = recordPageFragmentCache.getCurrentWeightBytes();
+    final long hotLeavesBefore = hotLeafPageCache.getCurrentWeightBytes();
+    final long hotFragmentsBefore = hotLeafFragmentCache.nativeImages().getCurrentWeightBytes();
+    if (shortfall == FrameSlotAllocator.Shortfall.SLOT && requestingClass >= 0) {
+      relieveSlotShortfall(requestingClass);
+    } else {
+      recordPageCache.evictUnderPressure();
+      recordPageFragmentCache.evictUnderPressure();
+      hotLeafPageCache.evictUnderPressure();
+      hotLeafFragmentCache.evictUnderPressure();
+      hotMiniPageCache.evictUnderPressure();
+      projectionBlobCache.clear();
+      pageCache.clear();
+    }
+    // Held-vs-budget for every cache backed by the exhausted arena. Without it, an arena OOM is
+    // uninterpretable: the caches can be nowhere near their own budgets and still be pinning every
+    // frame, and nothing else reports the two numbers side by side.
+    if (LOGGER.isDebugEnabled()) {
+      LOGGER.debug("Allocator pressure: {} shortfall of {} for frame class {}; freed recordPage {} B, fragment {} B, "
+          + "hotLeaf {} B, hotFragment {} B; now recordPage {}/{} B ({} entries), fragment {}/{} B, hotLeaf {}/{} B, "
+          + "hotFragment {}/{} B", shortfall, amount, requestingClass,
+          recordPagesBefore - recordPageCache.getCurrentWeightBytes(),
+          fragmentsBefore - recordPageFragmentCache.getCurrentWeightBytes(),
+          hotLeavesBefore - hotLeafPageCache.getCurrentWeightBytes(),
+          hotFragmentsBefore - hotLeafFragmentCache.nativeImages().getCurrentWeightBytes(),
+          recordPageCache.getCurrentWeightBytes(), recordPageCache.getMaxWeightBytes(), recordPageCache.size(),
+          recordPageFragmentCache.getCurrentWeightBytes(), recordPageFragmentCache.getMaxWeightBytes(),
+          hotLeafPageCache.getCurrentWeightBytes(), hotLeafPageCache.getMaxWeightBytes(),
+          hotLeafFragmentCache.nativeImages().getCurrentWeightBytes(),
+          hotLeafFragmentCache.nativeImages().getMaxWeightBytes());
+    }
+  }
+
+  /**
+   * Slot relief (MEM-103): one unguarded frame of {@code classIdx}, in tier order (combined record
+   * pages, then HOT leaves, then fragments); frames of other classes stay cached.
+   */
+  private void relieveSlotShortfall(final int classIdx) {
+    if (recordPageCache.evictOneFrameOfClass(classIdx) || hotLeafPageCache.evictOneFrameOfClass(classIdx)
+        || recordPageFragmentCache.evictOneFrameOfClass(classIdx)) {
+      return;
+    }
+    hotLeafFragmentCache.nativeImages().evictOneFrameOfClass(classIdx);
+  }
+
   public static BufferManagerImpl forVerification() {
     return new BufferManagerImpl(1 << 20, 1 << 20, 1 << 20, 16, 16, 16, HeapCacheBudget.global(), false);
   }
@@ -348,26 +403,7 @@ public final class BufferManagerImpl implements BufferManager {
     // exhaustion. Synchronous eviction avoids the 500 ms ClockSweeper cadence
     // under hot-scan pressure that otherwise surfaces as OutOfMemoryError
     // in MemorySegmentAllocator.allocate.
-    final FrameSlotAllocator.PressureListener pressureListener = () -> {
-      // Held-vs-budget for every cache backed by the exhausted arena. Without it, an arena OOM is
-      // uninterpretable: the caches can be nowhere near their own budgets and still be pinning every
-      // frame, and nothing else reports the two numbers side by side.
-      LOGGER.debug(
-          "Allocator pressure: recordPage {}/{} B ({} entries), fragment {}/{} B, hotLeaf {}/{} B, "
-              + "hotFragment {}/{} B",
-          recordPageCache.getCurrentWeightBytes(), recordPageCache.getMaxWeightBytes(), recordPageCache.size(),
-          recordPageFragmentCache.getCurrentWeightBytes(), recordPageFragmentCache.getMaxWeightBytes(),
-          hotLeafPageCache.getCurrentWeightBytes(), hotLeafPageCache.getMaxWeightBytes(),
-          hotLeafFragmentCache.nativeImages().getCurrentWeightBytes(),
-          hotLeafFragmentCache.nativeImages().getMaxWeightBytes());
-      recordPageCache.evictUnderPressure();
-      recordPageFragmentCache.evictUnderPressure();
-      hotLeafPageCache.evictUnderPressure();
-      hotLeafFragmentCache.evictUnderPressure();
-      hotMiniPageCache.evictUnderPressure();
-      projectionBlobCache.clear();
-      pageCache.clear();
-    };
+    final FrameSlotAllocator.PressureListener pressureListener = this::evictUnderAllocatorPressure;
     if (registerPressureListener) {
       FrameSlotAllocator.setPressureListener(pressureListener);
     }

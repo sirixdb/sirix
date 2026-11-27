@@ -1392,6 +1392,47 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     failures.logIfPresent("evictUnderPressure");
   }
 
+  /**
+   * Slot relief (MEM-103): evict one unguarded page holding a frame of size class {@code classIdx},
+   * in this cache's clock order with its second-chance reprieve, so that one slot of that class is
+   * recycled. Pages holding frames of other classes are never touched.
+   *
+   * @return whether a page was evicted
+   */
+  public boolean evictOneFrameOfClass(final int classIdx) {
+    if (map.isEmpty()) {
+      return false;
+    }
+    final RetirementFailures failures = new RetirementFailures();
+    final boolean[] evicted = new boolean[1];
+    evictionLock.lock();
+    try {
+      // Two passes: the first may only clear the hot bits of recently used candidates.
+      for (int pass = 0; pass < 2 && !evicted[0]; pass++) {
+        final var iterator = map.entrySet().iterator();
+        while (!evicted[0] && iterator.hasNext()) {
+          final var entry = iterator.next();
+          map.compute(entry.getKey(), (k, page) -> {
+            if (page == null || page.getGuardCount() > 0 || !page.holdsFrameOfClass(classIdx)) {
+              return page;
+            }
+            if (page.isHot()) {
+              page.clearHot();
+              return page;
+            }
+            retireAndUnchargeEvictedPage(k, page, failures);
+            evicted[0] = true;
+            return null;
+          });
+        }
+      }
+    } finally {
+      evictionLock.unlock();
+    }
+    failures.logIfPresent("evictOneFrameOfClass");
+    return evicted[0];
+  }
+
   private void logGuardedPagesSample() {
     int logged = 0;
     for (V page : map.values()) {
