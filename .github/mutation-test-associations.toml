@@ -269,9 +269,11 @@ class = "io.sirix.access.trx.page.AbstractForwardingStorageEngineWriter"
 tests = ["io.sirix.access.trx.node.PostDurableCleanupFailureTest"]
 
 # FMT-210..217 span wire validation, packed access, cache ownership and mutable leaf operations.
+# HOTLeafBodyWriter*Test names also match this class, which ends its package fallback; keep the package
+# tests that exercise packed reads (exact suffix-probe counts, long-suffix search, side trailers).
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
-tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafKeyContractTest"]
+tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.page.HOTCompleteDumpMergeTest", "io.sirix.index.hot.page.HOTGatherPublicationTest", "io.sirix.index.hot.page.HOTIndirectPageTest", "io.sirix.index.hot.page.HOTLeafFullImagePackingTest", "io.sirix.index.hot.page.HOTLeafLookupAllocationTest", "io.sirix.index.hot.page.HOTLeafPageTombstoneSemanticsTest", "io.sirix.index.hot.page.HOTLeafSideTrailerDecodeTest", "io.sirix.index.hot.page.HOTLongSuffixSearchTest", "io.sirix.index.hot.page.HOTProjectionMergeBytesTest", "io.sirix.index.hot.page.HOTTombstoneEvictionTest"]
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"

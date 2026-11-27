@@ -1527,3 +1527,238 @@ justification = """Same result; differs only at a single boundary input by at mo
 is an empty value (valueLen == 0): the mutant calls MemorySegment.copy for zero bytes, which writes nothing;
 its offsets are in range (callers check valueOff + valueLen against the source, and the slot space was
 reserved before this point), so no exception differs either."""
+
+# HOTLeafPage: masked immutability guards, SIMD path choice and heap estimate (pit-cost-boundaries-4).
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "ensureMutableSlotMemory"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """ensureMutableSlotMemory's fast path. The mutant sends some calls to the slow path, which returns at
+once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
+image with a full-size slot memory take the fast return; every public mutation of such an image is refused
+first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
+checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "ensureMutableSlotMemory"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [5]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """ensureMutableSlotMemory's fast path. The mutant sends some calls to the slow path, which returns at
+once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
+image with a full-size slot memory take the fast return; every public mutation of such an image is refused
+first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
+checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "ensureMutableSlotMemory"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [8]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """ensureMutableSlotMemory's fast path. The mutant sends some calls to the slow path, which returns at
+once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
+image with a full-size slot memory take the fast return; every public mutation of such an image is refused
+first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
+checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "handlePrefixForInsert"
+descriptor = "([BII)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [5]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "handlePrefixForInsert"
+descriptor = "([BII)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [8]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "updateValue"
+descriptor = "(I[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [5]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "splitTo"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [24]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "splitTo"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [27]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "splitToWithInsert"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;[BI[BI[IZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [24]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "splitToWithInsert"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;[BI[BI[IZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [27]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "recomputePrefix"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [5]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "simdEqualitySearchBytes"
+descriptor = "(B)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [20]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
+scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "simdEqualitySearchShorts"
+descriptor = "(S)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
+scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "simdEqualitySearchInts"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
+scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "estimatedRetainedHeapBytesUnderSideReferenceRead"
+descriptor = "()J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [18]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The packed body's 128-byte share of the heap estimate is subtracted instead of added, so a packed leaf's
+estimated retained heap is 256 bytes lower. The estimate only weighs the leaf for cache accounting; no read,
+write or result depends on it. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""

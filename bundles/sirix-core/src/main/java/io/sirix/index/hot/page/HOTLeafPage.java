@@ -226,8 +226,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /**
    * Suffix lanes inspected by segment-backed binary search, including compact images: one lane per
-   * word or residual-byte load, excluding fixed slot-length headers. Successful PEXT candidate checks
-   * do not contribute; a PEXT miss can fall back to counted binary search.
+   * word or residual-byte load, excluding fixed slot-length headers. An ordinary leaf's successful
+   * PEXT candidate checks do not contribute, a packed leaf's count their suffix loads; a PEXT miss
+   * can fall back to counted binary search.
    */
   public static long suffixProbeReads() {
     return SUFFIX_PROBE_READS.sum();
