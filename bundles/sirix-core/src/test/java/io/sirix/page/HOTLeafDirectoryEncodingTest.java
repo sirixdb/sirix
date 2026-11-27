@@ -12,15 +12,18 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.settings.VersioningType;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -440,6 +443,42 @@ final class HOTLeafDirectoryEncodingTest {
     final byte[] truncated = HexFormat.of().parseHex("0c000407030000000a000002000000");
     final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> read(truncated));
     assertTrue(refusal.getMessage().contains("Truncated HOT prefix or dimensions"), refusal.getMessage());
+  }
+
+  /**
+   * FMT-211's complete side-reference map: flag 0x01, then a stop-bit u32 count and that many i64 LE
+   * composite keys (strictly ascending) and i64 LE page offsets. A map larger than one leaf's slot
+   * count (513 pairs behind a two-slot leaf) reads back in full; it runs on a fresh thread, so the
+   * reader's per-thread scratch starts at its initial size.
+   */
+  @Test
+  void aSideReferenceMapLargerThanTheSlotCountReadsBackInFull() throws Exception {
+    final ByteArrayOutputStream image = new ByteArrayOutputStream();
+    image.writeBytes(HexFormat.of().parseHex("0c000507030000000a0000020000000c0000000000060001000701002a010009010033"));
+    image.write(0x81);
+    image.write(0x04); // 513
+    final ByteBuffer pairs = ByteBuffer.allocate(513 * 16).order(ByteOrder.LITTLE_ENDIAN);
+    for (int i = 0; i < 513; i++) {
+      pairs.putLong(i).putLong(1000L + i);
+    }
+    image.writeBytes(pairs.array());
+    final byte[] frame = image.toByteArray();
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final long[] keys = new long[1];
+    final Thread reader = new Thread(() -> {
+      try (HOTLeafPage leaf = read(frame)) {
+        keys[0] = leaf.overflowPageRefKeysSorted().length;
+        assertEquals(1512L, leaf.getPageReference(512).getKey());
+      } catch (final Throwable t) {
+        failure.set(t);
+      }
+    });
+    reader.start();
+    reader.join();
+    if (failure.get() != null) {
+      throw new AssertionError("reading 513 side references failed", failure.get());
+    }
+    assertEquals(513, keys[0]);
   }
 
   private static HOTLeafPage read(final byte[] frame) throws Exception {
