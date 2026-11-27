@@ -410,9 +410,6 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   /** Backend of the size-class regions: reservation, first commit, release runs, re-use advice. */
   private final VirtualMemory frameMemory;
 
-  /** Whether a returned slot needs {@link VirtualMemory#reuse} before it is handed out (macOS). */
-  private boolean frameReuseAdvice;
-
   /**
    * Transfers are serialized among themselves (MEM-103): a request that finds one in progress falls
    * through to its existing refusal or wait path, and shutdown refuses while one runs (MEM-107 d).
@@ -1068,7 +1065,6 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     if (pageBytes <= 0L || Long.bitCount(pageBytes) != 1) {
       throw new IllegalStateException("the OS page size must be a positive power of two: " + pageBytes);
     }
-    this.frameReuseAdvice = frameMemory.requiresReuseAdvice();
     int maxBatchSlots = 1;
     for (int classIdx = 0; classIdx < reserved.length; classIdx++) {
       final SizeClass c = reserved[classIdx];
@@ -1908,25 +1904,23 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   }
 
   /**
-   * Hand a returned slot out again: its bytes are already reserved; on macOS the run gets the re-use
-   * advice first (MEM-106). Advice that fails is counted and never fails the allocation (MEM-107 c):
-   * the slot's address is readable and writable either way.
+   * Hand a returned slot out again: its bytes are already reserved; the run gets the platform's re-use
+   * advice first (MEM-106: an OS call on macOS only). Advice that fails is counted and never fails the
+   * allocation (MEM-107 c): the slot's address is readable and writable either way.
    */
   // Sonar S1181: failing advice must not fail the allocation (MEM-107 c).
   @SuppressWarnings("java:S1181")
   private void rechargeReturnedSlot(final SizeClass c, final int slotIdx) {
-    if (frameReuseAdvice) {
-      int result;
-      try {
-        result = frameMemory.reuse(c.region.asSlice((long) slotIdx * c.slotSize, c.slotSize));
-      } catch (final RuntimeException | Error failure) {
-        LOGGER.debug("re-use advice for class {} slot {} threw: {}", c.classIndex, slotIdx, failure.toString());
-        result = -1;
-      }
-      if (result < 0) {
-        c.failedReleaseCalls.incrementAndGet();
-        c.lastReleaseError = -result;
-      }
+    int result;
+    try {
+      result = frameMemory.reuse(c.region.asSlice((long) slotIdx * c.slotSize, c.slotSize));
+    } catch (final RuntimeException | Error failure) {
+      LOGGER.debug("re-use advice for class {} slot {} threw: {}", c.classIndex, slotIdx, failure.toString());
+      result = -1;
+    }
+    if (result < 0) {
+      c.failedReleaseCalls.incrementAndGet();
+      c.lastReleaseError = -result;
     }
     c.committedBytes.addAndGet(c.slotSize);
     c.bytesRecharged.addAndGet(c.slotSize);

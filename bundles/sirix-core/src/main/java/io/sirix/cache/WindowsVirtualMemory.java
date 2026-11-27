@@ -4,6 +4,7 @@
 package io.sirix.cache;
 
 import io.sirix.utils.OS;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,8 +40,6 @@ import java.lang.invoke.MethodHandle;
  */
 final class WindowsVirtualMemory implements VirtualMemory {
 
-  static final WindowsVirtualMemory INSTANCE = new WindowsVirtualMemory();
-
   private static final Logger LOGGER = LoggerFactory.getLogger(WindowsVirtualMemory.class);
 
   private static final long MEM_COMMIT = 0x1000;
@@ -51,10 +50,9 @@ final class WindowsVirtualMemory implements VirtualMemory {
 
   private static final MethodHandle VIRTUAL_ALLOC;
   private static final MethodHandle VIRTUAL_FREE;
-  private static final MethodHandle GET_LAST_ERROR;
 
-  /** {@code dwPageSize} of {@code SYSTEM_INFO}, read once at class initialization. */
-  private static final long PAGE_BYTES;
+  /** The documented Windows page size, used when {@code GetSystemInfo} cannot be read. */
+  static final long DEFAULT_PAGE_BYTES = 4096L;
 
   /** Byte offset of {@code dwPageSize} in {@code SYSTEM_INFO} (after two {@code WORD}s). */
   private static final long SYSTEM_INFO_PAGE_SIZE_OFFSET = 4L;
@@ -62,11 +60,13 @@ final class WindowsVirtualMemory implements VirtualMemory {
   /** {@code sizeof(SYSTEM_INFO)} on 64-bit Windows, rounded up. */
   private static final long SYSTEM_INFO_BYTES = 64L;
 
+  static final WindowsVirtualMemory INSTANCE;
+
   static {
     MethodHandle alloc = null;
     MethodHandle free = null;
     MethodHandle lastError = null;
-    long pageBytes = 4096L;
+    long pageBytes = DEFAULT_PAGE_BYTES;
     if (OS.isWindows()) {
       // VirtualAlloc/VirtualFree live in kernel32.dll; the nativeLinker default lookup only
       // covers the C runtime.
@@ -81,40 +81,50 @@ final class WindowsVirtualMemory implements VirtualMemory {
           kernel32.find("VirtualFree").orElseThrow(() -> new RuntimeException("VirtualFree not found in kernel32.dll")),
           FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
               ValueLayout.JAVA_LONG));
-      lastError = kernel32.find("GetLastError")
-                          .map(symbol -> linker.downcallHandle(symbol, FunctionDescriptor.of(ValueLayout.JAVA_INT)))
-                          .orElse(null);
-      pageBytes = readPageBytes(linker, kernel32);
+      lastError = linker.downcallHandle(kernel32.find("GetLastError").orElseThrow(),
+          FunctionDescriptor.of(ValueLayout.JAVA_INT));
+      pageBytes = readPageBytes(linker.downcallHandle(kernel32.find("GetSystemInfo").orElseThrow(),
+          FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)));
     }
     VIRTUAL_ALLOC = alloc;
     VIRTUAL_FREE = free;
-    GET_LAST_ERROR = lastError;
-    PAGE_BYTES = pageBytes;
+    INSTANCE = new WindowsVirtualMemory(alloc, lastError, pageBytes);
   }
 
-  /** {@code GetSystemInfo().dwPageSize}; the documented 4 KiB when the call is unavailable. */
-  private static long readPageBytes(final Linker linker, final SymbolLookup kernel32) {
-    final MethodHandle systemInfo =
-        kernel32.find("GetSystemInfo")
-                .map(symbol -> linker.downcallHandle(symbol, FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)))
-                .orElse(null);
-    if (systemInfo == null) {
-      return 4096L;
-    }
+  /** {@code VirtualAlloc}, used here for {@code MEM_RESET}; {@code null} off Windows. */
+  private final @Nullable MethodHandle resetCall;
+
+  /** {@code GetLastError}; {@code null} off Windows. */
+  private final @Nullable MethodHandle lastErrorCall;
+
+  /** {@code dwPageSize} of {@code SYSTEM_INFO}, read once at class initialization. */
+  private final long pageBytes;
+
+  /**
+   * The backend over the given kernel32 handles; the platform instance is {@link #INSTANCE}, a test
+   * passes handles of the same types to exercise the release path off Windows.
+   */
+  WindowsVirtualMemory(final @Nullable MethodHandle resetCall, final @Nullable MethodHandle lastErrorCall,
+      final long pageBytes) {
+    this.resetCall = resetCall;
+    this.lastErrorCall = lastErrorCall;
+    this.pageBytes = pageBytes;
+  }
+
+  /** {@code GetSystemInfo().dwPageSize}; the documented 4 KiB when the call fails. */
+  private static long readPageBytes(final MethodHandle systemInfo) {
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment info = arena.allocate(SYSTEM_INFO_BYTES);
       systemInfo.invokeExact(info);
       final long pageBytes = Integer.toUnsignedLong(info.get(ValueLayout.JAVA_INT, SYSTEM_INFO_PAGE_SIZE_OFFSET));
-      return pageBytes >= 4096L && Long.bitCount(pageBytes) == 1
+      return pageBytes >= DEFAULT_PAGE_BYTES && Long.bitCount(pageBytes) == 1
           ? pageBytes
-          : 4096L;
+          : DEFAULT_PAGE_BYTES;
     } catch (final Throwable t) {
       LOGGER.warn("GetSystemInfo failed ({}); assuming 4 KiB pages", t.getMessage());
-      return 4096L;
+      return DEFAULT_PAGE_BYTES;
     }
   }
-
-  private WindowsVirtualMemory() {}
 
   @Override
   public MemorySegment reserve(final long bytes) {
@@ -154,18 +164,17 @@ final class WindowsVirtualMemory implements VirtualMemory {
 
   @Override
   public long osPageBytes() {
-    return PAGE_BYTES;
+    return pageBytes;
   }
 
   @Override
   public int discard(final MemorySegment run) {
-    if (VIRTUAL_ALLOC == null) {
+    if (resetCall == null) {
       return -1;
     }
     try {
       // flProtect is ignored for MEM_RESET but must be a valid protection value.
-      final MemorySegment addr =
-          (MemorySegment) VIRTUAL_ALLOC.invokeExact(run, run.byteSize(), MEM_RESET, PAGE_READWRITE);
+      final MemorySegment addr = (MemorySegment) resetCall.invokeExact(run, run.byteSize(), MEM_RESET, PAGE_READWRITE);
       if (addr.address() != 0) {
         return 0;
       }
@@ -182,17 +191,12 @@ final class WindowsVirtualMemory implements VirtualMemory {
     return 0;
   }
 
-  @Override
-  public boolean requiresReuseAdvice() {
-    return false;
-  }
-
-  private static int lastErrorOrUnknown() {
-    if (GET_LAST_ERROR == null) {
+  private int lastErrorOrUnknown() {
+    if (lastErrorCall == null) {
       return -1;
     }
     try {
-      final int code = (int) GET_LAST_ERROR.invokeExact();
+      final int code = (int) lastErrorCall.invokeExact();
       return code > 0
           ? -code
           : -1;

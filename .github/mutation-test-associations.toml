@@ -272,7 +272,25 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.cache.BackupPressureHandlerTest"]
+tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest"]
+
+# MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
+# and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
+[[association]]
+class = "io.sirix.cache.FrameSlotAllocator"
+tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest"]
+
+[[association]]
+class = "io.sirix.cache.PosixVirtualMemory"
+tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
+
+[[association]]
+class = "io.sirix.cache.ShardedPageCache"
+tests = ["io.sirix.cache.FrameStarvationTest"]
+
+[[association]]
+class = "io.sirix.cache.CacheablePage"
+tests = ["io.sirix.cache.FrameStarvationTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"

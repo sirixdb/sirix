@@ -84,16 +84,13 @@ public interface VirtualMemory {
   int discard(MemorySegment run);
 
   /**
-   * Advise the OS that {@code run}, given back by {@link #discard}, is in use again (macOS
-   * {@code MADV_FREE_REUSE}, which re-enters the pages into the process footprint). Called only when
-   * {@link #requiresReuseAdvice()} is {@code true}.
+   * Re-charge advice: {@code run}, given back by {@link #discard}, is about to be handed out again.
+   * macOS issues {@code MADV_FREE_REUSE}, which re-enters the pages into the process footprint;
+   * Linux and Windows need nothing and return {@code 0} without an OS call (MEM-106).
    *
    * @return {@code 0} on success, otherwise a negative value as for {@link #discard}
    */
   int reuse(MemorySegment run);
-
-  /** Whether a discarded run must be passed to {@link #reuse} before it is handed out again. */
-  boolean requiresReuseAdvice();
 
   /** The backend for the OS this JVM runs on. */
   static VirtualMemory forCurrentPlatform() {

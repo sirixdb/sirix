@@ -55,6 +55,16 @@ final class PosixVirtualMemory implements VirtualMemory {
   private static final int MADV_FREE_REUSABLE = 7;
   /** macOS: a run discarded with {@link #MADV_FREE_REUSABLE} is in use again. */
   private static final int MADV_FREE_REUSE = 8;
+  /** No re-charge advice: Linux reuses a discarded page by touching it. */
+  static final int NO_ADVICE = -1;
+  /** The release advice of this platform (MEM-106). */
+  static final int DISCARD_ADVICE = OS.isMacOSX()
+      ? MADV_FREE_REUSABLE
+      : MADV_DONTNEED;
+  /** The re-charge advice of this platform, or {@link #NO_ADVICE}. */
+  static final int REUSE_ADVICE = OS.isMacOSX()
+      ? MADV_FREE_REUSE
+      : NO_ADVICE;
   /**
    * Used when the page size cannot be read: every supported page size divides it, so a run aligned to
    * it is whole pages on any of them.
@@ -193,33 +203,28 @@ final class PosixVirtualMemory implements VirtualMemory {
 
   @Override
   public int discard(final MemorySegment run) {
-    return advise(run, OS.isMacOSX()
-        ? MADV_FREE_REUSABLE
-        : MADV_DONTNEED);
+    return advise(MADVISE, run, DISCARD_ADVICE);
   }
 
   @Override
   public int reuse(final MemorySegment run) {
-    return OS.isMacOSX()
-        ? advise(run, MADV_FREE_REUSE)
-        : 0;
-  }
-
-  @Override
-  public boolean requiresReuseAdvice() {
-    return OS.isMacOSX();
+    return REUSE_ADVICE == NO_ADVICE
+        ? 0
+        : advise(MADVISE, run, REUSE_ADVICE);
   }
 
   /**
-   * {@code madvise(run, advice)}: {@code 0}, or the negated {@code errno} ({@code -1} if unknown).
+   * {@code madvise(run, advice)} through {@code madvise}, the bound libc function (a parameter so the
+   * failure paths are testable): {@code 0}, or the negated {@code errno} ({@code -1} if unknown or the
+   * call is unavailable or threw).
    */
-  private static int advise(final MemorySegment run, final int advice) {
-    if (MADVISE == null) {
+  static int advise(final @Nullable MethodHandle madvise, final MemorySegment run, final int advice) {
+    if (madvise == null) {
       return -1;
     }
     final int rc;
     try {
-      rc = (int) MADVISE.invokeExact(run, run.byteSize(), advice);
+      rc = (int) madvise.invokeExact(run, run.byteSize(), advice);
     } catch (final Throwable t) {
       LOGGER.debug("madvise({}) failed: {}", advice, t.getMessage());
       return -1;
