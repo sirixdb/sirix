@@ -1,0 +1,87 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.node.ByteArrayBytesIn;
+import io.sirix.node.MemorySegmentBytesOut;
+import org.junit.jupiter.api.Test;
+
+import java.util.HexFormat;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Overflow page envelope bounds at their limits (FMT-216), read through the page persister.
+ *
+ * <p>
+ * Images follow the specification's own fixtures: kind {@code 09}, version {@code 00}, flags, the
+ * decoded length as i32 LE and, for a compressed payload, the stored length as i32 LE, the codec ID
+ * and the codec frame. Zero-run opcodes {@code 80..fe} produce opcode minus {@code 80} plus two
+ * zero bytes, so {@code fe} is the longest short run, 128 bytes.
+ */
+final class PageKindOverflowFrameBoundsTest {
+
+  private static final ResourceConfiguration CONFIG =
+      new ResourceConfiguration.Builder("overflow-frame-bounds").build();
+
+  private static OverflowPage read(final String hex) throws Exception {
+    return (OverflowPage) new PagePersister().deserializePage(CONFIG,
+        new ByteArrayBytesIn(HexFormat.of().parseHex(hex)), SerializationType.DATA);
+  }
+
+  /**
+   * Two longest short zero runs produce 256 bytes from two token bytes, so a frame that declares 256
+   * bytes behind them declares exactly what its body can produce and must decode.
+   */
+  @Test
+  void aFrameDeclaringExactlyWhatItsTokensProduceIsAccepted() throws Exception {
+    final OverflowPage page = read("090003" + "00010000" + "05000000" + "00" + "ff8002fefe");
+    assertArrayEquals(new byte[256], page.getDataBytes());
+  }
+
+  /** Seven longest short zero runs: a run-codec body longer than six bytes that decodes in full. */
+  @Test
+  void aRunCodecBodyOfSevenTokensDecodesWhatItDeclares() throws Exception {
+    final OverflowPage page = read("090003" + "80030000" + "0a000000" + "00" + "ff8007" + "fe".repeat(7));
+    assertArrayEquals(new byte[896], page.getDataBytes());
+  }
+
+  @Test
+  void aFrameDeclaringMoreThanItsTokensCanProduceIsRefusedBeforeDecoding() {
+    // Sirix LZ77: one token byte can produce at most 255 bytes, and the frame declares 300.
+    final IllegalStateException refusal =
+        assertThrows(IllegalStateException.class, () -> read("090003" + "2c010000" + "04000000" + "03" + "fdac0210"));
+    assertTrue(refusal.getMessage().contains("can produce at most"), refusal.getMessage());
+  }
+
+  @Test
+  void aFrameWhoseMarkerDoesNotMatchItsCodecIsRefused() {
+    // Codec 0 (zero-run, marker ff) carrying the Byte-run marker fe.
+    assertThrows(IllegalStateException.class, () -> read("090003" + "40000000" + "03000000" + "00" + "fe40be"));
+  }
+
+  /**
+   * Compressed framing costs five more envelope bytes than the raw form (stored length and codec ID),
+   * so a payload no codec shrinks by more than that is stored raw: the image is the raw fixture's
+   * layout, seven envelope bytes and the payload, with no flag set.
+   */
+  @Test
+  void aPayloadNoCodecShrinksByMoreThanItsFramingIsStoredRaw() throws Exception {
+    final byte[] payload = new byte[100];
+    new Random(0x0F1L).nextBytes(payload);
+    try (MemorySegmentBytesOut out = new MemorySegmentBytesOut()) {
+      PageKind.OVERFLOWPAGE.serializePage(CONFIG, out, new OverflowPage(payload), SerializationType.DATA);
+      final byte[] wire = out.toByteArray();
+      assertEquals(7 + payload.length, wire.length, "raw envelope plus payload");
+      assertEquals(0, wire[2], "no flag: the payload is stored raw");
+      assertArrayEquals(payload, ((OverflowPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(wire),
+          SerializationType.DATA)).getDataBytes());
+    }
+  }
+}
