@@ -288,4 +288,14 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]
 class = "io.sirix.page.SirixLZ77NativeDecoder"
+tests = ["io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.page.SirixLZ77CodecFrameBoundsTest"]
+
+# FMT-216 frame refusals and the native/Java decoder parity are asserted by the overflow and
+# native-contract tests, whose names do not match the codecs.
+[[association]]
+class = "io.sirix.page.SirixLZ77Codec"
+tests = ["io.sirix.page.SirixLZ77NativeContractTest", "io.sirix.page.ProjectionOverflowEncodingTest"]
+
+[[association]]
+class = "io.sirix.page.ByteRunCodec"
 tests = ["io.sirix.page.ProjectionOverflowEncodingTest"]

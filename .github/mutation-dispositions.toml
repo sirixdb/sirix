@@ -696,3 +696,113 @@ description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpre
 kind = "equivalent"
 checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
 justification = """TXN-613 CLI reporting: This internal CLI formatter receives only backup/restore summaries: each derived resourceName is Path.getFileName().toString() for an existing resource directory and cannot be null. Null names cannot be supplied through either public command. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
+
+# FMT-216 overflow frame decoders: diagnostic text of a refusal.
+
+[[mutant]]
+class = "io.sirix.page.ByteRunCodec"
+method = "decode"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [93]
+description = "Replaced long subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutated subtraction only computes the remaining output size printed in the
+IllegalStateException message when a frame declares more bytes than the output holds. The refusal
+condition on the line before is unchanged, so the same frames are refused with the same exception
+type before anything is written; only the message text differs, which no contract specifies."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeChecked"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [90]
+description = "Replaced long subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutated subtraction only computes the remaining output size printed in the
+IllegalStateException message when a frame declares more bytes than the output holds. The refusal
+condition on the line before is unchanged, so the same frames are refused with the same exception
+type before either decoder runs; only the message text differs, which no contract specifies."""
+
+# The lane runs where the bundled library loads, so returning true there is the real answer; with the
+# decoder disabled the availability contract test refuses it (evidence below).
+[[mutant]]
+class = "io.sirix.page.SirixLZ77NativeDecoder"
+method = "isGuardedAvailable"
+descriptor = "()Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [4]
+description = "replaced boolean return with true for io/sirix/page/SirixLZ77NativeDecoder::isGuardedAvailable"
+kind = "killed-out-of-lane"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+test = "io.sirix.page.SirixLZ77CodecFrameBoundsTest#aFrameWithTheDocumentedSlackDecodesNativelyAndOneByteLessOnTheJavaPass"
+justification = """On the lane's platform the bundled library loads, so the original also returns true. Wherever
+the guarded decoder is absent or disabled (macOS, Windows, -Dsirix.lz77Codec.native.disable=true) the
+mutant claims a native decoder that does not exist; the availability contract test, whose expectation
+comes from the bundled-resource layout and the disable property, fails on it."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.java
+@@ -129,7 +129,7 @@
+    *         be decoded natively without trusting its tokens.
+    */
+   public static boolean isGuardedAvailable() {
+-    return GUARDED_AVAILABLE;
++    return true;
+   }
+ 
+   /**
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:test", "--tests", "io.sirix.page.SirixLZ77CodecFrameBoundsTest", "-Dsirix.lz77Codec.native.disable=true"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+[PageSectionDiag]   heap kind  24 OBJECT                       slots=4 (10.5%)  bytes=44 (16.4% of heap, 11.00 B/slot)  inlineValue=0 B over 0 slots (0.00 B/slot of that kind)
+[PageSectionDiag]   heap kind  31 JSON_DOCUMENT                slots=28 (73.7%)  bytes=224 (83.6% of heap, 8.00 B/slot)  inlineValue=0 B over 0 slots (0.00 B/slot of that kind)
+[PageSectionDiag] body path: encoded=28 pages  inline=4 pages (12.5%)  [emptyPage=0  templateDedupAborted=4  shortRecord=0]
+[PageSectionDiag]   indexType DOCUMENT           encoded=8  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=8  refused=0
+[PageSectionDiag]   indexType CHANGED_NODES      encoded=4  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag]   indexType RECORD_TO_REVISIONS encoded=4  inline=4  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag]   indexType PATH_SUMMARY       encoded=4  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag]   indexType NAME               encoded=4  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag]   indexType DEWEYID_TO_RECORDID encoded=4  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag] serialization work: fullEncodes=32  cacheServes=0  pagesWritten=32  excessEncodes=0 (0.0% of encodes)  encodeWall=0.07 s over 7,148 B produced
+[PageSectionDiag]   by call path: write=32 (0.07 s)  snapshotPreSerialize=0 (0.00 s)
+[PageSectionDiag]   indexType DOCUMENT           encodes=8  writes=8  encodesPerWrite=1.00  cacheServes=0  wall=0.06 s  bytes=1,872  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType CHANGED_NODES      encodes=4  writes=4  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=880  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType RECORD_TO_REVISIONS encodes=8  writes=8  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=1,756  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType PATH_SUMMARY       encodes=4  writes=4  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=880  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType NAME               encodes=4  writes=4  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=880  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType DEWEYID_TO_RECORDID encodes=4  writes=4  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=880  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   discarded encodes=0 (0 B produced then dropped)  [unresolvedOverflow=0  frameTooSmall=0  serializationFailed=0]
+[PageSectionDiag]   refusal carrier state: resolved=0  pendingSideWrites=0  unresolved=0  markedArrivals=0
+[PageSectionDiag]   repeat ledger: distinctPageKeys=6  encodedOnce=0  twice=0  3-5x=4  6+x=2  max=8  repeats[sameEpoch=26 crossEpoch=0]  ledgerOverflow=0
+[PageSectionDiag] codec wins: zeroRun=28 (87.5%) bytes=616 (0.0 MB)  byteRun=4 (12.5%) bytes=72 (0.0 MB)  lz77=0 (0.0%) bytes=0 (0.0 MB)
+[PageSectionDiag] codec total encoded bytes: 688 (0.0 MB) avg=21.5/page
+WARNING: Using incubator modules: jdk.incubator.vector
+
+===== FAILED TESTS (1) =====
+FAILED-TEST: io.sirix.page.SirixLZ77CodecFrameBoundsTest > aFrameWithTheDocumentedSlackDecodesNativelyAndOneByteLessOnTheJavaPass(): org.opentest4j.AssertionFailedError: guarded native decoder availability ==> expected: <false> but was: <true>
+===== END FAILED TESTS =====
+
+7 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:test'.
+> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 2m 57s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.java"
+sha256 = "25dd015d2325ec33c46128873c960d8fc57e400bca49613f8645bf90b2bb0c02"
