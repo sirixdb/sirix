@@ -79,8 +79,8 @@ import java.util.function.BiFunction;
  * </ul>
  *
  * The per-slot states and their accounting identity are those of {@code spec/MEM-memory-pool.md}
- * (MEM-101): {@code minted = owned + recycled + inTransfer + returned}, and only owned, recycled and
- * in-transfer slots are charged.
+ * (MEM-101): {@code minted = owned + recycled + inTransfer + returned}, and only owned, recycled
+ * and in-transfer slots are charged.
  *
  * <h2>Size classes</h2>
  *
@@ -106,13 +106,13 @@ import java.util.function.BiFunction;
  * </ul>
  *
  * The budget is split by who may commit its last bytes. Recycled page frames, idle scratch and
- * recycled cache slabs return their commitment at shared admission. One eighth is an
- * execution floor, usable only through exclusive aggregation grants. Of the remaining seven
- * eighths, fresh page frames leave {@code oversizedHeadroom}, and cache slabs and oversized
- * allocations leave {@code scratchReserve}. Ordinary scratch may use those seven eighths. Thus
- * caches cannot consume the execution floor or the read/serialization progress reserve, even when
- * no scan is active. Idle aggregation regions must transfer their charge out of the execution floor
- * before being retained for reuse.
+ * recycled cache slabs return their commitment at shared admission. One eighth is an execution
+ * floor, usable only through exclusive aggregation grants. Of the remaining seven eighths, fresh
+ * page frames leave {@code oversizedHeadroom}, and cache slabs and oversized allocations leave
+ * {@code scratchReserve}. Ordinary scratch may use those seven eighths. Thus caches cannot consume
+ * the execution floor or the read/serialization progress reserve, even when no scan is active. Idle
+ * aggregation regions must transfer their charge out of the execution floor before being retained
+ * for reuse.
  *
  * <h2>Sirix's persistent tree-of-tries, and why it fits this allocator</h2>
  *
@@ -1121,9 +1121,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
         try {
           pending = frameMemory.reserve(regionBytes);
         } catch (final RuntimeException | Error refused) {
-          final OutOfMemoryError failure = new OutOfMemoryError("FrameSlotAllocator: cannot reserve " + regionBytes
-              + " bytes of address space for size class " + i + " (" + slotSize + "-byte slots): "
-              + refused.getMessage());
+          final OutOfMemoryError failure = new OutOfMemoryError(
+              "FrameSlotAllocator: cannot reserve " + regionBytes + " bytes of address space for size class " + i + " ("
+                  + slotSize + "-byte slots): " + refused.getMessage());
           failure.initCause(refused);
           throw failure;
         }
@@ -1565,8 +1565,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   }
 
   /**
-   * Pressure for a refused frame of {@code c}, naming the requesting class and the shortfall anew
-   * on every round (MEM-103): a byte shortfall of {@code charged - (L_f - slotSize)}, or one slot.
+   * Pressure for a refused frame of {@code c}, naming the requesting class and the shortfall anew on
+   * every round (MEM-103): a byte shortfall of {@code charged - (L_f - slotSize)}, or one slot.
    */
   private void fireFramePressure(final SizeClass c, final int refusal) {
     if (refusal == REFUSED_SLOT) {
@@ -1634,8 +1634,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
 
   /**
    * Return recycled frames to the OS until their refunded bytes cover {@code shortfall}, in batches
-   * from the class holding the most recycled bytes, re-ranked after each batch (MEM-103). Runs only on
-   * the refusal path of a reservation, or under the worst-case test seam. Serialized among
+   * from the class holding the most recycled bytes, re-ranked after each batch (MEM-103). Runs only
+   * on the refusal path of a reservation, or under the worst-case test seam. Serialized among
    * transfers: a caller that finds one in progress gets {@code 0} and falls through to its existing
    * refusal or wait path; nothing here blocks an allocate or release fast path.
    *
@@ -1819,8 +1819,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
 
   /**
    * Claim the free granule {@code mask} of {@code wordIndex} with the allocators' own protocol: take
-   * {@code granule} recycled-count credits, then clear the bits with one compare-and-set, so a slot is
-   * never both claimed and allocated (MEM-103).
+   * {@code granule} recycled-count credits, then clear the bits with one compare-and-set, so a slot
+   * is never both claimed and allocated (MEM-103).
    */
   private static boolean claimGranule(final SizeClass c, final int wordIndex, final long mask, final int granule) {
     int available;
@@ -1855,8 +1855,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       long bits = bitSet.get(wordIndex);
       while (true) {
         if ((bits & mask) != 0L) {
-          throw new IllegalStateException("slot bits " + slotIdx + ".." + (slotIdx + bitsInWord - 1)
-              + " were already present in the bit set");
+          throw new IllegalStateException(
+              "slot bits " + slotIdx + ".." + (slotIdx + bitsInWord - 1) + " were already present in the bit set");
         }
         if (bitSet.compareAndSet(wordIndex, bits, bits | mask)) {
           break;

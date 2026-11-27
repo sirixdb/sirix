@@ -98,8 +98,7 @@ final class PosixVirtualMemory implements VirtualMemory {
       if (pageBytes >= 4096L && Long.bitCount(pageBytes) == 1) {
         return pageBytes;
       }
-      LOGGER.warn("getpagesize returned {}; assuming {}-byte pages for frame release", pageBytes,
-          FALLBACK_PAGE_BYTES);
+      LOGGER.warn("getpagesize returned {}; assuming {}-byte pages for frame release", pageBytes, FALLBACK_PAGE_BYTES);
     } catch (final Throwable t) {
       LOGGER.warn("getpagesize failed ({}); assuming {}-byte pages for frame release", t.getMessage(),
           FALLBACK_PAGE_BYTES);
@@ -211,7 +210,9 @@ final class PosixVirtualMemory implements VirtualMemory {
     return OS.isMacOSX();
   }
 
-  /** {@code madvise(run, advice)}: {@code 0}, or the negated {@code errno} ({@code -1} if unknown). */
+  /**
+   * {@code madvise(run, advice)}: {@code 0}, or the negated {@code errno} ({@code -1} if unknown).
+   */
   private static int advise(final MemorySegment run, final int advice) {
     if (MADVISE == null) {
       return -1;

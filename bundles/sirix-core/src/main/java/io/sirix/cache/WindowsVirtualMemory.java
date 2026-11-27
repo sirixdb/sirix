@@ -30,8 +30,8 @@ import java.lang.invoke.MethodHandle;
  * <li>{@code VirtualAlloc(addr, size, MEM_RESET)} gives a run's RAM back on demand (decision Q2 of
  * MEM-106): the pages stay committed and accessible, a read returns zeros or the old contents, and
  * the memory manager frees the RAM when it needs it, not necessarily at the call. The OS commit
- * charge stays at its peak. {@code MEM_DECOMMIT} and {@code OfferVirtualMemory} are never used: both
- * make the pages fault on access, and a stale optimistic reader may still touch them.</li>
+ * charge stays at its peak. {@code MEM_DECOMMIT} and {@code OfferVirtualMemory} are never used:
+ * both make the pages fault on access, and a stale optimistic reader may still touch them.</li>
  * </ul>
  *
  * <p>
@@ -94,10 +94,10 @@ final class WindowsVirtualMemory implements VirtualMemory {
 
   /** {@code GetSystemInfo().dwPageSize}; the documented 4 KiB when the call is unavailable. */
   private static long readPageBytes(final Linker linker, final SymbolLookup kernel32) {
-    final MethodHandle systemInfo = kernel32.find("GetSystemInfo")
-                                            .map(symbol -> linker.downcallHandle(symbol,
-                                                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)))
-                                            .orElse(null);
+    final MethodHandle systemInfo =
+        kernel32.find("GetSystemInfo")
+                .map(symbol -> linker.downcallHandle(symbol, FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)))
+                .orElse(null);
     if (systemInfo == null) {
       return 4096L;
     }

@@ -78,8 +78,8 @@ public interface VirtualMemory {
    * still touch the run.
    *
    * @param run whole OS pages inside one reserved region, page-aligned at both ends
-   * @return {@code 0} on success, otherwise a negative value: the negated OS error code, or {@code -1}
-   *         when the platform reports none
+   * @return {@code 0} on success, otherwise a negative value: the negated OS error code, or
+   *         {@code -1} when the platform reports none
    */
   int discard(MemorySegment run);
 

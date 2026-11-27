@@ -112,8 +112,8 @@ public interface CacheablePage {
   }
 
   /**
-   * Whether evicting this page would recycle a page frame of size class {@code classIdx} — what
-   * slot relief asks for (MEM-103: a slot shortfall evicts frames of the requesting class only). The
+   * Whether evicting this page would recycle a page frame of size class {@code classIdx} — what slot
+   * relief asks for (MEM-103: a slot shortfall evicts frames of the requesting class only). The
    * default reads the page's weight as its one frame, which holds for a page whose weight is exactly
    * the frame it owns; a page with a different layout overrides it.
    */
