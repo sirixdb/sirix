@@ -888,3 +888,219 @@ outPos. The finished match length is then at most uncompressed + outPos, so for 
 the loop (outPos + matchLen > uncompressed) refuses every frame the original refuses in the loop, with the
 same IllegalStateException. Valid frames take identical steps. On a refused frame the mutant reads at most
 ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+# JavaLz4BlockDecoder: copy-strategy boundaries (decision 102's cost-only boundary class).
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [113]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a literal run of exactly 16 bytes: the original moves it as two words,
+the mutant with one System.arraycopy of the same 16 bytes. Output, errors and the input consumed are
+identical."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [128]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a literal run of exactly 8 bytes: the mutant also moves the second word,
+writing 8 bytes past the literal, as the original already does for every run of 9 to 16 bytes. Bytes written past the produced position stay inside the scratch's word slack and are either overwritten by the next token before anything reads them or lie past the decoded length, which is all that is copied out."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [312]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a match at distance exactly 8: the mutant leaves the two-word path for
+System.arraycopy (match up to 8 bytes, non-overlapping) or the period copy (9 to 16 bytes), which write the
+same match bytes; the word path's extra bytes past the match are never read. Bytes written past the produced position stay inside the scratch's word slack and are either overwritten by the next token before anything reads them or lie past the decoded length, which is all that is copied out."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [315]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a match of exactly 16 bytes at a distance of at least 8: the mutant copies
+it with System.arraycopy or the period copy instead of two words; the same 16 bytes result."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [330]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a match of exactly 8 bytes at a distance of at least 8: the mutant also
+moves the second word, whose source lies in bytes already written, and writes 8 bytes past the match, as
+the original does for every match of 9 to 16 bytes. Bytes written past the produced position stay inside the scratch's word slack and are either overwritten by the next token before anything reads them or lie past the decoded length, which is all that is copied out."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [351]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a match whose distance equals its length: the original copies it with
+System.arraycopy, the mutant with the period copy, which for a period equal to the match length copies the
+same bytes once. The length is at least four, so the distance-1 fill is not taken."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decompressSafe"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [65]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+test = "io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest#anExactlyFullInputScratchIsReused"
+justification = """When the input scratch is exactly full (its length equals the block side plus the word slack) the
+mutant replaces it with a new array of the same capacity on every decode: a per-call allocation on the
+hot read path. The clean-fork allocation test, which runs outside the PIT lane because coverage
+instrumentation distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java
+@@ -108,7 +108,7 @@
+     }
+     final Scratch scratch = SCRATCH.get();
+     byte[] in = scratch.input;
+-    if (in.length < srcLen + WORD_SLACK) {
++    if (in.length <= srcLen + WORD_SLACK) {
+       in = new byte[scratchCapacity(srcLen)];
+       scratch.input = in;
+     }
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:dictionaryReadViewAllocationTest", "--tests", "io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+6 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
+> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 29s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java"
+sha256 = "faf11206502291d734c5561051f76b6eb50bdc7053a0985e21484ad5cc7821f7"
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decompressSafe"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [90]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+test = "io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest#repeatedDecodesAllocateNothing"
+justification = """When the output scratch is exactly full (its length equals the block side plus the word slack) the
+mutant replaces it with a new array of the same capacity on every decode: a per-call allocation on the
+hot read path. The clean-fork allocation test, which runs outside the PIT lane because coverage
+instrumentation distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java
+@@ -113,7 +113,7 @@
+       scratch.input = in;
+     }
+     byte[] out = scratch.output;
+-    if (out.length < dstCapacity + WORD_SLACK) {
++    if (out.length <= dstCapacity + WORD_SLACK) {
+       out = new byte[scratchCapacity(dstCapacity)];
+       scratch.output = out;
+     }
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:dictionaryReadViewAllocationTest", "--tests", "io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+6 tests completed, 2 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
+> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 33s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java"
+sha256 = "faf11206502291d734c5561051f76b6eb50bdc7053a0985e21484ad5cc7821f7"
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.NativeCodecLibrary"
+method = "extractNativeLib"
+descriptor = "()Ljava/nio/file/Path;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [46]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """In the linux-aarch64 branch, os.contains("linux") becomes its negation, so the branch is taken for non-Linux aarch64 hosts and skipped for Linux aarch64. Linux x86_64 is matched by the branch before it in both
+programs. The only resource that branch names, /native/linux-aarch64/libsirix_lz77.so, is not bundled
+(src/main/resources/native holds linux-x86_64 only), so on every host where the programs differ both reach
+a missing resource and return null, and the Java decoder runs. Re-review when a linux-aarch64 library is
+bundled (issue 1450)."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.NativeCodecLibrary"
+method = "extractNativeLib"
+descriptor = "()Ljava/nio/file/Path;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [50]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """In the linux-aarch64 branch, arch.equals("aarch64") becomes its negation, so the branch is taken for Linux hosts of any other non-x86_64 architecture and skipped for Linux aarch64. Linux x86_64 is matched by the branch before it in both
+programs. The only resource that branch names, /native/linux-aarch64/libsirix_lz77.so, is not bundled
+(src/main/resources/native holds linux-x86_64 only), so on every host where the programs differ both reach
+a missing resource and return null, and the Java decoder runs. Re-review when a linux-aarch64 library is
+bundled (issue 1450)."""
