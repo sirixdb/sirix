@@ -419,6 +419,29 @@ final class HOTLeafDirectoryEncodingTest {
     }
   }
 
+  /**
+   * FMT-211 requires each region to be bounded against the frame before anything is allocated for it.
+   * The fixture's two-slot directory (4 bytes) and 12-byte slot region need 16 bytes after the
+   * dimensions; with 14 left the dimensions themselves must be refused.
+   */
+  @Test
+  void aDirectoryAndSlotRegionLongerThanTheFrameAreRefusedWithTheDimensions() {
+    final byte[] fixture =
+        HexFormat.of().parseHex("0c000407030000000a0000020000000c0000000000060001000701002a010009010033");
+    final byte[] truncated = Arrays.copyOf(fixture, fixture.length - 2);
+    final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> read(truncated));
+    assertTrue(refusal.getMessage().contains("Invalid HOT leaf directory or dimensions"), refusal.getMessage());
+  }
+
+  /** A frame that ends inside the count and used-size words is refused before either is trusted. */
+  @Test
+  void aFrameEndingInsideItsDimensionsIsRefusedAsTruncated() {
+    // Header through the empty prefix (0a 0000), then four of the eight dimension bytes.
+    final byte[] truncated = HexFormat.of().parseHex("0c000407030000000a000002000000");
+    final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> read(truncated));
+    assertTrue(refusal.getMessage().contains("Truncated HOT prefix or dimensions"), refusal.getMessage());
+  }
+
   private static HOTLeafPage read(final byte[] frame) throws Exception {
     return (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(frame),
         SerializationType.DATA);
