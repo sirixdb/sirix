@@ -8880,56 +8880,27 @@ public enum PageKind {
     return true;
   }
 
-  /** A stop-bit count caps at five bytes, the width that still yields a non-negative int. */
-  private static final int MAX_RUN_COUNT_BYTES = 5;
-
-  /**
-   * The most a codec can produce from {@code bodyBytes} bytes of token stream, as a necessary
-   * condition only: exact production stays with the single-pass decoders.
-   *
-   * <p>
-   * FMT-216's run-codec opcode table admits exactly two shapes that produce more bytes than they
-   * occupy. A short run is one opcode byte and yields at most 128 output bytes (zero-run
-   * {@code 80..fe}; byte-run's own short forms yield less). A long run is one opcode byte
-   * ({@code ff}, or {@code fd}/{@code fe}) FOLLOWED BY its stop-bit count, so an {@code N}-byte body
-   * leaves at most {@code N - 1} count bytes and a count below {@code 2^(7(N-1))}. Counting the
-   * opcode is what makes the bound real: five body bytes carry a four-byte count, so they cannot
-   * declare more than 268,435,455 bytes however the rest of the frame reads.
-   *
-   * <p>
-   * Over every composition of an {@code N}-byte body the maximum is therefore
-   * {@code max(128N, 2^(7(N-1)) - 1)} — all short runs, or one long run spending the whole body — and
-   * it stops constraining at six body bytes, where a five-byte count already reaches the largest size
-   * the envelope can declare. It has to stop there: a twelve-byte zero-run frame legitimately
-   * declares a gibibyte of zeros, and no ratio bound may reject committed data. At each count width
-   * the bound equals the densest legal encoding exactly, so it refuses only sizes no frame of that
-   * length could carry.
-   *
-   * <p>
-   * For LZ77 each length-extension byte adds at most 255 and each token carries at most 19 from its
-   * nibbles against a three-byte overhead, so output never exceeds 255 per consumed byte — the token
-   * byte is already counted as consumed there.
-   */
-  private static long maxProducibleOverflowPayload(final int codec, final int bodyBytes) {
-    if (bodyBytes <= 0) {
-      return 0L;
+  private static long readOverflowCount(final byte[] frame, final int offset, final int storedLength) {
+    int position = offset;
+    int size = 0;
+    for (int shift = 0; shift <= 28; shift += 7) {
+      if (position == storedLength) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: truncated count");
+      }
+      final int value = frame[position++] & 0xff;
+      if (shift == 28 && (value & 0xf8) != 0) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: count overflows");
+      }
+      size |= (value & 0x7f) << shift;
+      if ((value & 0x80) == 0) {
+        return ((long) position << Integer.SIZE) | size;
+      }
     }
-    if (codec == 3) {
-      return 255L * bodyBytes;
-    }
-    if (bodyBytes > 1 + MAX_RUN_COUNT_BYTES) {
-      return Integer.MAX_VALUE;
-    }
-    return Math.max(128L * bodyBytes, (1L << (7 * (bodyBytes - 1))) - 1);
+    throw new IllegalStateException("Corrupt OverflowPage payload: count overflows");
   }
 
-  /**
-   * The decoded size the stored frame itself declares, refused unless the body that follows the
-   * header could produce it. All three payload codecs open with their own marker byte followed by
-   * that size as a varint, so one reader covers them; nothing past the header is interpreted here,
-   * and the five-byte cap keeps the result non-negative.
-   */
-  private static int framedOverflowPayloadSize(final byte[] frame, final int storedLength, final int codec) {
+  private static void validateOverflowPayload(final byte[] frame, final int storedLength, final int codec,
+      final int decodedLength) {
     final byte marker = switch (codec) {
       case 0 -> ZeroRunByteCodec.FRAME_MARKER;
       case 2 -> ByteRunCodec.FRAME_MARKER;
@@ -8937,29 +8908,138 @@ public enum PageKind {
     };
     if (frame[0] != marker) {
       throw new IllegalStateException(
-          "Corrupt OverflowPage payload: codec " + codec + " frame marker 0x" + Integer.toHexString(frame[0] & 0xFF));
+          "Corrupt OverflowPage payload: codec " + codec + " frame marker 0x" + Integer.toHexString(frame[0] & 0xff));
     }
-    int position = 1;
-    int size = 0;
-    for (int shift = 0; shift <= 28; shift += 7) {
+    final long header = readOverflowCount(frame, 1, storedLength);
+    final int size = (int) header;
+    if (size != decodedLength) {
+      throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " frame declares " + size
+          + " bytes, the page declares " + decodedLength);
+    }
+    final int position = (int) (header >>> Integer.SIZE);
+    if (codec == 3) {
+      validateOverflowLz77Tokens(frame, position, storedLength, size);
+    } else {
+      validateOverflowRunTokens(frame, position, storedLength, size, codec);
+    }
+  }
+
+  private static void validateOverflowRunTokens(final byte[] frame, final int offset, final int storedLength,
+      final int size, final int codec) {
+    int position = offset;
+    int produced = 0;
+    while (produced < size) {
       if (position == storedLength) {
-        throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " frame size is truncated");
+        throw new IllegalStateException("Corrupt OverflowPage payload: input exhausted");
       }
-      final int value = frame[position++] & 0xFF;
-      if (shift == 28 && (value & 0xF8) != 0) {
-        throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " frame size overflows");
-      }
-      size |= (value & 0x7F) << shift;
-      if ((value & 0x80) == 0) {
-        final long producible = maxProducibleOverflowPayload(codec, storedLength - position);
-        if (size > producible) {
-          throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " frame declares " + size
-              + " bytes from " + (storedLength - position) + " token bytes, which can produce at most " + producible);
+      final int tag = frame[position++] & 0xff;
+      final int length;
+      if (tag < 0x80) {
+        length = tag + 1;
+        if (length > storedLength - position) {
+          throw new IllegalStateException("Corrupt OverflowPage payload: truncated literals");
         }
-        return size;
+        position += length;
+      } else {
+        final boolean repeated;
+        if (codec == 0) {
+          repeated = false;
+          if (tag == 0xff) {
+            final long count = readOverflowCount(frame, position, storedLength);
+            position = (int) (count >>> Integer.SIZE);
+            length = (int) count;
+          } else {
+            length = tag - 0x80 + 2;
+          }
+        } else if (tag < 0xc0) {
+          repeated = false;
+          length = tag - 0x80 + 2;
+        } else if (tag <= 0xfc) {
+          repeated = true;
+          length = tag - 0xc0 + 2;
+        } else if (tag <= 0xfe) {
+          repeated = tag == 0xfe;
+          final long count = readOverflowCount(frame, position, storedLength);
+          position = (int) (count >>> Integer.SIZE);
+          length = (int) count;
+        } else {
+          throw new IllegalStateException("Corrupt OverflowPage payload: reserved byte-run opcode");
+        }
+        if (length < 2) {
+          throw new IllegalStateException("Corrupt OverflowPage payload: run count below two");
+        }
+        if (repeated && (position == storedLength || frame[position++] == 0)) {
+          throw new IllegalStateException("Corrupt OverflowPage payload: missing or zero repeat byte");
+        }
       }
+      if (length > size - produced) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: token exceeds decoded length");
+      }
+      produced += length;
     }
-    throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " frame size overflows");
+    if (position != storedLength) {
+      throw new IllegalStateException("Corrupt OverflowPage payload: trailing run-codec bytes");
+    }
+  }
+
+  private static void validateOverflowLz77Tokens(final byte[] frame, final int offset, final int storedLength,
+      final int size) {
+    int position = offset;
+    int produced = 0;
+    while (produced < size) {
+      if (position == storedLength) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: input exhausted");
+      }
+      final int token = frame[position++] & 0xff;
+      int literalLength = token >>> 4;
+      if (literalLength == 15) {
+        int extension;
+        do {
+          if (position == storedLength) {
+            throw new IllegalStateException("Corrupt OverflowPage payload: truncated literal extension");
+          }
+          extension = frame[position++] & 0xff;
+          if ((long) literalLength + extension > size - produced) {
+            throw new IllegalStateException("Corrupt OverflowPage payload: literal exceeds decoded length");
+          }
+          literalLength += extension;
+        } while (extension == 255);
+      }
+      if (literalLength > storedLength - position || literalLength > size - produced) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: literal span exceeds frame");
+      }
+      position += literalLength;
+      produced += literalLength;
+      if (produced == size) {
+        break;
+      }
+      if (storedLength - position < 2) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: truncated match distance");
+      }
+      final int distance = (frame[position] & 0xff) | ((frame[position + 1] & 0xff) << 8);
+      position += 2;
+      if (distance == 0 || distance > produced) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: invalid match distance");
+      }
+      int matchLength = (token & 0x0f) + 4;
+      if (matchLength == 19) {
+        int extension;
+        do {
+          if (position == storedLength) {
+            throw new IllegalStateException("Corrupt OverflowPage payload: truncated match extension");
+          }
+          extension = frame[position++] & 0xff;
+          if ((long) matchLength + extension > size - produced) {
+            throw new IllegalStateException("Corrupt OverflowPage payload: match exceeds decoded length");
+          }
+          matchLength += extension;
+        } while (extension == 255);
+      }
+      if (matchLength > size - produced) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: match exceeds decoded length");
+      }
+      produced += matchLength;
+    }
   }
 
   /**
@@ -8988,14 +9068,7 @@ public enum PageKind {
     }
     source.read(in, 0, storedLength);
 
-    // The page's decoded length is the only thing sizing the array and the native landing below, and
-    // it arrives from disk. Corroborate it against the size the frame itself declares BEFORE either
-    // allocation: a single garbled int otherwise reserves up to 2 GiB from a fifteen-byte record.
-    final int framedLength = framedOverflowPayloadSize(in, storedLength, codec);
-    if (framedLength != decodedLength) {
-      throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " frame declares " + framedLength
-          + " bytes, the page declares " + decodedLength);
-    }
+    validateOverflowPayload(in, storedLength, codec, decodedLength);
 
     final byte[] data = new byte[decodedLength];
     final int produced;

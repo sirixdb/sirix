@@ -113,8 +113,8 @@
   length with the frame's own and allocated once they matched. `09 00 03 00 00 00 40 06 00 00 00 02
   fe 80 80 80 80 04` matches on both: a byte-run marker and a five-byte size varint spending
   `4 << 28` to declare a gibibyte, followed by no token byte at all. One gibibyte of heap plus a
-  native landing were reserved before the decoder reached its first "input exhausted". The boundary
-  now also requires the declared size to be within what the bytes after the frame header could
+  native landing were reserved before the decoder reached its first "input exhausted". An intermediate fix
+  required the declared size to be within what the bytes after the frame header could
   produce. For the run codecs the ceiling is `max(128N, 2^(7(N-1)) - 1)` over an `N`-byte body: all
   short runs at 128 output bytes each, or one long run spending the whole body. The `N - 1` is the
   part worth stating, because the first attempt at this bound got it wrong: FMT-216 introduces a
@@ -128,9 +128,11 @@
   twelve-byte zero-run frame legitimately declares a gibibyte of zeros and no cap may reject
   committed data. At each count width it equals the densest legal encoding exactly, so it refuses
   only sizes no frame of that length could carry. For LZ77 each extension byte adds at most 255
-  against a three-byte token overhead, so output never exceeds 255 per consumed byte. The ceiling is
-  a necessary condition only; exact production stays with the single-pass decoders, so no second
-  grammar implementation appears.
+  against a three-byte token overhead, so output never exceeds 255 per consumed byte. That ceiling
+  was only a necessary condition and still permitted a gibibyte reservation behind six
+  zero token bytes. The [token-validation follow-up](2026-11-28-overflow-token-preallocation.md)
+  replaces it with an allocation-free scan of the actual token stream before either destination
+  reservation.
 - A length must be bounded BEFORE it is added to, and in a wider type. Capping the running literal
   and match sums only after each addition left two holes. First, it was applied to the native hot
   loop and not to its own tail loop, nor to the Java single pass — and the tail loop is not an edge

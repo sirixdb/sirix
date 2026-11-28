@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.HexFormat;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -92,6 +93,36 @@ final class HOTLeafRefusalAllocationTest {
         "refusing the mebibyte frame allocated " + emptyStream + " more bytes than refusing the 64-byte frame");
     assertTrue(tokenStream < 1024, "refusing the gibibyte frame with five token bytes allocated " + tokenStream
         + " more bytes than refusing the half-gibibyte one");
+  }
+
+  @Test
+  void tokenValidationRejectsForgedLengthsBeforeAllocatingDestinations() throws IOException {
+    final var platform = ManagementFactory.getThreadMXBean();
+    assumeTrue(platform instanceof ThreadMXBean);
+    final ThreadMXBean bean = (ThreadMXBean) platform;
+    assumeTrue(bean.isThreadAllocatedMemorySupported());
+    bean.setThreadAllocatedMemoryEnabled(true);
+    final long thread = Thread.currentThread().threadId();
+    final ResourceConfiguration config = new ResourceConfiguration.Builder("overflow-token-refusal").build();
+    for (final int flags : new int[] {1, 3}) {
+      for (final int codec : new int[] {0, 2, 3}) {
+        final byte[] frame;
+        if (codec == 3) {
+          final ByteBuffer image = ByteBuffer.allocate(5017).order(ByteOrder.LITTLE_ENDIAN);
+          image.put((byte) 9).put((byte) 0).put((byte) flags).putInt(1 << 20).putInt(5005)
+               .put((byte) 3).put((byte) 0xfd).put(MEBIBYTE_COUNT).put((byte) 0x10).put((byte) 0x2a);
+          frame = image.array();
+        } else {
+          frame = HexFormat.of().parseHex("090003000000400c00000002fe8080808004000000000000");
+          frame[2] = (byte) flags;
+          frame[11] = (byte) codec;
+          frame[12] = codec == 0 ? (byte) 0xff : (byte) 0xfe;
+        }
+        final long allocated = refusalBytes(config, frame, bean, thread);
+        assertTrue(allocated < 16_384, "FMT-216 refusal allocated " + allocated
+            + " bytes, codec=" + codec + ", flags=" + flags);
+      }
+    }
   }
 
   /** Stop-bit counts of the declared sizes used above, least significant group first. */

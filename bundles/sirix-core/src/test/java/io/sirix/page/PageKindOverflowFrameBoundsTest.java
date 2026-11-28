@@ -14,7 +14,6 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Overflow page envelope bounds at their limits (FMT-216), read through the page persister.
@@ -55,9 +54,49 @@ final class PageKindOverflowFrameBoundsTest {
   @Test
   void aFrameDeclaringMoreThanItsTokensCanProduceIsRefusedBeforeDecoding() {
     // Sirix LZ77: one token byte can produce at most 255 bytes, and the frame declares 300.
-    final IllegalStateException refusal =
-        assertThrows(IllegalStateException.class, () -> read("090003" + "2c010000" + "04000000" + "03" + "fdac0210"));
-    assertTrue(refusal.getMessage().contains("can produce at most"), refusal.getMessage());
+    assertThrows(IllegalStateException.class,
+        () -> read("090003" + "2c010000" + "04000000" + "03" + "fdac0210"));
+  }
+
+  @Test
+  void tokenValidationRefusesEveryMalformedCodecOnBothOverflowRoutes() {
+    for (final int flags : new int[] {1, 3}) {
+      for (final String body : new String[] {
+          "00ff40", "00ff403f", "00ff40002a", "00ff40ff01", "00ff40ff8000", "00ff40ff8080808080",
+          "00ff40ff8080808008", "00ff40bf", "00ff40be00", "00ff40ff", "00ff40ff41",
+          "02fe40", "02fe403f", "02fe40fd01", "02fe40fe402a00", "02fe40c000", "02fe40c0",
+          "02fe40fe4000", "02fe40fe40", "02fe40fe012a", "02fe40fd", "02fe40ff", "02fe40bf",
+          "02fe40fe412a", "02fe40fd8080808008",
+          "03fd40", "03fd40f0", "03fd40f0ff", "03fd40f032", "03fd40702a", "03fd40102a",
+          "03fd40102a0000", "03fd40102a0200", "03fd401f2a0100", "03fd401f2a0100ff",
+          "03fd401f2a01002d", "03fd40102a0100"}) {
+        final int stored = body.length() / 2 - 1;
+        final String image = "0900" + String.format("%02x", flags) + "40000000"
+            + String.format("%02x000000", stored) + body;
+        assertThrows(IllegalStateException.class, () -> read(image), image);
+      }
+    }
+  }
+
+  @Test
+  void specifiedTokenFormsRemainReadableOnBothOverflowRoutes() throws Exception {
+    for (final String flags : new String[] {"01", "03"}) {
+      for (final String[] fixture : new String[][] {
+          {"00ff40be", "00"}, {"00ff40ff40", "00"}, {"02fe40be", "00"}, {"02fe40fd40", "00"},
+          {"02fe40fe402a", "2a"}, {"02fe40fc2a012a2a", "2a"},
+          {"03fd401f2a01002c", "2a"}, {"03fd401f2a01002c00", "2a"},
+          {"03fd40f031" + "2a".repeat(64), "2a"},
+          {"03fd40102a0100f02c" + "2a".repeat(59), "2a"}}) {
+        final int stored = fixture[0].length() / 2 - 1;
+        final OverflowPage page = read("0900" + flags + "40000000"
+            + String.format("%02x000000", stored) + fixture[0]);
+        assertArrayEquals(HexFormat.of().parseHex(fixture[1].repeat(64)), page.getDataBytes());
+        assertEquals(flags.equals("03"), page.isProjectionPayload());
+      }
+      for (final String body : new String[] {"0200000000ff00", "0200000002fe00", "0300000003fd0000"}) {
+        assertArrayEquals(new byte[0], read("0900" + flags + "00000000" + body).getDataBytes());
+      }
+    }
   }
 
   @Test
