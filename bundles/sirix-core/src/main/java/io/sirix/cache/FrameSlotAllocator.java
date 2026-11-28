@@ -208,6 +208,13 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   /** The transfer batch of MEM-103: 2 MiB, or one granule when a granule is larger. */
   static final long TRANSFER_BATCH_BYTES = 2L * 1024 * 1024;
 
+  /**
+   * Passes over the returned set after which a credit that found no bit means the count and the bit
+   * set disagree. A credit finds its bit within one pass unless concurrent re-charges keep taking the
+   * bits ahead of it while new ones are returned behind it, which cannot repeat this often.
+   */
+  private static final int MAX_RETURNED_SCAN_PASSES = 1 << 16;
+
   /** The smallest OS page size the frame backends accept (MEM-104 granules). */
   private static final long MIN_OS_PAGE_BYTES = 4096L;
 
@@ -1834,6 +1841,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
    * at the lowest index, where transfers return slots first.
    *
    * @return the slot index, or {@code -1} when no slot is returned
+   * @throws IllegalStateException when the returned count and bit set disagree (no bit for a credit
+   *         after {@link #MAX_RETURNED_SCAN_PASSES} passes)
    */
   private static int popReturnedSlot(final SizeClass c) {
     int available;
@@ -1844,7 +1853,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       }
     } while (!c.returnedCount.compareAndSet(available, available - 1));
     final int words = c.returnedSlots.length();
-    for (;;) {
+    for (int pass = 0; pass != MAX_RETURNED_SCAN_PASSES; pass++) {
       for (int wordIndex = 0; wordIndex != words; wordIndex++) {
         long bits = c.returnedSlots.get(wordIndex);
         while (bits != 0L) {
@@ -1856,6 +1865,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
         }
       }
     }
+    throw new IllegalStateException(
+        "size class " + c.classIndex + " holds a returned-slot credit without a returned slot");
   }
 
   /**
