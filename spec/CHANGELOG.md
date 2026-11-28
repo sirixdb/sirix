@@ -31,6 +31,14 @@
     [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter):
     `sdb:SIRIXDBF0007`, and planner estimates that do not depend on the refusing getter.
 
+  - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
+    [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
+    [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter): remove POSTORDER
+    before the format freeze. 1.0 accepts only NONE and ROLLING, default NONE. Persisted settings
+    and every creation surface refuse POSTORDER and unknown kinds before side effects; REST
+    returns 400 and its required OpenAPI enum is `[NONE, ROLLING]`. The enum, stable manifest
+    and schema changes follow in a separate implementation PR. Decided by the captain on 2026-11-28.
+
   Decided by the captain on 2026-11-28, in a design interview. The setting is a new default: counts
   on, while hashes stay off. Its write-path cost is bounded by the CONV-302 gate of TXN-908.
 

@@ -178,6 +178,23 @@ serializers (REST-215), the planner (QRY-702) and the JSON replay validators, MU
 [stable manifest](JAPI-stable-api-manifest.md) MUST list them. `getDescendantCount()` keeps its
 stable signature; its documented contract changes from "0 when unavailable" to the refusal above.
 
+### JAPI-113 — Hash-kind API domain
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java):`fromString`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder.hashKind`
+- **Verified by:** No existing test mapped. **Planned:** HashKindApiConformance. The public enum values must be exactly NONE and ROLLING. Compile and run a client that selects each through `Builder.hashKind`, creates JSON and XML resources and reads the persisted choice after cold reopen. `HashType.fromString` must return each supported kind and throw `IllegalArgumentException` for POSTORDER and an unknown name, naming the rejected input and both supported kinds. Parsing refusals must leave an existing resource unchanged and allow a subsequent supported creation. The frozen stable manifest must expose only the two supported constants.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** CONF-111 records the captain's decision of 2026-11-28. POSTORDER remains in the enum and candidate manifest at this baseline. Their removal is pending implementation before the 1.0 API freeze.
+
+`HashType` MUST expose exactly NONE and ROLLING. `ResourceConfiguration.Builder.hashKind` MUST
+accept only these kinds and MUST NOT offer POSTORDER. `HashType.fromString("POSTORDER")` and
+parsing any other unsupported name MUST throw IllegalArgumentException with a clear message
+naming the rejected input and the supported kinds, NONE and ROLLING. No resource MAY be created
+or changed by that refusal. When the implementation lands, the stable manifest MUST drop the
+POSTORDER constant before the 1.0 API is frozen.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST
@@ -230,6 +247,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 - Conditional-write precondition method, precondition value type (incarnation id, revision) and precondition-failure exception for JAPI-111/TXN-311; the single-method shape, the three target kinds, the hash-independence and the error separation are decided, the descriptors are not.
 - Dispatcher registration/removal/resume signatures and timeout/queue configuration keys/ranges; view ownership, replay, exception/no-retry policy and 5-second/10,000 defaults are decided.
 - JAPI-112: add `ResourceConfiguration.Builder.descendantCounts(boolean)` and `ResourceConfiguration.hasDescendantCounts()` to the stable manifest with the implementation; the refusal behaviour of `getDescendantCount()` is decided.
+- JAPI-113/CONF-111: remove POSTORDER from `HashType` and its parsers, and drop `[stable] enum POSTORDER` from [the candidate manifest](JAPI-stable-api-manifest.md#iosirixaccesstrxnodehashtype) when the implementation lands, before the 1.0 API freeze.
 - Pin externally exposed query-library signatures and complete the expert support/deprecation window. Low-level page/storage/index/cursor internals are decided internal; no JPMS export lockdown is planned for 1.0.
 
 ## Traceability
@@ -248,6 +266,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-110 | No existing test mapped. **Planned:** JavaApiSignatureGateConformance: fixture jars with removed/changed stable members, inherited breakage and exposed-type changes fail; compatible additions and expert/internal-only changes pass; external client links and executes against the candidate. Confirm the gate runs in default CI without module-export lockdown. | designed |
 | JAPI-111 | No existing test mapped. **Planned:** JavaConditionalWriteConformance: each precondition kind accepted and rejected in both hash modes with identical verdicts, concurrent reorder and same-depth move, all insertion modes and context-boundary cases including XML membership changes, XML attribute/namespace membership and retained-record edits rejecting stale subtree replacements, mismatched incarnation id, exception fields, unchanged head, reusable transaction, closed-writer rejection, a mutation followed by successful rollback on the same writer then a successful current-token check and guarded commit, argument-versus-precondition separation and the guarded commit. | proposed |
 | JAPI-112 | No existing test mapped. **Planned:** DescendantCountApiConformance: builder and accessor for every setting, refusal on every node kind and transaction type without counts with the cursor unchanged, exact counts with them, replay validators gated on the accessor, manifest entries. | proposed |
+| JAPI-113 | No existing test mapped. **Planned:** HashKindApiConformance: public enum has exactly NONE/ROLLING, clients create and reopen with each, POSTORDER/unknown parsing refusal names input and supported kinds, unchanged state and successful supported retry, final manifest domain. | proposed |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |

@@ -238,8 +238,9 @@ A JSON resource GET without `query` that carries the retired pagination paramete
 Every REST route that creates a resource and accepts `hashType` MUST accept the query parameter
 `descendantCounts` with the values `true` and `false`, defaulting to `true`, and MUST persist it
 under CONF-110. Any other value MUST be answered with 400 naming the parameter, and so MUST
-`false` combined with a `hashType` other than `NONE`. The refusal MUST come before any database,
-resource or upload file is created or changed, in the order REST-210 requires. A replacement
+`false` combined with `hashType=ROLLING`. Unsupported hash kinds follow REST-216. The refusal
+MUST come before any database, resource or upload file is created or changed, in the order
+REST-210 requires. A replacement
 through PUT creates the new resource with the supplied or default value, and MUST NOT inherit the
 replaced resource's value. On a route that creates no resource the parameter has no effect. The
 OpenAPI schema (REST-101) MUST declare the parameter wherever it declares `hashType`.
@@ -266,6 +267,24 @@ descriptions of `withMetaData` and `NodeMetadata.descendantCount` MUST say that 
 on the container nodes of resources created with descendant counts, not that it depends on hashes.
 Any REST output for the web GUI's diff and sunburst views that reports subtree sizes MUST take them
 from the stored counts when the resource has counts, and MUST NOT traverse to recompute them.
+
+### REST-216 — Supported hash-kind creation parameter
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonCreate.kt); [XmlCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlCreate.kt); [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`components.parameters.hashType`
+- **Verified by:** No existing test mapped. **Planned:** RestHashKindParameterConformance. On every JSON and XML creation route that accepts `hashType`, omitted, NONE and ROLLING requests with counts left at the default must create resources with the expected persisted kind. POSTORDER and an unknown value must return 400 naming `hashType`, the rejected value and both supported values. Run refusals with counts true, false and omitted, against absent and existing targets, including replacement and multipart creation. Assert no database, resource or temporary upload is created or changed, and that an existing target's content, history and settings remain unchanged after cold reopen. A subsequent supported request must succeed. The served and bundled OpenAPI schemas must declare exactly NONE and ROLLING, default NONE.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the captain on 2026-11-28 (CONF-111). The handlers and OpenAPI enum still accept POSTORDER at this baseline. Implementation and the schema edit are deferred to the implementation PR.
+
+Every resource-creation route accepting `hashType` MUST accept only NONE and ROLLING, defaulting
+to NONE. A request carrying `hashType=POSTORDER` or any other unsupported value MUST return 400
+with a message naming `hashType`, the rejected value and the supported values NONE and ROLLING.
+This MUST hold with either `descendantCounts` value and when it is omitted. Validation MUST
+precede any database, resource or upload-file creation or change, including replacement, under
+REST-210. The OpenAPI enum at `components.parameters.hashType` MUST become `[NONE, ROLLING]`,
+with default NONE, before REST-101 freeze conformance is claimed.
 
 ## Machine contract and route coverage (REST-101)
 
@@ -336,7 +355,7 @@ mechanism rather than the retired hash form:
 | `components.headers.ETag` | the opaque token `<incarnation-hex>.<revision>` (16 lowercase hex digits, then non-negative decimal revision) as a strong entity tag, independent of `hashType`; present for single-revision HEAD/GET and successful mutations publishing exactly one surviving resource head; absent for multi-revision envelopes and successful resource/database deletion or multi-resource operations; failures follow REST-211 |
 | `If-Match` parameter on update and delete | the token from a previous `ETag`; optional unless the resource sets `requirePreconditions`; quoted, bare, list-valued and `*` forms accepted; a separator-free legacy hash is rejected |
 | update and delete responses | add `412` for a failed precondition, including a mismatched incarnation id, and `428` for a missing required one; include the current token only when the failure identifies one surviving resource head (REST-211); successful tokens follow REST-205 |
-| `components.parameters.hashType` | remove the claim that `ROLLING` enables the `ETag`/`If-Match` mechanism: the mechanism is independent of hashing, which now affects `sdb:hash` only |
+| `components.parameters.hashType` | remove the claim that `ROLLING` enables the `ETag`/`If-Match` mechanism: the mechanism is independent of hashing, which now affects `sdb:hash` only; restrict the enum to `[NONE, ROLLING]`, default NONE, under REST-216 |
 | info description, `BadRequest` | move stale preconditions from 400 to 412; 400 keeps malformed tokens |
 | HEAD description | replace the hash-dependent ETag behavior in REST-203 with the hash-independent token of REST-205 |
 
@@ -353,6 +372,7 @@ mechanism rather than the retired hash form:
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.
 - A response-validation filter, final schema version and immutable 1.0 baseline are planned.
 - REST-214/215: the `descendantCounts` creation parameter, the counts-gated metadata field and their schema descriptions are decided and unimplemented.
+- REST-216/CONF-111: POSTORDER refusal before creation side effects and the OpenAPI `hashType` enum `[NONE, ROLLING]` are decided; handlers and schema remain to be changed in the implementation PR.
 
 ## Traceability
 
@@ -375,3 +395,4 @@ mechanism rather than the retired hash form:
 | REST-210 | See [REST-210 evidence](#rest-210--resource-creation-and-query-import-boundaries). | partial |
 | REST-214 | No existing test mapped. **Planned:** RestDescendantCountsParameterConformance: default, true, false, hash-and-false and malformed values on every creation route; persisted value, 400 before side effects, replacement value, schema declaration. | proposed |
 | REST-215 | No existing test mapped. **Planned:** RestDescendantCountMetadataConformance: counts on with NONE and ROLLING and counts off; field on every container with oracle values, absent on leaves and on hashless-and-countless resources, other metadata modes unchanged. | proposed |
+| REST-216 | No existing test mapped. **Planned:** RestHashKindParameterConformance: default/NONE/ROLLING creation, POSTORDER/unknown 400 with parameter and supported values on every creation route before side effects, unchanged replacement target and uploads, supported retry, served and bundled schema domain. | proposed |

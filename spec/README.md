@@ -34,4 +34,4 @@ MCP/OPS and formal models remain later work. Required cross-cutting decisions al
 have stable owners here: HOT rules FMT-301–304, defaults CONF-106, budgets CONV-301,
 JSON replacement JAPI-301–302, derived backup TXN-613, conditional writes TXN-311 with
 REST-204/205 and JAPI-111, descendant counts FMT-501, CONF-110 and TXN-901–908 with
-JAPI-112, REST-214/215 and QRY-701/702.
+JAPI-112, REST-214/215 and QRY-701/702, and hash-kind removal CONF-111 with JAPI-113 and REST-216.

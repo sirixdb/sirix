@@ -20,14 +20,20 @@ states what is and is not settled.
 | Kotlin CLI (`create-resource`, `create`) | `NONE` |
 | REST (`?hashType=`) | `NONE` (unchanged — the REST server never defaulted to hashes) |
 
-Hashing stays available as an explicit, per-resource choice: `hashKind(HashType.ROLLING)` or
-`POSTORDER`, the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
+Hashing stays available as an explicit, per-resource choice: `hashKind(HashType.ROLLING)`,
+the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
 `-Dsirix.hashType=ROLLING` to restore the old Java default for a whole JVM. The query stores
 also accept the legacy `-DhashType` override, which takes precedence over `sirix.hashType` there.
 REST still defaults to `NONE` unless its creation request explicitly supplies `hashType`.
 
-An **existing** resource is not affected and needs no migration. The hash kind is persisted in the
-resource settings and read back on open, so a store created with rolling hashes keeps them and keeps
+**Specified, implementation pending:** POSTORDER is removed for 1.0, by the captain's decision of
+2026-11-28 ([CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds)). Only NONE and
+ROLLING remain. Settings and creation inputs carrying POSTORDER are refused; there is no reader
+or compatibility path for pre-1.0 POSTORDER stores. The enum and parser removal follows in a
+separate implementation PR.
+
+An **existing** resource with NONE or ROLLING is not affected and needs no migration. The hash kind
+is persisted in the resource settings and read back on open, so a store created with rolling hashes keeps them and keeps
 maintaining them.
 
 ## Why off is the default

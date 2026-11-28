@@ -932,9 +932,9 @@ A listener exception MUST be logged and MUST NOT trigger automatic retry of that
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java); [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`getDescendantCount`; [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java)
-- **Verified by:** No existing test mapped. [JsonStructuralFuzzTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonStructuralFuzzTest.java) checks counts only on hashed resources. **Planned:** DescendantCountExactnessConformance: a property test for JSON and XML on resources with counts on and `hashKind` NONE, ROLLING and POSTORDER. It generates random sequences of every mutation kind in the TXN-902 table, mixed with streaming imports (TXN-903), explicit commits, auto-commits, rollbacks and reverts. After every operation, the writer's view is checked. After every commit, each committed revision is checked through a read-only transaction after cold reopen. The check compares every container's count with an independent oracle. The oracle counts the records of the subtree by walking first-child and right-sibling links under the definition below, and expects 0 for every leaf. The same content built with hashing on and off must hold identical counts. The same oracle checks every path-summary node against the path summary's own tree, after imports, path-creating inserts, removals that drop paths and moves that re-parent paths.
+- **Verified by:** No existing test mapped. [JsonStructuralFuzzTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonStructuralFuzzTest.java) checks counts only on hashed resources. **Planned:** DescendantCountExactnessConformance: a property test for JSON and XML on resources with counts on and `hashKind` NONE and ROLLING. It generates random sequences of every mutation kind in the TXN-902 table, mixed with streaming imports (TXN-903), explicit commits, auto-commits, rollbacks and reverts. After every operation, the writer's view is checked. After every commit, each committed revision is checked through a read-only transaction after cold reopen. The check compares every container's count with an independent oracle. The oracle counts the records of the subtree by walking first-child and right-sibling links under the definition below, and expects 0 for every leaf. The same content built with hashing on and off must hold identical counts. The same oracle checks every path-summary node against the path summary's own tree, after imports, path-creating inserts, removals that drop paths and moves that re-parent paths.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the captain on 2026-11-28 (Q1 A, Q2 A; JSON and XML follow the same rule). At this baseline counts are stored and maintained only when `hashKind` is not NONE (`case NONE` in `AbstractNodeHashing` does nothing). On the 1.0 default, every count therefore reads 0. The XML remove path that merges text nodes decrements ancestor counts even under NONE and POSTORDER (`XmlNodeTrxImpl`, the branch guarded by `!rollingHash`). Counts under NONE or POSTORDER can therefore become inexact or negative. TXN-902 forbids count modifications when counts are off and requires the exact removal/merge delta when counts are on, under every hash kind; counts may never be negative.
+- **Gap/note:** Decided by the captain on 2026-11-28 (Q1 A, Q2 A; JSON and XML follow the same rule). At this baseline counts are stored and maintained only when `hashKind` is not NONE (`case NONE` in `AbstractNodeHashing` does nothing). On the 1.0 default, every count therefore reads 0. The XML remove path that merges text nodes decrements ancestor counts even under NONE (`XmlNodeTrxImpl`, the branch guarded by `!rollingHash`), so counts can become inexact or negative. POSTORDER is removed for 1.0 under CONF-111; its implementation removal is pending. TXN-902 forbids count modifications when counts are off and requires the exact removal/merge delta when counts are on, under every hash kind; counts may never be negative.
 
 On a resource whose `descendantCounts` is true (CONF-110), the descendant count of a container
 record (FMT-501) is the number of counted records in its subtree, excluding the record itself.
@@ -965,7 +965,7 @@ the exact count in every path node. On a resource without counts, path nodes sto
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java):`adaptHashesWithAdd`, `adaptHashesWithRemove`, `adaptHashedWithUpdate`, `rollingAdd`, `rollingRemove`; [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java):`capturePath`, `finish`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`moveSubtreeToFirstChild`, `copySubtreeAsFirstChild`
-- **Verified by:** No existing test mapped. **Planned:** DescendantCountMaintenanceConformance, a table-driven test with one row per mutation kind in the table below, for JSON and XML. Each row runs at anchor depths 1, 2 and 8, with counts on and `hashKind` NONE and ROLLING. After each operation returns, the test compares every container in the writer's view with the TXN-901 oracle. With NONE, a record-modification counter must show that exactly the containers in the row's last column were modified for counts. Rows with zero net delta on every ancestor must show no container modification. A rollback right after each row must restore the previous counts. XML normalization rows cover copying text into adjacent text (no new record), replacing `x` in `<r>a<x/>b</r>` with text (two records removed), `setValue("")` on text (one record removed), and moving `x` into `dst` in `<r>a<x/>b<dst/></r>` (`r` changes from 4 descendants to 3, and `dst` from 0 to 1). The move must modify the common ancestor `r` for counts. A counts-off regression under `hashKind` NONE removes a node between two text nodes: the texts merge and no count is modified. The same removal runs with counts on and POSTORDER and must subtract the removed subtree size plus the merged-away text record from every ancestor. No count may become negative. The numeric work bounds belong to TXN-907.
+- **Verified by:** No existing test mapped. **Planned:** DescendantCountMaintenanceConformance, a table-driven test with one row per mutation kind in the table below, for JSON and XML. Each row runs at anchor depths 1, 2 and 8, with counts on and `hashKind` NONE and ROLLING. After each operation returns, the test compares every container in the writer's view with the TXN-901 oracle. With NONE, a record-modification counter must show that exactly the containers in the row's last column were modified for counts. Rows with zero net delta on every ancestor must show no container modification. A rollback right after each row must restore the previous counts. XML normalization rows cover copying text into adjacent text (no new record), replacing `x` in `<r>a<x/>b</r>` with text (two records removed), `setValue("")` on text (one record removed), and moving `x` into `dst` in `<r>a<x/>b<dst/></r>` (`r` changes from 4 descendants to 3, and `dst` from 0 to 1). The move must modify the common ancestor `r` for counts. A counts-off regression under `hashKind` NONE removes a node between two text nodes: the texts merge and no count is modified. The same removal runs with counts on under NONE and ROLLING and must subtract the counted subtree size plus the merged-away text record from every ancestor. XML attribute and namespace insertions and removals at each tested depth must leave every document descendant count unchanged and make zero document count modifications. No count may become negative. The numeric work bounds belong to TXN-907.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Decided by the captain on 2026-11-28 (Q1 A): per-operation maintenance, as for hashes today, so counts are exact at all times while the touched pages are still in memory. A delta table applied on page flush, read or commit (option Q1 B) returns only if TXN-908's gate fails for this design. Bundling the work at commit (Q1 C) was dropped, because a long transaction's pages may already have been flushed.
 
@@ -981,17 +981,20 @@ number of counted records actually added to its subtree minus those actually rem
 normalization. This includes adjacent-text merges and removal of text whose value becomes empty.
 Count maintenance MUST NOT read a sibling or descendant record solely to compute the delta; it
 MUST use the stored subtree count and the record additions and removals already known to the
-mutation. A subtree's size is its root's stored count plus one (a leaf's count is derived as 0).
+mutation. For a subtree rooted at a counted record (TXN-901), its counted size is its root's
+stored count plus one (a counted leaf's count is derived as 0). XML attributes and namespaces
+contribute zero, at any depth, and their insertion or removal MUST make zero document count
+modifications. The *s* + 1 shortcuts below apply only to subtrees rooted at counted records.
 The deltas in this table are incorporated into the requirement (*s* is the stored count of the
-subtree root concerned):
+counted subtree root concerned):
 
 | Operation | Count delta | Containers modified for counts |
 |---|---|---|
-| insert a leaf or an empty container | actual counted records added minus removed after normalization; +1 without normalization | every ancestor whose net count changes |
-| insert or copy a subtree outside a streaming import | actual counted records added minus removed after normalization; +(*s* + 1) without normalization | every ancestor whose net count changes; counts inside the new subtree are computed while it is written |
-| remove a record or subtree | −(*s* + 1), minus any additional counted records removed by normalization | every ancestor whose net count changes |
-| move a subtree | −(*s* + 1) on the old position's chain, +(*s* + 1) on the new position's chain, plus each chain's net normalization delta | every ancestor whose net count changes, including common ancestors when text merges remove records; a common ancestor with zero net delta MUST NOT be modified for counts |
-| replace a subtree, or change a JSON value's type (JAPI-301) | actual counted records added minus removed after normalization; (*s*new + 1) − (*s*old + 1) without normalization | every ancestor whose net count changes, including common ancestors of the replaced records and merged text |
+| insert a counted leaf or an empty container | actual counted records added minus removed after normalization; +1 without normalization | every ancestor whose net count changes |
+| insert or copy a subtree rooted at a counted record outside a streaming import | actual counted records added minus removed after normalization; +(*s* + 1) without normalization | every ancestor whose net count changes; counts inside the new subtree are computed while it is written |
+| remove a counted record or a subtree rooted at one | −(*s* + 1), minus any additional counted records removed by normalization | every ancestor whose net count changes |
+| move a subtree rooted at a counted record | −(*s* + 1) on the old position's chain, +(*s* + 1) on the new position's chain, plus each chain's net normalization delta | every ancestor whose net count changes, including common ancestors when text merges remove records; a common ancestor with zero net delta MUST NOT be modified for counts |
+| replace a subtree rooted at a counted record, or change a JSON value's type (JAPI-301) | actual counted records added minus removed after normalization; (*s*new + 1) − (*s*old + 1) without normalization | every ancestor whose net count changes, including common ancestors of the replaced records and merged text |
 | XML remove that merges the two adjacent text nodes | −(*s* + 1) − 1 | every ancestor of the removed root |
 | XML text insert or copy merged into an adjacent text node, removing no existing record | 0 | none |
 | value update or same-kind scalar replacement that adds or removes no counted record; name change; XML attribute or namespace insert, remove or value change | 0 | none |
@@ -1023,9 +1026,9 @@ the bulk page assembler and the parallel bulk importer. During a streaming impor
 compute counts, and hashes when hashing is on, at each container's close:
 
 1. For each open container, the writer MUST keep a running count of the counted records (TXN-901)
-   created since that container opened. With hashing on it MUST also keep the hash kind's running
-   aggregate of the children closed so far. For ROLLING, that is the container's own hash plus
-   77081 times the sum of the final hashes of its closed children.
+   created since that container opened. With ROLLING it MUST also keep the container's own hash
+   plus 77081 times the sum of the final hashes of its closed children. ROLLING is the only
+   enabled hash kind in 1.0 (CONF-111).
 2. When a container closes, the writer MUST store its count and hash in its record. It MUST then
    add the closed container's count + 1 and its final hash to the parent's running values.
 3. A count MUST NOT be derived from node-key arithmetic: XML attribute and namespace records, and
@@ -1160,16 +1163,16 @@ Rollback MUST discard those running values, so a later import in the same writer
 
 With counts on and `hashKind` NONE:
 
-1. Inserting or removing a leaf at depth *d* in an ordinary transaction without normalization
-   MUST modify exactly *d* container records for counts and read at most *d* + *c* records. Count
-   work MUST NOT read a sibling or descendant solely to compute a delta. With counts off it MUST
-   make zero count modifications.
+1. Inserting or removing a counted leaf (TXN-901) at depth *d* in an ordinary transaction without
+   normalization MUST modify exactly *d* container records for counts and read at most *d* + *c*
+   records. Count work MUST NOT read a sibling or descendant solely to compute a delta. With
+   counts off it MUST make zero count modifications.
 2. Every insert, copy, remove, move or replace, including XML normalization, MUST make exactly one
    count modification per ancestor whose net counted-record delta is nonzero, and none for other
-   ancestors. Without normalization, a move therefore modifies exactly the ancestors of only one
-   of its two positions, and removing a subtree at depth *d* makes exactly *d* count modifications,
-   whatever the subtree's size. Text merges after a move or replacement MUST also modify common
-   ancestors whose counts change.
+   ancestors. Without normalization, moving a subtree rooted at a counted record modifies exactly
+   the ancestors of only one of its two positions. Removing a subtree rooted at a counted record
+   at depth *d* makes exactly *d* count modifications, whatever the subtree's counted size.
+   Text merges after a move or replacement MUST also modify common ancestors whose counts change.
 3. A value update or same-kind scalar replacement that adds or removes no counted record, a name
    change, and an XML attribute or namespace operation MUST make zero container modifications for
    counts. An empty-text value update that removes a record MUST obey clause 2.
@@ -1190,8 +1193,8 @@ With counts on and `hashKind` NONE:
    flags.
 
 Each of clauses 1 to 3 MUST have a positive control showing that the counter observes the
-modification it bounds: with counts on, an insert at depth *d* shows *d* count modifications, not
-zero.
+modification it bounds: with counts on, inserting a counted leaf at depth *d* shows *d* count
+modifications, not zero.
 
 ### TXN-908 — Write-path timed acceptance
 
@@ -1393,8 +1396,8 @@ Neither model nor a crash CI lane is delivered by this chapter.
 | TXN-804 | See [requirement mapping](#txn-804--close-from-every-callback-context). | partial |
 | TXN-805 | See [requirement mapping](#txn-805--revision-token-replay-and-bounded-queue). | partial |
 | TXN-806 | See [requirement mapping](#txn-806--listener-failure-and-callback-view-ownership). | partial |
-| TXN-901 | No existing test mapped. **Planned:** DescendantCountExactnessConformance: random mutation, import, commit, rollback and revert sequences for JSON and XML under three hash kinds; every container and every path-summary node against an independent traversal oracle in the writer's view and in every committed revision after cold reopen. | proposed |
-| TXN-902 | No existing test mapped. **Planned:** DescendantCountMaintenanceConformance: one row per operation kind at depths 1, 2 and 8; exact counts, the exact set of containers modified, zero-delta rows modify none, XML normalization covers insert/copy, remove, move, replace and empty-text updates, legal counts-off/NONE and counts-on/POSTORDER regressions, rollback restores. | proposed |
+| TXN-901 | No existing test mapped. **Planned:** DescendantCountExactnessConformance: random mutation, import, commit, rollback and revert sequences for JSON and XML under NONE and ROLLING; every container and every path-summary node against an independent traversal oracle in the writer's view and in every committed revision after cold reopen. | proposed |
+| TXN-902 | No existing test mapped. **Planned:** DescendantCountMaintenanceConformance: one row per operation kind at depths 1, 2 and 8; exact counts, the exact set of containers modified, zero-delta rows modify none, XML normalization covers insert/copy, remove, move, replace and empty-text updates, counts-off/NONE and counts-on/NONE or ROLLING removal regressions, attribute/namespace insertions and removals make zero document count modifications, rollback restores. | proposed |
 | TXN-903 | No existing test mapped. **Planned:** StreamingImportEquivalenceConformance: every streaming path for JSON and XML; counts against the oracle and hashes against one-at-a-time insertion; assembler and parallel importer accept counts; mid-stream failure leaves the previous revision intact. | proposed |
 | TXN-904 | No existing test mapped. **Planned:** OpenContainerPinConformance: imports eight times the intent-log bound in plain and KEEP_OPEN_ASYNC_FLUSH transactions; open-container pages never written or released, others spill, peak pins at most the open containers, exact counts after reopen; an over-deep fixture spans commit boundaries with exact intermediate metadata, at most one re-read per spilled page per spanned boundary plus one at close, the TXN-904 total bound, one WARN line reporting counts and bound, and zero spills or pressure re-reads within capacity. | proposed |
 | TXN-905 | No existing test mapped. **Planned:** ImportCommitBoundaryConformance: auto-commit every 1,000 and every 7 records and KEEP_OPEN_ASYNC_COMMIT; every intermediate revision exact in counts and hashes; at most one modification per open container and per container from the imported root's parent through the document root, inclusive, per boundary; child and both sibling modes, including spilled open containers. | proposed |
