@@ -15,10 +15,14 @@
       after XML normalization; value updates that add or remove no record never modify counts;
     - close-time computation of counts and hashes during streaming imports, replacing the
       commit-time postorder pass;
-    - pinned open-container pages that flushes never write, with a bounded pressure spill that
-      permits at most one re-read per spilled page per spanned commit boundary plus one at close,
-      bounded by spilled pages × (commit boundaries spanned + 1), counted in the work budget and
-      logged in one WARN summary, and never fails the import;
+    - a pin reservation sized from the JSON/XML nesting limit, outside the storage-epoch
+      intent-log bound; flushes never write pinned pages and fitting imports make zero re-reads;
+      exhaustion uses ordinary page-cache reads whenever needed, with every re-read counted and
+      reported as "reservation exhausted at depth N, M pages re-read", without a fixed reread
+      schedule or bound and without failing the import; this decision of 2026-11-28 replaces the
+      earlier R2 schedule;
+    - frontier hash correction when sibling links change, including fused primitive members,
+      replacing earlier contributions in parent sums and forest aggregates before publication;
     - stamping at commit boundaries inside an import;
     - work and allocation budgets;
     - a CONV-302 write-path gate against today's default.
