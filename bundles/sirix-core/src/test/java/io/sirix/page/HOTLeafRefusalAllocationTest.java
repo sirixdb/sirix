@@ -109,18 +109,28 @@ final class HOTLeafRefusalAllocationTest {
         final byte[] frame;
         if (codec == 3) {
           final ByteBuffer image = ByteBuffer.allocate(5017).order(ByteOrder.LITTLE_ENDIAN);
-          image.put((byte) 9).put((byte) 0).put((byte) flags).putInt(1 << 20).putInt(5005)
-               .put((byte) 3).put((byte) 0xfd).put(MEBIBYTE_COUNT).put((byte) 0x10).put((byte) 0x2a);
+          image.put((byte) 9)
+               .put((byte) 0)
+               .put((byte) flags)
+               .putInt(1 << 20)
+               .putInt(5005)
+               .put((byte) 3)
+               .put((byte) 0xfd)
+               .put(MEBIBYTE_COUNT)
+               .put((byte) 0x10)
+               .put((byte) 0x2a);
           frame = image.array();
         } else {
           frame = HexFormat.of().parseHex("090003000000400c00000002fe8080808004000000000000");
           frame[2] = (byte) flags;
           frame[11] = (byte) codec;
-          frame[12] = codec == 0 ? (byte) 0xff : (byte) 0xfe;
+          frame[12] = codec == 0
+              ? (byte) 0xff
+              : (byte) 0xfe;
         }
         final long allocated = refusalBytes(config, frame, bean, thread);
-        assertTrue(allocated < 16_384, "FMT-216 refusal allocated " + allocated
-            + " bytes, codec=" + codec + ", flags=" + flags);
+        assertTrue(allocated < 16_384,
+            "FMT-216 refusal allocated " + allocated + " bytes, codec=" + codec + ", flags=" + flags);
       }
     }
   }
