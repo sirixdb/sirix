@@ -12,11 +12,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.lang.foreign.MemorySegment;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -347,6 +352,55 @@ final class FrameSlotAllocatorFrameTransferTest {
       assertEquals(1024, fixture.allocator.recycledSlotCount(0));
       assertTrue(MemPoolSeam.returned(fixture.allocator, SIXTY_FOUR) > 0L);
       fixture.assertAccounting("the large-page transfer");
+    }
+  }
+
+  @Test
+  @DisplayName("MEM-104 worst case: with the test switch on, a released slot is returned to the OS at once and re-charged")
+  void theWorstCaseSwitchReturnsEveryReleasedSlot() {
+    try (MemPoolFixture fixture = MemPoolFixture.create(4096L)) {
+      final FrameSlotAllocator.FrameSlot slot = fixture.allocate(SIXTY_FOUR);
+      MemPoolSeam.releaseEverythingOnRelease(true);
+      try {
+        fixture.release(slot);
+        assertEquals(1L, MemPoolSeam.returned(fixture.allocator, SIXTY_FOUR), "returned at its release");
+        assertEquals(0, fixture.allocator.recycledSlotCount(SIXTY_FOUR));
+      } finally {
+        MemPoolSeam.releaseEverythingOnRelease(false);
+      }
+      final FrameSlotAllocator.FrameSlot again = fixture.allocate(SIXTY_FOUR);
+      assertEquals(slot.slotIndex(), again.slotIndex(), "the returned slot is re-charged, nothing minted");
+      fixture.assertAccounting("the worst case");
+    }
+  }
+
+  @Test
+  @DisplayName("MEM-107 (a)/MEM-402: an exhausted frame request waits, dumps the transfer counters and names them in its error")
+  void anExhaustedFrameRequestReportsTheTransferState() {
+    final PrintStream originalErr = System.err;
+    final ByteArrayOutputStream dump = new ByteArrayOutputStream();
+    try (MemPoolFixture fixture = MemPoolFixture.create(4096L);
+        PressureProbe pressure = MemPoolSeam.installPressureProbe()) {
+      fixture.fill(SIXTY_FOUR);
+      System.setErr(new PrintStream(dump, true, StandardCharsets.UTF_8));
+      final OutOfMemoryError failure;
+      try {
+        failure = assertThrows(OutOfMemoryError.class, () -> fixture.allocator.allocate(4096L));
+      } finally {
+        System.setErr(originalErr);
+      }
+
+      final Matcher waited = Pattern.compile("after (\\d+) ms of retry").matcher(failure.getMessage());
+      assertTrue(waited.find(), failure.getMessage());
+      final long millis = Long.parseLong(waited.group(1));
+      assertTrue(millis >= 10_000L && millis < 10_100L, "the 10 s wait bound: " + millis + " ms");
+      assertTrue(failure.getMessage().startsWith("FrameSlotAllocator: size class 0 exhausted for 4096 bytes"),
+          failure.getMessage());
+      assertTrue(failure.getMessage().endsWith("(returned slots=0, failed release calls=0)"), failure.getMessage());
+      assertTrue(pressure.fired() > 1, "pressure was asked for on every round");
+      final String state = dump.toString(StandardCharsets.UTF_8);
+      assertTrue(state.contains("=== FrameSlotAllocator state at OOM ==="), state);
+      assertTrue(state.contains("returned=0  transfers=0  slotsReturned=0"), state);
     }
   }
 }

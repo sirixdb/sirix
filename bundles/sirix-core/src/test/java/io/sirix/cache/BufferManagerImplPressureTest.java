@@ -140,8 +140,13 @@ final class BufferManagerImplPressureTest {
   @Test
   @DisplayName("MEM-402: the pressure log names the shortfall kind, amount, requesting class and bytes freed per tier")
   void theReliefIsLogged() {
-    FramePageStub.ofFrame(1, SIXTY_FOUR_KIB).cachedIn(hotLeaves);
-    FramePageStub.ofFrame(2, SIXTY_FOUR_KIB).cachedIn(recordPages);
+    // Four 64 KiB frames in every tier: what a relief frees differs from what each tier still holds.
+    long key = 1;
+    for (final ShardedPageCache<CacheablePage> tier : List.of(recordPages, fragments, hotLeaves, hotFragments)) {
+      for (int i = 0; i < 4; i++) {
+        FramePageStub.ofFrame(key++, SIXTY_FOUR_KIB).cachedIn(tier);
+      }
+    }
     final Logger logger = (Logger) LoggerFactory.getLogger(BufferManagerImpl.class);
     final Level previous = logger.getLevel();
     final ListAppender<ILoggingEvent> log = new ListAppender<>();
@@ -163,7 +168,9 @@ final class BufferManagerImplPressureTest {
     assertEquals(2, relieved.size(), String.valueOf(relieved));
     assertEquals("Allocator pressure relieved: SLOT shortfall of 1 for frame class 4; freed recordPage 65536 B, "
         + "fragment 0 B, hotLeaf 0 B, hotFragment 0 B", relieved.get(0));
-    assertEquals("Allocator pressure relieved: BYTES shortfall of 196608 for frame class 4; freed recordPage 0 B, "
-        + "fragment 0 B, hotLeaf 65536 B, hotFragment 0 B", relieved.get(1));
+    assertEquals(
+        "Allocator pressure relieved: BYTES shortfall of 196608 for frame class 4; freed recordPage 65536 B, "
+            + "fragment 65536 B, hotLeaf 65536 B, hotFragment 65536 B",
+        relieved.get(1), "every tier sheds a quarter of what it holds");
   }
 }

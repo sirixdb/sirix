@@ -527,7 +527,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
 
   /**
    * The worst case of MEM-104, a test seam and not a configuration property (MEM-401): while on,
-   * every release of a slot returns that class's releasable recycled slots to the OS at once.
+   * every release of a slot returns every releasable recycled slot to the OS at once.
    */
   private static volatile boolean returnEveryReleaseForTesting;
 
@@ -1599,7 +1599,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
           ? 0L
           : scratchBuffers.unchargedIdleSmallBytes());
       if (shortBy > reclaimable || drainRecycledSlabs(shortBy, true) == 0L) {
-        if (transferFrameBudget(shortBy, requestingClass, NO_FRAME_CLASS) == 0L) {
+        if (transferFrameBudget(shortBy, requestingClass) == 0L) {
           return false;
         }
       }
@@ -1619,10 +1619,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
    * @param shortfall bytes to refund; the refund exceeds it by less than one batch
    * @param excludedClass a class whose recycled slots stay (the requesting frame's own), or
    *        {@link #NO_FRAME_CLASS}
-   * @param onlyClass the one class to drain, or {@link #NO_FRAME_CLASS} for all
    * @return the bytes refunded; {@code 0} when nothing could be returned or a transfer is running
    */
-  private long transferFrameBudget(final long shortfall, final int excludedClass, final int onlyClass) {
+  private long transferFrameBudget(final long shortfall, final int excludedClass) {
     if (!transferInProgress.compareAndSet(false, true)) {
       return 0L;
     }
@@ -1631,7 +1630,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       // Admission handshake with shutdown(): both sides use full volatile operations, so either this
       // transfer sees the terminal flag, or shutdown sees the transfer and refuses (MEM-107 d).
       if (!terminated.get()) {
-        refunded = drainRecycledFrames(classes, shortfall, excludedClass, onlyClass);
+        refunded = drainRecycledFrames(classes, shortfall, excludedClass);
       }
     } finally {
       transferInProgress.set(false);
@@ -1640,12 +1639,10 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   }
 
   /** The body of {@link #transferFrameBudget}, run by the thread holding the transfer flag. */
-  private long drainRecycledFrames(final SizeClass[] current, final long shortfall, final int excludedClass,
-      final int onlyClass) {
+  private long drainRecycledFrames(final SizeClass[] current, final long shortfall, final int excludedClass) {
     for (int classIdx = 0; classIdx < current.length; classIdx++) {
       transferCursor[classIdx] = 0;
-      transferExhausted[classIdx] = current[classIdx].granuleSlots == 0 || classIdx == excludedClass
-          || (onlyClass != NO_FRAME_CLASS && classIdx != onlyClass);
+      transferExhausted[classIdx] = current[classIdx].granuleSlots == 0 || classIdx == excludedClass;
     }
     long refunded = 0L;
     int touchedClasses = 0;
@@ -1888,11 +1885,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     c.bytesRecharged.addAndGet(c.slotSize);
   }
 
-  /**
-   * The worst-case seam of MEM-104: return every releasable recycled slot of {@code c} to the OS.
-   */
-  private void returnEveryRecycledSlotForTesting(final SizeClass c) {
-    transferFrameBudget(Long.MAX_VALUE, NO_FRAME_CLASS, c.classIndex);
+  /** The worst-case seam of MEM-104: return every releasable recycled slot to the OS. */
+  private void returnEveryRecycledSlotForTesting() {
+    transferFrameBudget(Long.MAX_VALUE, NO_FRAME_CLASS);
   }
 
   private boolean tryReserveCommittedBytes(final long bytes, final long limit) {
@@ -2354,7 +2349,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     activeSlotBytes.addAndGet(-c.slotSize);
     HftBoundaryTelemetry.allocatorRelease();
     if (returnEveryReleaseForTesting) {
-      returnEveryRecycledSlotForTesting(c);
+      returnEveryRecycledSlotForTesting();
     }
     return true;
   }
