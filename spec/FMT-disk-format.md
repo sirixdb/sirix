@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -469,6 +469,46 @@ The 1.0 format MUST be the only on-disk format this engine reads or writes. A st
 
 Export MUST write every revision of a 1.0 resource with its committed content, commit timestamps, authors and messages. Import MUST load them into a newly created 1.0 store in source revision order without dropping revisions. The first imported timestamp MUST retain its source value. For each later revision, if its source timestamp is greater than the preceding imported effective timestamp, import MUST preserve it unchanged; if it would tie or go backwards, import MUST set its effective commit timestamp to the preceding imported timestamp plus 1 microsecond. For every adjusted revision, its original timestamp MUST be preserved as queryable revision metadata. Only necessary timestamp adjustments are permitted; content, authors, messages and revision order MUST be preserved. Open-by-time MUST use the effective strictly increasing timestamps, not the original metadata values (VER-204). The source resource MUST remain unchanged. Unavailable history MUST be reported rather than claiming a complete export or import.
 
+### FMT-501 — Descendant-count field of container records
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [NodeFieldLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java); [ObjectNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNode.java):`writeNewRecord`, `setDescendantCount`; [ArrayNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ArrayNode.java); [ObjectNamedObjectNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedObjectNode.java); [ObjectNamedArrayNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedArrayNode.java); [JsonDocumentRootNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/JsonDocumentRootNode.java); [ElementNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/ElementNode.java); [XmlDocumentRootNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/XmlDocumentRootNode.java); [PINode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/PINode.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serialize`, `deserialize` (including `PATH`); [PathNode.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathNode.java); [DeltaVarIntCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DeltaVarIntCodec.java):`writeVarLongToSegment`, `resizeField`
+- **Verified by:** No existing test mapped. **Planned:** DescendantCountRecordLayoutConformance: for every container kind listed below and each legal setting pair (`descendantCounts` true with `hashKind` NONE, true with ROLLING, false with NONE), write a record holding the counts 0, 127, 128, 16383, 16384 and 2^63 − 1 and compare its bytes with a golden vector written by hand from this requirement. The vector must not be produced by the encoder under test. Decode each image under its own setting and require every field to round-trip. Also cover each leaf kind and assert that its image carries no count field under either setting, so the images for true and false are byte-identical. Decoding must refuse a count varint of eleven bytes, one that runs past the record end, and one that encodes 2^63. The writer must refuse a negative count and leave the page unchanged. Growing a count in place from 127 to 128 and from 16383 to 16384 must preserve every other field and the neighbouring records, as in [ResizeFieldCorrectnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ResizeFieldCorrectnessTest.java). Do the same for a path-summary record (`NodeKind.PATH`), whose images for true and false must differ only by the count field, and whose image must be identical for `hashKind` NONE and ROLLING under the same `descendantCounts`. Last, create a resource under each setting, commit, close and reopen cold, and assert that every container reads back its expected count, or refuses under JAPI-112 when counts are off. The golden vectors join [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java).
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the captain on 2026-11-28 (Q2 A). At this baseline the slotted-heap image of every structural kind always carries a descendant count, as a zigzag-signed varint, whatever the hash setting, holding zero when counts are not maintained ([NodeFieldLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java) class comment). The record codec in `NodeKind` reads and writes it only when `hashKind` is not NONE. A processing-instruction image carries a child count and a descendant count, although a processing instruction has no children. This requirement replaces all three with one rule and changes the encoding to unsigned, which keeps counts up to 127 in one byte instead of 63. The 8-byte stored-hash field is not changed by this requirement. Today a path-summary record (`NodeKind.PATH`) carries a fixed 8-byte count only when `hashKind` is not NONE, and that count is never maintained: every path node is created with 0 and nothing updates it. The captain's review of 2026-11-28 decided that path-summary counts follow the same `descendantCounts` gate as document records, so no second format change is needed after the freeze. Their maintenance is in TXN-901.
+
+A *container record* is a document record that can have children: JSON `OBJECT`, `ARRAY`,
+`OBJECT_NAMED_OBJECT`, `OBJECT_NAMED_ARRAY` and `JSON_DOCUMENT`, and XML `ELEMENT` and
+`XML_DOCUMENT`. Every other document record kind is a *leaf*: the JSON primitive values, the
+fused primitive members `OBJECT_NAMED_STRING`, `OBJECT_NAMED_NUMBER`, `OBJECT_NAMED_BOOLEAN` and
+`OBJECT_NAMED_NULL`, and XML `TEXT`, `COMMENT`, `PROCESSING_INSTRUCTION`, `ATTRIBUTE` and
+`NAMESPACE`.
+
+On a resource whose persisted `descendantCounts` is true (CONF-110), every container record image
+MUST carry exactly one descendant-count field holding the count defined by TXN-901. The field MUST
+be encoded as an unsigned LEB128 varint of minimal length: seven value bits per byte, least
+significant group first, the high bit set on every byte except the last. Counts 0 to 127 therefore
+take one byte. On a resource whose `descendantCounts` is false, container record images MUST NOT
+carry the field. It occupies zero bytes, and no byte of the image is decoded as a count. A leaf
+record image MUST NOT carry a descendant-count field under either setting. A leaf's count is 0 by
+definition; it is derived, not stored.
+
+Whether the field is present MUST be decided by the persisted `descendantCounts` member alone;
+`hashKind`, `storeChildCount` and process properties MUST NOT influence it. This MUST hold in every
+encoder and decoder of these kinds: the slotted-heap layout, the record codec in `NodeKind` and
+in-place field resizing.
+A decoder MUST reject a count field that is longer than ten bytes, does not end within its record,
+or encodes a value above 2^63 − 1 (FMT-207). A writer MUST reject a negative count before it
+changes any page state. Growing a count across a varint width boundary MUST preserve every other
+field of the record and every other record of the page. The exact image of each container kind
+under each legal setting MUST be pinned by a golden vector (FMT-208) before the format freeze.
+A path-summary record (`NodeKind.PATH`) MUST follow the same rule. It carries one descendant-count
+field, encoded as above, exactly when `descendantCounts` is true, and none when it is false.
+`hashKind` MUST NOT influence it. This is the only layout of these kinds: under FMT-401 no reader
+exists for images written under the earlier rule, which tied the field to `hashKind`.
+
 ## Wire tables (FMT-102, FMT-104, FMT-106, FMT-209)
 
 | Superblock offset | Width | Meaning |
@@ -511,6 +551,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 - FMT-208: produce and check in the immutable 1.0-created feature/index/config corpus and CI coverage manifest; the compatibility policy is decided. The corpus MUST include a resource carrying the FMT-209 last-revert entry and one without it, and a resource whose incarnation id was regenerated by a truncate.
 - FMT-209: implementation evidence and remaining gaps are owned by [the requirement](#fmt-209--conditional-write-resource-metadata). Review its [tag and feature-bit assignments](#wire-tables-fmt-102-fmt-104-fmt-106-fmt-209) before the format freeze; TXN-311 cannot be retrofitted compatibly afterwards.
 - Node hash defaults are owned by [CONF-104](CONF-configuration.md#conf-104--current-creation-defaults).
+- FMT-501: the record layout is decided. Its encoders, decoders, golden vectors and the frozen-corpus members (FMT-208) are pending: one resource each with descendant counts on and hashing off, counts on with ROLLING hashes, and counts off. The path-summary record follows the same gate, and the corpus members exercise it.
 
 ## Traceability
 
@@ -541,3 +582,4 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-306 | [HOTSubInsertSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertSpineTest.java); [HOTOuterHeightMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTOuterHeightMaintenanceTest.java); [HOTConstructedShapeIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTConstructedShapeIntegrationTest.java); [HOTStoredHeightSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredHeightSpineTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java); injected off-by-one height rejected by the invariant validator in `aWrongStoredHeightMisroutesNothingAndIsStillRejected`. **Planned:** HOTStoredHeightConformance: exact stored heights and ancestor continuity after every subtree-replacing mutation shape, growing and shrinking, on every versioning strategy, live and after cold reopen. | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
+| FMT-501 | No existing test mapped. **Planned:** DescendantCountRecordLayoutConformance: golden vectors per container kind, and for the path-summary record, under each legal setting pair; leaf images free of a count field; varint width and malformed-varint refusals, in-place growth across width boundaries, cold-reopen round trip. | proposed |
