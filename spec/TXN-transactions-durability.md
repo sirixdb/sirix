@@ -1157,17 +1157,22 @@ auto-committing import therefore uses close-time computation, not per-insert anc
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`, `revertTo`
-- **Verified by:** No existing test mapped. **Planned:** DescendantCountRecoveryConformance. The test rolls back after each TXN-902 operation, and part-way through an import after pages have spilled. The previous revision and the writer's view must then equal the oracle, and a following import in the same writer must start clean. Crash injection (the opt-in crash harnesses, `sirix.crash.run=true`) runs part-way through an import after epochs have spilled, and between commit phases; after recovery, the last committed revision must hold exact counts. A revert to an earlier revision followed by mutations must keep exact counts.
+- **Verified by:** No existing test mapped. **Planned:** DescendantCountRecoveryConformance. The test rolls back after each TXN-902 operation, and part-way through an import after pages have spilled. The previous revision and the writer's view must then equal the oracle, and a following import in the same writer must start clean. Crash injection (the opt-in crash harnesses, `sirix.crash.run=true`) runs part-way through an import after epochs have spilled, and between commit phases; after recovery, the last committed revision must hold exact counts. For JSON and XML, stage count-bearing record writes before commit and spill pages through storage epochs and TXN-904 pressure spills, then roll back or crash before the commit point. After cold reopen, document and path-summary counts must match the TXN-901 oracle on the last committed revision; unpublished counts must not appear. Committing the same mutations after staging or spilling must publish exact counts. A revert to an earlier revision followed by mutations must keep exact counts.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Accepted default of 2026-11-28: no extra mechanism, because counts live in the data records.
 
-Counts live only in the document records. Rollback, an abandoned transaction, crash recovery
-(TXN-604) and revert (TXN-403) MUST therefore need no count-specific mechanism. Discarding a
-transaction discards its counts with its records. A recovered resource exposes the last committed
-revision with the counts it was committed with. A revert to revision *k* republishes *k*'s counts
-with *k*'s records. No count state MAY be durable before the commit point (TXN-302). Apart from
-TXN-903's in-memory running values, no count state MAY live outside the transaction's intent log.
-Rollback MUST discard those running values, so a later import in the same writer starts clean.
+Count state MUST NOT be persisted anywhere except inside document and path-summary records.
+Rollback, an abandoned transaction, crash recovery (TXN-604) and revert (TXN-403) MUST therefore
+need no count-specific mechanism. A revision's counts MUST NOT be exposed as committed data before
+its commit point (TXN-302). Count-bearing record pages MAY be staged, spilled or made durable before
+that point under TXN-302/304, including storage-epoch and TXN-904 pressure spills. Those bytes MUST follow the
+existing recovery protocol, so an unpublished transaction's counts MUST NOT be visible after
+rollback or recovery. A recovered resource exposes the last committed revision with the counts it
+was committed with. A revert to revision *k* republishes *k*'s counts with *k*'s records.
+
+TXN-903's in-memory running values are the only count state outside the records. They MUST NOT be
+persisted as separate bookkeeping. Discarding a transaction, including rollback, MUST discard
+those running values, so a later import in the same writer starts clean.
 
 ### TXN-907 — Count maintenance work and allocation budgets
 
@@ -1420,6 +1425,6 @@ Neither model nor a crash CI lane is delivered by this chapter.
 | TXN-903 | No existing test mapped. **Planned:** StreamingImportEquivalenceConformance: every streaming path for JSON and XML; counts against the oracle and ROLLING hashes against one-at-a-time insertion, including XML attribute/namespace hash contributions with zero count contribution; single roots and automatic/explicit skipped-root forests, empty forests, all supported insertion modes, one combined insertion-parent chain update per import boundary; assembler and parallel importer accept counts; mid-stream failure leaves the previous revision intact. | proposed |
 | TXN-904 | No existing test mapped. **Planned:** OpenContainerPinConformance: imports eight times the intent-log bound in plain and KEEP_OPEN_ASYNC_FLUSH transactions; open-container pages never written or released, others spill, peak pins at most the open containers, exact counts after reopen; an over-deep fixture spans commit boundaries with exact intermediate metadata, at most one re-read per spilled page per spanned boundary plus one at close, the TXN-904 total bound, one WARN line reporting counts and bound, and zero spills or pressure re-reads within capacity. | proposed |
 | TXN-905 | No existing test mapped. **Planned:** ImportCommitBoundaryConformance: auto-commit every 1,000 and every 7 records and KEEP_OPEN_ASYNC_COMMIT; every intermediate revision exact in counts and hashes; XML attribute/namespace hashes included with zero count contribution; at most one modification per open container and per container from the insertion parent through the document root, inclusive, per boundary; single roots and skipped-root forests, including commits between roots and inside open roots; child and both sibling modes, including spilled open containers. | proposed |
-| TXN-906 | No existing test mapped. **Planned:** DescendantCountRecoveryConformance: rollback after every operation and mid-import, crash injection mid-import and between commit phases, revert then mutate. | proposed |
+| TXN-906 | No existing test mapped. **Planned:** DescendantCountRecoveryConformance: rollback after every operation and mid-import, staged record writes and epoch/pressure spills before rollback or pre-point crash, document and path-summary counts from the committed revision after cold reopen, exact counts on successful commit after staging, crash injection between commit phases, revert then mutate. | proposed |
 | TXN-907 | No existing test mapped. **Planned:** `DescendantCountWorkBudgetTest`, `StreamingImportReReadBudgetTest`, `DescendantCountAllocationBudgetTest` with positive controls (CONV-301). | proposed |
 | TXN-908 | No existing test mapped. **Planned:** CONV-302 timed comparison of `DescendantCountWriteBenchmark`: single-insert commits, bulk import and deletes for JSON and XML, counts on and off against today's default, plus a hashed import that must improve. | proposed |
