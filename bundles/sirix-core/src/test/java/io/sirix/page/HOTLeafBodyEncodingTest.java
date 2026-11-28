@@ -396,7 +396,7 @@ final class HOTLeafBodyEncodingTest {
   @Test
   void packedLeafBindsAndReleasesItsAllocationOnRejectionAndClose() throws Exception {
     final FrameSlotAllocator allocator = FrameSlotAllocator.getInstance();
-    final int frameClass = FrameSlotAllocator.indexForSize(NARROW_LENGTHS.length);
+    final int frameClass = FrameSlotAllocator.indexForSize(HOTLeafPage.DEFAULT_SIZE);
     final long priorAllocations = allocator.allocateCount(frameClass);
     final long priorReleases = allocator.releaseCount(frameClass);
     try (HOTLeafPage leaf = read(NARROW_LENGTHS)) {
@@ -415,8 +415,8 @@ final class HOTLeafBodyEncodingTest {
         new ByteHandler.DecompressionResult(segment, segment, releases::incrementAndGet, new AtomicBoolean());
     assertThrows(IllegalStateException.class, () -> new PagePersister().deserializePage(FULL,
         new MemorySegmentBytesIn(segment), SerializationType.DATA, frame));
-    assertTrue(frame.ownershipTransferred().get());
-    assertEquals(1, releases.get());
+    assertFalse(frame.ownershipTransferred().get());
+    assertEquals(0, releases.get());
     frame.close();
     assertEquals(1, releases.get());
   }
@@ -530,7 +530,8 @@ final class HOTLeafBodyEncodingTest {
             (HOTLeafPage) new PagePersister().deserializePage(FULL, source, SerializationType.DATA)) {
           final long owner = decoded.valueRef(decoded.findEntry(key(2)));
           final long alias = decoded.valueRef(decoded.findEntry(key(3)));
-          assertEquals(owner, alias);
+          assertTrue(owner != alias, "ordinary decoded slots own separate values");
+          assertArrayEquals(shared, decoded.getValue(decoded.findEntry(key(2))));
           assertEquals(length, HOTLeafPage.refLength(alias));
           assertArrayEquals(shared, decoded.getValue(decoded.findEntry(key(3))));
         }
@@ -728,7 +729,9 @@ final class HOTLeafBodyEncodingTest {
         badGroup[(int) header.position() - groupMetadata.length + 4] = 7;
         assertThrows(IllegalStateException.class, () -> read(badGroup).close());
         final NodeReferencesSerializer.ChunkAccumulator accumulator = new NodeReferencesSerializer.ChunkAccumulator();
-        try (HOTLeafPage packed = read(encoded); HOTLeafPage raw = read(write(FULL, leaf, true))) {
+        try (HOTLeafPage packed = readFragment(encoded); HOTLeafPage raw = read(write(FULL, leaf, true));
+            HOTLeafPage decoded = read(encoded)) {
+          assertFalse(decoded.hasPackedBody());
           for (int i = 0; i < 35; i++) {
             final byte[] key = key(i);
             assertEquals(raw.findEntry(key), packed.findEntry(key));
@@ -740,6 +743,7 @@ final class HOTLeafBodyEncodingTest {
             assertEquals(raw.readKeyIntBE(i, 2), packed.readKeyIntBE(i, 2));
             assertEquals(raw.decodeKey8BE(i), packed.decodeKey8BE(i));
             assertArrayEquals(raw.getValue(i), packed.getValue(i));
+            assertArrayEquals(raw.getSlotAsByteArray(i), decoded.getSlotAsByteArray(i));
             // A posting frame is exported in its ordinary representation.
             assertArrayEquals(raw.getValue(i), packed.getValueSlice(i).toArray(ValueLayout.JAVA_BYTE));
             final long ref = packed.valueRef(i);
@@ -786,12 +790,12 @@ final class HOTLeafBodyEncodingTest {
   }
 
   @Test
-  void completeCacheCopyKeepsThePackedFrameAndWritableCopyKeepsSeparateValues() throws Exception {
+  void completeCacheCopyDecodesThePackedFrameAndWritableCopyKeepsSeparateValues() throws Exception {
     final byte[] frame = SHARED.clone();
     frame[28] = 77; // First byte of the inline value in the first slot.
-    final HOTLeafPage source = read(frame);
+    final HOTLeafPage source = readFragment(frame);
     try (source; HOTLeafPage cached = source.copyForCache(); HOTLeafPage writable = source.copyForRead()) {
-      assertTrue(cached.hasPackedBody());
+      assertFalse(cached.hasPackedBody());
       assertFalse(writable.hasPackedBody());
       source.close();
       final byte[] shared = {77, 2, 3, 4, 5, 6, 7, 8};
@@ -799,6 +803,22 @@ final class HOTLeafBodyEncodingTest {
       assertTrue(writable.putOrReplace(new byte[] {7}, new byte[] {19}));
       assertArrayEquals(shared, writable.getValue(writable.findEntry(new byte[] {9})));
       assertArrayEquals(shared, cached.getValue(cached.findEntry(new byte[] {7})));
+    }
+  }
+
+  @Test
+  void fullPostingDecodePreservesAnEmptyFinalValue() throws Exception {
+    for (final IndexType index : new IndexType[] {IndexType.CAS, IndexType.VALIDTIME}) {
+      try (HOTLeafPage original = new HOTLeafPage(7, 3, index)) {
+        assertTrue(original.put(new byte[] {1}, posting(1, 2)));
+        assertTrue(original.put(new byte[] {2}, new byte[0]));
+        final byte[] wire = write(FULL, original, false);
+        try (HOTLeafPage decoded = read(wire)) {
+          assertArrayEquals(posting(1, 2), decoded.copyStoredValue(0));
+          assertArrayEquals(new byte[0], decoded.copyStoredValue(1));
+          assertArrayEquals(original.getSlotAsByteArray(1), decoded.getSlotAsByteArray(1));
+        }
+      }
     }
   }
 
@@ -812,7 +832,7 @@ final class HOTLeafBodyEncodingTest {
         assertTrue(oldest.put(key(2), posting(0, 65535)));
         oldest.setCompleteDump(true);
         assertTrue(newest.put(key(1), tombstone));
-        try (HOTLeafPage packed = read(write(FULL, oldest, false)); HOTLeafPage raw = read(write(FULL, newest, true))) {
+        try (HOTLeafPage packed = readFragment(write(FULL, oldest, false)); HOTLeafPage raw = read(write(FULL, newest, true))) {
           assertTrue(packed.isPostingFrame(packed.valueRef(0)));
           for (final VersioningType versioning : List.of(VersioningType.DIFFERENTIAL, VersioningType.INCREMENTAL,
               VersioningType.SLIDING_SNAPSHOT)) {
@@ -1157,6 +1177,12 @@ final class HOTLeafBodyEncodingTest {
     }
   }
 
+  private static HOTLeafPage readFragment(final byte[] frame) {
+    final ByteArrayBytesIn input = new ByteArrayBytesIn(frame);
+    input.position(1);
+    return PageKind.deserializeHOTLeafFragment(input);
+  }
+
   private static HOTLeafPage read(final byte[] frame) throws Exception {
     return (HOTLeafPage) new PagePersister().deserializePage(FULL, new ByteArrayBytesIn(frame), SerializationType.DATA);
   }
@@ -1166,8 +1192,9 @@ final class HOTLeafBodyEncodingTest {
     try (HOTLeafPage leaf = read(frame)) {
       assertArrayEquals(expected, leaf.getValue(leaf.findEntry(key)));
       assertArrayEquals(expected, leaf.getValueSlice(leaf.findEntry(key)).toArray(ValueLayout.JAVA_BYTE));
-      // An encoded image is immutable: mutate a copy.
-      assertImmutable(leaf::compact);
+      // Full materialization restores ordinary mutable slots.
+      leaf.compact();
+      assertArrayEquals(expected, leaf.getValue(leaf.findEntry(key)));
     }
     final ByteArrayBytesIn source = new ByteArrayBytesIn(frame);
     source.position(1);

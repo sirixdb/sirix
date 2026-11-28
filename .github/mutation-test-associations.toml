@@ -72,11 +72,11 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest"]
+tests = ["io.sirix.page.HOTLeafDecodedCacheTest", "io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest"]
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
-tests = ["io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest"]
+tests = ["io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafDecodedCacheTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest"]
 
 [[association]]
 class = "io.sirix.access.InMemoryResources"
@@ -290,7 +290,7 @@ tests = ["io.sirix.access.trx.node.PostDurableCleanupFailureTest"]
 # tests that exercise packed reads (exact suffix-probe counts, long-suffix search, side trailers).
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
-tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.page.HOTCompleteDumpMergeTest", "io.sirix.index.hot.page.HOTGatherPublicationTest", "io.sirix.index.hot.page.HOTIndirectPageTest", "io.sirix.index.hot.page.HOTLeafFullImagePackingTest", "io.sirix.index.hot.page.HOTLeafLookupAllocationTest", "io.sirix.index.hot.page.HOTLeafPageTombstoneSemanticsTest", "io.sirix.index.hot.page.HOTLeafSideTrailerDecodeTest", "io.sirix.index.hot.page.HOTLongSuffixSearchTest", "io.sirix.index.hot.page.HOTProjectionMergeBytesTest", "io.sirix.index.hot.page.HOTTombstoneEvictionTest"]
+tests = ["io.sirix.page.HOTLeafDecodedCacheTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.page.HOTCompleteDumpMergeTest", "io.sirix.index.hot.page.HOTGatherPublicationTest", "io.sirix.index.hot.page.HOTIndirectPageTest", "io.sirix.index.hot.page.HOTLeafFullImagePackingTest", "io.sirix.index.hot.page.HOTLeafLookupAllocationTest", "io.sirix.index.hot.page.HOTLeafPageTombstoneSemanticsTest", "io.sirix.index.hot.page.HOTLeafSideTrailerDecodeTest", "io.sirix.index.hot.page.HOTLongSuffixSearchTest", "io.sirix.index.hot.page.HOTProjectionMergeBytesTest", "io.sirix.index.hot.page.HOTTombstoneEvictionTest"]
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
@@ -298,7 +298,7 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest"]
+tests = ["io.sirix.page.HOTLeafDecodedCacheTest", "io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]

@@ -6,6 +6,7 @@ import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.UnsupportedStoreFeatureException;
 import io.sirix.index.hot.page.HOTProjectionRead;
+import io.sirix.index.hot.page.HOTLeafBody;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.node.Bytes;
@@ -353,6 +354,18 @@ public abstract class AbstractReader implements Reader {
     if (borrowOverflowInput && compressedPage.byteSize() > 0
         && compressedPage.get(ValueLayout.JAVA_BYTE, 0L) == PageKind.OVERFLOWPAGE.getID()) {
       return pagePersister.deserializePage(resourceConfiguration, new MemorySegmentBytesIn(compressedPage), type);
+    }
+    if (byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()
+        && compressedPage.get(ValueLayout.JAVA_BYTE, 0L) == PageKind.HOT_LEAF_PAGE.getID()
+        && (compressedPage.get(ValueLayout.JAVA_BYTE, 2L) & HOTLeafBody.FLAG_BODY_MODE) != 0) {
+      // Packed HOT reads decode into their own ordinary slots. An identity-pipeline staging frame
+      // would add a second allocation and copy before that same ownership boundary.
+      final Page page = pagePersister.deserializePage(resourceConfiguration,
+          new MemorySegmentBytesIn(compressedPage), type);
+      if (resourceConfiguration != null) {
+        fixupPageReferenceIds(page, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+      }
+      return page;
     }
     // Decompress - ownership may be transferred to page for zero-copy
     var decompressionResult = byteHandler.decompressScoped(compressedPage);

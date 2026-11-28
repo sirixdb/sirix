@@ -1762,3 +1762,179 @@ checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
 justification = """The packed body's 128-byte share of the heap estimate is subtracted instead of added, so a packed leaf's
 estimated retained heap is 256 bytes lower. The estimate only weighs the leaf for cache accounting; no read,
 write or result depends on it. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+# S1 decoded-cache repair: clean-fork evidence for the identity staging bypass.
+
+[[mutant]]
+class = "io.sirix.io.AbstractReader"
+method = "deserializeFromSegment"
+descriptor = "(Lio/sirix/access/ResourceConfiguration;Ljava/lang/foreign/MemorySegment;Lio/sirix/page/PageReference;Z)Lio/sirix/page/interfaces/Page;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [55]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "5983434749c16317499256fb1e68c392b167e594"
+test = "io.sirix.page.HOTLeafCodecAllocationTest#encodedPathsAddNoAllocation"
+justification = """FMT-211 / S1 require ordinary decoded cached slots without an allocation delta on full reads. Negating this instanceof condition routes valid packed HOT leaves through an identity-pipeline staging allocation before their decoded destination allocation. Values remain correct, but the existing clean-JVM allocation test fails for both contents: operation 7 adds 72 bytes per page (2568 versus 2496). PIT excludes this clean-fork test because instrumentation changes allocation measurements. The exact source counterfactual below passes without the mutant and fails with it; the helper restored and hash-checked the source afterward."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java
+@@ -355,7 +355,7 @@
+         && compressedPage.get(ValueLayout.JAVA_BYTE, 0L) == PageKind.OVERFLOWPAGE.getID()) {
+       return pagePersister.deserializePage(resourceConfiguration, new MemorySegmentBytesIn(compressedPage), type);
+     }
+-    if (byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()
++    if (!(byteHandler instanceof ByteHandlerPipeline) && ((ByteHandlerPipeline) byteHandler).isEmpty()
+         && compressedPage.get(ValueLayout.JAVA_BYTE, 0L) == PageKind.HOT_LEAF_PAGE.getID()
+         && (compressedPage.get(ValueLayout.JAVA_BYTE, 2L) & HOTLeafBody.FLAG_BODY_MODE) != 0) {
+       // Packed HOT reads decode into their own ordinary slots. An identity-pipeline staging frame
+'''
+command = ["./gradlew", "--no-daemon", "--max-workers=2", "-q", ":sirix-core:dictionaryReadViewAllocationTest", "--tests", "io.sirix.page.HOTLeafCodecAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+Note: /home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M8GP87XK5VNRC7C4YA803CM2/bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java uses unchecked or unsafe operations.
+Note: Recompile with -Xlint:unchecked for details.
+1 warning
+Java HotSpot(TM) 64-Bit Server VM warning: Option UseCompressedClassPointers was deprecated in version 25.0 and will likely be removed in a future release.
+WARNING: Using incubator modules: jdk.incubator.vector
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:/home/johannes/.gradle/caches/modules-2/files-2.1/net.openhft/zero-allocation-hashing/2026.0/2447494f7842ca377b4ccdba2089a8da5c1d1b50/zero-allocation-hashing-2026.0.jar)
+WARNING: Please consider reporting this to the maintainers of class net.openhft.hashing.UnsafeAccess
+WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
+
+2 tests completed, 2 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
+> There were failing tests. See the report at: file:///home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M8GP87XK5VNRC7C4YA803CM2/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 56s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java"
+sha256 = "146be936e08e7a8b5c6e10255d1213ae279e5da1a979746adc0d6100ee14ad75"
+
+[[mutant]]
+class = "io.sirix.io.AbstractReader"
+method = "deserializeFromSegment"
+descriptor = "(Lio/sirix/access/ResourceConfiguration;Ljava/lang/foreign/MemorySegment;Lio/sirix/page/PageReference;Z)Lio/sirix/page/interfaces/Page;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [62]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "5983434749c16317499256fb1e68c392b167e594"
+test = "io.sirix.page.HOTLeafCodecAllocationTest#encodedPathsAddNoAllocation"
+justification = """FMT-211 / S1 require ordinary decoded cached slots without an allocation delta on full reads. Negating this empty condition routes valid packed HOT leaves through an identity-pipeline staging allocation before their decoded destination allocation. Values remain correct, but the existing clean-JVM allocation test fails for both contents: operation 7 adds 72 bytes per page (2568 versus 2496). PIT excludes this clean-fork test because instrumentation changes allocation measurements. The exact source counterfactual below passes without the mutant and fails with it; the helper restored and hash-checked the source afterward."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java
+@@ -355,7 +355,7 @@
+         && compressedPage.get(ValueLayout.JAVA_BYTE, 0L) == PageKind.OVERFLOWPAGE.getID()) {
+       return pagePersister.deserializePage(resourceConfiguration, new MemorySegmentBytesIn(compressedPage), type);
+     }
+-    if (byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()
++    if (byteHandler instanceof ByteHandlerPipeline pipeline && !pipeline.isEmpty()
+         && compressedPage.get(ValueLayout.JAVA_BYTE, 0L) == PageKind.HOT_LEAF_PAGE.getID()
+         && (compressedPage.get(ValueLayout.JAVA_BYTE, 2L) & HOTLeafBody.FLAG_BODY_MODE) != 0) {
+       // Packed HOT reads decode into their own ordinary slots. An identity-pipeline staging frame
+'''
+command = ["./gradlew", "--no-daemon", "--max-workers=2", "-q", ":sirix-core:dictionaryReadViewAllocationTest", "--tests", "io.sirix.page.HOTLeafCodecAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+Note: /home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M8GP87XK5VNRC7C4YA803CM2/bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java uses unchecked or unsafe operations.
+Note: Recompile with -Xlint:unchecked for details.
+1 warning
+Java HotSpot(TM) 64-Bit Server VM warning: Option UseCompressedClassPointers was deprecated in version 25.0 and will likely be removed in a future release.
+WARNING: Using incubator modules: jdk.incubator.vector
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:/home/johannes/.gradle/caches/modules-2/files-2.1/net.openhft/zero-allocation-hashing/2026.0/2447494f7842ca377b4ccdba2089a8da5c1d1b50/zero-allocation-hashing-2026.0.jar)
+WARNING: Please consider reporting this to the maintainers of class net.openhft.hashing.UnsafeAccess
+WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
+
+2 tests completed, 2 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
+> There were failing tests. See the report at: file:///home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M8GP87XK5VNRC7C4YA803CM2/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 51s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java"
+sha256 = "146be936e08e7a8b5c6e10255d1213ae279e5da1a979746adc0d6100ee14ad75"
+
+[[mutant]]
+class = "io.sirix.io.AbstractReader"
+method = "deserializeFromSegment"
+descriptor = "(Lio/sirix/access/ResourceConfiguration;Ljava/lang/foreign/MemorySegment;Lio/sirix/page/PageReference;Z)Lio/sirix/page/interfaces/Page;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [71]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "5983434749c16317499256fb1e68c392b167e594"
+test = "io.sirix.page.HOTLeafCodecAllocationTest#encodedPathsAddNoAllocation"
+justification = """FMT-211 / S1 require ordinary decoded cached slots without an allocation delta on full reads. Negating this kind condition routes valid packed HOT leaves through an identity-pipeline staging allocation before their decoded destination allocation. Values remain correct, but the existing clean-JVM allocation test fails for both contents: operation 7 adds 72 bytes per page (2568 versus 2496). PIT excludes this clean-fork test because instrumentation changes allocation measurements. The exact source counterfactual below passes without the mutant and fails with it; the helper restored and hash-checked the source afterward."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java
+@@ -356,7 +356,7 @@
+       return pagePersister.deserializePage(resourceConfiguration, new MemorySegmentBytesIn(compressedPage), type);
+     }
+     if (byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()
+-        && compressedPage.get(ValueLayout.JAVA_BYTE, 0L) == PageKind.HOT_LEAF_PAGE.getID()
++        && compressedPage.get(ValueLayout.JAVA_BYTE, 0L) != PageKind.HOT_LEAF_PAGE.getID()
+         && (compressedPage.get(ValueLayout.JAVA_BYTE, 2L) & HOTLeafBody.FLAG_BODY_MODE) != 0) {
+       // Packed HOT reads decode into their own ordinary slots. An identity-pipeline staging frame
+       // would add a second allocation and copy before that same ownership boundary.
+'''
+command = ["./gradlew", "--no-daemon", "--max-workers=2", "-q", ":sirix-core:dictionaryReadViewAllocationTest", "--tests", "io.sirix.page.HOTLeafCodecAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+Note: /home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M8GP87XK5VNRC7C4YA803CM2/bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java uses unchecked or unsafe operations.
+Note: Recompile with -Xlint:unchecked for details.
+1 warning
+Java HotSpot(TM) 64-Bit Server VM warning: Option UseCompressedClassPointers was deprecated in version 25.0 and will likely be removed in a future release.
+WARNING: Using incubator modules: jdk.incubator.vector
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:/home/johannes/.gradle/caches/modules-2/files-2.1/net.openhft/zero-allocation-hashing/2026.0/2447494f7842ca377b4ccdba2089a8da5c1d1b50/zero-allocation-hashing-2026.0.jar)
+WARNING: Please consider reporting this to the maintainers of class net.openhft.hashing.UnsafeAccess
+WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
+
+2 tests completed, 2 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
+> There were failing tests. See the report at: file:///home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M8GP87XK5VNRC7C4YA803CM2/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 50s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/io/AbstractReader.java"
+sha256 = "146be936e08e7a8b5c6e10255d1213ae279e5da1a979746adc0d6100ee14ad75"

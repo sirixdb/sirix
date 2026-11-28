@@ -280,7 +280,7 @@ mode byte, a zero mode byte and each unassigned mode bit.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`; [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java)
-- **Verified by:** [HOTLeafDirectoryEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafDirectoryEncodingTest.java); [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java) **Planned:** LeafSlotFrameConformance at each input boundary and across materialized and selective readers.
+- **Verified by:** [HOTLeafDirectoryEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafDirectoryEncodingTest.java); [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java); [HOTLeafDecodedCacheTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafDecodedCacheTest.java) (ordinary full-read and cache-copy representation). **Planned:** LeafSlotFrameConformance at each input boundary and across materialized and selective readers.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Local test and work-budget runs cover the u16-only directory, bounded stop-bit fields, strict trailer order and trailing-byte refusal. The suite preserves relocated mode-zero slots and tests that the retired wide directory is rejected. Default-lane evidence on the proposed baseline is pending.
 
@@ -332,7 +332,14 @@ Readers MUST bound each directory, metadata, slot and trailer region
 against the frame before allocating for it. Bytes after the last
 defined section MUST be rejected.
 Complete materialization MUST validate the packed slots and expanded
-capacity. Selective readers MUST validate the frame regions and the
+capacity and restore ordinary slots (u16 suffix length, suffix, u16 value
+length, value), including full alias values, group prefixes and ordinary
+postings. Ordinary full reads and copies published for warm-cache use
+MUST use this decoded representation; only compact fragment images and
+selective reads may retain packed slots. Decoding MUST preserve the page
+prefix, revision, completeness boundary and side references, and refuse
+malformed input before publishing a leaf.
+Selective readers MUST validate the frame regions and the
 spans they visit, including any selected alias owner, before returning
 a value.
 

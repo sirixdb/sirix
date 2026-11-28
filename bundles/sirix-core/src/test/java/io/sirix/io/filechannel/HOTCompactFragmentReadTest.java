@@ -38,6 +38,7 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.Objects;
 
@@ -139,25 +140,9 @@ final class HOTCompactFragmentReadTest {
     }
   }
 
-  /**
-   * A cached packed leaf must be charged the allocator frame it retains, not the packed bytes it
-   * reads through.
-   *
-   * <p>
-   * {@code copyForCache} — the copy {@code NodeStorageEngineReader} publishes into
-   * {@link ShardedPageCache} — asks the allocator for the packed body's size, and the allocator
-   * answers with a whole size-class slot that the page's releaser frees in full. 128 seven-byte
-   * projection keys with distinct 255-byte values pack into a 34,048-byte body, which the allocator
-   * serves from its 65,536-byte class: a charge of 34,048 leaves 31,488 retained native bytes outside
-   * every budget, so eviction returns memory the cache never counted.
-   *
-   * <p>
-   * The expectation comes from the allocator itself — ask it for the same size and read back the
-   * segment it hands out — rather than from {@code getActualMemorySize}, which is the method under
-   * test. {@link FrameSlotAllocator#SIZE_CLASSES} is the published contract behind that answer.
-   */
+  /** FMT-211: a compact-to-cache copy owns and is charged its ordinary decoded allocator frame. */
   @Test
-  void aCachedPackedCopyIsChargedTheAllocatorFrameItRetains() throws IOException {
+  void aCachedDecodedCopyIsChargedTheAllocatorFrameItRetains() throws IOException {
     final byte[] wire;
     try (HOTLeafPage original = wideValueLeaf()) {
       wire = serialize(original);
@@ -165,40 +150,23 @@ final class HOTCompactFragmentReadTest {
     try (FileChannelReader reader = reader(new AtomicReference<>(frame(wire)), new ByteHandlerPipeline());
         HOTLeafPage compact = assertInstanceOf(HOTLeafPage.class, reader.readHOTLeafFragment(reference(), CONFIG));
         HOTLeafPage cached = compact.copyForCache()) {
-      // Directory plus slot region, by the u16-only FMT-211 directory contract.
-      final long bodyBytes = WIDE_VALUE_ROWS * (long) Short.BYTES + cached.slots().byteSize();
-      assertEquals(34_048L, bodyBytes, "the packed body of the reviewer's leaf");
-      final long ownedBytes = allocatorFrameFor(bodyBytes);
-      assertEquals(65_536L, ownedBytes, "the allocator serves that body from its 64 KiB class");
-      assertTrue(ownedBytes > bodyBytes, "this charge is only interesting when the frame exceeds the body");
+      assertFalse(cached.hasPackedBody());
+      final long ownedBytes = allocatorFrameFor(HOTLeafPage.DEFAULT_SIZE);
+      assertEquals(65_536L, ownedBytes, "ordinary slots own a full leaf frame");
 
       final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
       final PageReference key = new PageReference().setKey(321).setDatabaseId(0).setResourceId(0);
       cache.put(key, cached);
       assertEquals(ownedBytes + cached.estimatedCanonicalCacheRetainedHeapBytes(), cache.getCurrentWeightBytes(),
-          "a packed cache copy must be charged the native frame it will release, not its packed bytes");
+          "a decoded cache copy must be charged its entire native frame");
       cache.remove(key);
       assertEquals(0L, cache.getCurrentWeightBytes());
     }
   }
 
   /**
-   * An ordinary read that takes ownership of a decompression buffer must be charged that buffer, not
-   * the decompressed view inside it.
-   *
-   * <p>
-   * {@code DecompressionResult} carries both: {@code segment()} is the bounded view a page parses,
-   * and {@code backingBuffer()} is the pooled allocation its {@code releaser} frees — in production
-   * {@code FFILz4Compressor} builds exactly this pair as {@code buffer.asSlice(0, uncompressedSize)}
-   * over an {@code ALLOCATOR.allocate(...)} frame, so a ~34 KB image sits inside a 64 KiB frame.
-   * Taking {@code transferOwnership()} makes the page responsible for the whole frame, so recording
-   * the view leaves the rest of it outside every cache budget.
-   *
-   * <p>
-   * The result below is built from the real allocator in that same shape, so the expectation is the
-   * allocator's own answer for the image's size rather than anything the page reports. Both ownership
-   * handoffs are covered: the reviewer's wide-value leaf packs and takes the packed retain path,
-   * while a fixed-word projection leaf stays mode zero and takes the ordinary zero-copy slot handoff.
+   * Ordinary mode-zero reads transfer the whole decompression frame. Packed reads instead decode
+   * into their own ordinary frame and leave the input frame with the decompression scope.
    */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
@@ -216,21 +184,30 @@ final class HOTCompactFragmentReadTest {
         "this charge is only interesting when the frame exceeds the image: " + ownedBytes + " vs " + wire.length);
     MemorySegment.copy(wire, 0, backing, ValueLayout.JAVA_BYTE, 0L, wire.length);
     final MemorySegment view = backing.asSlice(0, wire.length);
-    final ByteHandler.DecompressionResult transferred =
-        new ByteHandler.DecompressionResult(view, backing, () -> allocator.release(backing), new AtomicBoolean(false));
-
-    try (HOTLeafPage page = assertInstanceOf(HOTLeafPage.class, new PagePersister().deserializePage(CONFIG,
-        new MemorySegmentBytesIn(view), SerializationType.DATA, transferred))) {
-      assertEquals(packed, page.hasPackedBody(), "the fixture must exercise the intended ownership handoff");
-      assertFalse(page.isCompactImage(), "an ordinary read keeps the transferred frame, it does not copy out of it");
+    final AtomicInteger releases = new AtomicInteger();
+    final ByteHandler.DecompressionResult transferred = new ByteHandler.DecompressionResult(view, backing, () -> {
+      releases.incrementAndGet();
+      allocator.release(backing);
+    }, new AtomicBoolean(false));
+    final HOTLeafPage decoded;
+    try (transferred) {
+      decoded = assertInstanceOf(HOTLeafPage.class, new PagePersister().deserializePage(CONFIG,
+          new MemorySegmentBytesIn(view), SerializationType.DATA, transferred));
+    }
+    assertEquals(packed ? 1 : 0, releases.get(), "only ordinary mode-zero reads transfer the input frame");
+    try (HOTLeafPage page = decoded) {
+      assertFalse(page.hasPackedBody(), "full reads restore ordinary decoded slots");
+      assertFalse(page.isCompactImage(), "a full read owns ordinary allocator-backed slots");
       final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
       final PageReference key = new PageReference().setKey(654).setDatabaseId(0).setResourceId(0);
       cache.put(key, page);
-      assertEquals(ownedBytes + page.estimatedCanonicalCacheRetainedHeapBytes(), cache.getCurrentWeightBytes(),
-          "a transferred decompression buffer must be charged in full, not as its decompressed view");
+      assertEquals((packed ? allocatorFrameFor(HOTLeafPage.DEFAULT_SIZE) : ownedBytes)
+          + page.estimatedCanonicalCacheRetainedHeapBytes(), cache.getCurrentWeightBytes(),
+          "charge the full allocator frame retained by the decoded leaf");
       cache.remove(key);
       assertEquals(0L, cache.getCurrentWeightBytes());
     }
+    assertEquals(1, releases.get(), "the input allocation is released exactly once");
   }
 
   /** What the allocator actually hands out for {@code bytes}, asked of the allocator itself. */
@@ -276,6 +253,38 @@ final class HOTCompactFragmentReadTest {
     }
     page.setCompleteDump(true);
     return page;
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void fullIdentityReadOwnsDecodedSlotsAndFixesSideReferenceIds(final boolean packed) throws IOException {
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("full-decoded")
+        .byteHandlerPipeline(new ByteHandlerPipeline()).build().setID(91);
+    final byte[] wire;
+    final byte[] ordinarySlots;
+    try (HOTLeafPage original = packed ? leaf(17) : fixedWordLeaf()) {
+      original.setPageReference(42, new PageReference().setKey(777));
+      wire = serialize(original);
+      ordinarySlots = original.slots().asSlice(0, original.getUsedSlotsSize()).toArray(ValueLayout.JAVA_BYTE);
+    }
+    final AtomicReference<byte[]> contents = new AtomicReference<>(frame(wire));
+    try (FileChannelReader reader = reader(contents, new ByteHandlerPipeline());
+        HOTLeafPage full = assertInstanceOf(HOTLeafPage.class, reader.read(reference(), config))) {
+      assertFalse(full.hasPackedBody());
+      assertEquals(allocatorFrameFor(packed ? HOTLeafPage.DEFAULT_SIZE : wire.length), full.getActualMemorySize(),
+          "mode-zero reads retain their original frame; packed reads own decoded slot capacity");
+      assertEquals(ordinarySlots.length, full.getUsedSlotsSize());
+      assertEquals(config.getDatabaseId(), full.getPageReference(42).getDatabaseId());
+      assertEquals(91, full.getPageReference(42).getResourceId());
+      Arrays.fill(wire, (byte) 0xa5);
+      try (HOTLeafPage replacement = leaf(1)) {
+        contents.set(frame(serialize(replacement)));
+      }
+      try (HOTLeafPage reused = assertInstanceOf(HOTLeafPage.class, reader.read(reference(), config))) {
+        assertEquals(1, reused.size());
+      }
+      assertArrayEquals(ordinarySlots, full.slots().asSlice(0, ordinarySlots.length).toArray(ValueLayout.JAVA_BYTE));
+    }
   }
 
   @Test
