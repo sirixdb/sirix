@@ -422,6 +422,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   // a transfer allocates nothing.
   private int[] transferCursor;
   private boolean[] transferExhausted;
+  private boolean[] transferReturned;
   private int[] runStart;
   private int[] runLength;
   private int[] runResult;
@@ -1079,6 +1080,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     }
     this.transferCursor = new int[reserved.length];
     this.transferExhausted = new boolean[reserved.length];
+    this.transferReturned = new boolean[reserved.length];
     this.runStart = new int[maxBatchSlots];
     this.runLength = new int[maxBatchSlots];
     this.runResult = new int[maxBatchSlots];
@@ -1643,20 +1645,18 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     for (int classIdx = 0; classIdx < current.length; classIdx++) {
       transferCursor[classIdx] = 0;
       transferExhausted[classIdx] = current[classIdx].granuleSlots == 0 || classIdx == excludedClass;
+      transferReturned[classIdx] = false;
     }
     long refunded = 0L;
-    int touchedClasses = 0;
     int source;
     while (refunded < shortfall && (source = classWithMostRecycledBytes(current)) >= 0) {
       final long batch = releaseBatch(current[source]);
       refunded += batch;
-      if (batch != 0L) {
-        touchedClasses |= 1 << source;
+      // MEM-402: one transfer per class that returned at least one slot.
+      if (batch != 0L && !transferReturned[source]) {
+        transferReturned[source] = true;
+        current[source].transfers.incrementAndGet();
       }
-    }
-    // MEM-402: one transfer per class that returned at least one slot.
-    for (int touched = touchedClasses; touched != 0; touched &= touched - 1) {
-      current[Integer.numberOfTrailingZeros(touched)].transfers.incrementAndGet();
     }
     return refunded;
   }
@@ -1785,19 +1785,16 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
 
   /**
    * Claim granule {@code mask} of {@code wordIndex} when all its slots are recycled, with the
-   * allocators' own primitives (MEM-103): one compare-and-set clears the bits, so a slot is never
-   * both claimed and allocated, then the matching recycled-count credits are taken. An allocator
-   * holding a credit it cannot spend gives it back after its bounded scan, so the credits are always
-   * there to take.
+   * allocators' own primitives (MEM-103): one compare-and-set on the recycled bit set clears the
+   * bits, so a slot is never both claimed and allocated, and the recycled count gives up their
+   * credits. An allocator that took one of those credits first finds no bit for it and returns it
+   * after its bounded scan, so the count is exact again once every scan has ended.
    */
   private static boolean claimGranule(final SizeClass c, final int wordIndex, final long mask, final int granule) {
     long bits = c.recycledSlots.get(wordIndex);
     while ((bits & mask) == mask) {
       if (c.recycledSlots.compareAndSet(wordIndex, bits, bits & ~mask)) {
-        int available;
-        do {
-          available = c.recycledCount.getAcquire();
-        } while (available < granule || !c.recycledCount.compareAndSet(available, available - granule));
+        c.recycledCount.addAndGet(-granule);
         c.inTransferCount.addAndGet(granule);
         return true;
       }
@@ -1806,27 +1803,26 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     return false;
   }
 
-  /** Set {@code length} bits from {@code start}; each bit must be clear. */
+  /** Set the {@code length} bits from {@code start}, word by word; each bit must be clear. */
   private static void setBits(final AtomicLongArray bitSet, final int start, final int length) {
-    int slotIdx = start;
-    final int end = start + length;
-    while (slotIdx < end) {
-      final int wordIndex = slotIdx >>> 6;
-      final int bitsInWord = Math.min(end - slotIdx, Long.SIZE - (slotIdx & 63));
-      final long mask = (bitsInWord == Long.SIZE
-          ? -1L
-          : (1L << bitsInWord) - 1L) << (slotIdx & 63);
-      long bits = bitSet.get(wordIndex);
-      while (true) {
-        if ((bits & mask) != 0L) {
-          throw new IllegalStateException("slot bits already present in word " + wordIndex);
-        }
-        if (bitSet.compareAndSet(wordIndex, bits, bits | mask)) {
-          break;
-        }
-        bits = bitSet.get(wordIndex);
+    final int firstWord = start >>> 6;
+    final int last = start + length - 1;
+    final int lastWord = last >>> 6;
+    for (int wordIndex = firstWord; wordIndex <= lastWord; wordIndex++) {
+      // Shift counts are taken mod 64: -1L << start keeps bits (start & 63)..63, and
+      // -1L >>> (63 - (last & 63)) keeps bits 0..(last & 63).
+      final long fromStart = wordIndex == firstWord
+          ? -1L << start
+          : -1L;
+      final long toLast = wordIndex == lastWord
+          ? -1L >>> (63 - (last & 63))
+          : -1L;
+      final long mask = fromStart & toLast;
+      // The bits are clear, so adding the mask sets exactly them.
+      final long before = bitSet.getAndAccumulate(wordIndex, mask, Long::sum);
+      if ((before & mask) != 0L) {
+        throw new IllegalStateException("slot bits already present in word " + wordIndex);
       }
-      slotIdx += bitsInWord;
     }
   }
 

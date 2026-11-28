@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -276,20 +277,65 @@ final class FrameSlotAllocatorFrameTransferTest {
     }
   }
 
+  /**
+   * Relief for a request that needs pressure: the listener gives it when the allocator asks, and a
+   * fallback thread gives it 300 ms later otherwise. A request that never asks therefore still ends
+   * soon, and the test sees who relieved it instead of waiting out the allocator's 10 s bound.
+   */
+  private static final class Relief implements AutoCloseable {
+    private final AtomicBoolean given = new AtomicBoolean();
+    private final AtomicBoolean byListener = new AtomicBoolean();
+    private final Runnable action;
+    private final Thread fallback;
+
+    Relief(final Runnable action) {
+      this.action = action;
+      this.fallback = new Thread(() -> {
+        try {
+          Thread.sleep(300L);
+        } catch (final InterruptedException interrupted) {
+          return;
+        }
+        if (given.compareAndSet(false, true)) {
+          action.run();
+        }
+      }, "mem-pressure-fallback");
+      fallback.setDaemon(true);
+      fallback.start();
+    }
+
+    /** Called from the pressure listener. */
+    void fromListener() {
+      if (given.compareAndSet(false, true)) {
+        byListener.set(true);
+        action.run();
+      }
+    }
+
+    boolean givenByListener() {
+      return byListener.get();
+    }
+
+    @Override
+    public void close() throws InterruptedException {
+      fallback.interrupt();
+      fallback.join();
+    }
+  }
+
   @Test
-  @DisplayName("MEM-103: a refused scratch reservation hands the listener its byte shortfall and no frame class")
-  void aScratchShortfallReachesTheListenerAsBytes() {
+  @DisplayName("MEM-103: a refused scratch reservation asks the listener for its byte shortfall before parking")
+  void aScratchShortfallReachesTheListenerAsBytes() throws InterruptedException {
     try (MemPoolFixture fixture = MemPoolFixture.create(4096L);
         PressureProbe pressure = MemPoolSeam.installPressureProbe()) {
       final List<FrameSlotAllocator.FrameSlot> owned = fixture.fill(SIXTY_FOUR);
-      pressure.onPressure(() -> {
-        if (!owned.isEmpty()) {
-          fixture.release(owned.remove(owned.size() - 1));
-        }
-      });
+      try (Relief relief = new Relief(() -> owned.get(owned.size() - 1).close())) {
+        pressure.onPressure(relief::fromListener);
 
-      assertTrue(fixture.reserveNonFrameMandatoryOrFail(64 * KIB));
+        assertTrue(fixture.reserveNonFrameMandatoryOrFail(64 * KIB));
 
+        assertTrue(relief.givenByListener(), "the reservation asked for pressure");
+      }
       final PressureRequest request = PressureRequest.decode(pressure.invocations().get(0));
       assertFalse(request.slotShortfall());
       assertEquals(64 * KIB, request.amount(), "charged - (L - s) with the frames at L");
@@ -298,22 +344,78 @@ final class FrameSlotAllocatorFrameTransferTest {
   }
 
   @Test
-  @DisplayName("MEM-103: a refused oversized allocation hands the listener its byte shortfall")
-  void anOversizedShortfallReachesTheListenerAsBytes() {
+  @DisplayName("MEM-103: a refused oversized allocation asks the listener for its byte shortfall")
+  void anOversizedShortfallReachesTheListenerAsBytes() throws InterruptedException {
     try (MemPoolFixture fixture = MemPoolFixture.create(4096L);
         PressureProbe pressure = MemPoolSeam.installPressureProbe()) {
       final List<FrameSlotAllocator.FrameSlot> owned = fixture.fill(SIXTY_FOUR);
-      pressure.onPressure(() -> {
-        for (int i = 0; i < 8 && !owned.isEmpty(); i++) {
-          fixture.release(owned.remove(owned.size() - 1));
+      final MemorySegment large;
+      try (Relief relief = new Relief(() -> {
+        for (int i = 1; i <= 8; i++) {
+          owned.get(owned.size() - i).close();
         }
-      });
+      })) {
+        pressure.onPressure(relief::fromListener);
 
-      final MemorySegment large = fixture.allocator.allocate(512 * KIB);
+        large = fixture.allocator.allocate(512 * KIB);
 
+        assertTrue(relief.givenByListener(), "the allocation asked for pressure");
+      }
       assertNotNull(large);
       assertEquals(512 * KIB, PressureRequest.decode(pressure.invocations().get(0)).amount());
       fixture.allocator.release(large);
+    }
+  }
+
+  @Test
+  @DisplayName("MEM-103: a frame refused for bytes asks the listener for a byte shortfall of its class before parking")
+  void aFrameByteShortfallReachesTheListener() throws InterruptedException {
+    try (MemPoolFixture fixture = MemPoolFixture.create(4096L);
+        PressureProbe pressure = MemPoolSeam.installPressureProbe()) {
+      final List<FrameSlotAllocator.FrameSlot> owned = fixture.fill(6);
+      final MemorySegment frame;
+      try (Relief relief = new Relief(() -> owned.get(owned.size() - 1).close())) {
+        pressure.onPressure(() -> {
+          if (!PressureRequest.decode(pressure.invocations().get(pressure.invocations().size() - 1)).slotShortfall()) {
+            relief.fromListener();
+          }
+        });
+
+        frame = fixture.allocator.allocate(64 * KIB);
+
+        assertTrue(relief.givenByListener(), "a byte shortfall was reported");
+      }
+      final PressureRequest request = PressureRequest.decode(pressure.invocations().get(0));
+      assertEquals(SIXTY_FOUR, request.requestingClass());
+      assertEquals(64 * KIB, request.amount());
+      fixture.allocator.release(frame);
+    }
+  }
+
+  @Test
+  @DisplayName("MEM-103: a frame whose class has no slot left asks the listener for one slot of its class")
+  void aFrameSlotShortfallReachesTheListener() throws InterruptedException {
+    final RecordingVirtualMemory vm = RecordingVirtualMemory.withOsPageBytes(4096L);
+    vm.capClassSlots(SIXTY_FOUR, 8);
+    try (MemPoolFixture fixture = MemPoolFixture.create(32 * MIB, vm);
+        PressureProbe pressure = MemPoolSeam.installPressureProbe()) {
+      final List<FrameSlotAllocator.FrameSlot> owned = fixture.allocate(SIXTY_FOUR, 8);
+      final MemorySegment frame;
+      try (Relief relief = new Relief(() -> owned.get(owned.size() - 1).close())) {
+        pressure.onPressure(() -> {
+          if (PressureRequest.decode(pressure.invocations().get(pressure.invocations().size() - 1)).slotShortfall()) {
+            relief.fromListener();
+          }
+        });
+
+        frame = fixture.allocator.allocate(64 * KIB);
+
+        assertTrue(relief.givenByListener(), "a slot shortfall was reported");
+      }
+      final PressureRequest request = PressureRequest.decode(pressure.invocations().get(0));
+      assertEquals(SIXTY_FOUR, request.requestingClass());
+      assertEquals(1L, request.amount());
+      fixture.allocator.release(frame);
     }
   }
 

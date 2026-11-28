@@ -108,7 +108,7 @@ final class ShardedPageCacheFrameClassEvictionTest {
     final ExecutorService executor = Executors.newSingleThreadExecutor();
     try {
       final Future<Boolean> elsewhere = executor.submit(() -> cache.evictOneFrameOfClass(SIXTY_FOUR));
-      assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertTrue(elsewhere.get()));
+      assertTimeoutPreemptively(Duration.ofSeconds(2), () -> assertTrue(elsewhere.get()));
       assertTrue(other.isClosed() || cache.size() == 0L);
     } finally {
       executor.shutdownNow();
