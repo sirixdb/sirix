@@ -11,11 +11,14 @@
     `descendantCounts` resource setting, fixed at creation, default on, and mandatory with hashes.
   - [TXN-901 to TXN-908](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness):
     - exact counts in every committed revision;
-    - per-operation maintenance along ancestor chains, with value updates never touching ancestors;
+    - per-operation maintenance along ancestor chains using actual record additions and removals
+      after XML normalization; value updates that add or remove no record never modify counts;
     - close-time computation of counts and hashes during streaming imports, replacing the
       commit-time postorder pass;
     - pinned open-container pages that flushes never write, with a bounded pressure spill that
-      re-reads each spilled page exactly once and never fails the import;
+      permits at most one re-read per spilled page per spanned commit boundary plus one at close,
+      bounded by spilled pages × (commit boundaries spanned + 1), counted in the work budget and
+      logged in one WARN summary, and never fails the import;
     - stamping at commit boundaries inside an import;
     - work and allocation budgets;
     - a CONV-302 write-path gate against today's default.

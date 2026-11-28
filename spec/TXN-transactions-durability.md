@@ -934,7 +934,7 @@ A listener exception MUST be logged and MUST NOT trigger automatic retry of that
 - **Code:** [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java); [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`getDescendantCount`; [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java)
 - **Verified by:** No existing test mapped. [JsonStructuralFuzzTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonStructuralFuzzTest.java) checks counts only on hashed resources. **Planned:** DescendantCountExactnessConformance: a property test for JSON and XML on resources with counts on and `hashKind` NONE, ROLLING and POSTORDER. It generates random sequences of every mutation kind in the TXN-902 table, mixed with streaming imports (TXN-903), explicit commits, auto-commits, rollbacks and reverts. After every operation, the writer's view is checked. After every commit, each committed revision is checked through a read-only transaction after cold reopen. The check compares every container's count with an independent oracle. The oracle counts the records of the subtree by walking first-child and right-sibling links under the definition below, and expects 0 for every leaf. The same content built with hashing on and off must hold identical counts. The same oracle checks every path-summary node against the path summary's own tree, after imports, path-creating inserts, removals that drop paths and moves that re-parent paths.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the captain on 2026-11-28 (Q1 A, Q2 A; JSON and XML follow the same rule). At this baseline counts are stored and maintained only when `hashKind` is not NONE (`case NONE` in `AbstractNodeHashing` does nothing). On the 1.0 default, every count therefore reads 0. The XML remove path that merges text nodes decrements ancestor counts even under NONE and POSTORDER (`XmlNodeTrxImpl`, the branch guarded by `!rollingHash`). XML counts on such a resource can therefore drop below zero. TXN-902 forbids both the modification and the negative value.
+- **Gap/note:** Decided by the captain on 2026-11-28 (Q1 A, Q2 A; JSON and XML follow the same rule). At this baseline counts are stored and maintained only when `hashKind` is not NONE (`case NONE` in `AbstractNodeHashing` does nothing). On the 1.0 default, every count therefore reads 0. The XML remove path that merges text nodes decrements ancestor counts even under NONE and POSTORDER (`XmlNodeTrxImpl`, the branch guarded by `!rollingHash`). Counts under NONE or POSTORDER can therefore become inexact or negative. TXN-902 forbids count modifications when counts are off and requires the exact removal/merge delta when counts are on, under every hash kind; counts may never be negative.
 
 On a resource whose `descendantCounts` is true (CONF-110), the descendant count of a container
 record (FMT-501) is the number of counted records in its subtree, excluding the record itself.
@@ -965,7 +965,7 @@ the exact count in every path node. On a resource without counts, path nodes sto
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java):`adaptHashesWithAdd`, `adaptHashesWithRemove`, `adaptHashedWithUpdate`, `rollingAdd`, `rollingRemove`; [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java):`capturePath`, `finish`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`moveSubtreeToFirstChild`, `copySubtreeAsFirstChild`
-- **Verified by:** No existing test mapped. **Planned:** DescendantCountMaintenanceConformance, a table-driven test with one row per mutation kind in the table below, for JSON and XML. Each row runs at anchor depths 1, 2 and 8, with counts on and `hashKind` NONE and ROLLING. After each operation returns, the test compares every container in the writer's view with the TXN-901 oracle. With NONE, a record-modification counter must show that exactly the containers in the row's last column were modified for counts. The zero-delta rows must show no container modification. A rollback right after each row must restore the previous counts. A regression row targets XML: on a resource without counts, under `hashKind` NONE and POSTORDER, it removes a node between two text nodes. The text nodes merge, no record's count may change, and no count anywhere may be negative. The numeric work bounds belong to TXN-907.
+- **Verified by:** No existing test mapped. **Planned:** DescendantCountMaintenanceConformance, a table-driven test with one row per mutation kind in the table below, for JSON and XML. Each row runs at anchor depths 1, 2 and 8, with counts on and `hashKind` NONE and ROLLING. After each operation returns, the test compares every container in the writer's view with the TXN-901 oracle. With NONE, a record-modification counter must show that exactly the containers in the row's last column were modified for counts. Rows with zero net delta on every ancestor must show no container modification. A rollback right after each row must restore the previous counts. XML normalization rows cover copying text into adjacent text (no new record), replacing `x` in `<r>a<x/>b</r>` with text (two records removed), `setValue("")` on text (one record removed), and moving `x` into `dst` in `<r>a<x/>b<dst/></r>` (`r` changes from 4 descendants to 3, and `dst` from 0 to 1). The move must modify the common ancestor `r` for counts. A counts-off regression under `hashKind` NONE removes a node between two text nodes: the texts merge and no count is modified. The same removal runs with counts on and POSTORDER and must subtract the removed subtree size plus the merged-away text record from every ancestor. No count may become negative. The numeric work bounds belong to TXN-907.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Decided by the captain on 2026-11-28 (Q1 A): per-operation maintenance, as for hashes today, so counts are exact at all times while the touched pages are still in memory. A delta table applied on page flush, read or commit (option Q1 B) returns only if TXN-908's gate fails for this design. Bundling the work at commit (Q1 C) was dropped, because a long transaction's pages may already have been flushed.
 
@@ -975,24 +975,29 @@ writer's own reads, and a commit at any point, therefore see exact counts. Maint
 per operation, while the affected records are still in the transaction's intent log. It MUST NOT
 be deferred to commit.
 
-Each operation MUST apply its delta only along the affected ancestor chains, with at most one count
-modification per container whose count changes. It MUST NOT read a sibling or descendant record to
-compute the delta. The size of an inserted, removed or moved subtree is the count already stored at
-its root, plus one. The deltas in this table are incorporated into the requirement (*s* is the
-stored count of the subtree root concerned):
+Each operation MUST apply its net delta only along the affected ancestor chains, with at most one
+count modification per container whose count changes. The delta for each container MUST equal the
+number of counted records actually added to its subtree minus those actually removed, after XML
+normalization. This includes adjacent-text merges and removal of text whose value becomes empty.
+Count maintenance MUST NOT read a sibling or descendant record solely to compute the delta; it
+MUST use the stored subtree count and the record additions and removals already known to the
+mutation. A subtree's size is its root's stored count plus one (a leaf's count is derived as 0).
+The deltas in this table are incorporated into the requirement (*s* is the stored count of the
+subtree root concerned):
 
 | Operation | Count delta | Containers modified for counts |
 |---|---|---|
-| insert a leaf or an empty container | +1 | every ancestor of the new record |
-| insert or copy a subtree outside a streaming import | +(*s* + 1) | every ancestor of the new subtree root; the counts inside the subtree are computed while it is written |
-| remove a record or subtree | −(*s* + 1) | every ancestor of the removed root |
-| move a subtree | −(*s* + 1) on the old position's chain, +(*s* + 1) on the new position's chain | each ancestor of exactly one of the two positions; a common ancestor's count does not change and it MUST NOT be modified for counts |
-| replace a subtree, or change a JSON value's type (JAPI-301) | (*s*new + 1) − (*s*old + 1) | every ancestor of the replaced position, only when the delta is nonzero |
+| insert a leaf or an empty container | actual counted records added minus removed after normalization; +1 without normalization | every ancestor whose net count changes |
+| insert or copy a subtree outside a streaming import | actual counted records added minus removed after normalization; +(*s* + 1) without normalization | every ancestor whose net count changes; counts inside the new subtree are computed while it is written |
+| remove a record or subtree | −(*s* + 1), minus any additional counted records removed by normalization | every ancestor whose net count changes |
+| move a subtree | −(*s* + 1) on the old position's chain, +(*s* + 1) on the new position's chain, plus each chain's net normalization delta | every ancestor whose net count changes, including common ancestors when text merges remove records; a common ancestor with zero net delta MUST NOT be modified for counts |
+| replace a subtree, or change a JSON value's type (JAPI-301) | actual counted records added minus removed after normalization; (*s*new + 1) − (*s*old + 1) without normalization | every ancestor whose net count changes, including common ancestors of the replaced records and merged text |
 | XML remove that merges the two adjacent text nodes | −(*s* + 1) − 1 | every ancestor of the removed root |
-| XML text insert merged into an adjacent text node | 0 | none |
-| value update, same-kind scalar replacement, name change, XML attribute or namespace insert, remove or value change | 0 | none |
+| XML text insert or copy merged into an adjacent text node, removing no existing record | 0 | none |
+| value update or same-kind scalar replacement that adds or removes no counted record; name change; XML attribute or namespace insert, remove or value change | 0 | none |
+| XML text value set to empty, removing its record | −1, minus any additional counted records removed by normalization | every ancestor whose net count changes |
 
-The zero-delta rows MUST NOT modify any ancestor for counts. With node hashing on, hash
+An operation MUST NOT modify any ancestor whose net count delta is zero. With node hashing on, hash
 maintenance still modifies ancestors for these operations, as it does today. This requirement
 constrains only the count work.
 
@@ -1007,7 +1012,7 @@ transaction rollback-only, rather than store the negative value.
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`setBulkInsertion`, `adaptHashesInPostorderTraversal`, `postOrderTraversalHashes`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`insertSubtree`, `postOrderTraversalHashes`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`insertSubtreeInternal`, `repairBulkInsertHashes`; [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java):`addNewSubtree`; [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java); [KotlinJsonStreamingShredder.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/KotlinJsonStreamingShredder.kt); [BulkJsonTreeAssembler.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonTreeAssembler.java):`closeContainer`, `refuseUnsupportedShape`; [ParallelBulkJsonImporter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/ParallelBulkJsonImporter.java):`refuseUnsupportedShape`
-- **Verified by:** No existing test mapped. [BulkAssemblyEquivalenceOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/BulkAssemblyEquivalenceOracleTest.java) is the precedent for comparing an import path with the cursor path. **Planned:** StreamingImportEquivalenceConformance. Corpora: a flat array of 100,000 scalars; 10,000 objects nested to depth 64; a mixed JSON document; an XML document with attributes, namespaces and mixed text. Each corpus is imported through every streaming path: `insertSubtreeAs*` in every position under a non-root anchor at depth 3, the REST streaming shredder, the bulk page assembler, and the parallel importer with 1 and 4 workers. The test compares the stored counts record by record with the TXN-901 oracle. With hashing on, it compares the stored hashes with those of the same records inserted one at a time in document order in an ordinary transaction (TXN-902). It also runs, on JSON and XML, a non-streamed edit inside bulk mode between two imports. The bulk page assembler and the parallel importer must accept a resource with counts on and hashing off. A parse error part-way through leaves the transaction rollback-only and the previous revision's counts intact.
+- **Verified by:** No existing test mapped. [BulkAssemblyEquivalenceOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/BulkAssemblyEquivalenceOracleTest.java) is the precedent for comparing an import path with the cursor path. **Planned:** StreamingImportEquivalenceConformance. Corpora: a flat array of 100,000 scalars; 10,000 objects nested to depth 64; a mixed JSON document; an XML document with attributes, namespaces and mixed text. Each corpus is imported through every streaming path: `insertSubtreeAs*` in every position under a non-root anchor at depth 3, the REST streaming shredder, the bulk page assembler, and the parallel importer with 1 and 4 workers. Child-mode cases also insert into an existing empty container `P`: importing `[1]` into a JSON array increases `P`'s count by 2, and importing `<x/>` into an XML element increases it by 1. The test compares the stored counts record by record with the TXN-901 oracle. With hashing on, it compares the stored hashes with those of the same records inserted one at a time in document order in an ordinary transaction (TXN-902). It also runs, on JSON and XML, a non-streamed edit inside bulk mode between two imports. The bulk page assembler and the parallel importer must accept a resource with counts on and hashing off. A parse error part-way through leaves the transaction rollback-only and the previous revision's counts intact.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Decided by the captain on 2026-11-28 (Q1b A). Today a bulk import computes hashes and counts after the fact. XML runs a postorder traversal over the inserted subtree (`adaptHashesInPostorderTraversal`). JSON outside auto-commit runs a repair walk (`JsonHashingMutation.addNewSubtree`, which builds a `PostOrderAxis`). JSON with auto-commit maintains them per insert. Both walks read back pages that a storage-only epoch may already have flushed. The JSON repair walk computes a container's own hash from the finished record, while the per-operation path takes it when the record is created, so today the two can store different hashes for the same content. The bulk page assembler and the parallel importer refuse any resource with hashing on, and maintain no counts.
 
@@ -1025,9 +1030,12 @@ compute counts, and hashes when hashing is on, at each container's close:
    add the closed container's count + 1 and its final hash to the parent's running values.
 3. A count MUST NOT be derived from node-key arithmetic: XML attribute and namespace records, and
    other allocations, share the key space.
-4. When the import's outermost subtree root closes, each ancestor of the insertion anchor MUST be
-   modified exactly once with the total delta, as in TXN-902's insert row, not once per imported
-   record.
+4. The affected chain runs from the imported root's parent through the document root, inclusive.
+   In child modes it includes the insertion container itself; in sibling modes it starts at the
+   sibling's parent. When the import's outermost subtree root closes, each container on this chain
+   whose count changes MUST be modified exactly once with the net delta since the last commit
+   boundary, or since the import began if none occurred, as in TXN-902's insert row, not once per
+   imported record.
 
 The result MUST equal what TXN-902 produces when the same records are inserted one at a time in
 document order: identical counts on every container and, with hashing on, identical stored hashes.
@@ -1055,9 +1063,9 @@ when it closes and at every commit boundary (TXN-905).
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`flushIntermediateAsyncEpoch`, `supportsStorageEpochRotation`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`asyncFlushStorageEpoch`, `asyncFlush`, `isStorageEpochLogBoundaryReached`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java); [PageContainer.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageContainer.java)
-- **Verified by:** No existing test mapped. **Planned:** OpenContainerPinConformance. JSON and XML streaming imports write at least eight times the storage-epoch intent-log bound, which the test sets small. They keep containers open across many epochs: a top-level array of 100,000 objects, and a chain of depth 256 with 2,000 leaves before each nested opening. Each runs in a plain transaction (storage-only epochs) and in KEEP_OPEN_ASYNC_FLUSH. The page writer's pinned and spilled counters must show four things. No page that holds an open container is written or released while that container is open. Pages without open containers do spill. The peak pinned count never exceeds the number of open containers. All counts are exact after commit and cold reopen. A separate pathological fixture opens containers deeper than the pin capacity, on distinct pages: a chain of depth 4,096 with more than one page of leaves before each nested opening. The import must succeed with exact counts and hashes after cold reopen. Four counters must agree: pressure spills happen only when admitting a pinned page would exceed the bound; the pinned set never exceeds the capacity; each pressure-spilled page is re-read exactly once; and pressure re-reads equal pressure spills. The single WARN summary line must be logged. A fixture deep enough to need pins but within the capacity must show zero pressure spills and zero re-reads, and no log line.
+- **Verified by:** No existing test mapped. **Planned:** OpenContainerPinConformance. JSON and XML streaming imports write at least eight times the storage-epoch intent-log bound, which the test sets small. They keep containers open across many epochs: a top-level array of 100,000 objects, and a chain of depth 256 with 2,000 leaves before each nested opening. Each runs in a plain transaction (storage-only epochs) and in KEEP_OPEN_ASYNC_FLUSH. The page writer's pinned and spilled counters must show four things. No page that holds an open container is written or released while that container is open. Pages without open containers do spill. The peak pinned count never exceeds the number of open containers. All counts are exact after commit and cold reopen. A separate pathological fixture opens containers deeper than the pin capacity, on distinct pages: a chain of depth 4,096 with more than one page of leaves before each nested opening. The import must succeed with exact counts and hashes after cold reopen. The fixture runs both without intermediate commits and with still-open spilled pages spanning multiple auto-commit and KEEP_OPEN_ASYNC_COMMIT boundaries. Counters must show pressure spills only when admitting a pinned page would exceed the bound, pins within capacity, and at most one pressure re-read per spilled page at each commit boundary it spans plus one at close. Every intermediate revision must hold exact counts and hashes after cold reopen. Total pressure re-reads must stay within TXN-904's bound, and the single WARN summary line must report them and the bound. A fixture deep enough to need pins but within the capacity must show zero pressure spills and zero re-reads, and no log line.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the captain on 2026-11-28 (Q1b A, and the accepted default that background and epoch flushes never write pinned pages). The comment in `flushIntermediateAsyncEpoch` records the hazard this requirement closes: disabling incremental maintenance at a storage-only epoch would freeze ancestor hashes and counts, because no re-instantiation or postorder repair follows. The pressure spill is decided by the captain's review of 2026-11-28. An import never fails because of pins: when the pins alone would exceed the intent-log bound, which only a pathologically deep document causes, the deepest pinned pages are written out and each is read back exactly once at close. Growing past the bound is excluded by MEM.
+- **Gap/note:** Decided by the captain on 2026-11-28 (Q1b A, and the accepted default that background and epoch flushes never write pinned pages). The comment in `flushIntermediateAsyncEpoch` records the hazard this requirement closes: disabling incremental maintenance at a storage-only epoch would freeze ancestor hashes and counts, because no re-instantiation or postorder repair follows. The pressure spill is decided by the captain's review of 2026-11-28. An import never fails because of pins: when the pins alone would exceed the intent-log bound, which only a pathologically deep document causes, the deepest pinned pages are written out. Each spilled page may be read back once per commit boundary it spans to stamp exact metadata, plus once at close. TXN-907 counts these bounded pressure re-reads. Growing past the bound is excluded by MEM.
 
 During a streaming import, every record page that holds a still-open container record created by
 the import MUST stay in memory and modifiable until that container closes. The page is a
@@ -1076,16 +1084,22 @@ which only a pathologically deep document causes, the writer MUST make a *pressu
 1. It MUST write out the one pinned page whose open container is deepest. Each page written out
    this way is one pressure spill. No pressure spill MAY happen while admitting a page keeps the
    pinned set within the capacity, so each admission makes at most one pressure spill.
-2. A pressure-spilled page MUST be read back exactly once, when the first container it holds
-   closes. That container's count and hash are then stored and the parent's running values updated,
-   as TXN-903 requires. If the page still holds open containers, it is pinned again.
-3. The number of pressure re-reads of an import MUST therefore equal its number of pressure spills.
-   Both are at most the number of pin admissions made while the pinned set was at capacity, which
-   is the bound on re-reads. An import whose open-container pages never exceed the capacity makes
-   zero pressure spills and zero pressure re-reads.
+2. A pressure-spilled page MAY be read back at most once at each commit boundary it spans, to
+   stamp the exact counts and hashes required by TXN-905, and once when the first container it
+   holds closes. At close, that container's count and hash MUST be stored and the parent's running
+   values updated as TXN-903 requires. If the page still holds open containers at close, it is
+   pinned again under the same capacity bound. Commit stamping MUST NOT add a page to the pinned
+   set unless capacity permits.
+3. For each pressure spill, let *b* be the number of commit boundaries the page spans before
+   that close. Pressure re-reads MUST be at most the sum of (*b* + 1) over pressure spills,
+   hence at most spilled pages × (commit boundaries spanned + 1), using the maximum boundaries
+   spanned by any spill. A repeated spill of the same page counts separately. An import whose
+   open-container pages never exceed the capacity MUST make zero pressure spills and zero
+   pressure re-reads.
 4. Pressure spills and pressure re-reads MUST be counted by work counters (TXN-907). An import that
    made at least one pressure spill MUST log one WARN line when it ends, giving the number of
-   pressure spills, the number of re-reads, the maximum nesting depth and the pin capacity.
+   pressure spills, the number of re-reads, the reread bound, the maximum nesting depth and the pin
+   capacity.
 
 Counts and hashes after a pressure spill MUST equal those of an import that spilled nothing. An
 epoch boundary MUST NOT stop or freeze count or hash maintenance: counts are exact at the end of
@@ -1097,18 +1111,22 @@ the import however many epochs it spans.
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`reInstantiate`, `checkAccessAndCommitForInsert`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`insertSubtreeInternal` (`perInsertHashAdaptation`)
-- **Verified by:** No existing test mapped. **Planned:** ImportCommitBoundaryConformance. JSON and XML imports auto-commit every 1,000 and every 7 records, and also run under KEEP_OPEN_ASYNC_COMMIT, with `hashKind` NONE and ROLLING. After the import, and again after a cold reopen, the test opens every intermediate revision read-only. It compares each container's count with the oracle on that revision's content. With ROLLING it compares each container's hash with a per-operation reference that inserted the same prefix and committed. A record-modification counter must show at most one modification per open container and per anchor ancestor at each boundary.
+- **Verified by:** No existing test mapped. **Planned:** ImportCommitBoundaryConformance. JSON and XML imports auto-commit every 1,000 and every 7 records, and also run under KEEP_OPEN_ASYNC_COMMIT, with `hashKind` NONE and ROLLING. After the import, and again after a cold reopen, the test opens every intermediate revision read-only. It compares each container's count with the oracle on that revision's content. With ROLLING it compares each container's hash with a per-operation reference that inserted the same prefix and committed. A record-modification counter must show at most one modification per open container and per container on the affected chain of TXN-903 at each boundary. Child-mode cases insert into an existing empty container; sibling-mode cases run in both directions. The pressure-spill fixture of TXN-904 also checks these boundaries.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** This follows from TXN-901 (every committed revision is exact) together with TXN-903. Today an auto-committing JSON import keeps exact intermediate revisions by maintaining hashes per insert, for the reason given in `insertSubtreeInternal`: a final repair cannot fix revisions already published.
 
 A revision can be published while a streaming import is still running: by an auto-commit after
 `maxNodeCount` modifications, by a KEEP_OPEN_ASYNC_COMMIT epoch, or by any other commit that does
 not end the import. In that revision, every container that is open at that point and every
-ancestor of the insertion anchor MUST carry the exact count of the content the revision contains,
-and with hashing on the exact hash, as TXN-901 requires of every committed revision. Each boundary
-MUST cost at most one record modification per open container and per anchor ancestor, with no
-traversal of imported content. The import then continues in the successor transaction with its
-running values intact, and later closes overwrite the stamped values in the later revision.
+container on the affected chain from the imported root's parent through the document root,
+inclusive, MUST carry the exact count of the content the revision contains, and with hashing on
+the exact hash, as TXN-901 requires of every committed revision. Each boundary MUST cost at most
+one record modification per open container and per container on that chain, with no traversal of
+imported content. A pressure-spilled still-open container page MAY be re-read once at the boundary
+under TXN-904's bound; its exact metadata MUST be stamped before publication. An open-container
+page that has not pressure-spilled MUST NOT be re-read for stamping. The import then continues in
+the successor transaction with its running values intact, and later closes overwrite the stamped
+values in the later revision.
 Storage-only epochs and asynchronous flushes publish nothing and need no stamping. An
 auto-committing import therefore uses close-time computation, not per-insert ancestor maintenance.
 
@@ -1142,22 +1160,29 @@ Rollback MUST discard those running values, so a later import in the same writer
 
 With counts on and `hashKind` NONE:
 
-1. Inserting or removing a leaf at depth *d* in an ordinary transaction MUST modify exactly *d*
-   container records for counts and read at most *d* + *c* records. It MUST NOT read a sibling or
-   descendant record. With counts off it MUST make zero count modifications.
-2. A move MUST make exactly as many count modifications as there are ancestors of exactly one of
-   its two positions. Removing a subtree whose root is at depth *d* MUST make exactly *d* count
-   modifications, whatever the subtree's size.
-3. A value update, a name change, and an XML attribute or namespace operation MUST make zero
-   container modifications for counts.
+1. Inserting or removing a leaf at depth *d* in an ordinary transaction without normalization
+   MUST modify exactly *d* container records for counts and read at most *d* + *c* records. Count
+   work MUST NOT read a sibling or descendant solely to compute a delta. With counts off it MUST
+   make zero count modifications.
+2. Every insert, copy, remove, move or replace, including XML normalization, MUST make exactly one
+   count modification per ancestor whose net counted-record delta is nonzero, and none for other
+   ancestors. Without normalization, a move therefore modifies exactly the ancestors of only one
+   of its two positions, and removing a subtree at depth *d* makes exactly *d* count modifications,
+   whatever the subtree's size. Text merges after a move or replacement MUST also modify common
+   ancestors whose counts change.
+3. A value update or same-kind scalar replacement that adds or removes no counted record, a name
+   change, and an XML attribute or namespace operation MUST make zero container modifications for
+   counts. An empty-text value update that removes a record MUST obey clause 2.
 4. A streaming import of at least eight times the storage-epoch intent-log bound, including its
-   commit, MUST load from storage only the document record pages that hold the insertion anchor's
-   ancestor chain and its boundary records, plus at each commit boundary at most the pages of the
-   open containers, plus the pressure re-reads of TXN-904. Pressure re-reads MUST equal pressure
-   spills, and both MUST be zero when the import's open-container pages fit within the pin
-   capacity. Apart from pressure re-reads, the number of page loads MUST have no term in the
-   import's size. The same MUST hold with ROLLING hashing. A positive control MUST show that the counter sees the work: reading
-   the imported subtree back after the import loads at least one page per spilled page.
+   commit, MUST load from storage only the document record pages that hold the affected chain
+   from the imported root's parent through the document root, inclusive, and its boundary records,
+   plus the pressure re-reads of TXN-904. Every read of a pressure-spilled open-container page,
+   including commit stamping, MUST count as a pressure re-read. Pressure re-reads MUST stay within
+   TXN-904's sum of (*b* + 1), bounded by spilled pages × (commit boundaries spanned + 1). Spills and pressure re-reads MUST both be zero when the
+   import's open-container pages fit within the pin capacity. Apart from pressure re-reads, the
+   number of page loads MUST have no term in the import's size. The same MUST hold with ROLLING
+   hashing. A positive control MUST show that the counter sees the work: reading the imported
+   subtree back after the import loads at least one page per spilled page.
 5. After warm-up, count maintenance in an ordinary transaction MUST allocate zero bytes per
    operation. The count and hash bookkeeping of a streaming import MUST have no term in its record
    count: the allocation for 4*N* records minus the allocation for *N* records stays within the
@@ -1300,7 +1325,7 @@ interruption, stalled workers and stale-forward secondary beacons.
   is chosen here and no claim is made about which consumers are affected; the audit is filed
   separately.
 - TXN-404: fail-fast reader identification/admission fencing is decided; implementation and race tests remain pending. TXN-613/614 define the decided backup start snapshot and fail-fast drop policy.
-- TXN-901–908: descendant-count maintenance is decided (captain interview of 2026-11-28) and unimplemented: per-operation maintenance under the `descendantCounts` gate, close-time computation that replaces the postorder pass and the JSON repair walk, open-container pinning, stamping at commit boundaries, the budgets and the timed gate. The captain's review of 2026-11-28 settled the remaining choices: a pressure spill with exactly one re-read per spilled page instead of a failed import (TXN-904), refusal on leaves as well as containers (JAPI-112), and path-summary counts under the same `descendantCounts` gate (FMT-501).
+- TXN-901–908: descendant-count maintenance is decided (captain interview of 2026-11-28) and unimplemented: per-operation maintenance under the `descendantCounts` gate, close-time computation that replaces the postorder pass and the JSON repair walk, open-container pinning, stamping at commit boundaries, the budgets and the timed gate. The captain's review of 2026-11-28 settled the remaining choices: a pressure spill with at most one re-read per spanned commit boundary plus one at close, bounded and counted by TXN-904 and TXN-907 and reported in one WARN summary, instead of a failed import, refusal on leaves as well as containers (JAPI-112), and path-summary counts under the same `descendantCounts` gate (FMT-501).
 - The three commit outcomes and CommitOutcomeUnknownException, IN_MEMORY marker exclusion, current-head revert append,
   copying `$derived` and the hook model are decided, not open alternatives.
 
@@ -1369,10 +1394,10 @@ Neither model nor a crash CI lane is delivered by this chapter.
 | TXN-805 | See [requirement mapping](#txn-805--revision-token-replay-and-bounded-queue). | partial |
 | TXN-806 | See [requirement mapping](#txn-806--listener-failure-and-callback-view-ownership). | partial |
 | TXN-901 | No existing test mapped. **Planned:** DescendantCountExactnessConformance: random mutation, import, commit, rollback and revert sequences for JSON and XML under three hash kinds; every container and every path-summary node against an independent traversal oracle in the writer's view and in every committed revision after cold reopen. | proposed |
-| TXN-902 | No existing test mapped. **Planned:** DescendantCountMaintenanceConformance: one row per operation kind at depths 1, 2 and 8; exact counts, the exact set of containers modified, zero-delta rows modify none, rollback restores. | proposed |
+| TXN-902 | No existing test mapped. **Planned:** DescendantCountMaintenanceConformance: one row per operation kind at depths 1, 2 and 8; exact counts, the exact set of containers modified, zero-delta rows modify none, XML normalization covers insert/copy, remove, move, replace and empty-text updates, legal counts-off/NONE and counts-on/POSTORDER regressions, rollback restores. | proposed |
 | TXN-903 | No existing test mapped. **Planned:** StreamingImportEquivalenceConformance: every streaming path for JSON and XML; counts against the oracle and hashes against one-at-a-time insertion; assembler and parallel importer accept counts; mid-stream failure leaves the previous revision intact. | proposed |
-| TXN-904 | No existing test mapped. **Planned:** OpenContainerPinConformance: imports eight times the intent-log bound in plain and KEEP_OPEN_ASYNC_FLUSH transactions; open-container pages never written or released, others spill, peak pins at most the open containers, exact counts after reopen; an over-deep fixture succeeds with re-reads equal to pressure spills, each spilled page re-read once, one WARN line, and zero of either within capacity. | proposed |
-| TXN-905 | No existing test mapped. **Planned:** ImportCommitBoundaryConformance: auto-commit every 1,000 and every 7 records and KEEP_OPEN_ASYNC_COMMIT; every intermediate revision exact in counts and hashes; at most one modification per open container and anchor ancestor per boundary. | proposed |
+| TXN-904 | No existing test mapped. **Planned:** OpenContainerPinConformance: imports eight times the intent-log bound in plain and KEEP_OPEN_ASYNC_FLUSH transactions; open-container pages never written or released, others spill, peak pins at most the open containers, exact counts after reopen; an over-deep fixture spans commit boundaries with exact intermediate metadata, at most one re-read per spilled page per spanned boundary plus one at close, the TXN-904 total bound, one WARN line reporting counts and bound, and zero spills or pressure re-reads within capacity. | proposed |
+| TXN-905 | No existing test mapped. **Planned:** ImportCommitBoundaryConformance: auto-commit every 1,000 and every 7 records and KEEP_OPEN_ASYNC_COMMIT; every intermediate revision exact in counts and hashes; at most one modification per open container and per container from the imported root's parent through the document root, inclusive, per boundary; child and both sibling modes, including spilled open containers. | proposed |
 | TXN-906 | No existing test mapped. **Planned:** DescendantCountRecoveryConformance: rollback after every operation and mid-import, crash injection mid-import and between commit phases, revert then mutate. | proposed |
 | TXN-907 | No existing test mapped. **Planned:** `DescendantCountWorkBudgetTest`, `StreamingImportReReadBudgetTest`, `DescendantCountAllocationBudgetTest` with positive controls (CONV-301). | proposed |
 | TXN-908 | No existing test mapped. **Planned:** CONV-302 timed comparison of `DescendantCountWriteBenchmark`: single-insert commits, bulk import and deletes for JSON and XML, counts on and off against today's default, plus a hashed import that must improve. | proposed |
