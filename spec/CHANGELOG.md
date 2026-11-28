@@ -16,9 +16,13 @@
     - close-time computation of counts and hashes during streaming imports, replacing the
       commit-time postorder pass;
     - a pin reservation sized from the JSON/XML nesting limit, outside the storage-epoch
-      intent-log bound, held in the intent log's pinned region; a page is unpinned at container
-      close to a new flushable identity with a forwarding link; flushes never write pinned pages
-      and fitting imports make zero re-reads;
+      intent-log bound, held in the intent log's pinned region; lazy pinning only at background or
+      storage-epoch flushes for containers still open then, never for containers opened and closed
+      between flushes; pin/unpin events are O(flushes × depth); a page is unpinned after container
+      close and frontier updates to a new flushable identity with a forwarding link; the released
+      slot and forwarding entry retire once a later flush writes the page and durably publishes
+      its disk location, with no unresolved old handle; flushes never write pinned pages and
+      fitting imports make zero re-reads;
       exhaustion uses ordinary page-cache reads whenever needed, with every re-read counted and
       reported as "reservation exhausted at depth N, M pages re-read", without a fixed reread
       schedule or bound and without failing the import; this decision of 2026-11-28 replaces the
@@ -26,7 +30,10 @@
     - frontier hash correction when sibling links change, including fused primitive members,
       replacing earlier contributions in parent sums and forest aggregates before publication;
     - stamping at commit boundaries inside an import;
-    - work and allocation budgets;
+    - work and allocation budgets with no bookkeeping term in record count: import pin slots and
+      forwarding entries are bounded by O(depth); if safe retirement cannot be proven, the
+      implementation PR must justify the explicit O(flushes × depth) alternative; lazy pinning
+      and retirement were approved by the captain on 2026-11-28 ("Ok");
     - a CONV-302 write-path gate against today's default.
   - [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal): the builder
     option, `hasDescendantCounts()`, and a refusing `getDescendantCount()`.
