@@ -20,6 +20,17 @@
     {"benchmark": "PageSerializeBenchmark.serialize", "params": {"slots": "1000"}, "batch": 500},
     {"benchmark": "PageSerializeBenchmark.deserialize", "params": {"slots": "1000"}, "batch": 500},
     {"benchmark": "StringRegionDictionaryBenchmark.addValues", "params": {"lengths": "SHORT", "distinct": "1024"}, "batch": 1000},
-    {"benchmark": "BitmapReferencesPageBenchmark.randomLookup", "params": {"populationCount": "500", "populationPattern": "dense"}, "batch": 5000000}
+    {"benchmark": "BitmapReferencesPageBenchmark.randomLookup", "params": {"populationCount": "500", "populationPattern": "dense"}, "batch": 5000000},
+    {"benchmark": "HotInMemoryReadBenchmark.pointGet", "params": {}, "batch": 100000},
+    {"benchmark": "HotInMemoryReadBenchmark.pointGetHotKeys", "params": {}, "batch": 100000},
+    {"benchmark": "HotInMemoryReadBenchmark.lowerBoundSeek", "params": {}, "batch": 100000},
+    {"benchmark": "HotWriterSiblingReadBenchmark.appendsBesideCommittedLeavesThenCommit", "params": {}, "batch": 5},
+    {"benchmark": "JsonWritePathBenchmark.insertNumberAsRightSiblingCommit", "params": {}, "batch": 20},
+    {"benchmark": "JsonWritePathBenchmark.insertStringAsRightSiblingCommit", "params": {"payloadKind": "HIGH_ENTROPY"}, "batch": 20},
+    {"benchmark": "JsonWritePathBenchmark.insertObjectRecordStringAsRightSiblingCommit", "params": {"payloadKind": "HIGH_ENTROPY"}, "batch": 20},
+    {"benchmark": "ChicagoShredderBenchmark.chicagoShredder", "params": {"inputJsonPath": "chicago-subset.json"}, "batch": 2},
+    {"benchmark": "JsonDocumentReadBenchmark.moveToNodeKey", "params": {"records": "10000"}, "batch": 100000},
+    {"benchmark": "JsonDocumentReadBenchmark.firstChildRightSiblingWalk", "params": {"records": "10000"}, "batch": 100000},
+    {"benchmark": "JsonDocumentReadBenchmark.descendantScan", "params": {"records": "10000"}, "batch": 100000}
   ]
 }

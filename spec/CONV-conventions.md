@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, and the timed acceptance verdict with its results ledger and nightly trend tier (CONV-302 to CONV-304). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, and the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
@@ -539,6 +539,68 @@ schedule MUST place the whole job, with the latest start GitHub may allow, outsi
 every day, and the code that pushes or opens MUST itself refuse inside it, and when it could not
 finish before it opens; the schedule alone does not satisfy this paragraph.
 
+### CONV-305 — Nightly benchmark set and the document-read benchmark
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [benchmarks.json](../bundles/sirix-query/bench/nightly/benchmarks.json); [nightly_run.py](../bundles/sirix-query/bench/nightly/nightly_run.py) `parse_manifest`, `timed_command`, `allocation_command`, `run_night`; [JsonDocumentReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/JsonDocumentReadBenchmark.java).
+- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once and opts out of allocation only where it says); the setup checks of `JsonDocumentReadBenchmark`, which refuse a fixture of the wrong size and a node key that does not resolve. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added.
+- **Evidence class:** code-only (the smoke run of each added entry is recorded in its pull request)
+- **Gap/note:** Added on 2026-11-28 at the maintainer's request: the HOT point lookup, hot-key lookup and lower-bound seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit, the Chicago import and the document-read benchmark below. None of them has history: each forms new series per CPU class (CONV-303) and is `insufficient-history` until it has the recorded nights CONV-304 requires. The nightly HOT writer series runs about a second of shots per iteration, far below the 120 warm-up shots its gate needs to reach the put path's compiled plateau, so it is a trend figure of its own and not comparable with a gate figure. The per-node cursor cost work that the document-read benchmark measures (192 ns per move when it was specified) is follow-up work and is not specified here.
+
+**The set.** The curated set is the file `benchmarks.json`. An entry names one JMH method
+(`Class.method`) and MUST pin every parameter of its state that declares more than one value, so
+that one entry is exactly one series per metric. The recorder runs every entry in two modes, and an
+entry's operation MUST mean the same work in both: average time with iterations of
+`iteration_seconds` (the CPU and wall-clock legs) and single-shot batches of `batch` calls (the
+allocation leg, CONV-302). A call MUST therefore leave the state valid for the next call of the same
+iteration; work that must be undone between two calls belongs to an invocation-level fixture, not an
+iteration-level one. The CPU leg counts the process's CPU time over the whole iteration, so the CPU
+figure of an entry with an invocation-level fixture includes that fixture's work while its wall-clock
+figure does not; the entry's comment MUST say so. A fixture MUST be generated in setup or read from a
+file of the repository, named by a plain parameter value or a default the benchmark resolves itself.
+
+**Budget.** One process of the whole set, every timed and allocation leg, MUST fit a twentieth of the
+recorder's time budget (`--budget-seconds` of the workflow): the recorder stops a night whose first
+process would not. A change that adds entries MUST state the estimated length of one process with
+them and the measured length before them. In the allocation leg nothing is collected, so everything
+a process allocates, setup included, MUST fit `allocation_heap`.
+
+**New and changed entries.** An added entry starts new series and is judged only after CONV-304's
+recorded nights; a change of an entry's parameters or of what one operation means starts new series
+too, and the old series is listed as `not measured`. Neither MUST be presented as a regression or
+an improvement of the old series.
+
+**The document-read benchmark.** `JsonDocumentReadBenchmark` measures what reading a stored JSON
+document through a read-only cursor costs when every page is resident, so that it isolates the cursor
+from I/O.
+
+- *Fixture.* One generated document, a top-level array of `records` objects (parameter, default
+  10 000). Record *i* (from 0) has, in this order, `id` (the number *i*), `name` (the string
+  `name-`*i*), `active` (`true` when *i* is even), `score` (the number *i*/4 as a decimal), `tags`
+  (an array of the strings `t`(*i* mod 17) and `t`(*i* mod 29)) and `address` (an object of `city`, the
+  string `c`(*i* mod 101), and `zip`, the number *i* mod 100 000). A field is stored as one named
+  node that carries its key and its value, so a record is 11 nodes (the object, its six fields, the
+  two strings of `tags` and the two fields of `address`) and the document has 2 + 11 · `records`
+  nodes with the document root and the array. It is committed as revision 1 of a
+  resource with the default resource configuration and read through one read-only transaction on
+  that revision, opened once per trial.
+- *Setup.* Setup MUST refuse to measure, with an exception that names the cause, when `records` is
+  below 1, when a full descendant scan does not count 2 + 11 · `records` nodes, or when a node key
+  the scan collected does not resolve with `moveTo`. That scan and one `moveTo` of every key leave
+  every page of the revision resident before the first iteration.
+- *Operations.* Each method's operation is one cursor move; none allocates by design.
+  - `moveToNodeKey`: one `moveTo` of the next node key from all keys of the document except the
+    document root, in an order shuffled once with a fixed seed, cycling.
+  - `firstChildRightSiblingWalk`: one successful move of a pre-order walk that uses only
+    `moveToFirstChild`, `moveToRightSibling` and `moveToParent`. Unless it has just moved up, the walk
+    moves to the first child when the node has one; otherwise to the right sibling when there is one;
+    otherwise to the parent. On reaching the document root by moving up it starts again from there.
+  - `descendantScan`: one node returned by a descendant axis started at the document root, which does
+    not return the root; at the end of the document the same axis is reset to the document root.
+- *Nightly entry.* `records` = 10 000, an allocation batch of 100 000 operations.
+
 ## Status and terminology (CONV-101, CONV-102)
 
 | Status | Meaning |
@@ -616,3 +678,4 @@ and a weekly/RC crash lane are required follow-up work, not completed by Markdow
 | CONV-302 | [test_timed_gate.py](../bundles/sirix-query/bench/common/test_timed_gate.py): pinned thresholds, scale invariance, the 2026-11-23 A/A control, shifted arms, the stop rule, allocation and the error cases; [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): allocation legs refused unless measured with escape analysis off, the Graal JIT disabled (HotSpot C2), a non-collecting collector and a fixed batch, and their figure per operation; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py) `ClickBenchColdRoundsTest`. | partial |
 | CONV-303 | [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): capture, fingerprint, hosted runner class (`RunnerTest`), CPU leg (`CpuLegTest`), conditions record, row schema, append-only file, run directory, importers; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py). | partial |
 | CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series; [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule, publisher, issues, dashboard. | partial |
+| CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the document-read benchmark's setup checks; a smoke run of each added entry, recorded in its pull request. | partial |

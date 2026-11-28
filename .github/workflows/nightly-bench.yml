@@ -79,7 +79,8 @@ jobs:
       - name: Record the night
         id: record
         # The recorder's exit status is kept for the last step, so a short night is still published
-        # and analysed before the job reports it as failed.
+        # and analysed before the job reports it as failed. Its budget (130 minutes, a twentieth of it
+        # per process, CONV-305) leaves the other steps, about two minutes, twenty of the job's 150.
         run: |
           set +e
           night="$(date -u +%F)"
@@ -91,7 +92,7 @@ jobs:
             --night "$night" \
             --commit "$GITHUB_SHA" \
             --runner "kind=hosted,provider=github,label=ubuntu-24.04,image=${ImageOS:-unknown}/${ImageVersion:-unknown}" \
-            --budget-seconds 6000 \
+            --budget-seconds 7800 \
             --out "$RUNNER_TEMP/night"
           status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"

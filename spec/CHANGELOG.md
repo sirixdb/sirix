@@ -2,6 +2,19 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark),
+  the rules of the nightly benchmark set and the document-read benchmark. An entry pins every
+  parameter with more than one declared value, and its operation means the same work in the
+  recorder's average-time legs and its single-shot allocation batches, so work undone between two
+  calls is an invocation-level fixture. One process of the set fits a twentieth of the recorder's
+  budget and a change that adds entries states its estimate; a process's whole allocation fits the
+  allocation heap. Added and changed entries start new series and are judged only after CONV-304's
+  recorded nights. `JsonDocumentReadBenchmark` reads a generated document of `records` uniform
+  objects (11 stored nodes each) through a read-only cursor with every page resident: one `moveTo`
+  by node key, one move of a first-child / right-sibling / parent walk, or one node of a descendant
+  scan per operation. Added at the maintainer's request on 2026-11-28, with the HOT lookups and
+  seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit and the Chicago
+  import in the nightly set.
 - Specify descendant counts that are stored independently of node hashes (all requirements are
   proposed, and no product behaviour changes with this entry):
   - [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records): an unsigned
