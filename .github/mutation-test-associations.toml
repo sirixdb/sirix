@@ -277,15 +277,15 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
-tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafRawWriterTest"]
+tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafRawWriterTest", "io.sirix.index.hot.page.HOTLeafBodyWriterSourceBoundsTest"]
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest"]
+tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest"]
+tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]
@@ -296,13 +296,18 @@ tests = ["io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.page.SirixLZ7
 # native-contract tests, whose names do not match the codecs.
 [[association]]
 class = "io.sirix.page.SirixLZ77Codec"
-tests = ["io.sirix.page.SirixLZ77NativeContractTest", "io.sirix.page.ProjectionOverflowEncodingTest"]
+tests = ["io.sirix.page.SirixLZ77NativeContractTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.page.SirixLZ77CodecFrameBoundsTest"]
 
 [[association]]
 class = "io.sirix.page.ByteRunCodec"
-tests = ["io.sirix.page.ProjectionOverflowEncodingTest"]
+tests = ["io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.page.ByteRunCodecFrameBoundsTest"]
 
 # FMT-214 posting frames reach the delta reader and the intersection through packed-leaf posting tests.
 [[association]]
 class = "io.sirix.index.hot.NodeReferencesSerializer"
 tests = ["io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.PostingDeltaLeafBatchTest"]
+
+# Spec-derived limit tests whose names match a class that already has an exactly named test.
+[[association]]
+class = "io.sirix.index.hot.page.HOTProjectionImage"
+tests = ["io.sirix.index.hot.page.HOTProjectionImageSelectBoundsTest"]
