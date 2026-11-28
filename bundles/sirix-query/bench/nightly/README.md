@@ -9,7 +9,7 @@ and how to run them.
 
 | File | What it does |
 |---|---|
-| `benchmarks.json` | The curated set: JMH benchmark methods, their parameters and their allocation batch |
+| `benchmarks.json` | The curated set: JMH benchmark methods, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
 | `nightly_run.py` | Records one night: 20 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
 | `nightly_analysis.py` | CONV-304 states and Apache Otava change points for every series, merged into `analysis.json` |
 | `nightly_dashboard.py` | The static dashboard: inline SVG, no script, no request to another site |
@@ -33,6 +33,11 @@ and how to run them.
 Wall-clock time moves with the neighbours of a shared virtual machine; CPU time and allocation do
 not, or far less. The wall-clock series is drawn and analysed all the same, marked as not judged, so the
 dedicated machine of stage 2 has a baseline to be compared with.
+
+One process of the whole set must fit a twentieth of the recorder's budget (the workflow passes
+7800 seconds, so 390 seconds); the recorder stops a night whose first process does not. A change that
+adds entries states its estimate (CONV-305). In the allocation leg nothing is collected, so a process's
+whole allocation, setup included, must fit `allocation_heap`.
 
 The recorder works one process at a time across the whole set, so a time budget that ends a night early
 leaves every series with the same number of processes. A night with fewer than 20 processes is not a
@@ -62,7 +67,7 @@ python3 bundles/sirix-query/bench/common/bench_ledger.py fingerprint \
 python3 bundles/sirix-query/bench/nightly/nightly_run.py \
     --jar bundles/sirix-benchmarks/build/libs/*-jmh.jar --java "$JAVA_HOME/bin/java" \
     --ledger /tmp/ledger.jsonl --night "$(date -u +%F)" --out /tmp/night \
-    --runner kind=hosted,provider=github,label=ubuntu-24.04 --budget-seconds 6000
+    --runner kind=hosted,provider=github,label=ubuntu-24.04 --budget-seconds 7800
 pip install --require-hashes --no-deps -r bundles/sirix-query/bench/nightly/requirements.txt
 python3 bundles/sirix-query/bench/nightly/nightly_analysis.py --ledger /tmp/ledger.jsonl --out /tmp/analysis.json
 python3 bundles/sirix-query/bench/nightly/nightly_dashboard.py --analysis /tmp/analysis.json --out /tmp/site

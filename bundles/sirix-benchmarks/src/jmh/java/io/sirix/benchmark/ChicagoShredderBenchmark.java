@@ -56,6 +56,9 @@ public class ChicagoShredderBenchmark {
 
   private static final String RESOURCE = "chicagoResource";
 
+  /** Where a bare input file name is looked up, relative to the working directory or a parent. */
+  private static final Path TEST_RESOURCES = Path.of("bundles", "sirix-core", "src", "test", "resources", "json");
+
   public enum CompressionPipeline {
     NONE, FFI_LZ4
   }
@@ -138,6 +141,16 @@ public class ChicagoShredderBenchmark {
         final Path candidate = current.resolve(rawPath).normalize();
         if (Files.exists(candidate)) {
           return candidate;
+        }
+      }
+
+      // A bare file name (the nightly set's parameters cannot carry a path) names a test resource.
+      if (rawPath.getNameCount() == 1 && !rawPath.isAbsolute()) {
+        for (Path current = workingDirectory; current != null; current = current.getParent()) {
+          final Path candidate = current.resolve(TEST_RESOURCES).resolve(rawPath).normalize();
+          if (Files.exists(candidate)) {
+            return candidate;
+          }
         }
       }
 
