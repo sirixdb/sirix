@@ -9,7 +9,6 @@ import io.sirix.node.SegmentAccess;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.lang.foreign.ValueLayout.OfShort;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
@@ -29,7 +28,6 @@ public final class HOTLeafBody {
   /** A leaf has at most 512 owners, each with an unsigned 16-bit sub-id namespace. */
   public static final int MAX_SIDE_REFERENCES =
       HOTLeafPage.MAX_ENTRIES * (HOTLeafPage.MAX_OVERFLOW_PAGE_REF_SUB_ID + 1);
-  private static final OfShort SHORT_LE = ValueLayout.JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
   private static final int KNOWN_MODES = KEY_U8 | VALUE_U8 | SHARED_VALUES | GROUP_PREFIXES | POSTING_FRAMES;
   private static final VarHandle ARRAY_LONG_BE =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
@@ -162,17 +160,6 @@ public final class HOTLeafBody {
     return body;
   }
 
-  /** Borrow decode scratch; the caller must clear it in a finally block covering the input read. */
-  public static HOTLeafBody borrowForDecode() {
-    return BORROWED.get();
-  }
-
-  /** Drop every reference to caller-owned input after a synchronous decode, including on refusal. */
-  public void releaseDecodeInput() {
-    image = null;
-    array = null;
-  }
-
   public static byte @Nullable [] selectBorrowed(final BytesIn<?> source, final int mode, final int count,
       final int used, final byte[] key, final int prefixLength, final boolean prefixMatches) {
     // Thread-confined and cleared below; a foreign source gets its own copied array in readRegion.
@@ -191,7 +178,7 @@ public final class HOTLeafBody {
     }
   }
 
-  public void readRegion(final BytesIn<?> source, final int mode, final int count, final int used) {
+  private void readRegion(final BytesIn<?> source, final int mode, final int count, final int used) {
     uniformSuffixLength = -1;
     if (count <= 0 || count > HOTLeafPage.MAX_ENTRIES || used <= 0 || used > HOTLeafPage.DEFAULT_SIZE) {
       throw malformed("dimensions");
@@ -267,35 +254,14 @@ public final class HOTLeafBody {
     return this;
   }
 
-  /** Expand a validated wire body directly into ordinary allocator-owned slots (FMT-211). */
-  public int decodeTo(final MemorySegment destination, final char[] offsets) {
-    if (offsets.length < count || destination.byteSize() < HOTLeafPage.DEFAULT_SIZE) {
-      throw new IllegalArgumentException("Ordinary HOT destination capacity");
-    }
-    int decoded = 0;
-    for (int index = 0; index < count; index++) {
-      offsets[index] = (char) decoded;
-      decoded += writeOrdinarySlot(index, destination, decoded);
-    }
-    return decoded;
-  }
-
-  int writeOrdinarySlot(final int index, final MemorySegment destination, final int start) {
-    final int keyLength = keyTailLength(index);
-    destination.set(SHORT_LE, start, (short) keyLength);
-    copyKeyTail(index, destination, start + Short.BYTES);
-    final long value = valueRef(index);
-    final int from = (int) (value >>> Integer.SIZE);
-    final int to = start + 2 * Short.BYTES + keyLength;
-    int length = HOTLeafPage.refLength(value);
-    if (hasPostingFrames() && length > 0 && unsignedByte(slots + from) == HOTPostingFrame.TAG) {
-      length = HOTPostingFrame.copyOrdinary(image, Math.toIntExact(base + slots + from), destination, to);
-    } else {
-      copyRange(slots + from, destination, to, length);
-    }
-    destination.set(SHORT_LE, to - (long) Short.BYTES,
-        (short) length);
-    return to + length - start;
+  /** Keep a cached packed body independent of the lifetime of an existing leaf. */
+  HOTLeafBody copyTo(final MemorySegment destination) {
+    copyRange(0, destination, 0, byteSize());
+    final HOTLeafBody copy = new HOTLeafBody();
+    copy.image = destination;
+    copy.setLayout(count, used, mode, bitmap, groups, prefixes, slots);
+    copy.uniformSuffixLength = uniformSuffixLength;
+    return copy;
   }
 
   public MemorySegment slots() {
@@ -644,7 +610,6 @@ public final class HOTLeafBody {
         }
         if (postingSource == null) {
           postingSource = MemorySegment.ofArray(array);
-          image = postingSource; // Reuse this view while expanding validated postings, never one per slot.
         }
         final int start = Math.toIntExact(base + slots + (ref >>> Integer.SIZE));
         if (!shared) {

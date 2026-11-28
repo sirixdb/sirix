@@ -39,8 +39,7 @@ final class HOTLeafFullImagePackingTest {
     final HOTLeafBody original = HOTLeafBody.read(new ByteArrayBytesIn(frame), 3, 2, 8);
     final byte[] destination = new byte[frame.length + 1];
     Arrays.fill(destination, (byte) -1);
-    final HOTLeafBody copy = HOTLeafBody.read(new ByteArrayBytesIn(frame), 3, 2, 8)
-                                        .retainIn(MemorySegment.ofArray(destination));
+    final HOTLeafBody copy = original.copyTo(MemorySegment.ofArray(destination));
     assertArrayEquals(frame, Arrays.copyOf(destination, frame.length));
     assertEquals(-1, destination[frame.length]);
     frame[11] = 99;
@@ -131,14 +130,14 @@ final class HOTLeafFullImagePackingTest {
               wire.length);
           try (HOTLeafPage decoded = (HOTLeafPage) new PagePersister().deserializePage(config, Bytes.wrapForRead(wire),
               SerializationType.DATA)) {
-            assertEquals(liveSize, decoded.getUsedSlotsSize());
+            assertEquals(liveSize - 2 * offsets.length, decoded.getUsedSlotsSize());
             assertTrue(decoded.isCompleteDump());
             int offset = 0;
             for (int i = 0; i < offsets.length; i++) {
               assertEquals(offset, decoded.getSlotOffset(i));
               assertArrayEquals(leaf.getKey(i), decoded.getKey(i));
               assertArrayEquals(leaf.copyStoredValue(i), decoded.copyStoredValue(i));
-              offset += decoded.getSlotAsByteArray(i).length;
+              offset += decoded.getSlotAsByteArray(i).length - 2;
             }
           }
           assertArrayEquals(before, leaf.slots().asSlice(0, leaf.getUsedSlotsSize()).toArray(ValueLayout.JAVA_BYTE));

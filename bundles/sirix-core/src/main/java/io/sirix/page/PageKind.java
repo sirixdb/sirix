@@ -7110,21 +7110,10 @@ public enum PageKind {
     final int usedSlotMemorySize = source.readInt();
     HOTLeafBody.requireDirectory(envelopeFlags, entryCount, usedSlotMemorySize, source.remaining());
     if (bodyMode != 0) {
-      final HOTLeafBody body = compactFragment
-          ? HOTLeafBody.read(source, bodyMode, entryCount, usedSlotMemorySize)
-          : HOTLeafBody.borrowForDecode();
-      try {
-        if (!compactFragment) {
-          body.readRegion(source, bodyMode, entryCount, usedSlotMemorySize);
-        }
-        body.validate(commonPrefixLen, indexType);
-        return materializePackedHOTLeaf(source, compactFragment, body, entryCount, usedSlotMemorySize,
-            recordPageKey, revision, indexType, commonPrefix, envelopeFlags, completeDump);
-      } finally {
-        if (!compactFragment) {
-          body.releaseDecodeInput();
-        }
-      }
+      final HOTLeafBody body = HOTLeafBody.read(source, bodyMode, entryCount, usedSlotMemorySize);
+      body.validate(commonPrefixLen, indexType);
+      return retainPackedHOTLeaf(source, decompressionResult, compactFragment, body, entryCount, usedSlotMemorySize,
+          recordPageKey, revision, indexType, commonPrefix, envelopeFlags, completeDump);
     }
 
     // Read slot offsets. An ordinary image keeps MAX_ENTRIES of capacity for insertions after
@@ -7213,7 +7202,8 @@ public enum PageKind {
     }
   }
 
-  private static HOTLeafPage materializePackedHOTLeaf(final BytesIn<?> source, final boolean compactFragment,
+  private static HOTLeafPage retainPackedHOTLeaf(final BytesIn<?> source,
+      final ByteHandler.@Nullable DecompressionResult decompressionResult, final boolean compactFragment,
       final HOTLeafBody body, final int count, final int used, final long pageKey, final int revision,
       final IndexType indexType, final byte[] prefix, final byte flags, final boolean completeDump) {
     Runnable owner = null;
@@ -7221,29 +7211,23 @@ public enum PageKind {
     try {
       final HOTLeafBody retained;
       final MemorySegment allocation;
-      final MemorySegment slots;
-      final char[] offsets;
-      final int decodedUsed;
       if (compactFragment) {
         allocation = null;
         retained = body.retainIn(GcOwnedNativeMemory.allocate(body.byteSize()));
-        slots = retained.slots();
-        offsets = null;
-        decodedUsed = used;
+      } else if (decompressionResult != null && source instanceof MemorySegmentBytesIn) {
+        allocation = decompressionResult.backingBuffer();
+        owner = Objects.requireNonNull(decompressionResult.transferOwnership(),
+            "HOT-leaf decompression-frame ownership was already transferred");
+        retained = body;
       } else {
-        // Ordinary cached leaves keep the pre-codec representation. Decode directly into their
-        // own frame; the scoped input retains ownership of its decompression buffer.
         final MemorySegmentAllocator allocator = Allocators.getInstance();
         final HOTLeafAllocatedFrameOwner frame = new HOTLeafAllocatedFrameOwner(allocator);
         owner = frame;
-        allocation = Objects.requireNonNull(allocator.allocate(HOTLeafPage.DEFAULT_SIZE));
+        allocation = Objects.requireNonNull(allocator.allocate(body.byteSize()));
         frame.bind(allocation);
-        offsets = new char[HOTLeafPage.MAX_ENTRIES];
-        decodedUsed = body.decodeTo(allocation, offsets);
-        slots = allocation;
-        retained = null;
+        retained = body.retainIn(allocation);
       }
-      page = new HOTLeafPage(pageKey, revision, indexType, slots, owner, offsets, count, decodedUsed, prefix,
+      page = new HOTLeafPage(pageKey, revision, indexType, retained.slots(), owner, null, count, used, prefix,
           prefix.length, compactFragment, retained);
       page.setStampBaseSegment(allocation);
       page.setCompleteDump(completeDump);
