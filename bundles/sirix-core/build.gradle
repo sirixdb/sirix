@@ -360,6 +360,9 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
         includeTestsMatching 'io.sirix.index.name.NameIndexRecheckAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.CommitTimestampProbeAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.PageEnvelopeAllocationTest'
+        includeTestsMatching 'io.sirix.cache.FrameReuseAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
     }
 }
 
@@ -527,7 +530,8 @@ gradle.projectsEvaluated {
     }
     dictionaryReadViewAllocationTest.configure {
         // Finish warmup compilations before measuring allocations, including on slower CI runners.
-        jvmArgs '-Xbatch'
+        jvmArgs '-Xbatch', '-XX:+UseCompressedOops', '-XX:+UseCompressedClassPointers',
+                '-XX:-UseCompactObjectHeaders', '-XX:ObjectAlignmentInBytes=8'
     }
     hotLeafNarrowVectorAllocationTest.configure {
         // C2 must exercise its software-vector fallback even on wider-vector/GraalVM workstations.
@@ -602,6 +606,9 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/PageEnvelopeAllocationTest*.class'
+    exclude 'io/sirix/cache/FrameReuseAllocationBudgetTest*.class'
+    exclude 'io/sirix/cache/CompactImageAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochStoreIdentityTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochDifferentialTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochFsstInlineDecisionTest*.class'
