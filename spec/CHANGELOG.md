@@ -16,7 +16,9 @@
     - close-time computation of counts and hashes during streaming imports, replacing the
       commit-time postorder pass;
     - a pin reservation sized from the JSON/XML nesting limit, outside the storage-epoch
-      intent-log bound; flushes never write pinned pages and fitting imports make zero re-reads;
+      intent-log bound, held in the intent log's pinned region; a page is unpinned at container
+      close to a new flushable identity with a forwarding link; flushes never write pinned pages
+      and fitting imports make zero re-reads;
       exhaustion uses ordinary page-cache reads whenever needed, with every re-read counted and
       reported as "reservation exhausted at depth N, M pages re-read", without a fixed reread
       schedule or bound and without failing the import; this decision of 2026-11-28 replaces the
