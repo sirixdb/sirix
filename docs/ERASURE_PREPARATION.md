@@ -50,7 +50,8 @@ the 1.0 erasure/format design review.
 
 Hashes off is the only default under which a value removed from a store leaves no such confirmable
 residue. It also removes the stored hash of every container record and the hash maintenance work on
-every commit. Descendant counts are a separate choice; see [Descendant counts](#descendant-counts).
+every commit. For the current count behavior and the proposed independent choice, see
+[Descendant counts](#descendant-counts).
 
 **Stored versus derived.** What `HashType.NONE` removes is the *stored* hash. A container
 (`ObjectNode`, `ArrayNode`) then reads back `0`. A primitive leaf, and an XML element, instead

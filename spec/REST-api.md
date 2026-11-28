@@ -355,7 +355,7 @@ mechanism rather than the retired hash form:
 | `components.headers.ETag` | the opaque token `<incarnation-hex>.<revision>` (16 lowercase hex digits, then non-negative decimal revision) as a strong entity tag, independent of `hashType`; present for single-revision HEAD/GET and successful mutations publishing exactly one surviving resource head; absent for multi-revision envelopes and successful resource/database deletion or multi-resource operations; failures follow REST-211 |
 | `If-Match` parameter on update and delete | the token from a previous `ETag`; optional unless the resource sets `requirePreconditions`; quoted, bare, list-valued and `*` forms accepted; a separator-free legacy hash is rejected |
 | update and delete responses | add `412` for a failed precondition, including a mismatched incarnation id, and `428` for a missing required one; include the current token only when the failure identifies one surviving resource head (REST-211); successful tokens follow REST-205 |
-| `components.parameters.hashType` | remove the claim that `ROLLING` enables the `ETag`/`If-Match` mechanism: the mechanism is independent of hashing, which now affects `sdb:hash` only; restrict the enum to `[NONE, ROLLING]`, default NONE, under REST-216 |
+| `components.parameters.hashType` | remove the claim that `ROLLING` enables the `ETag`/`If-Match` mechanism; token semantics follow REST-205, and the required hash-kind enum and default follow REST-216 |
 | info description, `BadRequest` | move stale preconditions from 400 to 412; 400 keeps malformed tokens |
 | HEAD description | replace the hash-dependent ETag behavior in REST-203 with the hash-independent token of REST-205 |
 
