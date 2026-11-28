@@ -27,10 +27,9 @@ also accept the legacy `-DhashType` override, which takes precedence over `sirix
 REST still defaults to `NONE` unless its creation request explicitly supplies `hashType`.
 
 **Specified, implementation pending:** POSTORDER is removed for 1.0, by the captain's decision of
-2026-11-28 ([CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds)). Only NONE and
-ROLLING remain. Settings and creation inputs carrying POSTORDER are refused; there is no reader
-or compatibility path for pre-1.0 POSTORDER stores. The enum and parser removal follows in a
-separate implementation PR.
+2026-11-28. The supported kinds and refusal rules belong to
+[CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds); the enum and parser
+removal follows in a separate implementation PR.
 
 An **existing** resource with NONE or ROLLING is not affected and needs no migration. The hash kind
 is persisted in the resource settings and read back on open, so a store created with rolling hashes keeps them and keeps
@@ -78,15 +77,17 @@ For the current REST precondition mechanism and its planned replacement, see the
 
 ## Descendant counts
 
-The 1.0 specification decouples stored descendant counts from node hashes. Its rules are
-[FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records),
-[CONF-110](../spec/CONF-configuration.md#conf-110--descendant-count-setting) and
+The 1.0 specification decouples stored descendant counts from node hashes. **Not implemented
+yet:** at this code baseline, counts are still stored and maintained only when hashes are on.
+The creation option and its default belong to
+[CONF-110](../spec/CONF-configuration.md#conf-110--descendant-count-setting), the record layout to
+[FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records), and the
+counted-record definition and maintenance to
 [TXN-901 to TXN-908](../spec/TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness).
-A resource chooses `descendantCounts` at creation. It defaults to on and cannot be changed later.
-With counts on, every container record stores the number of records below it, and
-`sdb:descendant-count` answers from that. With counts off, nothing is stored, and readers refuse
-rather than answer `0`. **Not implemented yet:** at this code baseline, counts are still stored
-and maintained only when hashes are on.
+Reader behavior when counts are disabled belongs to
+[JAPI-112](../spec/JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal),
+[REST-215](../spec/REST-api.md#rest-215--descendant-counts-in-serialized-metadata) and
+[QRY-701](../spec/QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses).
 
 A count is computed from the shape of the tree alone, never from a value, so it gives no oracle for
 confirming a guessed value. It is still a residue of a different kind: every ancestor of a removed
