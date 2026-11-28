@@ -26,8 +26,6 @@ import java.lang.invoke.MethodHandle;
  */
 final class PosixVirtualMemory implements VirtualMemory {
 
-  static final PosixVirtualMemory INSTANCE = new PosixVirtualMemory();
-
   private static final Logger LOGGER = LoggerFactory.getLogger(PosixVirtualMemory.class);
 
   private static final Linker LINKER = Linker.nativeLinker();
@@ -120,7 +118,27 @@ final class PosixVirtualMemory implements VirtualMemory {
     return LINKER.defaultLookup().find(symbol).map(s -> LINKER.downcallHandle(s, descriptor)).orElse(null);
   }
 
-  private PosixVirtualMemory() {}
+  /** The platform backend over the bound libc functions and this OS's advice values. */
+  static final PosixVirtualMemory INSTANCE = new PosixVirtualMemory(MADVISE, DISCARD_ADVICE, REUSE_ADVICE);
+
+  /** {@code madvise}; {@code null} when libc has none. */
+  private final @Nullable MethodHandle madvise;
+
+  /** The release advice (MEM-106). */
+  private final int discardAdvice;
+
+  /** The re-charge advice, or {@link #NO_ADVICE}. */
+  private final int reuseAdvice;
+
+  /**
+   * A backend whose release and re-charge go through {@code madvise} with the given advice values; a
+   * test passes another platform's values, or a handle of the same type, to exercise those paths.
+   */
+  PosixVirtualMemory(final @Nullable MethodHandle madvise, final int discardAdvice, final int reuseAdvice) {
+    this.madvise = madvise;
+    this.discardAdvice = discardAdvice;
+    this.reuseAdvice = reuseAdvice;
+  }
 
   @Override
   public MemorySegment reserve(final long bytes) {
@@ -203,20 +221,20 @@ final class PosixVirtualMemory implements VirtualMemory {
 
   @Override
   public int discard(final MemorySegment run) {
-    return advise(MADVISE, run, DISCARD_ADVICE);
+    return advise(madvise, run, discardAdvice);
   }
 
   @Override
   public int reuse(final MemorySegment run) {
-    return REUSE_ADVICE == NO_ADVICE
+    return reuseAdvice == NO_ADVICE
         ? 0
-        : advise(MADVISE, run, REUSE_ADVICE);
+        : advise(madvise, run, reuseAdvice);
   }
 
   /**
    * {@code madvise(run, advice)} through {@code madvise}, the bound libc function (a parameter so the
-   * failure paths are testable): {@code 0}, or the negated {@code errno} ({@code -1} if unknown or the
-   * call is unavailable or threw).
+   * failure paths are testable): {@code 0}, or the negated {@code errno} ({@code -1} if unknown or
+   * the call is unavailable or threw).
    */
   static int advise(final @Nullable MethodHandle madvise, final MemorySegment run, final int advice) {
     if (madvise == null) {
@@ -232,10 +250,8 @@ final class PosixVirtualMemory implements VirtualMemory {
     if (rc == 0) {
       return 0;
     }
-    final int errno = errno();
-    return errno > 0
-        ? -errno
-        : -1;
+    // A failure without a usable errno still reports a negative code.
+    return -Math.max(errno(), 1);
   }
 
   @Override

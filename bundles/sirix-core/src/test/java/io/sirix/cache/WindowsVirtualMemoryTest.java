@@ -19,9 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * MEM-106 (Windows row) and MEM-107/MEM-402 for the Windows backend, on any OS: the kernel32 calls
  * are replaced by handles of the same types, so the release path's contract is checked where CI
- * runs. A release is {@code VirtualAlloc(MEM_RESET)} on exactly the run, never a decommit; success is
- * a non-null address; a failure reports the negated {@code GetLastError} code, or {@code -1} when
- * none is available, and never throws; re-charge needs no OS call.
+ * runs. A release is {@code VirtualAlloc(MEM_RESET)} on exactly the run, never a decommit; success
+ * is a non-null address; a failure reports the negated {@code GetLastError} code, or {@code -1}
+ * when none is available, and never throws; re-charge needs no OS call.
  */
 final class WindowsVirtualMemoryTest {
 
@@ -31,6 +31,7 @@ final class WindowsVirtualMemoryTest {
   private static volatile boolean allocSucceeds;
   private static volatile boolean allocThrows;
   private static volatile int lastError;
+  private static volatile boolean lastErrorThrows;
   private static volatile long seenAddress;
   private static volatile long seenBytes;
   private static volatile long seenType;
@@ -53,6 +54,9 @@ final class WindowsVirtualMemoryTest {
   }
 
   static int fakeGetLastError() {
+    if (lastErrorThrows) {
+      throw new IllegalStateException("injected GetLastError failure");
+    }
     return lastError;
   }
 
@@ -73,6 +77,7 @@ final class WindowsVirtualMemoryTest {
   void reset() {
     allocSucceeds = false;
     allocThrows = false;
+    lastErrorThrows = false;
     lastError = 0;
     allocCalls = 0;
   }
@@ -115,6 +120,9 @@ final class WindowsVirtualMemoryTest {
       assertEquals(-1, new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L).discard(run));
       assertEquals(-1, new WindowsVirtualMemory(virtualAlloc(), null, 4096L).discard(run),
           "no GetLastError binding: the code is unknown");
+      lastErrorThrows = true;
+      assertEquals(-1, new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L).discard(run),
+          "a failing GetLastError: the code is unknown");
     }
   }
 

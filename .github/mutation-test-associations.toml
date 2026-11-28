@@ -272,13 +272,13 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest"]
+tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest"]
 
 # MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
 [[association]]
 class = "io.sirix.cache.FrameSlotAllocator"
-tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest"]
+tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.cache.OptimisticReaderReleaseStressTest"]
 
 [[association]]
 class = "io.sirix.cache.PosixVirtualMemory"
@@ -286,11 +286,19 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 
 [[association]]
 class = "io.sirix.cache.ShardedPageCache"
-tests = ["io.sirix.cache.FrameStarvationTest"]
+tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest"]
 
 [[association]]
 class = "io.sirix.cache.CacheablePage"
-tests = ["io.sirix.cache.FrameStarvationTest"]
+tests = ["io.sirix.cache.CacheablePageTest", "io.sirix.cache.FrameStarvationTest"]
+
+[[association]]
+class = "io.sirix.cache.VirtualMemory"
+tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
+
+[[association]]
+class = "io.sirix.page.KeyValueLeafPage"
+tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"

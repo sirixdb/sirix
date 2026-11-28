@@ -85,8 +85,8 @@ public interface VirtualMemory {
 
   /**
    * Re-charge advice: {@code run}, given back by {@link #discard}, is about to be handed out again.
-   * macOS issues {@code MADV_FREE_REUSE}, which re-enters the pages into the process footprint;
-   * Linux and Windows need nothing and return {@code 0} without an OS call (MEM-106).
+   * macOS issues {@code MADV_FREE_REUSE}, which re-enters the pages into the process footprint; Linux
+   * and Windows need nothing and return {@code 0} without an OS call (MEM-106).
    *
    * @return {@code 0} on success, otherwise a negative value as for {@link #discard}
    */

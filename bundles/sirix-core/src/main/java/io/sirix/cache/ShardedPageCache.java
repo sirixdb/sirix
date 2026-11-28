@@ -1395,41 +1395,43 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   /**
    * Slot relief (MEM-103): evict one unguarded page holding a frame of size class {@code classIdx},
    * in this cache's clock order with its second-chance reprieve, so that one slot of that class is
-   * recycled. Pages holding frames of other classes are never touched.
+   * recycled. Pages holding frames of other classes are never touched. A first pass may only clear
+   * the hot bits of recently used candidates; the second then evicts one of them. Eviction holds the
+   * eviction lock and evicts with one atomic {@code map.compute}, as {@link #evictUnderPressure()}
+   * does.
    *
    * @return whether a page was evicted
    */
   public boolean evictOneFrameOfClass(final int classIdx) {
-    if (map.isEmpty()) {
-      return false;
-    }
     final RetirementFailures failures = new RetirementFailures();
-    final boolean[] evicted = new boolean[1];
+    final boolean evicted;
     evictionLock.lock();
     try {
-      // Two passes: the first may only clear the hot bits of recently used candidates.
-      for (int pass = 0; pass < 2 && !evicted[0]; pass++) {
-        final var iterator = map.entrySet().iterator();
-        while (!evicted[0] && iterator.hasNext()) {
-          final var entry = iterator.next();
-          map.compute(entry.getKey(), (k, page) -> {
-            if (page == null || page.getGuardCount() > 0 || !page.holdsFrameOfClass(classIdx)) {
-              return page;
-            }
-            if (page.isHot()) {
-              page.clearHot();
-              return page;
-            }
-            retireAndUnchargeEvictedPage(k, page, failures);
-            evicted[0] = true;
-            return null;
-          });
-        }
-      }
+      evicted = evictOneFrameOfClassPass(classIdx, failures) || evictOneFrameOfClassPass(classIdx, failures);
     } finally {
       evictionLock.unlock();
     }
     failures.logIfPresent("evictOneFrameOfClass");
+    return evicted;
+  }
+
+  private boolean evictOneFrameOfClassPass(final int classIdx, final RetirementFailures failures) {
+    final boolean[] evicted = new boolean[1];
+    final var iterator = map.entrySet().iterator();
+    while (!evicted[0] && iterator.hasNext()) {
+      map.compute(iterator.next().getKey(), (key, page) -> {
+        if (page == null || page.getGuardCount() > 0 || !page.holdsFrameOfClass(classIdx)) {
+          return page;
+        }
+        if (page.isHot()) {
+          page.clearHot();
+          return page;
+        }
+        retireAndUnchargeEvictedPage(key, page, failures);
+        evicted[0] = true;
+        return null;
+      });
+    }
     return evicted[0];
   }
 

@@ -208,6 +208,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   /** The transfer batch of MEM-103: 2 MiB, or one granule when a granule is larger. */
   static final long TRANSFER_BATCH_BYTES = 2L * 1024 * 1024;
 
+  /** The smallest OS page size the frame backends accept (MEM-104 granules). */
+  private static final long MIN_OS_PAGE_BYTES = 4096L;
+
   /** What a refused request is short of, as passed to {@link PressureListener} (MEM-103). */
   public enum Shortfall {
     /** The budget refused the bytes; the amount is in bytes and every class may relieve it. */
@@ -362,7 +365,6 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
      */
     final AtomicLongArray returnedSlots;
     final AtomicInteger returnedCount = new AtomicInteger();
-    final AtomicInteger returnedScanCursor = new AtomicInteger();
 
     /** Slots claimed by a release batch: out of the recycled set, still charged. */
     final AtomicInteger inTransferCount = new AtomicInteger();
@@ -509,35 +511,29 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   }
 
   /**
-   * Test-only release modes, read with one volatile load per release (the single load the release
-   * path had before; MEM-102). {@link #POISON_ON_RELEASE}: {@link #releaseSlot} zero-fills a slot as
-   * it is freed. Production deliberately leaves a released slot's bytes intact, so a use-after-close
-   * reads stale-but-valid data and only a real memory-pressure recycle ever clobbers it; this makes
-   * any use-after-free deterministic instead of pressure-gated. {@link #RETURN_EVERY_RELEASE}: the
-   * worst case of MEM-104, every released slot is returned to the OS at once. Both off by default.
+   * Test-only diagnostic. When {@code true}, {@link #releaseSlot} zero-fills a slot's physical pages
+   * as it is freed. Production deliberately leaves a released slot's bytes intact (no
+   * {@code MADV_DONTNEED} — see {@link #releaseSlot}), so a use-after-close reads stale-but-valid
+   * data and only a real memory-pressure recycle ever clobbers it. Turning this on makes any
+   * use-after-free deterministic instead of pressure-gated: the freed slot reads back as zeros
+   * immediately. Off by default; one volatile read per release when off, no hot-path cost otherwise.
    */
-  private static volatile int releaseTestModes;
+  private static volatile boolean poisonOnRelease;
 
-  private static final int POISON_ON_RELEASE = 1;
-  private static final int RETURN_EVERY_RELEASE = 2;
-
-  /** Test-only: see {@link #releaseTestModes}. */
+  /** Test-only: see {@link #poisonOnRelease}. */
   public static void setPoisonOnReleaseForTesting(final boolean poison) {
-    setReleaseTestMode(POISON_ON_RELEASE, poison);
+    poisonOnRelease = poison;
   }
 
   /**
-   * Test seam of MEM-104 (not a configuration property, MEM-401): while on, every release of a slot
-   * returns that class's releasable recycled slots to the OS, the worst case for optimistic readers.
+   * The worst case of MEM-104, a test seam and not a configuration property (MEM-401): while on,
+   * every release of a slot returns that class's releasable recycled slots to the OS at once.
    */
-  static void setReleaseEverythingOnReleaseForTesting(final boolean on) {
-    setReleaseTestMode(RETURN_EVERY_RELEASE, on);
-  }
+  private static volatile boolean returnEveryReleaseForTesting;
 
-  private static synchronized void setReleaseTestMode(final int mode, final boolean on) {
-    releaseTestModes = on
-        ? releaseTestModes | mode
-        : releaseTestModes & ~mode;
+  /** Test seam: see {@link #returnEveryReleaseForTesting}. */
+  static void setReleaseEverythingOnReleaseForTesting(final boolean on) {
+    returnEveryReleaseForTesting = on;
   }
 
   /**
@@ -1062,8 +1058,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
    */
   private void prepareTransfers(final SizeClass[] reserved) {
     final long pageBytes = frameMemory.osPageBytes();
-    if (pageBytes <= 0L || Long.bitCount(pageBytes) != 1) {
-      throw new IllegalStateException("the OS page size must be a positive power of two: " + pageBytes);
+    if (pageBytes < MIN_OS_PAGE_BYTES || Long.bitCount(pageBytes) != 1) {
+      throw new IllegalStateException("the OS page size must be a power of two of at least 4 KiB: " + pageBytes);
     }
     int maxBatchSlots = 1;
     for (int classIdx = 0; classIdx < reserved.length; classIdx++) {
@@ -1077,9 +1073,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
           ? (int) granuleSlots
           : 0;
       c.batchSlots = (int) (Math.max(TRANSFER_BATCH_BYTES, granuleBytes) / c.slotSize);
-      if (c.granuleSlots > 0) {
-        maxBatchSlots = Math.max(maxBatchSlots, c.batchSlots);
-      }
+      maxBatchSlots = Math.max(maxBatchSlots, c.batchSlots);
       LOGGER.debug("FrameSlotAllocator class {}: granule {} bytes, batch {} slots", c.slotSize, granuleBytes,
           c.batchSlots);
     }
@@ -1108,12 +1102,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     try {
       for (int i = 0; i < SIZE_CLASSES.length; i++) {
         final long slotSize = SIZE_CLASSES[i];
-        final long wantedSlots = Math.max(1L, (Math.max(frameLimit, 0L) + slotSize - 1L) / slotSize);
-        if (wantedSlots > Integer.MAX_VALUE) {
-          throw new IllegalArgumentException("FrameSlotAllocator: size class " + i + " would need " + wantedSlots
-              + " slots of " + slotSize + " bytes for a frame limit of " + frameLimit + " bytes");
-        }
-        final long regionBytes = wantedSlots * slotSize;
+        final long regionBytes =
+            Math.toIntExact(Math.max(1L, Math.ceilDiv(Math.max(frameLimit, 0L), slotSize))) * slotSize;
         try {
           pending = frameMemory.reserve(regionBytes);
         } catch (final RuntimeException | Error refused) {
@@ -1374,12 +1364,10 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     if (!reserved) {
       return REFUSED_BYTES;
     }
-    if (c.returnedCount.get() > 0) {
-      final int returned = popReturnedSlot(c);
-      if (returned >= 0) {
-        rechargeReturnedSlot(c, returned);
-        return returned;
-      }
+    final int returned = popReturnedSlot(c);
+    if (returned >= 0) {
+      rechargeReturnedSlot(c, returned);
+      return returned;
     }
     final int slotIdx = popFreshSlot(c);
     if (slotIdx < 0) {
@@ -1486,24 +1474,24 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     // Every reserveScratchCommittedBytes(long) below transfers budget from recycled frames before it
     // refuses (MEM-103), so the transfer is retried after each pressure round and before each park.
     long waitedNanos = 0L;
-    fireNonFramePressure(bytes, ceiling);
     long parkNanos = INITIAL_PARK_NANOS;
     while (waitedNanos < MAX_WAIT_NANOS) {
+      fireNonFramePressure(bytes, ceiling);
       if (reserveScratchCommittedBytes(bytes)) {
         return true;
       }
       LockSupport.parkNanos(parkNanos);
       waitedNanos += parkNanos;
       parkNanos = Math.min(parkNanos * 2, MAX_PARK_NANOS);
-      fireNonFramePressure(bytes, ceiling);
     }
     if (reserveScratchCommittedBytes(bytes)) {
       return true;
     }
     dumpStateForOOM(-1, bytes, waitedNanos);
-    throw new OutOfMemoryError("FrameSlotAllocator: scratch buffer of " + bytes + " bytes does not fit the "
+    final String exhausted = ("FrameSlotAllocator: scratch buffer of " + bytes + " bytes does not fit the "
         + budgetBytes + "-byte physical budget (committed=" + committedBytes.get() + " bytes, active="
-        + activeBytes.get() + " bytes) after " + (waitedNanos / 1_000_000L) + " ms of retry" + transferSummary());
+        + activeBytes.get() + " bytes) after " + (waitedNanos / 1_000_000L) + " ms of retry");
+    throw new OutOfMemoryError(exhausted + transferSummary());
   }
 
   private static final long INITIAL_PARK_NANOS = 50_000L;
@@ -1526,36 +1514,30 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       throw impossibleAllocation("page frame", c.slotSize, ceiling);
     }
     // acquireSlot has already transferred budget from the other classes' recycled slots when the
-    // budget refused the bytes (MEM-103); pressure comes only after that, and every retry below runs
-    // the transfer again before parking.
+    // budget refused the bytes (MEM-103); pressure comes only after that, telling the shortfall apart
+    // anew each round, and every retry runs the transfer again before parking.
     int slotIdx = acquireSlot(c);
-    if (slotIdx < 0) {
-      // First shot at relief before parking: the cache is the most likely
-      // owner of the bytes we need, so ask it to evict synchronously. Skips
-      // the 500 ms ClockSweeper cadence in the common hot-scan case.
+    long parkNanos = INITIAL_PARK_NANOS;
+    long totalWaitedNanos = 0L;
+    while (slotIdx < 0 && totalWaitedNanos < MAX_WAIT_NANOS) {
+      // The cache is the most likely owner of the bytes we need, so ask it to evict synchronously:
+      // this skips the 500 ms ClockSweeper cadence in the common hot-scan case.
       fireFramePressure(c, slotIdx);
       slotIdx = acquireSlot(c);
-    }
-    if (slotIdx < 0) {
-      long parkNanos = INITIAL_PARK_NANOS;
-      long totalWaitedNanos = 0L;
-      while (slotIdx < 0 && totalWaitedNanos < MAX_WAIT_NANOS) {
+      if (slotIdx < 0) {
         LockSupport.parkNanos(parkNanos);
         totalWaitedNanos += parkNanos;
         parkNanos = Math.min(parkNanos * 2, MAX_PARK_NANOS);
         slotIdx = acquireSlot(c);
-        if (slotIdx < 0) {
-          fireFramePressure(c, slotIdx);
-          slotIdx = acquireSlot(c);
-        }
       }
-      if (slotIdx < 0) {
-        LOGGER.warn("FrameSlotAllocator class {} saturated for {} ms (size {}): sweeper unable to free slots", classIdx,
-            totalWaitedNanos / 1_000_000L, size);
-        dumpStateForOOM(classIdx, size, totalWaitedNanos);
-        throw new OutOfMemoryError("FrameSlotAllocator: size class " + classIdx + " exhausted for " + size
-            + " bytes after " + (totalWaitedNanos / 1_000_000L) + " ms of retry" + transferSummary());
-      }
+    }
+    if (slotIdx < 0) {
+      LOGGER.warn("FrameSlotAllocator class {} saturated for {} ms (size {}): sweeper unable to free slots", classIdx,
+          totalWaitedNanos / 1_000_000L, size);
+      dumpStateForOOM(classIdx, size, totalWaitedNanos);
+      final String exhausted = ("FrameSlotAllocator: size class " + classIdx + " exhausted for " + size
+          + " bytes after " + (totalWaitedNanos / 1_000_000L) + " ms of retry");
+      throw new OutOfMemoryError(exhausted + transferSummary());
     }
     return slotIdx;
   }
@@ -1570,7 +1552,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       return;
     }
     final long shortBy = nonExecutionCommittedBytes.getAcquire() - (frameCommitLimit() - c.slotSize);
-    firePressure(c.classIndex, Shortfall.BYTES, Math.max(shortBy, c.slotSize));
+    firePressure(c.classIndex, Shortfall.BYTES, Math.max(shortBy, 1L));
   }
 
   /** Returned and failed counts for an out-of-memory message (MEM-107 a). */
@@ -1616,11 +1598,10 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       final long reclaimable = recycledSlabBytes.get() + (scratchBuffers == null
           ? 0L
           : scratchBuffers.unchargedIdleSmallBytes());
-      if (shortBy <= reclaimable && drainRecycledSlabs(shortBy, true) != 0L) {
-        continue;
-      }
-      if (transferFrameBudget(shortBy, requestingClass, NO_FRAME_CLASS) <= 0L) {
-        return false;
+      if (shortBy > reclaimable || drainRecycledSlabs(shortBy, true) == 0L) {
+        if (transferFrameBudget(shortBy, requestingClass, NO_FRAME_CLASS) == 0L) {
+          return false;
+        }
       }
     }
     return true;
@@ -1645,46 +1626,48 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     if (!transferInProgress.compareAndSet(false, true)) {
       return 0L;
     }
+    long refunded = 0L;
     try {
       // Admission handshake with shutdown(): both sides use full volatile operations, so either this
       // transfer sees the terminal flag, or shutdown sees the transfer and refuses (MEM-107 d).
-      if (terminated.get()) {
-        return 0L;
+      if (!terminated.get()) {
+        refunded = drainRecycledFrames(classes, shortfall, excludedClass, onlyClass);
       }
-      final SizeClass[] current = classes;
-      if (current == null) {
-        return 0L;
-      }
-      for (int classIdx = 0; classIdx < current.length; classIdx++) {
-        transferCursor[classIdx] = 0;
-        transferExhausted[classIdx] = current[classIdx].granuleSlots == 0 || classIdx == excludedClass
-            || (onlyClass != NO_FRAME_CLASS && classIdx != onlyClass);
-      }
-      long refunded = 0L;
-      int touchedClasses = 0;
-      while (refunded < shortfall) {
-        final int source = classWithMostRecycledBytes(current);
-        if (source < 0) {
-          break;
-        }
-        final long batch = releaseBatch(current[source]);
-        if (batch > 0L) {
-          refunded += batch;
-          touchedClasses |= 1 << source;
-        }
-      }
-      for (int classIdx = 0; classIdx < current.length; classIdx++) {
-        if ((touchedClasses & (1 << classIdx)) != 0) {
-          current[classIdx].transfers.incrementAndGet();
-        }
-      }
-      return refunded;
     } finally {
       transferInProgress.set(false);
     }
+    return refunded;
   }
 
-  /** The eligible class holding the most recycled bytes, or {@code -1}. */
+  /** The body of {@link #transferFrameBudget}, run by the thread holding the transfer flag. */
+  private long drainRecycledFrames(final SizeClass[] current, final long shortfall, final int excludedClass,
+      final int onlyClass) {
+    for (int classIdx = 0; classIdx < current.length; classIdx++) {
+      transferCursor[classIdx] = 0;
+      transferExhausted[classIdx] = current[classIdx].granuleSlots == 0 || classIdx == excludedClass
+          || (onlyClass != NO_FRAME_CLASS && classIdx != onlyClass);
+    }
+    long refunded = 0L;
+    int touchedClasses = 0;
+    int source;
+    while (refunded < shortfall && (source = classWithMostRecycledBytes(current)) >= 0) {
+      final long batch = releaseBatch(current[source]);
+      refunded += batch;
+      if (batch != 0L) {
+        touchedClasses |= 1 << source;
+      }
+    }
+    // MEM-402: one transfer per class that returned at least one slot.
+    for (int touched = touchedClasses; touched != 0; touched &= touched - 1) {
+      current[Integer.numberOfTrailingZeros(touched)].transfers.incrementAndGet();
+    }
+    return refunded;
+  }
+
+  /**
+   * The eligible class holding the most recycled bytes, or {@code -1}; a tie goes to the smaller
+   * class.
+   */
   private int classWithMostRecycledBytes(final SizeClass[] current) {
     int best = -1;
     long bestBytes = 0L;
@@ -1727,13 +1710,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     int runs = 0;
     while (claimed < c.batchSlots && cursor + granule <= minted) {
       final int wordIndex = cursor >>> 6;
-      final long bits = c.recycledSlots.get(wordIndex);
-      final long mask = granuleMask << (cursor & 63);
-      if (bits == 0L) {
+      if (c.recycledSlots.get(wordIndex) == 0L) {
         cursor = (wordIndex + 1) << 6;
         continue;
       }
-      if ((bits & mask) == mask && claimGranule(c, wordIndex, mask, granule)) {
+      if (claimGranule(c, wordIndex, granuleMask << (cursor & 63), granule)) {
         if (runs > 0 && runStart[runs - 1] + runLength[runs - 1] == cursor) {
           runLength[runs - 1] += granule;
         } else {
@@ -1749,19 +1730,17 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     if (claimed < c.batchSlots) {
       transferExhausted[classIdx] = true;
     }
-    if (claimed == 0) {
-      return 0L;
-    }
 
-    // Every claimed version goes odd before any OS call: an optimistic read overlapping the release
-    // window fails validation, and a reader never sees an even version over released bytes.
+    // Every claimed version goes odd before any OS call, and to the next even value only after the
+    // last one: an optimistic read overlapping the release window fails validation. Compare-and-set
+    // (a full fence) orders each version write against the release calls on every architecture.
     for (int run = 0; run < runs; run++) {
       final int end = runStart[run] + runLength[run];
       for (int slotIdx = runStart[run]; slotIdx < end; slotIdx++) {
-        c.slotVersion.setRelease(slotIdx, c.slotVersion.get(slotIdx) | 1L);
+        final long recycled = c.slotVersion.get(slotIdx);
+        c.slotVersion.compareAndSet(slotIdx, recycled, recycled | 1L);
       }
     }
-    VarHandle.fullFence();
     for (int run = 0; run < runs; run++) {
       final MemorySegment memory =
           c.region.asSlice((long) runStart[run] * c.slotSize, (long) runLength[run] * c.slotSize);
@@ -1774,12 +1753,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       }
       runResult[run] = result;
     }
-    VarHandle.fullFence();
-    // Next even value: strictly greater than the version the slot was recycled with.
     for (int run = 0; run < runs; run++) {
       final int end = runStart[run] + runLength[run];
       for (int slotIdx = runStart[run]; slotIdx < end; slotIdx++) {
-        c.slotVersion.setRelease(slotIdx, c.slotVersion.get(slotIdx) + 1L);
+        final long releasing = c.slotVersion.get(slotIdx);
+        c.slotVersion.compareAndSet(slotIdx, releasing, releasing + 1L);
       }
     }
 
@@ -1795,46 +1773,39 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
         // MEM-107: no refund; the slots are recycled again, charged and usable.
         setBits(c.recycledSlots, start, length);
         c.recycledCount.addAndGet(length);
-        c.recycleScanCursor.setRelease(start >>> 6);
         c.failedReleaseCalls.incrementAndGet();
         c.lastReleaseError = -runResult[run];
       }
       c.inTransferCount.addAndGet(-length);
-    }
-    if (returnedSlots == 0L) {
-      return 0L;
     }
     final long refund = returnedSlots * c.slotSize;
     c.committedBytes.addAndGet(-refund);
     refundCommittedBytes(refund);
     c.slotsReturned.addAndGet(returnedSlots);
     c.bytesRefunded.addAndGet(refund);
-    HftBoundaryTelemetry.nativeRelease();
     return refund;
   }
 
   /**
-   * Claim the free granule {@code mask} of {@code wordIndex} with the allocators' own protocol: take
-   * {@code granule} recycled-count credits, then clear the bits with one compare-and-set, so a slot
-   * is never both claimed and allocated (MEM-103).
+   * Claim granule {@code mask} of {@code wordIndex} when all its slots are recycled, with the
+   * allocators' own primitives (MEM-103): one compare-and-set clears the bits, so a slot is never
+   * both claimed and allocated, then the matching recycled-count credits are taken. An allocator
+   * holding a credit it cannot spend gives it back after its bounded scan, so the credits are always
+   * there to take.
    */
   private static boolean claimGranule(final SizeClass c, final int wordIndex, final long mask, final int granule) {
-    int available;
-    do {
-      available = c.recycledCount.getAcquire();
-      if (available < granule) {
-        return false;
-      }
-    } while (!c.recycledCount.compareAndSet(available, available - granule));
     long bits = c.recycledSlots.get(wordIndex);
     while ((bits & mask) == mask) {
       if (c.recycledSlots.compareAndSet(wordIndex, bits, bits & ~mask)) {
+        int available;
+        do {
+          available = c.recycledCount.getAcquire();
+        } while (available < granule || !c.recycledCount.compareAndSet(available, available - granule));
         c.inTransferCount.addAndGet(granule);
         return true;
       }
       bits = c.recycledSlots.get(wordIndex);
     }
-    c.recycledCount.addAndGet(granule);
     return false;
   }
 
@@ -1851,8 +1822,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       long bits = bitSet.get(wordIndex);
       while (true) {
         if ((bits & mask) != 0L) {
-          throw new IllegalStateException(
-              "slot bits " + slotIdx + ".." + (slotIdx + bitsInWord - 1) + " were already present in the bit set");
+          throw new IllegalStateException("slot bits already present in word " + wordIndex);
         }
         if (bitSet.compareAndSet(wordIndex, bits, bits | mask)) {
           break;
@@ -1864,10 +1834,13 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   }
 
   /**
-   * Claim one returned slot of {@code c} (MEM-105), with the credit-then-CAS protocol of the recycled
-   * set. Runs only where a fresh slot is minted today, after the slot's bytes were reserved.
+   * Claim one returned slot of {@code c} (MEM-105): a credit of the returned count, then the first
+   * set bit, with the credit-then-CAS protocol of the recycled set. Runs only where a fresh slot is
+   * minted today, after the slot's bytes were reserved. Bits are set before their credits are
+   * published, and only a credit holder clears one, so a credit always finds a bit; the scan starts
+   * at the lowest index, where transfers return slots first.
    *
-   * @return the slot index, or {@code -1} when competing re-charges took every returned slot
+   * @return the slot index, or {@code -1} when no slot is returned
    */
   private static int popReturnedSlot(final SizeClass c) {
     int available;
@@ -1877,36 +1850,25 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
         return -1;
       }
     } while (!c.returnedCount.compareAndSet(available, available - 1));
-    for (int pass = 0; pass < MAX_RECYCLED_SCAN_PASSES; pass++) {
-      final int wordCount = (c.nextFreshIndex.getAcquire() + Long.SIZE - 1) >>> 6;
-      final int firstWord = c.returnedScanCursor.getAcquire();
-      int wordIndex = firstWord < wordCount
-          ? firstWord
-          : 0;
-      for (int offset = 0; offset < wordCount; offset++) {
+    final int words = c.returnedSlots.length();
+    for (;;) {
+      for (int wordIndex = 0; wordIndex != words; wordIndex++) {
         long bits = c.returnedSlots.get(wordIndex);
         while (bits != 0L) {
-          final int bitIndex = Long.numberOfTrailingZeros(bits);
-          if (c.returnedSlots.compareAndSet(wordIndex, bits, bits & ~(1L << bitIndex))) {
-            c.returnedScanCursor.setRelease(wordIndex);
-            return (wordIndex << 6) + bitIndex;
+          final long lowest = Long.lowestOneBit(bits);
+          if (c.returnedSlots.compareAndSet(wordIndex, bits, bits ^ lowest)) {
+            return (wordIndex << 6) | Long.numberOfTrailingZeros(lowest);
           }
           bits = c.returnedSlots.get(wordIndex);
         }
-        if (++wordIndex == wordCount) {
-          wordIndex = 0;
-        }
       }
-      Thread.onSpinWait();
     }
-    c.returnedCount.incrementAndGet();
-    return -1;
   }
 
   /**
-   * Hand a returned slot out again: its bytes are already reserved; the run gets the platform's re-use
-   * advice first (MEM-106: an OS call on macOS only). Advice that fails is counted and never fails the
-   * allocation (MEM-107 c): the slot's address is readable and writable either way.
+   * Hand a returned slot out again: its bytes are already reserved; the run gets the platform's
+   * re-use advice first (MEM-106: an OS call on macOS only). Advice that fails is counted and never
+   * fails the allocation (MEM-107 c): the slot's address is readable and writable either way.
    */
   // Sonar S1181: failing advice must not fail the allocation (MEM-107 c).
   @SuppressWarnings("java:S1181")
@@ -2365,8 +2327,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     // Test-only: scribble the freed slot so a use-after-close reads zeros
     // deterministically. The version is already odd ("writer in progress"), so a
     // racing optimistic reader retries rather than observing the half-wiped slot.
-    final int testModes = releaseTestModes;
-    if ((testModes & POISON_ON_RELEASE) != 0) {
+    if (poisonOnRelease) {
       final long end = (slotIdx + 1) * c.slotSize;
       for (long offset = slotIdx * c.slotSize; offset < end; offset += Long.BYTES) {
         c.region.set(ValueLayout.JAVA_LONG, offset, 0L);
@@ -2392,7 +2353,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     activeBytes.addAndGet(-c.slotSize);
     activeSlotBytes.addAndGet(-c.slotSize);
     HftBoundaryTelemetry.allocatorRelease();
-    if ((testModes & RETURN_EVERY_RELEASE) != 0) {
+    if (returnEveryReleaseForTesting) {
       returnEveryRecycledSlotForTesting(c);
     }
     return true;

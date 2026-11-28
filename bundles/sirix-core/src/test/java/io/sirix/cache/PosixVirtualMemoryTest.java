@@ -19,8 +19,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * MEM-106 and MEM-107/MEM-402 for the POSIX backend: the platform release advice, the re-charge
- * advice issued on macOS only, the OS page size, and failure reporting as a negative code that never
- * throws. The real release semantics on reserved memory are {@code PlatformReleaseSemanticsTest}.
+ * advice issued on macOS only, the OS page size, and failure reporting as a negative code that
+ * never throws. The real release semantics on reserved memory are
+ * {@code PlatformReleaseSemanticsTest}.
  */
 final class PosixVirtualMemoryTest {
 
@@ -109,6 +110,33 @@ final class PosixVirtualMemoryTest {
     fakeResult = Integer.MIN_VALUE;
     assertEquals(-1, PosixVirtualMemory.advise(madvise(), run, 4), "a throwing call is a failure with no code");
     assertEquals(-1, PosixVirtualMemory.advise(null, run, 4), "an unbound madvise is a failure with no code");
+  }
+
+  @Test
+  @DisplayName("MEM-106: the macOS backend releases with MADV_FREE_REUSABLE and re-charges with MADV_FREE_REUSE")
+  void theMacOsAdviceIsPassedThroughAndItsResultReported() throws ReflectiveOperationException {
+    final VirtualMemory mac = new PosixVirtualMemory(madvise(), 7, 8);
+    final MemorySegment run = MemorySegment.ofArray(new long[512]);
+    fakeResult = 0;
+    assertEquals(0, mac.discard(run));
+    assertEquals(7, seenAdvice);
+    assertEquals(0, mac.reuse(run));
+    assertEquals(8, seenAdvice, "re-charge issues MADV_FREE_REUSE");
+    fakeResult = -1;
+    assertTrue(mac.reuse(run) < 0, "failing re-charge advice is reported, MEM-107 (c) counts it");
+  }
+
+  @Test
+  @DisplayName("MEM-106: the Linux backend releases with MADV_DONTNEED and re-charges without an OS call")
+  void theLinuxBackendReChargesWithoutACall() throws ReflectiveOperationException {
+    final VirtualMemory linux = new PosixVirtualMemory(madvise(), 4, PosixVirtualMemory.NO_ADVICE);
+    final MemorySegment run = MemorySegment.ofArray(new long[512]);
+    fakeResult = -1;
+    seenAdvice = 0;
+    assertEquals(0, linux.reuse(run), "no advice: nothing can fail");
+    assertEquals(0, seenAdvice, "no madvise call");
+    assertTrue(linux.discard(run) < 0);
+    assertEquals(4, seenAdvice);
   }
 
   @Test
