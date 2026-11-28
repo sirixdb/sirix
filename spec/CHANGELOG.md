@@ -15,11 +15,16 @@
       after XML normalization; value updates that add or remove no record never modify counts;
     - close-time computation of counts and hashes during streaming imports, replacing the
       commit-time postorder pass;
-    - a pin reservation sized from the JSON/XML nesting limit, outside the storage-epoch
-      intent-log bound, held in the intent log's pinned region; lazy pinning only at background or
-      storage-epoch flushes for containers still open then, never for containers opened and closed
-      between flushes; pin/unpin events are O(flushes × depth); a page is unpinned after container
-      close and frontier updates to a new flushable identity with a forwarding link; the released
+    - a pin reservation sized from the JSON/XML nesting limit plus one frontier record and the
+      fixed insertion-point neighbours, outside the storage-epoch intent-log bound, held in the
+      intent log's pinned region; lazy pinning only at background or storage-epoch flushes for
+      still-open containers and every other pending frontier record, including the pre-existing
+      right sibling and any other neighbour the import must relink again, even on pages without
+      an open container; the frontier is bounded by depth + 1 plus fixed insertion-point neighbours,
+      all counted in the same reservation; containers opened and closed between flushes cause no
+      pin unless their page still holds a pending frontier record; pin/unpin events are
+      O(flushes × depth); a page is unpinned when no open container or pending frontier update
+      needs it, to a new flushable identity with a forwarding link; the released
       slot and forwarding entry retire once a later flush writes the page and durably publishes
       its disk location, with no unresolved old handle; flushes never write pinned pages and
       fitting imports make zero re-reads;
