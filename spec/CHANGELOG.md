@@ -16,10 +16,13 @@
     - close-time computation of counts and hashes during streaming imports, replacing the
       commit-time postorder pass;
     - the frontier is the active path: every ancestor of the current insertion position through
-      the document root, pre-existing and imported alike, plus the pre-existing neighbour records
-      at the insertion point; these are exactly the records the import can still write before it
-      ends; a separate reservation is sized as (pre-existing insertion-point depth + import
-      nesting limit + 2) × record-page frame, outside the storage-epoch intent-log bound;
+      the document root, pre-existing and imported alike, plus the neighbour records at the current
+      insertion position, left and right, whether pre-existing or imported; these are exactly the
+      records the import can still write before it ends, with the record lifetime defined by
+      TXN-904 covering commit boundaries and writer reinstantiation; a separate reservation is
+      sized as (pre-existing insertion-point depth + import nesting limit + 2) × record-page frame,
+      outside the storage-epoch intent-log bound; the +2
+      covers the left and right neighbours;
       pages holding frontier records join the intent log's pinned region only at background or
       storage-epoch flushes; containers opened and closed between flushes cause no pin unless
       their page still holds a frontier record; pin/unpin events are O(flushes × depth); a page
