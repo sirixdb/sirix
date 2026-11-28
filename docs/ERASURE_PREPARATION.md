@@ -44,8 +44,8 @@ enumerate. This was reproduced against the engine — five guesses to confirm a 
 the 1.0 erasure/format design review.
 
 Hashes off is the only default under which a value removed from a store leaves no such confirmable
-residue. It also removes the stored hash and descendant count of every container record and the hash
-maintenance work on every commit.
+residue. It also removes the stored hash of every container record and the hash maintenance work on
+every commit. Descendant counts are a separate choice; see [Descendant counts](#descendant-counts).
 
 **Stored versus derived.** What `HashType.NONE` removes is the *stored* hash. A container
 (`ObjectNode`, `ArrayNode`) then reads back `0`. A primitive leaf, and an XML element, instead
@@ -62,12 +62,30 @@ to erase. It buys:
 
 * `sdb:hash` as a subtree aggregate, and with it hash-based change detection across
   `jn:all-times`;
-* stored descendant counts, and with them `sdb:descendant-count`, which answers `0` on a resource
-  that keeps no hashes (the count shares the hash field's storage gate);
 * the hash-optimized diff route, which can skip a subtree whose stored hash is unchanged.
+
+A resource with hashes also stores descendant counts. A container's own hash covers its count, so
+hashes cannot be kept without counts.
 
 For the current REST precondition mechanism and its planned replacement, see the
 [README](../README.md#bitemporal-queries).
+
+## Descendant counts
+
+The 1.0 specification decouples stored descendant counts from node hashes. Its rules are
+[FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records),
+[CONF-110](../spec/CONF-configuration.md#conf-110--descendant-count-setting) and
+[TXN-901 to TXN-908](../spec/TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness).
+A resource chooses `descendantCounts` at creation. It defaults to on and cannot be changed later.
+With counts on, every container record stores the number of records below it, and
+`sdb:descendant-count` answers from that. With counts off, nothing is stored, and readers refuse
+rather than answer `0`. **Not implemented yet:** at this code baseline, counts are still stored
+and maintained only when hashes are on.
+
+A count is computed from the shape of the tree alone, never from a value, so it gives no oracle for
+confirming a guessed value. It is still a residue of a different kind: every ancestor of a removed
+subtree records, in each revision in which the subtree existed, how many records it held. A future
+eraser has to rewrite those ancestor counts as well as the records it removes.
 
 Without hashes the diff compares nodes. The existing differential fixtures
 (`JsonDiffHashEquivalenceTest`, `XmlDiffHashEquivalenceTest`) require byte-identical diffs
@@ -93,6 +111,7 @@ Hashes off removes one residue. It is not erasure, and the following are **not**
   salts by default; destroying those salts during a future erasure is separate from disabling node
   hashes, and no eraser exists yet.
 * **Other copies** — REST multipart uploads, backups and replicas are outside this page.
+* **Descendant-count residue** — the ancestor counts described above. No eraser rewrites them yet.
 
 Until those exist, the honest statement is: a value written to a SirixDB store stays recoverable from
 that store's history. Choosing `HashType.NONE` means a *future* erasure of it will not be defeated by

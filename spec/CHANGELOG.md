@@ -2,6 +2,35 @@
 
 ## 1.0.0 (unreleased)
 
+- Specify descendant counts that are stored independently of node hashes (all requirements are
+  proposed, and no product behaviour changes with this entry):
+  - [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records): an unsigned
+    varint count in container and path-summary records only, present exactly when the resource
+    keeps counts.
+  - [CONF-110](CONF-configuration.md#conf-110--descendant-count-setting): a required
+    `descendantCounts` resource setting, fixed at creation, default on, and mandatory with hashes.
+  - [TXN-901 to TXN-908](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness):
+    - exact counts in every committed revision;
+    - per-operation maintenance along ancestor chains, with value updates never touching ancestors;
+    - close-time computation of counts and hashes during streaming imports, replacing the
+      commit-time postorder pass;
+    - pinned open-container pages that flushes never write, with a bounded pressure spill that
+      re-reads each spilled page exactly once and never fails the import;
+    - stamping at commit boundaries inside an import;
+    - work and allocation budgets;
+    - a CONV-302 write-path gate against today's default.
+  - [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal): the builder
+    option, `hasDescendantCounts()`, and a refusing `getDescendantCount()`.
+  - [REST-214](REST-api.md#rest-214--descendant-count-creation-parameter) and
+    [REST-215](REST-api.md#rest-215--descendant-counts-in-serialized-metadata):
+    `?descendantCounts=false`, and metadata that carries counts only where they exist.
+  - [QRY-701](QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses) and
+    [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter):
+    `sdb:SIRIXDBF0007`, and planner estimates that do not depend on the refusing getter.
+
+  Decided by the captain on 2026-11-28, in a design interview. The setting is a new default: counts
+  on, while hashes stay off. Its write-path cost is bounded by the CONV-302 gate of TXN-908.
+
 - Add the [QRY](QRY-query-execution.md) chapter (QRY-101 to QRY-601, all proposed): a
   column-served route for `count`/`sum` over a conjunction of boolean flags and array-membership
   tests on nested member paths (`$r.user.tags[] = "admin"`). It covers the brackit shapes that are

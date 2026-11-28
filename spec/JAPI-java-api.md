@@ -147,6 +147,37 @@ From 1.0, default CI MUST enforce the stable manifest with a signature-compatibi
 
 The write transaction MUST expose exactly one stable-tier conditional check implementing TXN-311, taking a precondition value and evaluating it immediately against the head revision the writer is based on. The precondition value MUST carry the token — the resource incarnation id and the token revision — together with one of the three target kinds of TXN-311: a node whose subtree must be unchanged (including attribute and namespace records owned by every included XML element), an insertion point that must be unchanged, and the resource itself unchanged. The insertion-point form MUST follow TXN-311 in both directions: first-child and last-child use `A = P`, so the anchor-parent relationship and `stamp(A)` tests apply only to sibling modes (`A != P`); occupied insertion-side neighbours are checked, and `stamp(P)` is checked only for an empty container. Changes elsewhere under `P` MUST NOT conflict unless they change a context record's value, name, structural links or attribute/namespace membership; membership changes MUST stamp the owning element under VER-206, and the subtree form MUST scan every included element's attribute and namespace records under TXN-311. An opposite-side link change in a context record remains a conflict. One method MUST therefore guard an update, a delete, a replace and an insert without a separate method per mutation. The value MUST NOT carry a node hash and the check MUST behave identically on hashed and hashless resources, as TXN-311 requires. A failed check MUST throw a distinct precondition-failure exception carrying the token's incarnation id and revision, the resource's current incarnation id and head revision, the target and the failing kind, and MUST leave the transaction usable for a re-read and retry, with no revision consumed. The exception MUST be distinguishable from invalid-argument and lifecycle errors under JAPI-106: a negative revision or malformed token is an argument error, while a stale, rewound or above-head token is a precondition failure. The incarnation id MUST accept every unsigned 64-bit value, including a set high bit. A pruned token revision MUST NOT by itself raise `SirixRevisionPrunedException` here, since TXN-311 does not read the token revision. REST MUST build on this one Java core check rather than reimplement conflict detection.
 
+### JAPI-112 — Descendant-count option and honest refusal
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder`; [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java):`getDescendantCount`; [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`getDescendantCount`; [ForwardingNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/ForwardingNodeReadOnlyTrx.java); [JsonReplayGraphValidator.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayGraphValidator.java); [JsonReplayTransitionValidator.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayTransitionValidator.java)
+- **Verified by:** No existing test mapped. **Planned:** DescendantCountApiConformance. It exercises `Builder.descendantCounts(boolean)` and `ResourceConfiguration.hasDescendantCounts()` with the default, true, false and the refused hash combination (CONF-110). On JSON and XML resources without counts, `getDescendantCount()` is called on the document root, on a container and on a leaf, from a read-only transaction on an old revision, from the writer, and through a forwarding transaction. Each call must throw `UnsupportedOperationException` naming the resource and `descendantCounts`. The cursor must stay where it was, and the next navigation call must succeed. On resources with counts, the call must return the TXN-901 count for containers and 0 for leaves, attributes and namespaces. The JSON replay validators must still check counts where they exist and must not call the refusing method where they do not. The stable manifest must list both new members.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the captain on 2026-11-28 (Q4 A). Today `getDescendantCount()` answers 0 when the resource keeps no counts (its Javadoc), so a caller cannot tell an empty container from a resource without counts. The JSON replay validators decide whether counts exist from `hashKind`. Refusing on leaves as well as containers, so that the outcome depends on the resource and never on the node, was accepted in the captain's review of 2026-11-28.
+
+`ResourceConfiguration.Builder` MUST offer `descendantCounts(boolean)` and `ResourceConfiguration`
+MUST offer `hasDescendantCounts()`. Both are in the stable tier (JAPI-109) and report the
+persisted value of CONF-110. `build()` MUST refuse the combination that CONF-110 forbids with
+IllegalArgumentException.
+
+On a resource with counts, `getDescendantCount()` MUST return the TXN-901 count of the current
+node: the stored count for a container, and 0 for a leaf, including XML attributes and namespaces.
+This holds on `NodeReadOnlyTrx`, on its JSON and XML sub-interfaces and on every forwarding
+implementation.
+
+On a resource without counts, the method MUST NOT return a number. It MUST throw
+UnsupportedOperationException, the unsupported-feature category of JAPI-106, with a message that
+names the resource and the `descendantCounts` setting. It MUST do so for every node kind, leaves
+included, so that the outcome depends on the resource and never on the node. The call MUST leave
+the cursor where it was and the transaction usable. It MUST NOT compute a count by traversal, and
+it MUST NOT return 0 as a stand-in. Engine code that can work without a count, such as the JSON
+serializers (REST-215), the planner (QRY-702) and the JSON replay validators, MUST test
+`hasDescendantCounts()` first rather than catch the exception. When the members land, the
+[stable manifest](JAPI-stable-api-manifest.md) MUST list them. `getDescendantCount()` keeps its
+stable signature; its documented contract changes from "0 when unavailable" to the refusal above.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST
@@ -198,6 +229,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 - Revision-N success receipt, CommitOutcomeUnknownException fields and recovered-outcome API signatures; the exception name and three outcome behaviors are decided.
 - Conditional-write precondition method, precondition value type (incarnation id, revision) and precondition-failure exception for JAPI-111/TXN-311; the single-method shape, the three target kinds, the hash-independence and the error separation are decided, the descriptors are not.
 - Dispatcher registration/removal/resume signatures and timeout/queue configuration keys/ranges; view ownership, replay, exception/no-retry policy and 5-second/10,000 defaults are decided.
+- JAPI-112: add `ResourceConfiguration.Builder.descendantCounts(boolean)` and `ResourceConfiguration.hasDescendantCounts()` to the stable manifest with the implementation; the refusal behaviour of `getDescendantCount()` is decided.
 - Pin externally exposed query-library signatures and complete the expert support/deprecation window. Low-level page/storage/index/cursor internals are decided internal; no JPMS export lockdown is planned for 1.0.
 
 ## Traceability
@@ -215,6 +247,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-109 | No existing test mapped. **Planned:** JavaApiTierConformance: verify exact member-tier coverage and inherited exclusions; assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled. | designed |
 | JAPI-110 | No existing test mapped. **Planned:** JavaApiSignatureGateConformance: fixture jars with removed/changed stable members, inherited breakage and exposed-type changes fail; compatible additions and expert/internal-only changes pass; external client links and executes against the candidate. Confirm the gate runs in default CI without module-export lockdown. | designed |
 | JAPI-111 | No existing test mapped. **Planned:** JavaConditionalWriteConformance: each precondition kind accepted and rejected in both hash modes with identical verdicts, concurrent reorder and same-depth move, all insertion modes and context-boundary cases including XML membership changes, XML attribute/namespace membership and retained-record edits rejecting stale subtree replacements, mismatched incarnation id, exception fields, unchanged head, reusable transaction, closed-writer rejection, a mutation followed by successful rollback on the same writer then a successful current-token check and guarded commit, argument-versus-precondition separation and the guarded commit. | proposed |
+| JAPI-112 | No existing test mapped. **Planned:** DescendantCountApiConformance: builder and accessor for every setting, refusal on every node kind and transaction type without counts with the cursor unchanged, exact counts with them, replay validators gated on the accessor, manifest entries. | proposed |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |

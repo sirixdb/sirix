@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies. General tuning knobs are outside this persisted-settings freeze slice.
+P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110). General tuning knobs are outside this persisted-settings freeze slice.
 
 ## Requirements
 
@@ -57,7 +57,7 @@ dbsetting.obj MUST carry file (informational path), ID (maximum resource ID), da
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
 - **Gap/note:** ResourceConfiguration.DEFAULT_HASH_TYPE now resolves sirix.hashType with fallback NONE. Clean-process coverage of all creation defaults remains planned. Node history remains on, and page checksums/salts are independent.
 
-For 1.0, resource creation MUST default node hashing to NONE, as targeted by the accepted full-spec design. Other creation defaults MUST follow the table below. Existing resources MUST retain their persisted values when process defaults change.
+For 1.0, resource creation MUST default node hashing to NONE, as targeted by the accepted full-spec design, and MUST default `descendantCounts` to true (CONF-110). Other creation defaults MUST follow the table below. Existing resources MUST retain their persisted values when process defaults change.
 
 ### CONF-105 — Input bounds
 
@@ -119,6 +119,46 @@ StorageType.FILE MUST fail explicitly as removed. IO_URING and S3 MUST require t
 
 Resource settings MUST carry an optional boolean `requirePreconditions`, defaulting to false and omitted from the serialized settings when false, so a resource that never enables it keeps its existing settings bytes. Reopen MUST use the persisted value rather than a process default (CONF-101), and an explicit configuration rewrite MAY change it while preserving every other persisted value. When true, every interface that carries request-level preconditions MUST reject a mutating request that supplies none, before any effect, with the status that interface defines for a missing precondition (REST-204). The setting MUST NOT be interpreted as enforcing a precondition on the embedded Java API: an embedder already holds the writer and is the trust boundary, and internal maintenance writes such as index maintenance, revert and import carry no token. Unknown or non-boolean values MUST be rejected naming the member, under CONF-102.
 
+### CONF-110 — Descendant-count setting
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder`, `JSONNAMES`, `serialize`, `deserialize`; [OptionsFactory.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/OptionsFactory.java); [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`Builder`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java); [XmlResourceOptions.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlResourceOptions.java); [CreateResource.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/CreateResource.kt); [AbstractCreate.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/AbstractCreate.kt)
+- **Verified by:** No existing test mapped. **Planned:** DescendantCountSettingConformance, a test of its own and not an extension of the existing settings tests. Default creation must persist `"descendantCounts":true` immediately after `incarnationId`. An explicit `false` must round-trip through serialize, cold reopen and a settings rewrite, and every other field, the resource ID and the UUID must stay unchanged. A ROLLING and a POSTORDER `hashKind` combined with `false` must be refused with an invalid-argument error naming both settings, with no resource directory created. Run the refusal through the Java builder, both store builders, the `jn:store` and `xn:store` options, REST creation and both CLI create commands. A ROLLING resource created without the option must persist true. A settings document whose member is absent, duplicated, a string `"true"` or a number must be refused, with the member named and the document unchanged; so must a document that combines a non-NONE `hashKind` with `false`. Assert that no API, reopen, truncate, backup restore or configuration rewrite changes the persisted value. In a clean subprocess, set `sirix.hashType=ROLLING` and assert that the default stays true and that no system property changes `descendantCounts`.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the captain on 2026-11-28 (Q3 A). The member does not exist at this baseline: counts are stored and maintained only when `hashKind` is not NONE, and `HashType.NONE` is the 1.0 default (CONF-104). With the new setting, counts and node hashes are stored and maintained independently, except that hashes require counts. No process-wide system property selects the value in 1.0: the captain rejected a JVM-wide default as the mechanism (option Q3 C), and none is added beside the per-resource choice.
+
+Resource settings MUST carry a required boolean member `descendantCounts`. It is chosen at resource
+creation, persisted with the other format-affecting choices (CONF-101), and it decides whether
+container records store a descendant count (FMT-501) and whether writers maintain it (TXN-901 to
+TXN-906). It MUST default to true. It MUST be true whenever `hashKind` is not NONE, because a
+container's own hash covers its descendant count. A creation request that combines a hash kind
+other than NONE with `descendantCounts` false MUST be refused before anything is created, with the
+interface's invalid-argument error naming both settings (IllegalArgumentException in Java, 400 on
+REST). It MUST NOT be accepted by silently turning counts on. A settings document that carries
+that combination MUST be refused on read.
+
+The value MUST NOT change after creation. No configuration rewrite, reopen, process default,
+truncate or backup restore may change it, and no API changes it. A resource that needs the other
+value is created again and filled by export and import (FMT-402). Reopen MUST use the persisted
+value (CONF-101). The writer MUST always emit the member, whether true or false. An absent,
+duplicated or non-boolean member MUST be refused, naming the member, without rewriting the
+document. There is no read default: a default would decode container records under the wrong
+layout (FMT-501).
+
+Every surface that creates resources MUST expose the setting under that name, with that default
+and that refusal:
+
+- the Java `ResourceConfiguration.Builder` (JAPI-112);
+- the `BasicJsonDBStore` and `BasicXmlDBStore` builders, and the `jn:store` and `xn:store`
+  options, where the value must be the boolean `descendantCounts` (anything else is refused as a
+  non-boolean option);
+- REST resource creation (REST-214);
+- the Kotlin CLI commands that create resources (`create`, `create-resource`), through an option
+  `--descendant-counts` that takes `true` or `false` and refuses any other value before creating
+  anything.
+
 ### CONF-201 — Dispatcher queue and close defaults
 
 - **Level:** MUST
@@ -167,6 +207,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | aggregateKernel | boolean | false |
 | saltRecordPages | boolean | true |
 | incarnationId | 16-digit lowercase hexadecimal string encoding an unsigned 64-bit id | required for 1.0; generated under FMT-209, with no absent-value default |
+| descendantCounts | boolean; true whenever `hashKind` is not NONE | required for 1.0, always written; absent, duplicated or non-boolean is refused, with no read default (CONF-110) |
 | requirePreconditions | boolean | false; omitted when false |
 | extensions | object, arbitrary optional nested values | absent; skipped, not retained |
 
@@ -177,6 +218,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | storage / versioning / restore window | FILE_CHANNEL / SLIDING_SNAPSHOT / 3 |
 | binary version / record serializer | V0 / NodeSerializerImpl |
 | node hashing | sirix.hashType fallback NONE; hash function XX3 |
+| descendant counts | true; must be true when node hashing is not NONE; no process property (CONF-110) |
 | byte pipeline | sirix.compression, fallback none (empty pipeline); lz4 is selectable |
 | text compression / string compression | false / NONE |
 | region compression / read checksum algorithm | LZ77 / XXH3 |
@@ -193,7 +235,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 ## Deferred work
 
 Default-off hashing, complete valid-time pair validation, database settings parser strictness,
-the `requirePreconditions` member of CONF-109
+the `requirePreconditions` member of CONF-109, the `descendantCounts` member and its creation surfaces of CONF-110
 and dispatcher configuration keys/ranges remain implementation/verification work. Serializer
 and byte-handler internals remain outside the stable core under JAPI-109. Runtime tuning property enumeration beyond these format-affecting choices
 is a later CONF extension, not an implicitly frozen API.
@@ -211,4 +253,5 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-107 | [ChunkedBodyWireFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/chunked/ChunkedBodyWireFormatTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java) **Planned:** WriterToggleReadConformance: create under each supported opt-in, reopen with it disabled, compare logical historical content. | partial |
 | CONF-108 | No existing test mapped. **Planned:** StorageProviderConformance: missing provider, wrong provider name, removed FILE, and correct built-in reopen with identical logical content. | partial |
 | CONF-109 | No existing test mapped. **Planned:** RequirePreconditionsSettingConformance: omitted-when-false byte identity, round trip and rewrite, persisted value over process default, invalid value rejection, 428 for a request without a precondition and an unaffected embedded Java write. | proposed |
+| CONF-110 | No existing test mapped. **Planned:** DescendantCountSettingConformance: default true persisted after `incarnationId`, explicit false round trip and rewrite, hash-and-no-counts refusal on every creation surface and on read, absent/duplicate/non-boolean member refusal, immutability across rewrite, reopen, truncate and restore, no process property. | proposed |
 | CONF-201 | See [requirement mapping](#conf-201--dispatcher-queue-and-close-defaults). | partial |
