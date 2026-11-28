@@ -13,7 +13,8 @@ same benchmark sources. Run `encoding=RAW` only against the pre-u16 baseline and
 RAW constructs the retired i32 directory as a benchmark control; the candidate's
 1.0 reader deliberately rejects it. Do not run both encodings against one build.
 Run `HOTLeafCodecBenchmark` with `keyBytes=1,8`
-to cover the contiguous projection word layout. Measure cold full and compact lookup,
+to cover the contiguous projection word layout (any width from 1 to 8 is accepted, e.g.
+`-p keyBytes=1,4,8`; FMT-217 keeps every one of them in mode zero). Measure cold full and compact lookup,
 uncached selection, warm cached leaf key and value lookup, warm projection-image lookup, and
 allocation with JMH's GC profiler. Include an eight-byte key on the cache
 routing path, in addition to variable-key cases. No fork with foreign

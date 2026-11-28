@@ -652,9 +652,12 @@ live bytes against the used region. Prefer one-byte lengths where
 all corresponding lengths fit. Use grouping or sharing only if each
 saves bytes after its own metadata, and use a frame-of-reference
 posting only if smaller than the ordinary posting. Prefer mode zero
-for projection keys of eight bytes including the common prefix, or
-when the packed candidate fails to save bytes after the mode byte and
-metadata compared with the same slots in mode zero.
+for a projection frame whose selected keys are each at most eight
+bytes including the common prefix, or when the packed candidate fails
+to save bytes after the mode byte and metadata compared with the same
+slots in mode zero. Reads come first: for word-sized projection keys
+a cached mode-zero leaf answers lookups faster than a packed one, and
+its size is already below the retired i32 layout.
 
 For projection kind 9, consider outer compression after producing
 the typed payload. This change's eligibility rule is an inclusive
@@ -667,8 +670,9 @@ writer policy.
 
 **Acceptance criteria.** Compare writer output against independent
 mode-zero and packed fixtures. Include an eight-byte projection key
-with a shared page prefix and a packed candidate whose savings equal
-its metadata costs. Exercise one-byte boundaries, fragment selection
+with a shared page prefix, one-byte and nine-byte projection keys with
+shared values (the first stays in mode zero, the second may pack), and
+a packed candidate whose savings equal its metadata costs. Exercise one-byte boundaries, fragment selection
 and an invalid source slot beyond the used region. With encoded
 length 100, stored lengths 74 and 75 pass the policy's size
 comparison and 76 fails. Verify that readers accept valid frames

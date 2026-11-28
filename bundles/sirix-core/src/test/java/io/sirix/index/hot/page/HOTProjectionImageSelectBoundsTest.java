@@ -16,6 +16,7 @@ import java.nio.ByteBuffer;
 import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,7 +36,11 @@ final class HOTProjectionImageSelectBoundsTest {
       ResourceConfiguration.newBuilder("projection-select-bounds").verifyChecksumsOnRead(true).build();
 
   private static byte[] image(final byte[][] keys) throws Exception {
-    try (HOTLeafPage leaf = new HOTLeafPage(123, 1, IndexType.PROJECTION);
+    return image(keys, IndexType.PROJECTION);
+  }
+
+  private static byte[] image(final byte[][] keys, final IndexType indexType) throws Exception {
+    try (HOTLeafPage leaf = new HOTLeafPage(123, 1, indexType);
         MemorySegmentBytesOut out = new MemorySegmentBytesOut(64 * 1024)) {
       for (int row = 0; row < keys.length; row++) {
         assertTrue(leaf.put(keys[row], value(row)));
@@ -93,13 +98,21 @@ final class HOTProjectionImageSelectBoundsTest {
     }
   }
 
+  /**
+   * Four-byte keys stay in mode zero (FMT-217) and get word lanes; nine-byte keys pack and do not.
+   */
   @Test
   void aPackedImageWhoseSmallestKeyIsAllZeroBytesIsSelectedAfterPreparation() throws Exception {
-    final byte[][] keys = {{0, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, 0, 2}};
-    final HOTProjectionImage image = open(image(keys));
-    image.prepareForCache();
-    for (int row = 0; row < keys.length; row++) {
-      assertArrayEquals(value(row), Objects.requireNonNull(selected(image, keys[row])), "row " + row);
+    for (final int keyLength : new int[] {4, 9}) {
+      final byte[][] keys = new byte[3][keyLength];
+      keys[1][keyLength - 1] = 1;
+      keys[2][keyLength - 1] = 2;
+      final HOTProjectionImage image = open(image(keys));
+      image.prepareForCache();
+      for (int row = 0; row < keys.length; row++) {
+        assertArrayEquals(value(row), Objects.requireNonNull(selected(image, keys[row])),
+            "key length " + keyLength + ", row " + row);
+      }
     }
   }
 
@@ -109,8 +122,13 @@ final class HOTProjectionImageSelectBoundsTest {
    */
   @Test
   void aPackedImageWithTwoEqualSlotKeysIsRefusedWhenItsDirectoryIsPrepared() throws Exception {
+    // This writer keeps projection keys of at most eight bytes in mode zero (FMT-217), so the packed
+    // frame comes from a PATH leaf relabelled as a projection leaf, as another writer may emit it.
     final byte[][] keys = {{11, 12, 13, 1}, {11, 12, 13, 2}};
-    final byte[] wire = image(keys);
+    final byte[] wire = image(keys, IndexType.PATH);
+    // Kind, version, flags, body mode, one-byte page key 123 and the revision precede the index type.
+    assertEquals(IndexType.PATH.getID(), wire[9]);
+    wire[9] = IndexType.PROJECTION.getID();
     // FMT-212 slot with u8 widths: suffix length, suffix, value length, value. Row 1 is 01 02 02 02 5a;
     // make its suffix 01, the key of row 0 (01 01 02 01 5a).
     final int at = indexOf(wire, new byte[] {1, 2, 2, 2, 0x5A});

@@ -105,7 +105,8 @@ final class HOTLeafFullImagePackingTest {
                                                                 .versioningApproach(type)
                                                                 .maxNumberOfRevisionsToRestore(window)
                                                                 .build();
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 1, IndexType.PROJECTION)) {
+      // A PATH leaf: FMT-217 keeps one-byte projection keys in mode zero, and this asserts packed widths.
+      try (HOTLeafPage leaf = new HOTLeafPage(7, 1, IndexType.PATH)) {
         for (int i = 0; i < 4; i++) {
           assertTrue(leaf.put(new byte[] {(byte) i}, new byte[16]));
         }

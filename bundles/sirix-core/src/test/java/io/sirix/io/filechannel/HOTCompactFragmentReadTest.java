@@ -146,9 +146,9 @@ final class HOTCompactFragmentReadTest {
    * <p>
    * {@code copyForCache} — the copy {@code NodeStorageEngineReader} publishes into
    * {@link ShardedPageCache} — asks the allocator for the packed body's size, and the allocator
-   * answers with a whole size-class slot that the page's releaser frees in full. 128 seven-byte
-   * projection keys with distinct 255-byte values pack into a 34,048-byte body, which the allocator
-   * serves from its 65,536-byte class: a charge of 34,048 leaves 31,488 retained native bytes outside
+   * answers with a whole size-class slot that the page's releaser frees in full. 128 nine-byte
+   * projection keys with distinct 255-byte values pack into a 34,304-byte body, which the allocator
+   * serves from its 65,536-byte class: a charge of 34,304 leaves 31,232 retained native bytes outside
    * every budget, so eviction returns memory the cache never counted.
    *
    * <p>
@@ -167,7 +167,7 @@ final class HOTCompactFragmentReadTest {
         HOTLeafPage cached = compact.copyForCache()) {
       // Directory plus slot region, by the u16-only FMT-211 directory contract.
       final long bodyBytes = WIDE_VALUE_ROWS * (long) Short.BYTES + cached.slots().byteSize();
-      assertEquals(34_048L, bodyBytes, "the packed body of the reviewer's leaf");
+      assertEquals(34_304L, bodyBytes, "the packed body of the reviewer's leaf");
       final long ownedBytes = allocatorFrameFor(bodyBytes);
       assertEquals(65_536L, ownedBytes, "the allocator serves that body from its 64 KiB class");
       assertTrue(ownedBytes > bodyBytes, "this charge is only interesting when the frame exceeds the body");
@@ -262,14 +262,14 @@ final class HOTCompactFragmentReadTest {
   }
 
   /**
-   * The reviewer's leaf: 128 seven-byte keys, each with a distinct 255-byte value. The keys differ in
-   * their FIRST byte so the page shares no common prefix and every key is stored as a seven-byte
-   * suffix, which is what makes each slot `1 + 7 + 1 + 255` bytes.
+   * The reviewer's leaf, with nine-byte keys so that FMT-217 packs it: 128 keys, each with a distinct
+   * 255-byte value. The keys differ in their FIRST byte so the page shares no common prefix and every
+   * key is stored as a nine-byte suffix, which is what makes each slot `1 + 9 + 1 + 255` bytes.
    */
   private static HOTLeafPage wideValueLeaf() {
     final HOTLeafPage page = new HOTLeafPage(123, 9, IndexType.PROJECTION);
     for (int row = 0; row < WIDE_VALUE_ROWS; row++) {
-      final byte[] wideKey = {(byte) row, 11, 12, 13, 14, 15, 16};
+      final byte[] wideKey = {(byte) row, 11, 12, 13, 14, 15, 16, 17, 18};
       final byte[] wideValue = new byte[255];
       Arrays.fill(wideValue, (byte) row);
       assertTrue(page.put(wideKey, wideValue));
@@ -626,7 +626,8 @@ final class HOTCompactFragmentReadTest {
   }
 
   private static byte[] key(final int row) {
-    return new byte[] {12, 13, 14, 15, (byte) (row >>> 8), (byte) row};
+    // Nine bytes: FMT-217 keeps projection keys of at most eight bytes in mode zero, these pack.
+    return new byte[] {12, 13, 14, 15, 16, 17, 18, (byte) (row >>> 8), (byte) row};
   }
 
   private static byte[] value(final int row) {

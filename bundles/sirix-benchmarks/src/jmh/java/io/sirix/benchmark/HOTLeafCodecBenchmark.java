@@ -41,6 +41,9 @@ import org.openjdk.jmh.annotations.Warmup;
 @Warmup(iterations = 5, time = 1)
 @Measurement(iterations = 5, time = 1)
 public class HOTLeafCodecBenchmark {
+  /** Fixed inner bytes of keys longer than one byte. */
+  private static final byte[] MIDDLE = {23, 1, 90, 16, 45, 10};
+
   // The paired runner requests RAW explicitly on the pre-u16 baseline.
   @Param({"ENCODED"})
   public String encoding;
@@ -74,9 +77,7 @@ public class HOTLeafCodecBenchmark {
     }
     try (MemorySegmentBytesOut sink = new MemorySegmentBytesOut()) {
       for (int i = 0; i < keys.length; i++) {
-        keys[i] = keyBytes == 1
-            ? new byte[] {(byte) i}
-            : new byte[] {(byte) (i >>> 4), 23, 1, 90, 16, 45, 10, (byte) i};
+        keys[i] = key(i, keyBytes);
         if (!original.put(keys[i], value)) {
           throw new IllegalStateException("Benchmark leaf overflow");
         }
@@ -116,6 +117,22 @@ public class HOTLeafCodecBenchmark {
     } finally {
       original.close();
     }
+  }
+
+  /**
+   * One byte is the ordinal; longer keys lead with ordinal / 16 and end with it (e.g. -p keyBytes=4).
+   */
+  private static byte[] key(final int ordinal, final int length) {
+    if (length < 1 || length > MIDDLE.length + 2) {
+      throw new IllegalArgumentException("keyBytes must be 1 to " + (MIDDLE.length + 2) + ": " + length);
+    }
+    final byte[] key = new byte[length];
+    key[length - 1] = (byte) ordinal;
+    if (length > 1) {
+      key[0] = (byte) (ordinal >>> 4);
+      System.arraycopy(MIDDLE, 0, key, 1, length - 2);
+    }
+    return key;
   }
 
   @Benchmark

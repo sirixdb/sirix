@@ -58,7 +58,9 @@ public final class HOTLeafBodyWriter {
     int postingBytes = 0;
     mode = 0;
     int ordinal = 0;
-    boolean fixedWordProjection = leaf.getIndexType() == IndexType.PROJECTION;
+    // FMT-217: projection keys of at most one word stay in mode zero, whose cached lookups beat the
+    // packed search (paired leaf gate, one- and eight-byte keys).
+    boolean wordProjection = leaf.getIndexType() == IndexType.PROJECTION;
     final int prefixLength = leaf.getCommonPrefixLen();
     for (int index = 0; index < leaf.getEntryCount(); index++) {
       if (sparse && !leaf.isEntryDirty(index)) {
@@ -70,7 +72,7 @@ public final class HOTLeafBodyWriter {
       }
       final int keyLength = Short.toUnsignedInt(SegmentAccess.getShortLE(slots, slot));
       final int key = slot + Short.BYTES;
-      fixedWordProjection &= prefixLength + keyLength == Long.BYTES;
+      wordProjection &= prefixLength + keyLength <= Long.BYTES;
       if (keyLength > sourceUsed - key - Short.BYTES) {
         throw invalidSourceSlot(index);
       }
@@ -100,8 +102,8 @@ public final class HOTLeafBodyWriter {
     if (ordinal != count) {
       throw new IllegalStateException("Invalid live HOT leaf slots: count " + ordinal + ", bytes " + ordinaryBytes);
     }
-    // Full fixed-word projection reads use the ordinary slot reader to avoid packed validation.
-    if (fixedWordProjection) {
+    // Word-sized projection reads use the ordinary slot reader to avoid packed validation.
+    if (wordProjection) {
       used = ordinaryBytes;
       return;
     }

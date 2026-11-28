@@ -57,20 +57,29 @@ final class HOTLeafBodyEncodingTest {
     Allocators.getInstance().init(1L << 30);
   }
 
+  /**
+   * The golden packed projection frames (u8 widths; a shared value) decode on every projection read
+   * path, although this writer now keeps their one-byte keys in mode zero (FMT-217: readers accept
+   * valid frames of any writer policy). The same leaves written today decode to the same values.
+   */
   @Test
   void goldenWidthsAndAliasDecodeOnAllProjectionReadPaths() throws Exception {
+    assertProjection(NARROW_LENGTHS, new byte[] {51});
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
       assertTrue(leaf.put(new byte[] {7}, new byte[] {42}));
       assertTrue(leaf.put(new byte[] {9}, new byte[] {51}));
-      assertArrayEquals(NARROW_LENGTHS, write(FULL, leaf, false));
-      assertProjection(NARROW_LENGTHS, new byte[] {51});
+      final byte[] written = write(FULL, leaf, false);
+      assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, written[2]);
+      assertProjectionValue(written, new byte[] {51});
     }
+    final byte[] shared = {1, 2, 3, 4, 5, 6, 7, 8};
+    assertProjection(SHARED, shared);
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
-      final byte[] shared = {1, 2, 3, 4, 5, 6, 7, 8};
       assertTrue(leaf.put(new byte[] {7}, shared));
       assertTrue(leaf.put(new byte[] {9}, shared));
-      assertArrayEquals(SHARED, write(FULL, leaf, false));
-      assertProjection(SHARED, shared);
+      final byte[] written = write(FULL, leaf, false);
+      assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, written[2]);
+      assertProjectionValue(written, shared);
     }
   }
 
@@ -205,7 +214,7 @@ final class HOTLeafBodyEncodingTest {
   @Test
   void metadataMustEarnItsBytes() throws Exception {
     for (final int length : new int[] {255, 256}) {
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
         assertTrue(leaf.put(new byte[] {7}, new byte[length]));
         final byte[] frame = write(FULL, leaf, false);
         if (length == 255) {
@@ -217,7 +226,7 @@ final class HOTLeafBodyEncodingTest {
       }
     }
     for (final int length : new int[] {3, 4}) {
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
         assertTrue(leaf.put(new byte[] {7}, new byte[length]));
         assertTrue(leaf.put(new byte[] {9}, new byte[length]));
         assertEquals(length == 3
@@ -227,7 +236,7 @@ final class HOTLeafBodyEncodingTest {
       }
     }
     for (final int length : new int[] {4, 5}) {
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
         final byte[] first = new byte[256];
         final byte[] second = first.clone();
         final byte[] third = first.clone();
@@ -246,7 +255,7 @@ final class HOTLeafBodyEncodingTest {
       }
     }
     for (final int groupSize : new int[] {7, 8}) {
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
         for (int i = 0; i < 16; i++) {
           assertTrue(leaf.put(new byte[] {(byte) i}, new byte[] {42}));
         }
@@ -265,7 +274,7 @@ final class HOTLeafBodyEncodingTest {
     // These unequal eight-byte values collide in the writer's 32-bit slot hash.
     final byte[] first = HexFormat.of().parseHex("0000000400000000");
     final byte[] collision = HexFormat.of().parseHex("3d73379d1ef7158b");
-    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
       assertTrue(leaf.put(new byte[] {7}, first));
       assertTrue(leaf.put(new byte[] {8}, collision));
       assertTrue(leaf.put(new byte[] {9}, first));
@@ -287,7 +296,7 @@ final class HOTLeafBodyEncodingTest {
     final byte[] second = HexFormat.of().parseHex("0002000070726f6265636f6c6c6973696f6e");
     final byte[] third = HexFormat.of().parseHex("0004000070726f6265636f6c6c6973696f6e");
     final byte[][] values = {first, second, third, first, first, {7, 7}, {7, 7}};
-    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
       for (int i = 0; i < values.length; i++) {
         assertTrue(leaf.put(new byte[] {(byte) (7 + i)}, values[i]));
       }
@@ -474,7 +483,7 @@ final class HOTLeafBodyEncodingTest {
 
   @Test
   void sharedWriterEmitsAnOffsetIntoTheDirectory() throws Exception {
-    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
       final byte[] unique = {1, 2, 3, 4};
       final byte[] shared = {5, 6, 7, 8};
       assertTrue(leaf.put(new byte[] {7}, unique));
@@ -552,6 +561,92 @@ final class HOTLeafBodyEncodingTest {
         assertTrue(decoded.valueRef(0) != decoded.valueRef(1));
         assertArrayEquals(repeated, decoded.getValue(decoded.findEntry(key(16))));
       }
+    }
+  }
+
+  /**
+   * FMT-217: a projection frame whose keys are each at most eight bytes including the common prefix
+   * stays in mode zero even when shared values would pack it (the paired leaf gate's one-byte cohort
+   * read slower packed); a nine-byte key lifts the preference.
+   */
+  @Test
+  void projectionKeysOfAtMostOneWordStayInModeZeroDespiteSharedValues() throws Exception {
+    final byte[] shared = new byte[128];
+    for (final int keyLength : new int[] {1, 8}) {
+      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+        for (int i = 0; i < 128; i++) {
+          assertTrue(leaf.put(wordKey(i, keyLength), shared));
+        }
+        final byte[] frame = write(FULL, leaf, false);
+        assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, frame[2], "key length " + keyLength);
+        try (HOTLeafPage decoded = read(frame)) {
+          assertFalse(decoded.hasPackedBody());
+          assertTrue(decoded.valueRef(decoded.findEntry(wordKey(5, keyLength))) != decoded.valueRef(
+              decoded.findEntry(wordKey(6, keyLength))));
+          assertArrayEquals(shared, decoded.getValue(decoded.findEntry(wordKey(127, keyLength))));
+        }
+      }
+    }
+    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+      for (int i = 0; i < 127; i++) {
+        assertTrue(leaf.put(wordKey(i, 1), shared));
+      }
+      final byte[] nineBytes = {(byte) 200, 1, 2, 3, 4, 5, 6, 7, 8};
+      assertTrue(leaf.put(nineBytes, shared));
+      try (HOTLeafPage decoded = read(write(FULL, leaf, false))) {
+        assertTrue(decoded.hasPackedBody());
+        assertEquals(decoded.valueRef(decoded.findEntry(wordKey(5, 1))),
+            decoded.valueRef(decoded.findEntry(wordKey(6, 1))));
+        assertArrayEquals(shared, decoded.getValue(decoded.findEntry(nineBytes)));
+      }
+    }
+  }
+
+  /**
+   * FMT-217 counts the common prefix: seven shared bytes plus one stays in mode zero, plus two may
+   * pack.
+   */
+  @Test
+  void theCommonPrefixCountsTowardsTheOneWordProjectionKey() throws Exception {
+    final byte[] shared = new byte[64];
+    for (final int suffixLength : new int[] {1, 2}) {
+      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+        for (int i = 0; i < 64; i++) {
+          final byte[] key = new byte[7 + suffixLength];
+          Arrays.fill(key, 0, 7, (byte) 3);
+          key[key.length - 1] = (byte) i;
+          assertTrue(leaf.put(key, shared));
+        }
+        assertEquals(7 + suffixLength - 1, leaf.getCommonPrefixLen());
+        try (HOTLeafPage decoded = read(write(FULL, leaf, false))) {
+          assertEquals(suffixLength == 2, decoded.hasPackedBody(), "suffix length " + suffixLength);
+        }
+      }
+    }
+  }
+
+  /**
+   * A cached mode-zero image of uniform one-byte keys gets the same key/range lanes as an eight-byte
+   * one: the retained size grows by exactly the lane array, and every selection is unchanged.
+   */
+  @Test
+  void preparedOneByteModeZeroImagesSelectThroughAccountedLanes() throws Exception {
+    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+      for (int i = 0; i < 128; i++) {
+        assertTrue(leaf.put(wordKey(i, 1), new byte[] {(byte) i, (byte) ~i}));
+      }
+      final ByteArrayBytesIn input = new ByteArrayBytesIn(write(FULL, leaf, false));
+      input.position(1);
+      final HOTProjectionImage image = HOTProjectionImage.copyIfFits(input);
+      final long unpreparedBytes = image.retainedSizeBytes();
+      image.prepareForCache();
+      assertEquals(unpreparedBytes + 16 + 128 * 2 * Long.BYTES, image.retainedSizeBytes());
+      for (int i = 0; i < 128; i++) {
+        assertArrayEquals(new byte[] {(byte) i, (byte) ~i}, image.select(wordKey(i, 1), 0).value());
+      }
+      assertNull(image.select(new byte[] {(byte) 200}, 0));
+      assertNull(image.select(new byte[] {5, 0}, 0));
+      assertNull(image.select(new byte[0], 0));
     }
   }
 
@@ -928,7 +1023,7 @@ final class HOTLeafBodyEncodingTest {
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
       final byte[][] keys = new byte[34][];
       for (int i = 0; i < keys.length; i++) {
-        keys[i] = new byte[] {(byte) (i >>> 4), 5, 7, 9, 11, 13, (byte) (i * 2)};
+        keys[i] = new byte[] {(byte) (i >>> 4), 5, 7, 9, 11, 13, 15, 17, (byte) (i * 2)};
         assertTrue(leaf.put(keys[i], new byte[] {(byte) i, 9}));
       }
       final byte[] encoded = write(FULL, leaf, false);
@@ -942,7 +1037,7 @@ final class HOTLeafBodyEncodingTest {
             assertArrayEquals(new byte[] {(byte) i, 9},
                 PageKind.deserializeHOTProjectionEntry(source, keys[i], 0).value());
             source.position(1);
-            assertNull(PageKind.deserializeHOTProjectionEntry(source, new byte[] {keys[i][6]}, 0),
+            assertNull(PageKind.deserializeHOTProjectionEntry(source, new byte[] {keys[i][8]}, 0),
                 "one-byte probe " + i);
           }
         }
@@ -952,7 +1047,7 @@ final class HOTLeafBodyEncodingTest {
       final HOTProjectionImage image = HOTProjectionImage.copyIfFits(imageSource);
       for (int i = 0; i < keys.length; i++) {
         assertArrayEquals(new byte[] {(byte) i, 9}, image.select(keys[i], 0).value());
-        assertNull(image.select(new byte[] {keys[i][6]}, 0), "uncached image, one-byte probe " + i);
+        assertNull(image.select(new byte[] {keys[i][8]}, 0), "uncached image, one-byte probe " + i);
       }
     }
   }
@@ -1141,6 +1236,17 @@ final class HOTLeafBodyEncodingTest {
     return new byte[] {(byte) (i >>> 4), 5, 7, 9, 11, 13, (byte) i, 19};
   }
 
+  /** Key {@code i} of {@code length} bytes: one byte is the ordinal, longer keys lead with i / 16. */
+  private static byte[] wordKey(final int i, final int length) {
+    final byte[] key = new byte[length];
+    Arrays.fill(key, (byte) 9);
+    key[length - 1] = (byte) i;
+    if (length > 1) {
+      key[0] = (byte) (i >>> 4);
+    }
+    return key;
+  }
+
   private static byte[] posting(final int first, final int second) {
     return ByteBuffer.allocate(18).put((byte) 0).put((byte) 2).putLong(first).putLong(second).array();
   }
@@ -1183,6 +1289,22 @@ final class HOTLeafBodyEncodingTest {
       assertArrayEquals(expected, leaf.getValue(leaf.findEntry(key)));
       assertImmutable(leaf::compact);
     }
+  }
+
+  /** Every projection read path selects {@code expected} for key {9} and nothing for key {8}. */
+  private static void assertProjectionValue(final byte[] frame, final byte[] expected) throws Exception {
+    final byte[] key = {9};
+    try (HOTLeafPage leaf = read(frame)) {
+      assertArrayEquals(expected, leaf.getValue(leaf.findEntry(key)));
+    }
+    final ByteArrayBytesIn source = new ByteArrayBytesIn(frame);
+    source.position(1);
+    assertArrayEquals(expected, PageKind.deserializeHOTProjectionEntry(source, key, 0).value());
+    source.position(1);
+    final HOTProjectionImage image = HOTProjectionImage.copyIfFits(source);
+    image.prepareForCache();
+    assertArrayEquals(expected, image.select(key, 0).value());
+    assertNull(image.select(new byte[] {8}, 0));
   }
 
   /** Immutable images refuse mutation: main's assertion under -ea, IllegalStateException without. */

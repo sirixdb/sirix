@@ -253,8 +253,13 @@ public final class HOTProjectionImage {
       return null;
     }
     final int firstOffset = slotOffset(0);
-    if (firstOffset < 0 || firstOffset > used - 2 * Short.BYTES
-        || shortAt(slots + firstOffset) != Long.BYTES - prefixLength) {
+    if (firstOffset < 0 || firstOffset > used - 2 * Short.BYTES) {
+      return null;
+    }
+    // FMT-217 keeps every projection key of at most one word in mode zero; uniform ones get the lanes.
+    final int suffixLength = shortAt(slots + firstOffset);
+    final int keyLength = prefixLength + suffixLength;
+    if (keyLength > Long.BYTES) {
       return null;
     }
     long prefix = 0;
@@ -269,7 +274,7 @@ public final class HOTProjectionImage {
         return null;
       }
       final int length = shortAt(slots + offset);
-      if (length != Long.BYTES - prefixLength || length > used - offset - 2 * Short.BYTES) {
+      if (length != suffixLength || length > used - offset - 2 * Short.BYTES) {
         return null;
       }
       final int suffix = slots + offset + Short.BYTES;
@@ -289,6 +294,7 @@ public final class HOTProjectionImage {
       indexed[i * 2 + 1] = ((long) valueStart << Integer.SIZE) | valueLength;
       previous = encoded;
     }
+    indexedKeyLength = keyLength;
     return indexed;
   }
 
