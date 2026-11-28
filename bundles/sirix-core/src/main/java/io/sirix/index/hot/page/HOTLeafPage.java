@@ -1278,6 +1278,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (keyLen == Long.BYTES && commonPrefixLen < Long.BYTES) {
       return binarySearchLongSuffix(key);
     }
+    if (keyLen < Long.BYTES && keyLen >= commonPrefixLen) {
+      return binarySearchShortSuffix(key, keyLen - commonPrefixLen);
+    }
     int low = 0;
     int high = entryCount;
 
@@ -1292,6 +1295,55 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
           : high;
       if (cmp == 0) {
         return mid;
+      }
+    }
+    return -(low + 1);
+  }
+
+  /**
+   * A probe suffix shorter than a word compares with one scoped load per search step: the stored
+   * suffix's first eight bytes and the probe, both left-aligned and cut to their common length, order
+   * like their byte-wise unsigned comparison, and equal common bytes leave the shorter suffix first.
+   * Bytes past either suffix are masked off, so reading the value header behind a short stored suffix
+   * changes nothing. A word that would cross the end of the slot segment uses the ordinary
+   * comparator. This replaces a per-byte comparison loop on the warm lookup path of short keys.
+   */
+  private int binarySearchShortSuffix(final byte[] key, final int probeLength) {
+    final MemorySegment slots = slotMemory;
+    long probe = 0;
+    for (int i = 0; i < probeLength; i++) {
+      probe |= (key[commonPrefixLen + i] & 0xFFL) << (Long.SIZE - Byte.SIZE - (i << 3));
+    }
+    final long lastWordStart = slots.byteSize() - Long.BYTES;
+    final char[] offsets = slotOffsets;
+    int low = 0;
+    int high = entryCount;
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      final int offset = offsets[middle];
+      final int storedLength = Short.toUnsignedInt(SegmentAccess.getShortLE(slots, offset));
+      final long start = (long) offset + Short.BYTES;
+      final int comparison;
+      if (start <= lastWordStart) {
+        if (READ_WORK_DIAG) {
+          SUFFIX_PROBE_READS.increment();
+        }
+        // The top min(stored, probe) bytes; zero bytes when either suffix is empty.
+        final long mask = ~(-1L >>> (Math.min(storedLength, probeLength) << 3));
+        final long stored = SegmentAccess.getLongBE(slots, start) & mask;
+        final long probed = probe & mask;
+        comparison = stored != probed
+            ? Long.compareUnsigned(stored, probed)
+            : Integer.compare(storedLength, probeLength);
+      } else {
+        comparison = compareSuffixWithKey(middle, key, commonPrefixLen + probeLength);
+      }
+      if (comparison < 0) {
+        low = middle + 1;
+      } else if (comparison > 0) {
+        high = middle;
+      } else {
+        return middle;
       }
     }
     return -(low + 1);

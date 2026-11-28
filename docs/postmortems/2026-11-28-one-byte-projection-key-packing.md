@@ -36,6 +36,15 @@
   Tests that need packed projection frames now use nine-byte keys or a PATH frame relabelled as a
   projection frame, as another writer may emit it. The latency evidence is the paired leaf gate with
   `keyBytes=1,8` (and `-p keyBytes=4`), run in a timing slot.
+- Second finding: the paired gate rerun on the corrected writer (20 accepted pairs) cleared cold
+  materialization and value reference for the one-byte cohort but still measured the warm cached key
+  lookup 11.4-11.8 % slower than main (38.3 -> 42.7 ns). Both builds ran the same inlined generic
+  binary search with a per-byte suffix loop; the branch's copy, with the u16 directory and the
+  packed-body dispatch, spilled more live values around that loop. The lookup of a probe suffix
+  shorter than a word now compares one masked eight-byte load per step, as eight-byte keys already
+  did, and falls back to the byte comparator only where the word would leave the slot segment.
+  `HOTLeafPageShortSuffixSearchTest` checks it against unsigned lexicographic order on writable
+  leaves and compact images and counts one suffix load per step.
 - Lesson: a writer eligibility rule must name the class the read cost depends on and be measured on
   every cohort it leaves packed. A gate that only covers cohorts already moved to the cheap form
   proves nothing about the rule. See [LESSONS.md](../LESSONS.md)
