@@ -431,14 +431,6 @@ class LabelTest(unittest.TestCase):
         self.assertEqual(nightly_analysis.group_key(cpu), nightly_analysis.group_key(alloc))
         self.assertEqual("A.m{p=1}", shown[nightly_analysis.group_key(cpu)])
 
-    def test_two_recorded_names_with_one_class_and_method_ending_are_shown_by_their_recorded_names(self) -> None:
-        self.assertEqual(
-            ["io.a.Bench.m", "io.b.Bench.m", "Other.m"],
-            self.labels(self.series("io.a.Bench.m"), self.series("io.b.Bench.m"), self.series("Other.m")),
-        )
-        # without the clash the package is left out, and a name without a package is kept
-        self.assertEqual(["Bench.m", "Bare"], self.labels(self.series("io.a.Bench.m"), self.series("Bare")))
-
     def test_the_labels_do_not_depend_on_the_order_of_the_series(self) -> None:
         members = [self.series("A.m", p=str(p), q=q) for p in (1, 2, 3) for q in ("x", "y")] + [self.series("B.n", r="1")]
         expected = nightly_analysis.series_labels(members)

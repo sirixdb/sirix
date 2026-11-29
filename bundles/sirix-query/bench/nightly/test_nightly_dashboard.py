@@ -256,7 +256,7 @@ class DashboardLabelTest(AnalysisTestCase):
         analysis = self.analysis("FULL", "SLIDING_SNAPSHOT")
         text = nightly_dashboard.render(analysis, repository=None, generated="x")
         table = text[text.index("<table>"):text.index("</table>")]
-        full = nightly_analysis.full_name(analysis["series"][1])
+        full = self.LONG
         self.assertIn(f"<a href='#s-id-sliding-snapshot' title='{full}'>{self.METHOD}{{versioningType=SLIDING_SNAPSHOT}}</a>", table)
         self.assertNotIn("buildPathSummary", re.sub(r"title='[^']*'", "", table))
 
@@ -265,7 +265,20 @@ class DashboardLabelTest(AnalysisTestCase):
         text = nightly_dashboard.render(analysis, repository=None, generated="x")
         self.assertIn("<figure id='s-id-full'>", text)
         self.assertIn("<figure id='s-id-sliding-snapshot'>", text)
-        self.assertIn(f"id='b-{nightly_dashboard._slug(nightly_analysis.full_name(analysis['series'][0]))}'", text)
+        self.assertIn(
+            "id='b-jsonwritepathbenchmark-insertnumberasrightsiblingcommit-buildpathsummary-true-"
+            "compressionpipeline-ffi-lz4-deweyidsiblingdistance-16-hashkind-rolling-maxrevisionstorestore-3-"
+            "storagetype-file-channel-storechildcount-true-storediffs-true-storenodehistory-false-"
+            "stringcompressiontype-none-usedeweyids-false-usetextcompression-false-versioningtype-full'",
+            text,
+        )
+        self.assertIn(
+            "id='b-jsonwritepathbenchmark-insertnumberasrightsiblingcommit-buildpathsummary-true-"
+            "compressionpipeline-ffi-lz4-deweyidsiblingdistance-16-hashkind-rolling-maxrevisionstorestore-3-"
+            "storagetype-file-channel-storechildcount-true-storediffs-true-storenodehistory-false-"
+            "stringcompressiontype-none-usedeweyids-false-usetextcompression-false-versioningtype-sliding-snapshot'",
+            text,
+        )
         out = self.base / "site"
         nightly_dashboard.write_site(analysis, out, repository=None, generated="x")
         written = json.loads((out / "analysis.json").read_text(encoding="utf-8"))

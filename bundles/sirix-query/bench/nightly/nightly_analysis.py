@@ -105,25 +105,20 @@ def series_labels(all_series: Iterable[Mapping[str, Any]]) -> dict[GroupKey, str
 
     `Class.method` plus the parameters whose value is not the same in every parameter set of that
     method (a parameter some sets do not record differs), sorted by name. Two parameter sets of a
-    method therefore differ in a shown parameter, and two recorded names that end alike are shown by
-    their recorded names. The result depends on the set of series only, never on their order.
+    method therefore differ in a shown parameter. The recorded benchmark name is kept unchanged.
+    The result depends on the set of series only, never on their order.
     """
     sets_of: dict[str, set[GroupKey]] = {}
     for series in all_series:
         key = group_key(series)
         sets_of.setdefault(key[0], set()).add(key)
-    short_of = {benchmark: ".".join(benchmark.split(".")[-2:]) for benchmark in sets_of}
-    owners: dict[str, int] = {}
-    for short in short_of.values():
-        owners[short] = owners.get(short, 0) + 1
     labels: dict[GroupKey, str] = {}
     for benchmark, keys in sets_of.items():
         recorded = [dict(params) for _benchmark, params in keys]
         names = {name for params in recorded for name in params}
         differing = {name for name in names if len({params.get(name) for params in recorded}) > 1}
-        shown_as = short_of[benchmark] if owners[short_of[benchmark]] == 1 else benchmark
         for key in keys:
-            labels[key] = _rendered(shown_as, [(name, value) for name, value in key[1] if name in differing])
+            labels[key] = _rendered(benchmark, [(name, value) for name, value in key[1] if name in differing])
     return labels
 
 

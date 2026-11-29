@@ -13,7 +13,7 @@ and how to run them.
 | `nightly_run.py` | Records one night: 20 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
 | `nightly_analysis.py` | CONV-304 states and Apache Otava change points for every series, merged into `analysis.json` |
 | `nightly_dashboard.py` | The static dashboard: inline SVG, no script, no request to another site; a series is headed by its short label, the full JMH name beside it ([CONV-304 Labels](../../../../spec/CONV-conventions.md#conv-304--nightly-trend-tier)) |
-| `nightly_issues.py` | One issue per change point, deduplicated, labelled, linked; titled by the short label, the body keeps the full name |
+| `nightly_issues.py` | One issue per change point, deduplicated, labelled, linked |
 | `nightly_publish.py` | Pulls and pushes the `nightly-data` branch, replaces the `gh-pages` branch |
 | `nightly_window.py` | The reserved weekday window and the publishing context, judged in code |
 | `requirements.txt` | Apache Otava and the two libraries its analysis needs, pinned by hash |

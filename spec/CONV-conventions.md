@@ -535,21 +535,20 @@ dispatched run of the default branch.
 
 **Labels.** A series is identified by its full name, `Class.method{name=value,…}` with every parameter
 the ledger records, sorted by name; the ledger, the series identifier, the marker an issue carries,
-the page's anchors and `analysis.json` keep that identity unchanged. Anything the nightly tier shows
-to a reader, a page or an issue title, MUST name a series by its *label* instead, so that fixed
-configuration does not bury the benchmark:
+the page's anchors and `analysis.json` keep that identity unchanged. The dashboard MUST name a series
+by its *label* instead, so that fixed configuration does not bury the benchmark. Regression issues
+keep their existing title and body format:
 
-- the label is the class's short name and the method, `Class.method`, followed by `{name=value,…}`
+- the label is the recorded benchmark name, `Class.method`, followed by `{name=value,…}`
   of the parameters whose value is not the same in every parameter set of that method in the
   analysis, sorted by name. A parameter that only some sets record counts as differing and is shown
   only where it is recorded. A method with a single parameter set has no braces;
-- labels MUST be unique: two parameter sets of one method differ in a shown parameter, and two
-  recorded benchmark names that share a `Class.method` ending are shown by their recorded names;
+- labels MUST be unique: two parameter sets of one method differ in a shown parameter;
 - a label depends only on the series of the analysis, not on their order, so the same ledger renders
   the same text; a label MAY change when a series with another parameter value is added, as the
   identity does not;
 - wherever the label differs from the full name, the full name MUST stay available beside it (a
-  tooltip or a detail row on the page, a row of the issue's table), and the label MUST NOT replace it
+  tooltip or a detail row on the page), and the label MUST NOT replace it
   in `analysis.json`.
 
 **Window.** Nothing public MUST be committed, pushed, deployed or opened by the nightly tier between

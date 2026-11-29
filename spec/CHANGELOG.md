@@ -14,11 +14,11 @@
   requirement text changes.
 
 - Show a nightly series by a short label
-  ([CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). The dashboard and the issue
-  titles name a series `Class.method` plus only the parameters whose values differ between the
+  ([CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). The dashboard
+  names a series `Class.method` plus only the parameters whose values differ between the
   parameter sets of that method, instead of every JMH parameter, most of which are fixed
   configuration. Labels are unique and deterministic; the full name stays available on the page and
-  in the issue, and remains the series' identity in the ledger, `analysis.json`, the issue marker and
+  remains the series' identity in the ledger, `analysis.json`, the issue marker and
   the page's anchors, so history, trend judgement, Otava change points and issue de-duplication are
   unchanged. Requested by the maintainer on 2026-11-29, after the dashboard showed a name of
   thirteen parameters for a benchmark whose configuration is all fixed.

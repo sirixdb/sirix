@@ -232,12 +232,14 @@ Equivalent, with the reason:
   in a fresh temporary directory; a pre-existing directory is the workflow's case and is exercised by
   the end-to-end run.
 
-Labels (CONV-304 Labels, 2026-11-29): the same AST-operator method, restricted to the lines the change touched in
+Initial labels implementation (CONV-304 Labels, 2026-11-29), before review removed issue formatting and
+package shortening: the same AST-operator method, restricted to the lines the change touched in
 `nightly_analysis.py` (`group_key`, `full_name`, `series_labels`), `nightly_dashboard.py` (label headings, the
 full-name tooltip and detail row, the changes table and its ordering) and `nightly_issues.py` (title, body and the
 full-name row), the whole nightly suite as the oracle: 84 mutants, 84 killed, no survivor and no disposition. The
 CSS constant is one string literal starting on an untouched line, so its rules are not mutated; the detail row's
-presence and absence is asserted by the tests instead.
+presence and absence is asserted by the tests instead. These counts describe the initial implementation,
+not a mutation run of the simplified review result.
 
 `CpuTimeProfiler.java` has no unit test (`:sirix-benchmarks` has no JUnit source set). It was run for
 real: 20 fresh processes of three benchmarks through `nightly_run.py` into a ledger that
