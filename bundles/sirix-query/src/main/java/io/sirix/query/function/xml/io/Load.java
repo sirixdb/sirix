@@ -48,13 +48,11 @@ import java.util.List;
  *
  * @author Johannes Lichtenberger
  */
-@FunctionAnnotation(
-    description = "Load the given resources into a collection. "
-        + "A missing collection is created. In an existing collection a new resource name is added "
-        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 "
-        + "without writes. "
-        + "Several inputs go under new automatic names. No call drops a collection or replaces a resource: "
-        + "use xn:replace-resource-from to replace one, xn:drop-resource to remove one, and xn:import to write into an existing resource.",
+@FunctionAnnotation(description = "Load the given resources into a collection. "
+    + "A missing collection is created. In an existing collection a new resource name is added "
+    + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 " + "without writes. "
+    + "Several inputs go under new automatic names. No call drops a collection or replaces a resource: "
+    + "use xn:replace-resource-from to replace one, xn:drop-resource to remove one, and xn:import to write into an existing resource.",
     parameters = {"$coll", "$res", "$sources", "$commit-message", "$commit-timestamp"})
 public final class Load extends AbstractFunction {
 
@@ -90,16 +88,15 @@ public final class Load extends AbstractFunction {
   public static Signature commitMessageSignature() {
     return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-        new SequenceType(AtomicType.STR, Cardinality.One));
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AtomicType.STR, Cardinality.One));
   }
 
   /** The five-argument signature: commit message and commit timestamp. */
   public static Signature commitTimestampSignature() {
     return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One));
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AtomicType.STR, Cardinality.One),
+        new SequenceType(AtomicType.DATI, Cardinality.One));
   }
 
   /**

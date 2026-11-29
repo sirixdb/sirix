@@ -573,7 +573,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    */
   private boolean isReservedReplacement(final String name) {
     final String source = DerivedIndexMaintainer.isDerivedResourceName(name)
-        ? name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length()) : name;
+        ? name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())
+        : name;
     return reservedReplacements.containsKey(source);
   }
 
@@ -860,8 +861,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   /**
    * Publish the staged content over its target: record the decision, move the replaced resource
    * aside, move the staged one into its place and remove what the replacement superseded. A failure
-   * before the record leaves the replaced resource in place; one after it leaves a state the next
-   * open completes (TXN-405).
+   * before the record leaves the replaced resource in place. A live relocation failure attempts
+   * restoration before releasing the monitor; a crash leaves a recorded decision for the next open to
+   * resolve (TXN-405).
    */
   private void publishResourceReplacement(final String target, final String staged) {
     try (var retirement = notifications.retire()) {
@@ -889,7 +891,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     requirePersistentStaging(stagedPath);
     final Path targetPath = resourceDirectory(target);
     reconcileSupersededCompanion(target);
-    final String superseded = Files.exists(targetPath) ? ReplacementNames.supersededName(target) : null;
+    final String superseded = Files.exists(targetPath)
+        ? ReplacementNames.supersededName(target)
+        : null;
     try {
       if (superseded != null) {
         moveResource(target, superseded);
@@ -961,8 +965,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
   /**
    * Rename one resource, with the derived resource paired with it, dropping the state this process
-   * caches under the old path first: a directory rename moves content that path-keyed caches,
-   * buffers and locks would otherwise still answer for.
+   * caches under the old path first: a directory rename moves content that path-keyed caches, buffers
+   * and locks would otherwise still answer for.
    */
   private void moveResource(final String from, final String to) {
     final Path fromPath = resourceDirectory(from);
@@ -1002,8 +1006,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
   /**
    * Rename one resource directory to an absent sibling name, durable on return (TXN-616): after a
-   * crash the old name holds the complete resource or the new name does, never both and never half
-   * of either, which is what makes the publish of a replacement recoverable from disk alone.
+   * crash the old name holds the complete resource or the new name does, never both and never half of
+   * either, which is what makes the publish of a replacement recoverable from disk alone.
    */
   private void moveDirectory(final Path from, final Path to) {
     try {

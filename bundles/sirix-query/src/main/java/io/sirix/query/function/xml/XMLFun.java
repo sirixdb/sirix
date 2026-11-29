@@ -69,10 +69,10 @@ public final class XMLFun {
   public static final QNm ERR_RESOURCE_EXISTS = new QNm(XML_NSURI, XML_PREFIX, "SIRIXDBF0006");
 
   /**
-   * Error code raised when a function that works on an existing resource — {@code xn:replace-resource},
-   * its {@code -from} variant or {@code xn:drop-resource} — names one that does not exist. Adding a
-   * resource is {@code xn:store}/{@code xn:load}, which refuse a taken name with
-   * {@link #ERR_RESOURCE_EXISTS}.
+   * Error code raised when a function that works on an existing resource —
+   * {@code xn:replace-resource}, its {@code -from} variant or {@code xn:drop-resource} — names one
+   * that does not exist. Adding a resource is {@code xn:store}/{@code xn:load}, which refuse a taken
+   * name with {@link #ERR_RESOURCE_EXISTS}.
    */
   public static final QNm ERR_RESOURCE_NOT_FOUND = new QNm(XML_NSURI, XML_PREFIX, "SIRIXDBF0007");
 

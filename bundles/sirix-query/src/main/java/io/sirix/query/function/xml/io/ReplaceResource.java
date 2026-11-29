@@ -37,10 +37,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>
  * The replaced revisions are discarded and the new content becomes revision 1 of a new history. The
- * replaced resource stays complete and readable until the new one is written, so a failure leaves
- * it untouched (TXN-405); a replacement is refused while another session holds the resource, and it
- * requires CREATE, MODIFY and DELETE. An absent resource is refused with {@code SIRIXDBF0007}: use
- * {@code xn:store} to add one. The contract is specified in
+ * atomicity and recovery contract is TXN-405; a replacement is refused while another session holds
+ * the resource, and it requires CREATE, MODIFY and DELETE. An absent resource is refused with
+ * {@code SIRIXDBF0007}: use {@code xn:store} to add one. The contract is specified in
  * {@code docs/STORE_LOAD_FUNCTIONS_SPEC.md}.
  * </p>
  *
@@ -109,8 +108,7 @@ public final class ReplaceResource extends AbstractFunction {
   }
 
   private static void write(final XmlDBCollection collection, final String stagedResourceName,
-      final NodeSubtreeParser parser, final @Nullable String commitMessage,
-      final @Nullable Instant commitTimestamp) {
+      final NodeSubtreeParser parser, final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
     collection.importResource(stagedResourceName, parser, commitMessage, commitTimestamp);
   }
 

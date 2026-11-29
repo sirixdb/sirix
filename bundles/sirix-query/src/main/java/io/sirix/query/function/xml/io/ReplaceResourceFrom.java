@@ -56,8 +56,7 @@ import org.jspecify.annotations.Nullable;
 public final class ReplaceResourceFrom extends AbstractFunction {
 
   /** Replace-resource-from function name. */
-  public static final QNm REPLACE_RESOURCE_FROM =
-      new QNm(XMLFun.XML_NSURI, XMLFun.XML_PREFIX, "replace-resource-from");
+  public static final QNm REPLACE_RESOURCE_FROM = new QNm(XMLFun.XML_NSURI, XMLFun.XML_PREFIX, "replace-resource-from");
 
   private final DateTimeToInstant dateTimeToInstant = new DateTimeToInstant();
 
@@ -121,8 +120,7 @@ public final class ReplaceResourceFrom extends AbstractFunction {
   }
 
   private static void write(final XmlDBCollection collection, final String stagedResourceName,
-      final NodeSubtreeParser parser, final @Nullable String commitMessage,
-      final @Nullable Instant commitTimestamp) {
+      final NodeSubtreeParser parser, final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
     collection.importResource(stagedResourceName, parser, commitMessage, commitTimestamp);
   }
 }

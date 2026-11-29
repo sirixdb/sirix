@@ -150,8 +150,9 @@
   requirements, failure handling and lifecycle retries. Update the related marker-loss requirement
   in TXN-602 and the settings guarantees in CONF-101 and CONF-103.
 - Remove `$create-new` from the store and load functions and give replacement its own
-  operation. `jn:store`, `xn:store`, `jn:load` and `xn:load` keep three arguments plus the
-  options object and only ever add a resource; a taken name stays the `SIRIXDBF0006` refusal
+  operation. `jn:store`, `xn:store`, `jn:load` and `xn:load` take the
+  [function contract’s signatures](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory)
+  and only ever add a resource; a taken name stays the `SIRIXDBF0006` refusal
   of [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries). New
   `jn:replace-resource`/`xn:replace-resource`, with `-from` variants for file and URI sources,
   replace one named resource with a fresh history, require CREATE, MODIFY and DELETE, and are

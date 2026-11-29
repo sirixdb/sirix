@@ -34,10 +34,9 @@ import io.sirix.service.json.shredder.JsonShredder;
  *
  * <p>
  * The replaced revisions are discarded and the new content becomes revision 1 of a new history. The
- * replaced resource stays complete and readable until the new one is written, so a failure leaves
- * it untouched (TXN-405); a replacement is refused while another session holds the resource, and it
- * requires CREATE, MODIFY and DELETE. An absent resource is refused with {@code SIRIXDBF0007}: use
- * {@code jn:store} to add one. The contract is specified in
+ * atomicity and recovery contract is TXN-405; a replacement is refused while another session holds
+ * the resource, and it requires CREATE, MODIFY and DELETE. An absent resource is refused with
+ * {@code SIRIXDBF0007}: use {@code jn:store} to add one. The contract is specified in
  * {@code docs/STORE_LOAD_FUNCTIONS_SPEC.md}.
  * </p>
  *
@@ -52,8 +51,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 public final class ReplaceResource extends AbstractFunction {
 
   /** Replace-resource function name. */
-  public static final QNm REPLACE_RESOURCE =
-      new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "replace-resource");
+  public static final QNm REPLACE_RESOURCE = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "replace-resource");
 
   /**
    * Constructor.
@@ -93,9 +91,8 @@ public final class ReplaceResource extends AbstractFunction {
       if (collection == null) {
         throw new QueryException(JNFun.ERR_RESOURCE_NOT_FOUND, "Database '%s' does not exist", collectionName);
       }
-      ResourceReplacements.replace(JNFun.ERR_RESOURCE_NOT_FOUND, collectionName, collection.getDatabase(),
-          resourceName, () -> releaseSession(collection, resourceName),
-          staged -> write(collection, staged, fragment, options));
+      ResourceReplacements.replace(JNFun.ERR_RESOURCE_NOT_FOUND, collectionName, collection.getDatabase(), resourceName,
+          () -> releaseSession(collection, resourceName), staged -> write(collection, staged, fragment, options));
       return null;
     } catch (final QueryException refusal) {
       throw refusal;

@@ -51,12 +51,12 @@ import java.util.List;
  * </pre>
  *
  * <p>
- * The function adds a resource: a name that is already taken is refused with
- * {@code SIRIXDBF0006} and nothing is written. Replacing one is
- * {@code jn:replace-resource-from}; the removed {@code $create-new} argument is refused with a
- * migration message (docs/STORE_LOAD_FUNCTIONS_SPEC.md). The fourth parameter is declared
- * {@code item()?} rather than {@code object()?} for exactly that reason: the function must see a
- * boolean there to answer with that message instead of a bare type error.
+ * The function adds a resource: a name that is already taken is refused with {@code SIRIXDBF0006}
+ * and nothing is written. Replacing one is {@code jn:replace-resource-from}; the removed
+ * {@code $create-new} argument is refused with a migration message
+ * (docs/STORE_LOAD_FUNCTIONS_SPEC.md). The fourth parameter is declared {@code item()?} rather than
+ * {@code object()?} for exactly that reason: the function must see a boolean there to answer with
+ * that message instead of a bare type error.
  * </p>
  *
  * @author Johannes Lichtenberger
@@ -65,8 +65,7 @@ import java.util.List;
 @FunctionAnnotation(
     description = "Load the given resources into a collection. "
         + "A missing collection is created. In an existing collection a new resource name is added "
-        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 "
-        + "without writes. "
+        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 " + "without writes. "
         + "Several resources are added under new automatic names. No call drops a collection or "
         + "replaces a resource: use jn:replace-resource-from to replace one, jn:drop-resource to "
         + "remove one, and jn:import to write into an existing resource.",

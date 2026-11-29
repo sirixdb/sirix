@@ -78,8 +78,7 @@ public final class RetiredStoreFlag {
         : "xn:drop-resource";
     return "The $create-new argument of " + function + " was removed in 1.0: it only ever adds a resource. "
         + "To replace one atomically use " + replace + " (or " + replaceFrom + " for a file or URI source); "
-        + "to remove one use " + drop + ". The fourth argument is now the "
-        + (json
+        + "to remove one use " + drop + ". The fourth argument is now the " + (json
             ? "options object"
             : "commit message")
         + ".";
@@ -105,8 +104,8 @@ public final class RetiredStoreFlag {
       namespaces.declare(ast.getChild(0).getStringValue(), ast.getChild(1).getStringValue());
     } else if (ast.getType() == XQ.DefaultFunctionNamespace) {
       namespaces.setDefaultFunctionNamespace(ast.getChild(0).getStringValue());
-    } else if (ast.getType() == XQ.XQuery || ast.getType() == XQ.MainModule
-        || ast.getType() == XQ.LibraryModule || ast.getType() == XQ.Prolog || ast.getType() == XQ.ModuleImport) {
+    } else if (ast.getType() == XQ.XQuery || ast.getType() == XQ.MainModule || ast.getType() == XQ.LibraryModule
+        || ast.getType() == XQ.Prolog || ast.getType() == XQ.ModuleImport) {
       for (int i = 0; i < ast.getChildCount(); i++) {
         collectNamespaces(ast.getChild(i), namespaces);
       }
@@ -114,8 +113,7 @@ public final class RetiredStoreFlag {
   }
 
   private static void refuseRetiredCalls(final AST ast, final Namespaces namespaces) {
-    if (ast.getType() == XQ.FunctionCall && ast.getValue() instanceof QNm name
-        && NAMES.contains(name.getLocalName())) {
+    if (ast.getType() == XQ.FunctionCall && ast.getValue() instanceof QNm name && NAMES.contains(name.getLocalName())) {
       final String namespace = namespaceOf(name, namespaces, ast.getChildCount());
       if (JSONFun.JSON_NSURI.equals(namespace) || XMLFun.XML_NSURI.equals(namespace)) {
         refuseRetiredCall(ast, name, namespace, namespaces);
@@ -143,10 +141,13 @@ public final class RetiredStoreFlag {
   private static void refuseRetiredCall(final AST call, final QNm name, final String namespace,
       final Namespaces namespaces) {
     final boolean json = JSONFun.JSON_NSURI.equals(namespace);
-    final String function = (json ? "jn:" : "xn:") + name.getLocalName();
+    final String function = (json
+        ? "jn:"
+        : "xn:") + name.getLocalName();
     final int arity = call.getChildCount();
-    if (arity > (json ? MAX_JSON_ARITY : MAX_XML_ARITY)
-        || arity >= 4 && isStaticallyBoolean(call.getChild(3), namespaces)) {
+    if (arity > (json
+        ? MAX_JSON_ARITY
+        : MAX_XML_ARITY) || arity >= 4 && isStaticallyBoolean(call.getChild(3), namespaces)) {
       throw new QueryException(new QNm(message(function)));
     }
   }
@@ -159,8 +160,7 @@ public final class RetiredStoreFlag {
     if (type == XQ.ParenthesizedExpr && argument.getChildCount() == 1) {
       return isStaticallyBoolean(argument.getChild(0), namespaces);
     }
-    if (type == XQ.CastExpr
-        && argument.getChild(1).getChild(0).getChild(0).getValue() instanceof QNm target) {
+    if (type == XQ.CastExpr && argument.getChild(1).getChild(0).getChild(0).getValue() instanceof QNm target) {
       return isXsBoolean(target, namespaces);
     }
     if (type == XQ.Bool || type == XQ.ComparisonExpr || type == XQ.AndExpr || type == XQ.OrExpr
@@ -192,14 +192,19 @@ public final class RetiredStoreFlag {
   private static String namespaceOf(final QNm name, final Namespaces namespaces, final int arity) {
     final String declared = name.getNamespaceURI();
     final String prefix = name.getPrefix();
-    final String namespace = declared != null && !declared.isEmpty() ? declared
-        : prefix == null || prefix.isEmpty() ? namespaces.getDefaultFunctionNamespace() : namespaces.resolve(prefix);
+    final String namespace = declared != null && !declared.isEmpty()
+        ? declared
+        : prefix == null || prefix.isEmpty()
+            ? namespaces.getDefaultFunctionNamespace()
+            : namespaces.resolve(prefix);
     if (Namespaces.DEFAULT_FN_NSURI.equals(namespace)) {
       if (NAMES.contains(name.getLocalName())) {
         return JSONFun.JSON_NSURI;
       }
       final var resolved = new Functions().resolve(new QNm(namespace, name.getLocalName()), arity);
-      return resolved == null ? namespace : resolved.getName().getNamespaceURI();
+      return resolved == null
+          ? namespace
+          : resolved.getName().getNamespaceURI();
     }
     return namespace;
   }

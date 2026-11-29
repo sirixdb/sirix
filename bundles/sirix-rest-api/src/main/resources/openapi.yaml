@@ -50,16 +50,17 @@ info:
     requires `modify` and `delete`, checked before removal;
     missing permission returns 403 and leaves that resource unchanged.
     These checks accept global roles or the corresponding
-    `{database}-<role>` for the full collection name. Query store/load
-    functions refuse an existing target name with `SIRIXDBF0006` (400), without
-    writes, whatever `$create-new` says, and preserve unrelated resources.
-    See the query usage guide below for target selection.
+    `{database}-<role>` for the full collection name. Query store/load, replace
+    and drop semantics, required roles and migration from the removed fourth
+    boolean argument are defined by the
+    [function contract](https://github.com/sirixdb/sirix/blob/main/docs/STORE_LOAD_FUNCTIONS_SPEC.md).
 
     `jn:import` and `xn:import` require `modify` permission for the existing
     resource. See the [query usage guide](https://github.com/sirixdb/sirix/blob/main/README.md) for import
     arguments and revision semantics.
 
-    Over REST, `jn:import`, `xn:import`, `jn:load` and `xn:load` accept inline
+    Over REST, `jn:import`, `xn:import`, `jn:load`, `xn:load`,
+    `jn:replace-resource-from` and `xn:replace-resource-from` accept inline
     content only. Loads accept document strings or sequences of strings with
     their existing arguments. Server file paths, URLs and XML DTDs are refused
     with 400 (invalid query content); missing mutation permission returns 403.
@@ -72,7 +73,8 @@ info:
     ## Errors
     Failures are returned as `{"statusCode": <int>, "message": "<reason>"}`
     with `Content-Type: application/json`. Malformed parameters, invalid query
-    expressions (`err:` codes) and stale `If-Match` preconditions map to 400;
+    expressions (`err:` codes) and stale node-hash update/delete preconditions
+    map to 400; failed resource PUT existence preconditions map to 412;
     missing/invalid tokens to 401; missing roles to 403; unknown
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
   license:
@@ -576,8 +578,9 @@ paths:
         the database type. **An existing resource of the same name is
         replaced atomically**: the new content is written beside it and
         published over it in one step, so the resource that was there stays
-        complete and readable until then and survives a failed request
-        unchanged. The replacement starts a new revision history (the old
+        complete and readable until publication. Publication and crash recovery
+        follow [TXN-405](https://github.com/sirixdb/sirix/blob/main/spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement).
+        The replacement starts a new revision history (the old
         revisions are discarded) and needs the CREATE, MODIFY and DELETE
         roles, while creating a resource needs only CREATE. A replacement is
         refused while another session holds the resource. The database is

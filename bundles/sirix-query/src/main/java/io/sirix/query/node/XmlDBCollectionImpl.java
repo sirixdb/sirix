@@ -160,42 +160,43 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
     final XmlResourceSession resource = database.beginResourceSession(resName);
     final String canonicalName = resource.getResourceConfig().getName();
-    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(canonicalName, pointInTime), (unused) -> {
-      XmlNodeReadOnlyTrx trx = null;
-      try {
-        trx = resource.beginNodeReadOnlyTrx(pointInTime);
+    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(canonicalName, pointInTime),
+        (unused) -> {
+          XmlNodeReadOnlyTrx trx = null;
+          try {
+            trx = resource.beginNodeReadOnlyTrx(pointInTime);
 
-        if (trx.getRevisionNumber() == 0) {
-          // Revision 0 is the internal empty state, before the first committed document.
-          trx.close();
-          return null;
-        }
+            if (trx.getRevisionNumber() == 0) {
+              // Revision 0 is the internal empty state, before the first committed document.
+              trx.close();
+              return null;
+            }
 
-        if (trx.getRevisionTimestamp().isAfter(pointInTime)) {
-          final int revision = trx.getRevisionNumber();
+            if (trx.getRevisionTimestamp().isAfter(pointInTime)) {
+              final int revision = trx.getRevisionNumber();
 
-          if (revision > 1) {
-            trx.close();
+              if (revision > 1) {
+                trx.close();
 
-            trx = resource.beginNodeReadOnlyTrx(revision - 1);
-          } else {
-            // Even the earliest revision was committed after the requested point
-            // in time, i.e. the resource did not exist yet. Return the empty
-            // sequence instead of anachronistically yielding the first revision.
-            // (Returning null from computeIfAbsent leaves the cache untouched.)
-            trx.close();
-            return null;
+                trx = resource.beginNodeReadOnlyTrx(revision - 1);
+              } else {
+                // Even the earliest revision was committed after the requested point
+                // in time, i.e. the resource did not exist yet. Return the empty
+                // sequence instead of anachronistically yielding the first revision.
+                // (Returning null from computeIfAbsent leaves the cache untouched.)
+                trx.close();
+                return null;
+              }
+            }
+
+            return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
+          } catch (final Exception e) {
+            if (trx != null && !trx.isClosed()) {
+              trx.close();
+            }
+            throw e;
           }
-        }
-
-        return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
-      } catch (final Exception e) {
-        if (trx != null && !trx.isClosed()) {
-          trx.close();
-        }
-        throw e;
-      }
-    });
+        });
   }
 
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {

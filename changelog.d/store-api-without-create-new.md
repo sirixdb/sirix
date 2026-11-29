@@ -6,7 +6,7 @@ section: Removed
   `SIRIXDBF0006` and nothing is written. The fourth argument is now the options object
   (`jn:store`/`jn:load`) or the commit message (`xn:store`/`xn:load`, with the commit timestamp
   fifth). A call that still passes the flag is refused with a message naming its replacements —
-  while the query is compiled where the argument is written `true()` or `false()`, and before any
+  while the query is compiled wherever the argument is statically boolean, and before any
   effect where it is a boolean only at run time. **Migration:** drop the argument
   (`jn:store($c,$r,$f,false())` becomes `jn:store($c,$r,$f)`); move an options object one position
   left (`jn:store($c,$r,$f,true(),$options)` becomes `jn:store($c,$r,$f,$options)`); replace a

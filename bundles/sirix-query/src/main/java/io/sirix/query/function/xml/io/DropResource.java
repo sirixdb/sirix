@@ -27,16 +27,13 @@ import io.sirix.query.node.XmlDBStore;
  * The XML counterpart of {@code jn:drop-resource}: it is what the migration message of the removed
  * {@code $create-new} argument names for XML callers who used the flag to put unrelated content
  * under a name (docs/STORE_LOAD_FUNCTIONS_SPEC.md). Every other resource of the collection keeps
- * its content, revisions and indexes, and an absent resource is refused with
- * {@code SIRIXDBF0007}.
+ * its content, revisions and indexes, and an absent resource is refused with {@code SIRIXDBF0007}.
  * </p>
  *
  * @author Johannes Lichtenberger
  */
-@FunctionAnnotation(
-    description = "Remove one resource of a collection with its history. Every other resource is "
-        + "kept; an absent resource is refused with SIRIXDBF0007. Requires DELETE.",
-    parameters = {"$coll", "$res"})
+@FunctionAnnotation(description = "Remove one resource of a collection with its history. Every other resource is "
+    + "kept; an absent resource is refused with SIRIXDBF0007. Requires DELETE.", parameters = {"$coll", "$res"})
 public final class DropResource extends AbstractFunction {
 
   /** Drop-resource function name. */

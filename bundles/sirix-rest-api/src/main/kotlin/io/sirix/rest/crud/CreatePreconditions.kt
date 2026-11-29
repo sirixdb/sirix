@@ -17,7 +17,8 @@ import io.vertx.ext.web.handler.HttpException
  * The legacy request `ETag` header, which REST-204 keeps as an alias of `If-Match` on update and
  * delete, is not read here: this route never evaluated a precondition before, so no caller ever got
  * one from that header, and refusing the node hashes clients send on PUT today would break requests
- * that are correct under the current contract. `If-Match` is the one header this route reads.
+ * that are correct under the current contract. This route reads only `If-Match` and `If-None-Match`
+ * as precondition headers.
  */
 data class CreatePreconditions(val requireAbsent: Boolean, val requirePresent: Boolean) {
 

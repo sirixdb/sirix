@@ -54,8 +54,7 @@ import org.jspecify.annotations.Nullable;
 @FunctionAnnotation(
     description = "Store the given fragments in a collection. "
         + "A missing collection is created. In an existing collection a new resource name is added "
-        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 "
-        + "without writes. "
+        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 " + "without writes. "
         + "Several fragments are added under new automatic names. No call drops a collection or "
         + "replaces a resource: use xn:replace-resource to replace one, xn:drop-resource to remove "
         + "one, and xn:import to write into an existing resource.",

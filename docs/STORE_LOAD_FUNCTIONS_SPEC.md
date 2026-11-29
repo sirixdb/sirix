@@ -38,10 +38,10 @@ rather than a flag:
 ```text
 jn:store($coll as xs:string, $res as xs:string?, $fragments as xs:string*) as json-item()?
 jn:store($coll as xs:string, $res as xs:string?, $fragments as xs:string*,
-         $options as object()?) as json-item()?
+         $options as item()?) as json-item()?
 jn:load($coll as xs:string, $res as xs:string?, $sources as xs:string*) as json-item()?
 jn:load($coll as xs:string, $res as xs:string?, $sources as xs:string*,
-        $options as object()?) as json-item()?
+        $options as item()?) as json-item()?
 jn:replace-resource($coll as xs:string, $res as xs:string,
                     $fragment as xs:string) as json-item()?
 jn:replace-resource($coll as xs:string, $res as xs:string, $fragment as xs:string,
@@ -54,11 +54,12 @@ jn:drop-resource($coll as xs:string, $res as xs:string) as empty-sequence()
 ```
 
 `xn:store`, `xn:load`, `xn:replace-resource`, `xn:replace-resource-from` and
-`xn:drop-resource` take the same arguments with XML node or URI inputs and return
-`node()?`, except that the XML functions carry the commit metadata the JSON options
-object carries: their fourth argument is `$commit-message as xs:string` and their fifth
-`$commit-timestamp as xs:dateTime`. The removed `$create-new as xs:boolean` argument
-MUST NOT appear in any signature; the fourth argument of `jn:store`, `jn:load` and the
+`xn:drop-resource` are the XML counterparts: `store` and `replace-resource` take XML
+nodes, while `load` and `replace-resource-from` take URI strings (inline content over REST).
+The XML drop returns `empty-sequence()`; the other XML functions return `node()?`
+and carry the commit metadata the JSON options object carries: their fourth argument is
+`$commit-message as xs:string` and their fifth `$commit-timestamp as xs:dateTime`. The removed
+`$create-new as xs:boolean` argument MUST NOT appear in any signature; the fourth argument of `jn:store`, `jn:load` and the
 JSON replace functions is `$options`.
 
 `jn:store` and `jn:load` MUST declare that fourth parameter as `item()?` rather than
@@ -219,8 +220,7 @@ replace or a no-op.
 | `replace-resource*` on an `IN_MEMORY` resource | refused, resource unchanged |
 | `replace-resource*` fails or crashes while writing | old resource intact and readable, staged content discarded (TXN-405) |
 | missing CREATE for `store`/`load`; missing CREATE, MODIFY or DELETE for a replace; missing DELETE for a drop | refused before any effect |
-| retired `$create-new` call (`jn:store`, `jn:load`) | compile-time refusal naming the replace and drop functions, or a pre-effect refusal with that message when the argument is only dynamically a boolean |
-| retired `$create-new` call (`xn:store`, `xn:load`) | compile-time refusal as above; a dynamically boolean fourth argument is refused as a type error against `$commit-message`, before any effect |
+| retired `$create-new` call | refusal as specified in [Removed `$create-new` and migration](#removed-create-new-and-migration) |
 | `load`/`replace-resource-from` source unavailable | refused before target preparation; existing content and revisions unchanged |
 
 ## Verification

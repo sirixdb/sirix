@@ -1030,7 +1030,8 @@ public final class ResourceConfiguration {
         if (handler instanceof Encryptor encryptor) {
           final String resourceName = file.getFileName().toString();
           final Path keyResource = DerivedIndexMaintainer.isDerivedResourceName(resourceName)
-              ? file.resolveSibling(resourceName.substring(0, resourceName.length() - DerivedIndexMaintainer.SUFFIX.length()))
+              ? file.resolveSibling(
+                  resourceName.substring(0, resourceName.length() - DerivedIndexMaintainer.SUFFIX.length()))
               : file;
           final Path originalPath = encryptor.getResourcePath().toAbsolutePath().normalize();
           final String originalTarget = ReplacementNames.targetOf(originalPath.getFileName().toString());
@@ -1038,11 +1039,20 @@ public final class ResourceConfiguration {
           if (originalTarget == null && currentTarget == null) {
             handlerList.add(handler);
           } else {
-            final Path originalFamily = originalPath.getParent().toRealPath()
-                .resolve(originalTarget == null ? originalPath.getFileName().toString() : originalTarget);
-            final Path currentFamily = keyResource.toAbsolutePath().getParent().toRealPath()
-                .resolve(currentTarget == null ? keyResource.getFileName().toString() : currentTarget);
-            handlerList.add(originalFamily.equals(currentFamily) ? new Encryptor(keyResource) : handler);
+            final Path originalFamily = originalPath.getParent()
+                                                    .toRealPath()
+                                                    .resolve(originalTarget == null
+                                                        ? originalPath.getFileName().toString()
+                                                        : originalTarget);
+            final Path currentFamily = keyResource.toAbsolutePath()
+                                                  .getParent()
+                                                  .toRealPath()
+                                                  .resolve(currentTarget == null
+                                                      ? keyResource.getFileName().toString()
+                                                      : currentTarget);
+            handlerList.add(originalFamily.equals(currentFamily)
+                ? new Encryptor(keyResource)
+                : handler);
           }
         } else {
           handlerList.add(handler);

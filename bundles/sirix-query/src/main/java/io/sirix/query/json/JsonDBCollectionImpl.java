@@ -43,10 +43,6 @@ import static java.util.Objects.requireNonNull;
 public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonDBItem> implements JsonDBCollection {
 
   /**
-   * Logger.
-   */
-
-  /**
    * ID sequence.
    */
   private static final AtomicInteger ID_SEQUENCE = new AtomicInteger();

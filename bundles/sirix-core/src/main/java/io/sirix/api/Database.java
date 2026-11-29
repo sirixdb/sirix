@@ -25,6 +25,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixUsageException;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -98,15 +99,14 @@ public interface Database<T extends ResourceSession<? extends NodeReadOnlyTrx, ?
    * returned handle's staging name and becomes {@code resourceName} when the handle publishes it.
    *
    * <p>
-   * The replaced resource stays complete and readable until the publish, so a failed, abandoned or
-   * interrupted replacement leaves it untouched. The handle holds the resource's mutation hold, so
-   * it must be closed; closing it without publishing discards the staged content.
+   * The handle holds the resource's mutation hold and must be closed. Publication, failure recovery
+   * and staging cleanup follow the {@link ResourceReplacement} contract.
    * </p>
    *
    * @param resourceName the resource to replace
    * @return the staged replacement
-   * @throws io.sirix.exception.SirixUsageException if the resource does not exist, is internal or
-   *         in-memory, or is held by an open resource session
+   * @throws SirixUsageException if the resource does not exist, is internal or in-memory, or is held
+   *         by an open resource session
    */
   ResourceReplacement beginResourceReplacement(String resourceName);
 

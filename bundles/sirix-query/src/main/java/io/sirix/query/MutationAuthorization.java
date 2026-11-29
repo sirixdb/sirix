@@ -100,12 +100,12 @@ public final class MutationAuthorization {
   }
 
   /**
-   * Authorize removing data from {@code databaseName} — a drop, or the history a replacement
-   * discards — through the context's store, as {@link #requireCreate} authorizes creation.
+   * Authorize removing data from {@code databaseName} — a drop, or the history a replacement discards
+   * — through the context's store, as {@link #requireCreate} authorizes creation.
    *
    * <p>
-   * The {@link #requireDelete(String)} overload reads the scoped authorizer the REST decorators
-   * bind, which an embedded query does not have; a query function must therefore ask the context.
+   * The {@link #requireDelete(String)} overload reads the scoped authorizer the REST decorators bind,
+   * which an embedded query does not have; a query function must therefore ask the context.
    * </p>
    *
    * @param ctx the query context the function was handed

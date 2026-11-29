@@ -37,9 +37,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          *
          * A replacement is atomic (TXN-405): the content is written under the staging name
          * [ResourceReplacement.stagedResourceName] that [block] is handed, and only a complete,
-         * durable resource is published over the target. A refused precondition, a failed write or
-         * a crash therefore leaves the replaced resource with its revisions, content and indexes
-         * intact. [preconditions] are evaluated inside the resource's hold, after authorization and
+         * durable resource is published over the target. Publication failures and crash recovery
+         * follow [ResourceReplacement]. [preconditions] are evaluated inside the resource's hold, after authorization and
          * before anything is read from the body, written or removed (REST-217); [onOutcome] is
          * called there too, with `true` for a creation, so the caller can answer 201 or 200. A
          * replacement's MODIFY and DELETE are checked before the precondition is evaluated, so an

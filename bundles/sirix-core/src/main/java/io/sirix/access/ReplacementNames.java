@@ -51,8 +51,8 @@ public final class ReplacementNames {
   }
 
   /**
-   * A fresh staged name for {@code targetName}. The suffix is random, so two replacements of one
-   * name never share a staging resource even if one was abandoned.
+   * A fresh staged name for {@code targetName}. The suffix is random, so two replacements of one name
+   * never share a staging resource even if one was abandoned.
    *
    * @param targetName the resource to be replaced
    * @return the staged resource's name

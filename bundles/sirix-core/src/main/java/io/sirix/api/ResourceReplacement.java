@@ -1,14 +1,17 @@
 package io.sirix.api;
 
+import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixUsageException;
+
 /**
  * A staged replacement of one resource: the new content is written under
  * {@link #stagedResourceName()} and becomes {@link #targetResourceName()} atomically when
  * {@link #publish()} succeeds (TXN-405).
  *
  * <p>
- * The replaced resource stays complete and readable until the publish, so an abandoned, failed or
- * interrupted replacement leaves it untouched. {@link #close()} discards an unpublished staging
- * resource, which makes the handle safe to use in a try-with-resources block:
+ * Atomicity and recovery are specified by TXN-405 in {@code spec/TXN-transactions-durability.md}.
+ * Use the handle in a try-with-resources block so {@link #close()} can clean up staging and release
+ * the mutation hold:
  * </p>
  *
  * <pre>
@@ -43,19 +46,20 @@ public interface ResourceReplacement extends AutoCloseable {
   String targetResourceName();
 
   /**
-   * Publish the staged content over the target, atomically: afterwards the target name holds the
-   * new content with its own history, and the replaced resource is gone.
+   * Publish the staged content over the target, atomically: afterwards the target name holds the new
+   * content with its own history, and the replaced resource is gone.
    *
-   * @throws io.sirix.exception.SirixUsageException if no content was staged, the handle was already
-   *         published or closed, or a session holds the target
-   * @throws io.sirix.exception.SirixIOException if the publish cannot be carried out; the target
-   *         then still holds the replaced resource, or is restored when the database is reopened
+   * @throws SirixUsageException if no content was staged, the handle was already published or closed,
+   *         staging is in-memory, or a session holds the target
+   * @throws SirixIOException if publication or cleanup fails; consult TXN-405 for recovery, since an
+   *         exception does not establish which history was published
    */
   void publish();
 
   /**
-   * Release the handle. An unpublished staging resource is discarded with its derived state; a
-   * published one leaves nothing to discard. Closing twice has no further effect.
+   * Release the handle and discard unpublished staging with its derived state. If relocation recovery
+   * has failed, preserve staging for recovery at the next database open. Closing twice has no further
+   * effect.
    */
   @Override
   void close();

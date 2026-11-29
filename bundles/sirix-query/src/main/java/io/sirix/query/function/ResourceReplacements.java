@@ -24,8 +24,8 @@ public final class ResourceReplacements {
   @FunctionalInterface
   public interface StagedWriter {
     /**
-     * Write the new content into {@code stagedResourceName}, which exists only until the
-     * replacement is published or discarded.
+     * Write the new content into {@code stagedResourceName}, which exists only until the replacement is
+     * published or discarded.
      *
      * @param stagedResourceName the staging resource to write
      */
@@ -59,10 +59,11 @@ public final class ResourceReplacements {
    * @param collectionName the database name the query used
    * @param database the open database
    * @param resourceName the resource to replace
+   * @param releaseHeldSession releases the caller's cached readers before replacement
    * @param writer writes the new content into the staging resource
    * @throws QueryException with code {@code resourceNotFound} if the resource does not exist, and
-   *         with an uncoded message when the replacement cannot be staged or published; the
-   *         replaced resource is unchanged in either case
+   *         with an uncoded message for an engine usage refusal; publication failures follow the
+   *         recovery contract of {@link ResourceReplacement}
    */
   public static void replace(final QNm resourceNotFound, final String collectionName, final Database<?> database,
       final String resourceName, final Runnable releaseHeldSession, final StagedWriter writer) {

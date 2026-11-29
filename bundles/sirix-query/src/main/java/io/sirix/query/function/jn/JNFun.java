@@ -94,13 +94,12 @@ public final class JNFun {
   public static final QNm ERR_RESOURCE_EXISTS = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "SIRIXDBF0006");
 
   /**
-   * Error code raised when a function that works on an existing resource — {@code jn:replace-resource},
-   * its {@code -from} variant or {@code jn:drop-resource} — names one that does not exist. Adding a
-   * resource is {@code jn:store}/{@code jn:load}, which refuse a taken name with
-   * {@link #ERR_RESOURCE_EXISTS}.
+   * Error code raised when a function that works on an existing resource —
+   * {@code jn:replace-resource}, its {@code -from} variant or {@code jn:drop-resource} — names one
+   * that does not exist. Adding a resource is {@code jn:store}/{@code jn:load}, which refuse a taken
+   * name with {@link #ERR_RESOURCE_EXISTS}.
    */
-  public static final QNm ERR_RESOURCE_NOT_FOUND =
-      new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "SIRIXDBF0007");
+  public static final QNm ERR_RESOURCE_NOT_FOUND = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "SIRIXDBF0007");
 
   public static void register() {
     // dummy function to cause static block
