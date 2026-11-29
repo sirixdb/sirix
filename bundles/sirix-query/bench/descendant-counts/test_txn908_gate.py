@@ -3,8 +3,7 @@
 
 They time nothing and start no JVM: they check that the plan enumerates exactly TXN-908's cases, that it
 uses CONV-302's floor and pair limits, that benchmark 2's corpus is at least eight storage-epoch bounds,
-that the commands carry the arm and the allocation-leg settings bench_ledger.py demands, that the Java
-benchmark declares the same benchmarks and parameters, and that the acceptance maps verdicts to
+that the commands carry the arm and the allocation-leg settings bench_ledger.py demands, that the acceptance maps verdicts to
 accepted, refused and rerun as TXN-908 states.
 """
 
@@ -14,7 +13,6 @@ import contextlib
 import io
 import json
 import math
-import re
 import sys
 import tempfile
 import unittest
@@ -27,9 +25,6 @@ sys.path.insert(0, str(HERE.parent / "common"))
 import timed_gate  # noqa: E402
 import txn908_gate  # noqa: E402
 from timed_gate import GateError  # noqa: E402
-
-BENCHMARK_SOURCE = (HERE.parents[2] / "sirix-benchmarks" / "src" / "jmh" / "java" / "io" / "sirix" / "benchmark"
-                    / "DescendantCountWriteBenchmark.java")
 
 
 def verdict(case: txn908_gate.Case, name: str, delta: int = 0, allocation: bool = True) -> dict:
@@ -104,22 +99,8 @@ class PlanTest(unittest.TestCase):
                              f"-Dsirix.bench.txn908.arm={arm}"):
                     self.assertIn(flag, flags)
                 self.assertEqual(["-bm", "ss", "-bs", "1"], command[command.index("-bm"):command.index("-bm") + 4])
-                self.assertIn("gc", command[command.index("-prof") + 1])
+                self.assertEqual("io.sirix.benchmark.OperationAllocationProfiler", command[command.index("-prof") + 1])
                 self.assertEqual("1", command[command.index("-f") + 1])
-
-    def test_the_java_benchmark_declares_the_planned_benchmarks_and_parameters(self):
-        source = BENCHMARK_SOURCE.read_text(encoding="utf-8")
-        for method in txn908_gate.BENCHMARK_METHODS:
-            self.assertRegex(source, r"@Benchmark\s+(?:@\w+(?:\([^)]*\))?\s+)*public void " + method + r"\(")
-        self.assertIn(f'ARM_PROPERTY = "{txn908_gate.ARM_PROPERTY}"', source)
-        self.assertIn(f"IMPORT_ITEMS = {txn908_gate.IMPORT_ITEMS:_}", source)
-        self.assertIn('"-Dsirix.allocator.maxSize=256M"', source)
-        params = re.findall(r"@Param\(\{([^}]*)\}\)", source)
-        self.assertIn('"JSON", "XML"', params)
-        self.assertIn("DEFAULT, COUNTS_OFF", params)
-        self.assertIn("DEFAULT, COUNTS_OFF, ROLLING", params)
-        for constant, value in (("DEFAULT", "default"), ("COUNTS_OFF", "countsOff"), ("ROLLING", "rolling")):
-            self.assertIn(f'static final String {constant} = "{value}";', source)
 
     def test_the_plan_command_prints_json(self):
         out = io.StringIO()

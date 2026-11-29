@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * TXN-905 (commit boundaries inside an import): JSON and XML imports that auto-commit every 1,000
@@ -80,23 +81,24 @@ final class ImportCommitBoundaryConformanceTest {
   static List<Shape> shapes() {
     final List<Shape> shapes = new ArrayList<>();
     final String json =
-        "[" + "{\"a\":{},\"s\":\"x\",\"n\":1,\"t\":true,\"z\":null,\"arr\":[1,[2],{}]},".repeat(30) + "1]";
-    final String xml = "<w>" + "<r a=\"1\" xmlns:p=\"urn:p\"><p:c b=\"2\"/>t<!--k--><e/></r>".repeat(30) + "</w>";
+        "[" + "{\"a\":{},\"s\":\"x\",\"n\":1,\"t\":true,\"z\":null,\"arr\":[1,[2],{}]},".repeat(400) + "1]";
+    final String xml = "<w>" + "<r a=\"1\" xmlns:p=\"urn:p\"><p:c b=\"2\"/>t<!--k--><e/></r>".repeat(400) + "</w>";
     for (final Position position : Position.values()) {
       shapes.add(new Shape("objects", CountModel.JSON, json, false, position));
       shapes.add(new Shape("forest", CountModel.JSON, json, true, position));
     }
-    shapes.add(new Shape("scalar forest", CountModel.JSON, "[" + "1,\"s\",true,null,".repeat(60) + "2]", true,
+    shapes.add(new Shape("scalar forest", CountModel.JSON, "[" + "1,\"s\",true,null,".repeat(600) + "2]", true,
         Position.FIRST_CHILD));
     shapes.add(new Shape("empty forest", CountModel.JSON, "[]", true, Position.LAST_CHILD));
-    shapes.add(new Shape("empty skipped roots", CountModel.JSON, "[" + "{},[],".repeat(60) + "{}]", true,
+    shapes.add(new Shape("empty skipped roots", CountModel.JSON, "[" + "{},[],".repeat(600) + "{}]", true,
         Position.RIGHT_SIBLING));
     for (final Position position : new Position[] {Position.FIRST_CHILD, Position.LEFT_SIBLING,
         Position.RIGHT_SIBLING}) {
       shapes.add(new Shape("attributes and namespaces before children", CountModel.XML, xml, false, position));
     }
     shapes.add(new Shape("attributes only", CountModel.XML,
-        "<r a=\"1\" b=\"2\" c=\"3\" xmlns:p=\"urn:p\" xmlns:q=\"urn:q\"><x/></r>", false, Position.FIRST_CHILD));
+        "<r a=\"1\" b=\"2\" c=\"3\" xmlns:p=\"urn:p\" xmlns:q=\"urn:q\" d=\"4\" e=\"5\" f=\"6\" g=\"7\"><x/></r>",
+        false, Position.FIRST_CHILD));
     return shapes;
   }
 
@@ -139,8 +141,12 @@ final class ImportCommitBoundaryConformanceTest {
         writer.awaitPendingAsyncCommit();
         final long[] modified = CountSeam.containerCountModifiedKeys();
         boundaries = session.getMostRecentRevisionNumber() - 1;
-        assertTrue(shape.document().length() < 100 || publishing == Publishing.EVERY_1000 || boundaries > 1,
-            "the import published intermediate revisions");
+        if (shape.name().equals("empty forest")
+            || shape.name().equals("attributes only") && publishing != Publishing.EVERY_7) {
+          assertEquals(1, boundaries, "the tiny import publishes only its final revision");
+        } else {
+          assertTrue(boundaries > 1, "the import crossed " + publishing.maxNodeCount + " mutations");
+        }
         final Long2IntOpenHashMap perKey = new Long2IntOpenHashMap();
         for (final long key : modified) {
           if (key <= hostMax) {

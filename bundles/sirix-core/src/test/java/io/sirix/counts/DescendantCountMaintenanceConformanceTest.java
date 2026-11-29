@@ -436,13 +436,18 @@ final class DescendantCountMaintenanceConformanceTest {
           final NodeTrx writer = session.beginNodeTrx()) {
         model.assertExact(writer, row + ": the fixture");
         final Long2LongOpenHashMap before = model.expectedCounts(writer);
+        final Long2LongOpenHashMap pathsBefore = CountOracle.expectedPathCounts(writer.getPathSummary());
 
         CountSeam.resetDiagnostics();
         final long anchor = row.operation().apply(writer, source, depth);
         final long[] modified = CountSeam.containerCountModifiedKeys();
+        final long[] pathsModified = CountSeam.pathCountModifiedKeys();
+        assertEquals(pathsModified.length, CountSeam.pathCountModifications());
 
         model.assertExact(writer, row + " at depth " + depth + " (" + settings + ")");
         final Long2LongOpenHashMap after = model.expectedCounts(writer);
+        assertModifiedExactlyTheChangedContainers(row + ": path summary", pathsBefore,
+            CountOracle.expectedPathCounts(writer.getPathSummary()), pathsModified);
         if (anchor >= 0 && row.anchorDelta() != Long.MIN_VALUE) {
           assertEquals(row.anchorDelta(), after.get(anchor) - before.get(anchor),
               row + ": the table's count delta at the anchor");
@@ -452,6 +457,8 @@ final class DescendantCountMaintenanceConformanceTest {
         }
 
         writer.rollback();
+        model.assertExact(writer, row + ": rollback");
+        assertEquals(pathsBefore, CountOracle.expectedPathCounts(writer.getPathSummary()));
         final Long2LongOpenHashMap restored = model.storedCounts(writer, before);
         for (final long key : before.keySet()) {
           assertEquals(before.get(key), restored.get(key), row + ": rollback restores the count of " + key);
@@ -510,6 +517,7 @@ final class DescendantCountMaintenanceConformanceTest {
         writer.remove();
         assertEquals(0, CountSeam.containerCountModifications(),
             "a resource without counts MUST NOT modify a count, also when texts merge");
+        assertEquals(0, CountSeam.pathCountModifications());
         assertTrue(writer.moveTo(r));
         assertTrue(((NodeCursor) writer).moveToFirstChild());
         assertEquals("ab", writer.getValue(), "the texts merged");

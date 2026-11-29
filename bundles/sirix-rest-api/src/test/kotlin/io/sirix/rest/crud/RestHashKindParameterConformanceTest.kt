@@ -180,7 +180,8 @@ class RestHashKindParameterConformanceTest {
     private fun assertDomain(document: String, which: String) {
         val parameter = DescendantCountRestSupport.componentParameter(document, "hashType")
         assertTrue(parameter.isNotEmpty(), "$which: components.parameters.hashType must be declared")
-        assertEquals("[NONE, ROLLING]", DescendantCountRestSupport.value(parameter, "enum"), "$which: hashType enum")
-        assertEquals("NONE", DescendantCountRestSupport.value(parameter, "default"), "$which: hashType default")
+        val schema = DescendantCountRestSupport.objectAt(parameter, "schema")
+        assertEquals(setOf("NONE", "ROLLING"), (schema["enum"] as List<*>).toSet(), "$which: hashType enum")
+        assertEquals("NONE", schema["default"], "$which: hashType default")
     }
 }

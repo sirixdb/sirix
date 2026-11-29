@@ -283,20 +283,16 @@ class RestDescendantCountMetadataConformanceTest {
     }
 
     private fun assertDescriptions(document: String, which: String) {
-        val withMetaData = DescendantCountRestSupport.componentParameter(document, "withMetaData").joinToString("\n")
+        val withMetaData = DescendantCountRestSupport.componentParameter(document, "withMetaData")["description"] as String
         assertTrue(withMetaData.contains("descendantCount"), "$which: withMetaData describes descendantCount")
         assertTrue(withMetaData.contains("descendant counts") || withMetaData.contains("descendantCounts"),
             "$which: withMetaData must say descendantCount depends on resources created with descendant counts:\n$withMetaData")
         assertTrue(withMetaData.contains("container"), "$which: withMetaData must say the field is on container nodes")
         assertFalse(withMetaData.contains("`hash`/`descendantCount` only when the resource stores hashes"),
             "$which: descendantCount must no longer depend on hashes")
-        val lines = document.lines()
-        val schemas = lines.indexOfFirst { it == "  schemas:" }
-        assertTrue(schemas >= 0)
-        val nodeMetadata = DescendantCountRestSupport.block(lines, (schemas until lines.size).first { lines[it] == "    NodeMetadata:" }, 4)
-        val field = nodeMetadata.indexOfFirst { it == "        descendantCount:" }
-        assertTrue(field >= 0, "$which: NodeMetadata declares descendantCount")
-        val description = DescendantCountRestSupport.block(nodeMetadata, field, 8).joinToString("\n")
+        val descendantCount = DescendantCountRestSupport.objectAt(DescendantCountRestSupport.openApi(document),
+            "components", "schemas", "NodeMetadata", "properties", "descendantCount")
+        val description = descendantCount["description"] as String
         assertFalse(description.contains("hash"), "$which: NodeMetadata.descendantCount must not depend on hashes:\n$description")
         assertTrue(description.contains("container"), "$which: NodeMetadata.descendantCount is on container nodes:\n$description")
     }

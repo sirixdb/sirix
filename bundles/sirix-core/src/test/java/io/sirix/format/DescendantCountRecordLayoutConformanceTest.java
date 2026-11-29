@@ -135,7 +135,25 @@ final class DescendantCountRecordLayoutConformanceTest {
         }
       }
     } while (next(cursor));
+    if (reader instanceof NodeTrx writer) {
+      final PathSummaryReader paths = writer.getPathSummary();
+      final long saved = paths.getNodeKey();
+      paths.moveToDocumentRoot();
+      assertTrue(paths.moveToFirstChild());
+      keys.put(NodeKind.PATH, paths.getNodeKey());
+      paths.moveTo(saved);
+    }
     return keys;
+  }
+
+  private static boolean carriesCount(final NodeKind kind) {
+    return kind == NodeKind.PATH || CountOracle.isContainer(kind);
+  }
+
+  private static DataRecord record(final NodeTrx writer, final Map.Entry<NodeKind, Long> entry) {
+    return writer.getStorageEngineWriter().prepareRecordForModification(entry.getValue(),
+        entry.getKey() == NodeKind.PATH ? IndexType.PATH_SUMMARY : IndexType.DOCUMENT,
+        entry.getKey() == NodeKind.PATH ? 0 : -1);
   }
 
   private static boolean next(final NodeCursor cursor) {
@@ -164,33 +182,44 @@ final class DescendantCountRecordLayoutConformanceTest {
    * {@code field}, or -1.
    */
   static int spliceOffset(final byte[] withZero, final byte[] withCount, final byte[] field) {
-    if (withCount.length != withZero.length - 1 + field.length) {
-      return -1;
-    }
     for (int offset = 0; offset < withZero.length; offset++) {
-      if (withZero[offset] != 0) {
-        continue;
-      }
-      boolean matches = true;
-      for (int i = 0; i < offset && matches; i++) {
-        matches = withZero[i] == withCount[i];
-      }
-      for (int i = 0; i < field.length && matches; i++) {
-        matches = withCount[offset + i] == field[i];
-      }
-      for (int i = offset + 1; i < withZero.length && matches; i++) {
-        matches = withZero[i] == withCount[i - 1 + field.length];
-      }
-      if (matches) {
+      if (fieldAt(withZero, withCount, field, offset)) {
         return offset;
       }
     }
     return -1;
   }
 
+  static boolean fieldAt(final byte[] zero, final byte[] withCount, final byte[] field, final int offset) {
+    if (offset < 0 || offset >= zero.length || zero[offset] != 0
+        || withCount.length != zero.length - 1 + field.length) {
+      return false;
+    }
+    for (int i = 0; i < offset; i++) {
+      if (zero[i] != withCount[i]) return false;
+    }
+    for (int i = 0; i < field.length; i++) {
+      if (field[i] != withCount[offset + i]) return false;
+    }
+    for (int i = offset + 1; i < zero.length; i++) {
+      if (zero[i] != withCount[i - 1 + field.length]) return false;
+    }
+    return true;
+  }
+
+  @Test
+  void zeroVectorUsesTheOffsetLocatedByANonzeroVector() {
+    final byte[] zero = HEX.parseHex("01000009");
+    final byte[] with128 = HEX.parseHex("0100800109");
+    final int offset = spliceOffset(zero, with128, HEX.parseHex("8001"));
+    assertEquals(2, offset);
+    assertTrue(fieldAt(zero, zero, HEX.parseHex("00"), offset));
+    assertTrue(fieldAt(zero, with128, HEX.parseHex("8001"), offset));
+  }
+
   /** A fixture resource under {@code settings} with the document committed. */
   private Path fixture(final CountModel model, final CountModel.Settings settings) throws Exception {
-    final Path database = model.create(Files.createDirectories(temporary.resolve(model + "-" + settings)), settings);
+    final Path database = model.create(Files.createTempDirectory(temporary, model + "-" + settings + "-"), settings);
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);
         final NodeTrx writer = session.beginNodeTrx()) {
@@ -222,13 +251,12 @@ final class DescendantCountRecordLayoutConformanceTest {
         final NodeTrx writer = session.beginNodeTrx()) {
       final ResourceConfiguration configuration = session.getResourceConfig();
       for (final Map.Entry<NodeKind, Long> entry : recordsByKind(model, writer).entrySet()) {
-        if (!CountOracle.isContainer(entry.getKey())) {
+        if (!carriesCount(entry.getKey())) {
           continue;
         }
         final List<byte[]> perCount = new ArrayList<>();
         for (final long count : FIELD.keySet()) {
-          final DataRecord record =
-              writer.getStorageEngineWriter().prepareRecordForModification(entry.getValue(), IndexType.DOCUMENT, -1);
+          final DataRecord record = record(writer, entry);
           ((StructNode) record).setDescendantCount(count);
           perCount.add(image(record, configuration));
         }
@@ -248,13 +276,16 @@ final class DescendantCountRecordLayoutConformanceTest {
     final Map<NodeKind, List<byte[]>> images = containerImages(model, settings);
     final List<NodeKind> expectedKinds = model == CountModel.JSON
         ? List.of(NodeKind.JSON_DOCUMENT, NodeKind.OBJECT, NodeKind.ARRAY, NodeKind.OBJECT_NAMED_OBJECT,
-            NodeKind.OBJECT_NAMED_ARRAY)
-        : List.of(NodeKind.XML_DOCUMENT, NodeKind.ELEMENT);
+            NodeKind.OBJECT_NAMED_ARRAY, NodeKind.PATH)
+        : List.of(NodeKind.XML_DOCUMENT, NodeKind.ELEMENT, NodeKind.PATH);
     assertTrue(images.keySet().containsAll(expectedKinds),
         "the fixture holds every container kind: " + images.keySet());
     for (final Map.Entry<NodeKind, List<byte[]>> entry : images.entrySet()) {
       final byte[] zero = entry.getValue().get(0);
-      int offset = -2;
+      final int offset = settings.counts
+          ? spliceOffset(zero, entry.getValue().get(2), HEX.parseHex(FIELD.get(128L)))
+          : -1;
+      if (settings.counts) assertTrue(offset >= 0, entry.getKey() + ": the nonzero vector locates the field");
       int index = 0;
       for (final Map.Entry<Long, String> vector : FIELD.entrySet()) {
         final byte[] withCount = entry.getValue().get(index++);
@@ -263,13 +294,9 @@ final class DescendantCountRecordLayoutConformanceTest {
               entry.getKey() + ": with descendantCounts false no byte of the image holds a count");
           continue;
         }
-        final int at = spliceOffset(zero, withCount, HEX.parseHex(vector.getValue()));
-        assertTrue(at >= 0, entry.getKey() + " count " + vector.getKey() + ": the image must carry exactly the field "
-            + vector.getValue() + "; image " + HEX.formatHex(withCount) + " against zero " + HEX.formatHex(zero));
-        if (offset == -2) {
-          offset = at;
-        }
-        assertEquals(offset, at, entry.getKey() + ": the field sits at one offset for every count");
+        assertTrue(fieldAt(zero, withCount, HEX.parseHex(vector.getValue()), offset),
+            entry.getKey() + " count " + vector.getKey() + ": the image must carry exactly the field "
+                + vector.getValue() + " at " + offset);
       }
     }
   }
@@ -283,7 +310,7 @@ final class DescendantCountRecordLayoutConformanceTest {
     final Map<NodeKind, byte[]> off = firstImages(model, CountModel.Settings.NO_COUNTS);
     assertEquals(on.keySet(), off.keySet());
     for (final NodeKind kind : on.keySet()) {
-      if (CountOracle.isContainer(kind)) {
+      if (carriesCount(kind)) {
         assertTrue(on.get(kind).length > off.get(kind).length, kind + ": the counts-on container image is longer");
       } else {
         assertArrayEquals(on.get(kind), off.get(kind),
@@ -316,7 +343,7 @@ final class DescendantCountRecordLayoutConformanceTest {
         final ResourceSession<?, ?> session = model.session(db);
         final NodeTrx writer = session.beginNodeTrx()) {
       for (final Map.Entry<NodeKind, Long> entry : recordsByKind(model, writer).entrySet()) {
-        final DataRecord record = writer.getStorageEngineWriter().getRecord(entry.getValue(), IndexType.DOCUMENT, -1);
+        final DataRecord record = record(writer, entry);
         images.put(entry.getKey(), image(record, session.getResourceConfig()));
       }
       writer.rollback();
@@ -336,12 +363,12 @@ final class DescendantCountRecordLayoutConformanceTest {
           final NodeTrx writer = session.beginNodeTrx()) {
         final ResourceConfiguration configuration = session.getResourceConfig();
         for (final Map.Entry<NodeKind, Long> entry : recordsByKind(model, writer).entrySet()) {
-          for (final long count : CountOracle.isContainer(entry.getKey())
+          for (final long count : carriesCount(entry.getKey())
               ? FIELD.keySet()
               : List.of(0L)) {
             final DataRecord record =
-                writer.getStorageEngineWriter().prepareRecordForModification(entry.getValue(), IndexType.DOCUMENT, -1);
-            if (CountOracle.isContainer(entry.getKey())) {
+                record(writer, entry);
+            if (carriesCount(entry.getKey())) {
               ((StructNode) record).setDescendantCount(count);
             }
             final byte[] bytes = image(record, configuration);
@@ -350,7 +377,7 @@ final class DescendantCountRecordLayoutConformanceTest {
             assertNotNull(decoded);
             assertArrayEquals(bytes, image(decoded, configuration),
                 entry.getKey() + " count " + count + ": every field round-trips (" + settings + ")");
-            if (settings.counts && decoded instanceof StructNode struct && CountOracle.isContainer(entry.getKey())) {
+            if (settings.counts && decoded instanceof StructNode struct && carriesCount(entry.getKey())) {
               assertEquals(count, struct.getDescendantCount());
             }
           }
@@ -362,13 +389,13 @@ final class DescendantCountRecordLayoutConformanceTest {
 
   static Stream<Arguments> malformed() {
     return Stream.of(Arguments.of("eleven bytes", ELEVEN_BYTES, false), Arguments.of("2^63", TWO_TO_THE_63, false),
-        Arguments.of("past the record end", "8080", true));
+        Arguments.of("nonminimal zero", "8000", false), Arguments.of("past the record end", "8080", true));
   }
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("malformed")
   @CountPlanned(step = CountSteps.COUNTS, value = {"FMT-501", "FMT-207"})
-  @DisplayName("FMT-501: decoding refuses an eleven-byte count, one past the record end, and one encoding 2^63")
+  @DisplayName("FMT-501: document and PATH decoders refuse overlong, overflowing, nonminimal and truncated counts")
   void decoderRefusesMalformedCounts(final String name, final String field, final boolean truncate) throws Exception {
     for (final CountModel model : CountModel.values()) {
       for (final CountModel.Settings settings : CountModel.Settings.withCounts()) {
@@ -377,37 +404,31 @@ final class DescendantCountRecordLayoutConformanceTest {
             final ResourceSession<?, ?> session = model.session(db);
             final NodeTrx writer = session.beginNodeTrx()) {
           final ResourceConfiguration configuration = session.getResourceConfig();
-          final Map.Entry<NodeKind, Long> container =
-              recordsByKind(model, writer).entrySet()
-                                          .stream()
-                                          .filter(e -> CountOracle.isContainer(e.getKey())
-                                              && e.getKey() != NodeKind.JSON_DOCUMENT
-                                              && e.getKey() != NodeKind.XML_DOCUMENT)
-                                          .findFirst()
-                                          .orElseThrow();
-          final DataRecord record = writer.getStorageEngineWriter()
-                                          .prepareRecordForModification(container.getValue(), IndexType.DOCUMENT, -1);
-          ((StructNode) record).setDescendantCount(0);
-          final byte[] zero = image(record, configuration);
-          ((StructNode) record).setDescendantCount(128);
-          final int offset = spliceOffset(zero, image(record, configuration), HEX.parseHex("8001"));
-          assertTrue(offset >= 0, "the field is found");
-          final byte[] bad = HEX.parseHex(field);
-          final byte[] corrupt;
-          if (truncate) {
-            corrupt = new byte[offset + bad.length];
-            System.arraycopy(zero, 0, corrupt, 0, offset);
-            System.arraycopy(bad, 0, corrupt, offset, bad.length);
-          } else {
-            corrupt = new byte[zero.length - 1 + bad.length];
-            System.arraycopy(zero, 0, corrupt, 0, offset);
-            System.arraycopy(bad, 0, corrupt, offset, bad.length);
-            System.arraycopy(zero, offset + 1, corrupt, offset + bad.length, zero.length - offset - 1);
+          for (final Map.Entry<NodeKind, Long> container : recordsByKind(model, writer).entrySet()) {
+            if (!carriesCount(container.getKey())) continue;
+            final DataRecord record = record(writer, container);
+            ((StructNode) record).setDescendantCount(0);
+            final byte[] zero = image(record, configuration);
+            ((StructNode) record).setDescendantCount(128);
+            final int offset = spliceOffset(zero, image(record, configuration), HEX.parseHex("8001"));
+            assertTrue(offset >= 0, "the field is found");
+            final byte[] bad = HEX.parseHex(field);
+            final byte[] corrupt;
+            if (truncate) {
+              corrupt = new byte[offset + bad.length];
+              System.arraycopy(zero, 0, corrupt, 0, offset);
+              System.arraycopy(bad, 0, corrupt, offset, bad.length);
+            } else {
+              corrupt = new byte[zero.length - 1 + bad.length];
+              System.arraycopy(zero, 0, corrupt, 0, offset);
+              System.arraycopy(bad, 0, corrupt, offset, bad.length);
+              System.arraycopy(zero, offset + 1, corrupt, offset + bad.length, zero.length - offset - 1);
+            }
+            assertThrows(RuntimeException.class,
+                () -> container.getKey()
+                               .deserialize(Bytes.wrapForRead(corrupt), container.getValue(), null, configuration),
+                container.getKey() + ": a count field " + name + " is refused (FMT-207)");
           }
-          assertThrows(RuntimeException.class,
-              () -> container.getKey()
-                             .deserialize(Bytes.wrapForRead(corrupt), container.getValue(), null, configuration),
-              container.getKey() + ": a count field " + name + " is refused (FMT-207)");
           writer.rollback();
         }
       }
@@ -425,17 +446,16 @@ final class DescendantCountRecordLayoutConformanceTest {
         final NodeTrx writer = session.beginNodeTrx()) {
       final ResourceConfiguration configuration = session.getResourceConfig();
       for (final Map.Entry<NodeKind, Long> entry : recordsByKind(model, writer).entrySet()) {
-        if (!CountOracle.isContainer(entry.getKey())) {
+        if (!carriesCount(entry.getKey())) {
           continue;
         }
-        final DataRecord record =
-            writer.getStorageEngineWriter().prepareRecordForModification(entry.getValue(), IndexType.DOCUMENT, -1);
+        final DataRecord record = record(writer, entry);
         final byte[] before = image(record, configuration);
         assertThrows(IllegalArgumentException.class, () -> ((StructNode) record).setDescendantCount(-1),
             entry.getKey() + ": a negative count is refused");
         assertArrayEquals(before, image(record, configuration), entry.getKey() + ": the record is unchanged");
         assertArrayEquals(before,
-            image(writer.getStorageEngineWriter().getRecord(entry.getValue(), IndexType.DOCUMENT, -1), configuration),
+            image(record(writer, entry), configuration),
             entry.getKey() + ": the page is unchanged");
       }
       writer.rollback();
@@ -458,34 +478,43 @@ final class DescendantCountRecordLayoutConformanceTest {
           model.importAsFirstChild(writer, document);
           writer.commit();
         }
-        final Map<Long, String> before;
+        final Map<Long, RecordFields> before;
         try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
           before = fields(reader);
         }
         final long p;
+        final long oldFirst;
+        final long inserted;
         try (final NodeTrx writer = session.beginNodeTrx()) {
           CountModel.moveToTopLevel(writer);
           assertTrue(((NodeCursor) writer).moveToFirstChild());
           assertTrue(((NodeCursor) writer).moveToRightSibling());
           p = writer.getNodeKey();
+          oldFirst = ((NodeCursor) writer).getFirstChildKey();
           assertEquals(boundary, writer.getDescendantCount(), "the fixture sits at the varint width boundary");
           if (model == CountModel.JSON) {
             ((JsonNodeTrx) writer).insertNumberValueAsFirstChild(9);
           } else {
             ((XmlNodeTrx) writer).insertElementAsFirstChild(new QNm("n"));
           }
+          inserted = writer.getNodeKey();
           writer.commit();
         }
         Databases.clearGlobalCaches();
         try (final Database<?> again = model.open(database);
             final ResourceSession<?, ?> reopened = model.session(again);
             final NodeReadOnlyTrx reader = reopened.beginNodeReadOnlyTrx()) {
-          final Map<Long, String> after = fields(reader);
-          for (final Map.Entry<Long, String> entry : before.entrySet()) {
-            if (entry.getKey() == p) {
-              continue;
-            }
-            assertEquals(entry.getValue(), after.get(entry.getKey()),
+          final Map<Long, RecordFields> after = fields(reader);
+          for (final Map.Entry<Long, RecordFields> entry : before.entrySet()) {
+            final RecordFields value = entry.getValue();
+            final RecordFields expected = entry.getKey() == p
+                ? new RecordFields(value.kind(), value.parent(), value.left(), value.right(), inserted,
+                    value.children() + 1, value.value())
+                : entry.getKey() == oldFirst
+                    ? new RecordFields(value.kind(), value.parent(), inserted, value.right(), value.first(),
+                        value.children(), value.value())
+                : value;
+            assertEquals(expected, after.get(entry.getKey()),
                 "record " + entry.getKey() + " is preserved, apart from counts on the grown chain");
           }
           assertTrue(reader.moveTo(p));
@@ -497,15 +526,18 @@ final class DescendantCountRecordLayoutConformanceTest {
   }
 
   /** Every record's structural fields and value, counts excluded (they change on the grown chain). */
-  private static Map<Long, String> fields(final NodeReadOnlyTrx reader) {
-    final Map<Long, String> fields = new LinkedHashMap<>();
+  private record RecordFields(NodeKind kind, long parent, long left, long right, long first, long children,
+      String value) {
+  }
+
+  private static Map<Long, RecordFields> fields(final NodeReadOnlyTrx reader) {
+    final Map<Long, RecordFields> fields = new LinkedHashMap<>();
     final NodeCursor cursor = (NodeCursor) reader;
     cursor.moveToDocumentRoot();
     do {
       fields.put(cursor.getNodeKey(),
-          cursor.getKind() + " p" + cursor.getParentKey() + " l" + cursor.getLeftSiblingKey() + " r"
-              + cursor.getRightSiblingKey() + " f" + cursor.getFirstChildKey() + " c" + reader.getChildCount() + " v"
-              + reader.getValue());
+          new RecordFields((NodeKind) cursor.getKind(), cursor.getParentKey(), cursor.getLeftSiblingKey(),
+              cursor.getRightSiblingKey(), cursor.getFirstChildKey(), reader.getChildCount(), reader.getValue()));
     } while (next(cursor));
     return fields;
   }
@@ -532,21 +564,14 @@ final class DescendantCountRecordLayoutConformanceTest {
       final byte[] on = images.get(CountModel.Settings.COUNTS_NONE);
       final byte[] off = images.get(CountModel.Settings.NO_COUNTS);
       assertTrue(on.length > off.length, model + ": the counts-on path image carries the field");
-      int prefix = 0;
-      while (prefix < off.length && on[prefix] == off[prefix]) {
-        prefix++;
-      }
-      int suffix = 0;
-      while (suffix < off.length - prefix && on[on.length - 1 - suffix] == off[off.length - 1 - suffix]) {
-        suffix++;
-      }
-      final int fieldLength = on.length - off.length;
-      assertEquals(off.length, prefix + suffix, model + ": the images differ by one contiguous field only");
-      final byte[] field = Arrays.copyOfRange(on, prefix, prefix + fieldLength);
-      assertTrue((field[field.length - 1] & 0x80) == 0, model + ": the field is one minimal LEB128 varint");
-      for (int i = 0; i < field.length - 1; i++) {
-        assertTrue((field[i] & 0x80) != 0, model + ": continuation bits set on every byte but the last");
-      }
+      final Map<NodeKind, List<byte[]>> vectors = containerImages(model, CountModel.Settings.COUNTS_NONE);
+      final byte[] zero = vectors.get(NodeKind.PATH).get(0);
+      final int offset = spliceOffset(zero, vectors.get(NodeKind.PATH).get(2), HEX.parseHex("8001"));
+      assertTrue(offset >= 0);
+      final byte[] removed = new byte[zero.length - 1];
+      System.arraycopy(zero, 0, removed, 0, offset);
+      System.arraycopy(zero, offset + 1, removed, offset, zero.length - offset - 1);
+      assertArrayEquals(off, removed, model + ": the PATH image differs only by the unsigned count field");
     }
   }
 

@@ -229,15 +229,15 @@ class RestDescendantCountsParameterConformanceTest {
     private fun assertDeclared(document: String, which: String) {
         val parameter = DescendantCountRestSupport.componentParameter(document, CountSeam.SETTING)
         assertTrue(parameter.isNotEmpty(), "$which: components.parameters.descendantCounts must be declared")
-        assertEquals(CountSeam.SETTING, DescendantCountRestSupport.value(parameter, "name"), "$which: parameter name")
-        assertEquals("query", DescendantCountRestSupport.value(parameter, "in"), "$which: a query parameter")
-        val schema = parameter.joinToString("\n")
-        assertTrue(schema.contains("type: boolean"), "$which: the parameter is a boolean:\n$schema")
-        assertTrue(schema.contains("default: true"), "$which: the parameter defaults to true:\n$schema")
+        assertEquals(CountSeam.SETTING, parameter["name"], "$which: parameter name")
+        assertEquals("query", parameter["in"], "$which: a query parameter")
+        val schema = DescendantCountRestSupport.objectAt(parameter, "schema")
+        assertEquals("boolean", schema["type"], "$which: the parameter is a boolean")
+        assertEquals(true, schema["default"], "$which: the parameter defaults to true")
         val withHash = DescendantCountRestSupport.operationsReferencing(document, "hashType")
         assertFalse(withHash.isEmpty())
         assertEquals(withHash, DescendantCountRestSupport.operationsReferencing(document, CountSeam.SETTING),
             "$which: descendantCounts must be declared on exactly the operations that declare hashType")
-        assertNotNull(DescendantCountRestSupport.value(parameter, "description"), "$which: the parameter is described")
+        assertNotNull(parameter["description"], "$which: the parameter is described")
     }
 }

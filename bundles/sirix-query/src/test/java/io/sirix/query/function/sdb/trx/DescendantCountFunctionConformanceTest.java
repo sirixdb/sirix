@@ -7,7 +7,8 @@ import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.node.parser.DocumentParser;
-import io.sirix.access.trx.node.HashType;
+import io.sirix.counts.CountModel;
+import io.sirix.counts.CountModel.Settings;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -76,24 +77,6 @@ final class DescendantCountFunctionConformanceTest {
 
   private static final String XML = "<r xmlns:p=\"urn:p\" a=\"v\"><x>t</x><!--c--><?pi d?><y p:b=\"w\"/></r>";
 
-  enum Model {
-    JSON, XML
-  }
-
-  /** The legal setting pairs of CONF-110. */
-  enum Setting {
-    COUNTS_NONE(true, HashType.NONE), COUNTS_ROLLING(true, HashType.ROLLING), NO_COUNTS(false, HashType.NONE);
-
-    final boolean counts;
-
-    final HashType hashType;
-
-    Setting(final boolean counts, final HashType hashType) {
-      this.counts = counts;
-      this.hashType = hashType;
-    }
-  }
-
   /** Which node of the fixture a case asks about. */
   enum Target {
     ROOT, CONTAINER, LEAF
@@ -104,8 +87,8 @@ final class DescendantCountFunctionConformanceTest {
 
   static Stream<Arguments> cases() {
     final List<Arguments> cases = new ArrayList<>();
-    for (final Model model : Model.values()) {
-      for (final Setting setting : Setting.values()) {
+    for (final CountModel model : CountModel.values()) {
+      for (final Settings setting : Settings.values()) {
         for (final Target target : Target.values()) {
           for (final boolean older : new boolean[] {false, true}) {
             cases.add(Arguments.of(model, setting, target, older));
@@ -120,9 +103,9 @@ final class DescendantCountFunctionConformanceTest {
   @MethodSource("cases")
   @CountPlanned(step = CountSteps.COUNTS, value = "QRY-701")
   @DisplayName("QRY-701: sdb:descendant-count answers the TXN-901 count as xs:long, or raises sdb:SIRIXDBF0007")
-  void answersOrRefuses(final Model model, final Setting setting, final Target target, final boolean older)
+  void answersOrRefuses(final CountModel model, final Settings setting, final Target target, final boolean older)
       throws Exception {
-    final Fixture fixture = model == Model.JSON
+    final Fixture fixture = model == CountModel.JSON
         ? jsonFixture(setting)
         : xmlFixture(setting);
     final int revision = older
@@ -162,9 +145,9 @@ final class DescendantCountFunctionConformanceTest {
 
   /** One resource with the keys and oracle counts of each target, per revision (index 1 and 2). */
   private final class Fixture {
-    final Model model;
+    final CountModel model;
 
-    final Setting setting;
+    final Settings setting;
 
     final Path location;
 
@@ -174,7 +157,7 @@ final class DescendantCountFunctionConformanceTest {
 
     final long[][] expected = new long[3][Target.values().length];
 
-    Fixture(final Model model, final Setting setting, final Path location, final String resource) {
+    Fixture(final CountModel model, final Settings setting, final Path location, final String resource) {
       this.model = model;
       this.setting = setting;
       this.location = location;
@@ -182,13 +165,13 @@ final class DescendantCountFunctionConformanceTest {
     }
 
     String doc(final int revision) {
-      return (model == Model.JSON
+      return (model == CountModel.JSON
           ? "jn:doc('"
           : "xn:doc('") + DATABASE + "','" + resource + "', " + revision + ")";
     }
 
     Session open() {
-      return model == Model.JSON
+      return model == CountModel.JSON
           ? new Session(jsonStore(setting, location))
           : new Session(xmlStore(setting, location));
     }
@@ -230,23 +213,23 @@ final class DescendantCountFunctionConformanceTest {
     }
   }
 
-  private static BasicJsonDBStore jsonStore(final Setting setting, final Path location) {
+  private static BasicJsonDBStore jsonStore(final Settings setting, final Path location) {
     final BasicJsonDBStore.Builder builder =
-        BasicJsonDBStore.newBuilder().location(location).hashType(setting.hashType);
+        BasicJsonDBStore.newBuilder().location(location).hashType(setting.hashKind);
     CountSeam.invoke(builder, "descendantCounts", "QRY-701", CountSteps.COUNTS, new Class<?>[] {boolean.class},
         setting.counts);
     return builder.build();
   }
 
-  private static BasicXmlDBStore xmlStore(final Setting setting, final Path location) {
-    final BasicXmlDBStore.Builder builder = BasicXmlDBStore.newBuilder().location(location).hashType(setting.hashType);
+  private static BasicXmlDBStore xmlStore(final Settings setting, final Path location) {
+    final BasicXmlDBStore.Builder builder = BasicXmlDBStore.newBuilder().location(location).hashType(setting.hashKind);
     CountSeam.invoke(builder, "descendantCounts", "QRY-701", CountSteps.COUNTS, new Class<?>[] {boolean.class},
         setting.counts);
     return builder.build();
   }
 
-  private Fixture jsonFixture(final Setting setting) {
-    final Fixture fixture = new Fixture(Model.JSON, setting, directory.resolve("json-" + setting), JSON_RESOURCE);
+  private Fixture jsonFixture(final Settings setting) {
+    final Fixture fixture = new Fixture(CountModel.JSON, setting, directory.resolve("json-" + setting), JSON_RESOURCE);
     try (final BasicJsonDBStore store = jsonStore(setting, fixture.location)) {
       final JsonDBCollection collection = store.create(DATABASE, JSON_RESOURCE, JSON);
       try (final JsonResourceSession session = collection.getDatabase().beginResourceSession(JSON_RESOURCE)) {
@@ -269,8 +252,8 @@ final class DescendantCountFunctionConformanceTest {
     return fixture;
   }
 
-  private Fixture xmlFixture(final Setting setting) {
-    final Fixture fixture = new Fixture(Model.XML, setting, directory.resolve("xml-" + setting), XML_RESOURCE);
+  private Fixture xmlFixture(final Settings setting) {
+    final Fixture fixture = new Fixture(CountModel.XML, setting, directory.resolve("xml-" + setting), XML_RESOURCE);
     try (final BasicXmlDBStore store = xmlStore(setting, fixture.location)) {
       final XmlDBCollection collection = store.create(DATABASE, new DocumentParser(XML));
       try (final XmlResourceSession session = collection.getDatabase().beginResourceSession(XML_RESOURCE)) {

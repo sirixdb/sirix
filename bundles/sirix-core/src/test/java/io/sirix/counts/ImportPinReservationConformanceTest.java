@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -136,13 +137,23 @@ final class ImportPinReservationConformanceTest {
           ? CountCorpora.jsonDepth(limit)
           : CountCorpora.xmlDepth(limit));
       model.assertExact(writer, "an import at the nesting limit");
-      writer.commit();
-      CountModel.moveToTopLevel(writer);
+      writer.rollback();
+      ((NodeCursor) writer).moveToDocumentRoot();
       final String tooDeep = model == CountModel.JSON
           ? CountCorpora.jsonDepth(limit + 1)
           : CountCorpora.xmlDepth(limit + 1);
-      assertThrows(RuntimeException.class, () -> model.importAsRightSibling(writer, tooDeep),
-          "an import beyond the nesting limit is refused");
+      try {
+        final RuntimeException refusal = assertThrows(RuntimeException.class,
+            () -> model.importAsFirstChild(writer, tooDeep), "an import beyond the nesting limit is refused");
+        final StringBuilder messages = new StringBuilder();
+        for (Throwable cause = refusal; cause != null; cause = cause.getCause()) {
+          messages.append(cause.getMessage()).append(' ');
+        }
+        final String reason = messages.toString().toLowerCase(Locale.ROOT);
+        assertTrue(reason.contains("depth") || reason.contains("nesting"), reason);
+      } finally {
+        writer.rollback();
+      }
     }
   }
 
@@ -201,13 +212,16 @@ final class ImportPinReservationConformanceTest {
       final int limit = model == CountModel.JSON
           ? CountSeam.JSON_NESTING_LIMIT
           : xmlDepthLimit();
+      final long[] anchors = new long[10];
+      final NodeCursor cursor = (NodeCursor) writer;
+      cursor.moveToDocumentRoot();
+      for (int depth = 1; depth <= 9; depth++) {
+        assertTrue(cursor.moveToFirstChild());
+        anchors[depth] = cursor.getNodeKey();
+      }
       final int[] frames = new int[10];
       for (int depth = 1; depth <= 9; depth += 4) {
-        final NodeCursor cursor = (NodeCursor) writer;
-        cursor.moveToDocumentRoot();
-        for (int level = 0; level < depth; level++) {
-          assertTrue(cursor.moveToFirstChild());
-        }
+        assertTrue(writer.moveTo(anchors[depth]));
         model.importAsFirstChild(writer, model == CountModel.JSON
             ? "[1]"
             : "<x/>");

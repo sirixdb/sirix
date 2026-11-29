@@ -98,6 +98,7 @@ final class DescendantCountExactnessConformanceTest {
    */
   private List<Long2LongOpenHashMap> run(final CountModel model, final long seed, final CountModel.Settings settings)
       throws Exception {
+    CountSeam.requireDiagnostics("TXN-901");
     final Path directory = Files.createDirectories(temporary.resolve(settings.name()));
     final Path database = model.create(directory, settings);
     final SplittableRandom random = new SplittableRandom(seed);
@@ -113,15 +114,21 @@ final class DescendantCountExactnessConformanceTest {
       final int maxNodeCount = (seed & 1) == 0
           ? 7
           : 0;
-      NodeTrx writer = model.writer(session, maxNodeCount, AfterCommitState.KEEP_OPEN);
+      final NodeTrx writer = model.writer(session, maxNodeCount, AfterCommitState.KEEP_OPEN);
       try {
         for (int step = 0; step < OPERATIONS; step++) {
+          final Long2LongOpenHashMap pathsBefore = CountOracle.expectedPathCounts(writer.getPathSummary());
+          CountSeam.resetDiagnostics();
           final String what = step(model, session, writer, random);
-          if (what.equals("closed")) {
-            writer = model.writer(session, maxNodeCount, AfterCommitState.KEEP_OPEN);
-            continue;
+          final long[] pathsModified = CountSeam.pathCountModifiedKeys();
+          assertEquals(pathsModified.length, CountSeam.pathCountModifications());
+          final String context = settings + " seed " + seed + " step " + step + " (" + what + ")";
+          model.assertExact(writer, context);
+          if (!what.equals("rollback") && !what.startsWith("revert") && !what.equals("streaming import")) {
+            DescendantCountMaintenanceConformanceTest.assertModifiedExactlyTheChangedContainers(
+                context + ": path summary", pathsBefore,
+                CountOracle.expectedPathCounts(writer.getPathSummary()), pathsModified);
           }
-          model.assertExact(writer, settings + " seed " + seed + " step " + step + " (" + what + ")");
         }
         writer.commit();
       } finally {
@@ -141,7 +148,7 @@ final class DescendantCountExactnessConformanceTest {
   }
 
   /**
-   * One random step; returns a label for failure messages, or "closed" when the writer was closed.
+   * One random step; returns a label for failure messages.
    */
   private static String step(final CountModel model, final ResourceSession<?, ?> session, final NodeTrx writer,
       final SplittableRandom random) {

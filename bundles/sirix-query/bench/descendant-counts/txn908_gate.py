@@ -151,14 +151,14 @@ def timed_command(jar: str, arm: str) -> list[str]:
 
 
 def allocation_commands(jar: str, arm: str) -> list[list[str]]:
-    """The allocation legs of an arm, one fresh process per benchmark with the GC profiler and no timing."""
+    """The allocation legs of an arm, one fresh process per benchmark with operation allocation profiling and no timing."""
     _require_arm(arm)
     commands = []
     for benchmark, leg in ALLOCATION_LEGS.items():
         flags = " ".join((_ARM_FLAG.format(arm=arm), f"-Xmx{leg['heap']}", *ALLOCATION_FLAGS))
         commands.append([
             "java", "-jar", jar, r".*\." + BENCHMARK_CLASS + r"\." + benchmark + "$", "-f", "1", "-bm", "ss",
-            "-bs", "1", "-wi", str(leg["warmup"]), "-i", str(leg["iterations"]), "-prof", "gc", "-rf", "json",
+            "-bs", "1", "-wi", str(leg["warmup"]), "-i", str(leg["iterations"]), "-prof", "io.sirix.benchmark.OperationAllocationProfiler", "-rf", "json",
             "-rff", f"alloc-{benchmark}-{arm}.json", "-jvmArgsAppend", flags,
         ])
     return commands

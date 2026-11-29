@@ -93,8 +93,8 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>
  * Every operation is timed in single-shot mode with its untimed preparation in an invocation-level
- * fixture, so the allocation leg ({@code -bm ss -bs 1 -prof gc}, CONV-302) measures exactly the
- * timed operation. No assertion here is timed; correctness of counts is the business of the
+ * fixture. The allocation leg uses {@link OperationAllocationProfiler} to sample total thread
+ * allocation inside each operation, excluding fixture preparation (CONV-302). No assertion here is timed; correctness of counts is the business of the
  * conformance tests (TXN-901 to TXN-907).
  */
 @BenchmarkMode(Mode.SingleShotTime)
@@ -151,7 +151,12 @@ public class DescendantCountWriteBenchmark {
   /** One scalar inserted at depth 8 of a resource holding about 100,000 records, then committed. */
   @Benchmark
   public void singleInsertCommit(final SingleInsert state) {
-    state.store.insertScalarAtDepth8AndCommit();
+    final long before = OperationAllocationProfiler.begin();
+    try {
+      state.store.insertScalarAtDepth8AndCommit();
+    } finally {
+      OperationAllocationProfiler.end(before);
+    }
   }
 
   // ===== benchmark 2: bulk import ===========================================================
@@ -162,7 +167,12 @@ public class DescendantCountWriteBenchmark {
   @Measurement(iterations = 10)
   @OutputTimeUnit(TimeUnit.MILLISECONDS)
   public void bulkImport(final BulkImport state) {
-    state.importAndCommit();
+    final long before = OperationAllocationProfiler.begin();
+    try {
+      state.importAndCommit();
+    } finally {
+      OperationAllocationProfiler.end(before);
+    }
   }
 
   // ===== benchmark 3: deletes ===============================================================
@@ -170,13 +180,23 @@ public class DescendantCountWriteBenchmark {
   /** One scalar at depth 8 removed, then committed. */
   @Benchmark
   public void deleteScalarCommit(final ScalarDelete state) {
-    state.store.removeAndCommit(state.victim);
+    final long before = OperationAllocationProfiler.begin();
+    try {
+      state.store.removeAndCommit(state.victim);
+    } finally {
+      OperationAllocationProfiler.end(before);
+    }
   }
 
   /** A 1,000-record subtree rooted at depth 8 removed, then committed. */
   @Benchmark
   public void deleteSubtreeCommit(final SubtreeDelete state) {
-    state.store.removeAndCommit(state.victim);
+    final long before = OperationAllocationProfiler.begin();
+    try {
+      state.store.removeAndCommit(state.victim);
+    } finally {
+      OperationAllocationProfiler.end(before);
+    }
   }
 
   // ===== states ===========================================================================

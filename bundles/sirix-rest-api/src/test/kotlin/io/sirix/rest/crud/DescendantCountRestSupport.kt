@@ -24,6 +24,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.mockito.AdditionalAnswers
 import org.mockito.Mockito
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,9 +35,7 @@ import java.util.stream.Collectors
 /**
  * Shared harness of the descendant-count REST conformance tests (REST-214, REST-215, REST-216):
  * the real [SirixVerticle] in its offline all-permissions mode on an ephemeral port, as in
- * [PutResourceIncarnationIdTest], plus the creation routes, upload accounting and a small
- * indentation-based reader of the OpenAPI document (no YAML library is on this module's test
- * classpath, and the checks need only parameter blocks and `$ref` lines).
+ * [PutResourceIncarnationIdTest], plus the creation routes, upload accounting and parsed OpenAPI assertions.
  */
 object DescendantCountRestSupport {
 
@@ -153,7 +154,7 @@ object DescendantCountRestSupport {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // OpenAPI (REST-101): a minimal block reader
+    // OpenAPI (REST-101)
     // ---------------------------------------------------------------------------------------------
 
     /** The bundled OpenAPI document, as the module's classpath resource. */
@@ -161,63 +162,36 @@ object DescendantCountRestSupport {
         requireNotNull(SirixVerticle::class.java.getResourceAsStream("/openapi.yaml")) { "openapi.yaml not bundled" }
             .use { String(it.readAllBytes(), Charsets.UTF_8) }
 
-    /** The lines of the block that starts at the line equal to [header] at [indent], until the next sibling. */
-    fun block(lines: List<String>, start: Int, indent: Int): List<String> {
-        val result = ArrayList<String>()
-        result.add(lines[start])
-        var index = start + 1
-        while (index < lines.size) {
-            val line = lines[index]
-            if (line.isNotBlank() && indentOf(line) <= indent) break
-            result.add(line)
-            index++
-        }
-        return result
+    fun openApi(document: String): Map<*, *> =
+        Yaml(SafeConstructor(LoaderOptions())).load<Map<*, *>>(document)
+
+    fun objectAt(document: Map<*, *>, vararg keys: String): Map<*, *> {
+        var current = document
+        for (key in keys) current = current[key] as? Map<*, *>
+            ?: error("OpenAPI object missing: ${keys.joinToString(".")}")
+        return current
     }
 
-    private fun indentOf(line: String): Int = line.length - line.trimStart().length
+    fun componentParameter(document: String, name: String): Map<*, *> =
+        objectAt(openApi(document), "components", "parameters", name)
 
-    /** The `components.parameters.<name>` block, or an empty list when it is not declared. */
-    fun componentParameter(document: String, name: String): List<String> {
-        val lines = document.lines()
-        val components = lines.indexOfFirst { it == "components:" }
-        assertTrue(components >= 0, "the OpenAPI document has no components section")
-        val parameters = (components + 1 until lines.size).firstOrNull { lines[it] == "  parameters:" }
-            ?: return emptyList()
-        val section = block(lines, parameters, 2)
-        val start = section.indexOfFirst { it == "    $name:" }
-        return if (start < 0) emptyList() else block(section, start, 4)
-    }
-
-    /**
-     * Every operation of the `paths` section, as "method path" to its block: path lines are at
-     * indent 2 and start with `/`, operation lines are an HTTP method at indent 4.
-     */
-    fun operations(document: String): Map<String, List<String>> {
-        val lines = document.lines()
-        val operations = LinkedHashMap<String, List<String>>()
-        var path: String? = null
-        for ((index, line) in lines.withIndex()) {
-            if (line == "components:") break
-            if (line.startsWith("  /") && line.endsWith(":") && indentOf(line) == 2) {
-                path = line.trim().removeSuffix(":")
-            } else if (path != null && indentOf(line) == 4 &&
-                line.trim().removeSuffix(":") in setOf("get", "put", "post", "delete", "head", "patch")) {
-                operations["${line.trim().removeSuffix(":")} $path"] = block(lines, index, 4)
+    fun operationsReferencing(document: String, name: String): Set<String> {
+        val paths = objectAt(openApi(document), "paths")
+        val methods = setOf("get", "put", "post", "delete", "head", "patch", "options", "trace")
+        val found = LinkedHashSet<String>()
+        for ((path, item) in paths) {
+            val pathItem = item as Map<*, *>
+            for ((method, operation) in pathItem) {
+                if (method !in methods) continue
+                val inherited = pathItem["parameters"] as? List<*> ?: emptyList<Any>()
+                val parameters = (operation as Map<*, *>)["parameters"] as? List<*> ?: emptyList<Any>()
+                if ((inherited + parameters).any {
+                    (it as? Map<*, *>)?.get("\$ref") == "#/components/parameters/$name"
+                }) found.add("$method $path")
             }
         }
-        return operations
+        return found
     }
-
-    /** The operations whose block references `components.parameters.<name>`. */
-    fun operationsReferencing(document: String, name: String): Set<String> =
-        operations(document).filterValues { block ->
-            block.any { it.trim() == "- \$ref: '#/components/parameters/$name'" }
-        }.keys
-
-    /** The value of a `key: value` line in [block] (first occurrence), trimmed, or null. */
-    fun value(block: List<String>, key: String): String? =
-        block.map { it.trim() }.firstOrNull { it.startsWith("$key:") }?.substringAfter(":")?.trim()
 
     // ---------------------------------------------------------------------------------------------
     // The verticle

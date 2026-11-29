@@ -407,15 +407,13 @@ public final class GoldenFormatTest {
         final Map<Long, byte[]> images = DescendantCountRecordLayoutConformanceTest.topLevelContainerImages(model,
             Files.createDirectories(directory.resolve(model.name())));
         final byte[] zero = images.get(0L);
-        int offset = -1;
+        final int offset = DescendantCountRecordLayoutConformanceTest.spliceOffset(zero, images.get(128L),
+            HexFormat.of().parseHex("8001"));
+        assertTrue(model + ": the nonzero vector locates the field", offset >= 0);
         for (final Map.Entry<Long, String> vector : DescendantCountRecordLayoutConformanceTest.FIELD.entrySet()) {
-          final int at = DescendantCountRecordLayoutConformanceTest.spliceOffset(zero, images.get(vector.getKey()),
-              HexFormat.of().parseHex(vector.getValue()));
-          assertTrue(model + " count " + vector.getKey() + " carries " + vector.getValue(), at >= 0);
-          if (offset < 0) {
-            offset = at;
-          }
-          assertEquals(model + ": one field offset", offset, at);
+          assertTrue(model + " count " + vector.getKey() + " carries " + vector.getValue(),
+              DescendantCountRecordLayoutConformanceTest.fieldAt(zero, images.get(vector.getKey()),
+                  HexFormat.of().parseHex(vector.getValue()), offset));
         }
       }
     } finally {

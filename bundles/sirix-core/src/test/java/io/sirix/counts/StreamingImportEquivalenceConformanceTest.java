@@ -127,24 +127,6 @@ final class StreamingImportEquivalenceConformanceTest {
     }
   }
 
-  /** A host whose anchor sits at depth 3, with boundary siblings on both sides. */
-  static String host(final CountModel model) {
-    return model == CountModel.JSON
-        ? "[[\"L\",[\"x\"],\"R\"]]"
-        : "<a><b>L<c>x</c>R</b></a>";
-  }
-
-  /** Moves to the depth-3 anchor of {@link #host}. */
-  static long moveToAnchor(final NodeTrx writer) {
-    final NodeCursor cursor = (NodeCursor) writer;
-    cursor.moveToDocumentRoot();
-    assertTrue(cursor.moveToFirstChild());
-    assertTrue(cursor.moveToFirstChild());
-    assertTrue(cursor.moveToFirstChild());
-    assertTrue(cursor.moveToRightSibling());
-    return cursor.getNodeKey();
-  }
-
   static Position[] positions(final CountModel model) {
     return model == CountModel.JSON
         ? Position.values()
@@ -227,7 +209,7 @@ final class StreamingImportEquivalenceConformanceTest {
       try (final Database<?> db = model.open(database);
           final ResourceSession<?, ?> session = model.session(db);
           final NodeTrx writer = session.beginNodeTrx()) {
-        model.importAsFirstChild(writer, host(model));
+        model.importAsFirstChild(writer, CountReference.host(model));
         writer.commit();
       }
     }
@@ -244,14 +226,14 @@ final class StreamingImportEquivalenceConformanceTest {
         final ResourceSession<?, ?> referenceSession = model.session(referenceDb)) {
       try (final NodeTrx imported = actualSession.beginNodeTrx();
           final NodeTrx replayed = referenceSession.beginNodeTrx()) {
-        moveToAnchor(imported);
+        CountReference.moveToHostAnchor(imported);
         final Long2LongOpenHashMap before = model.expectedCounts(imported);
-        moveToAnchor(imported);
+        CountReference.moveToHostAnchor(imported);
         CountSeam.resetDiagnostics();
         streamAt(model, imported, document, position, skipRoot);
         final long[] modified = CountSeam.containerCountModifiedKeys();
 
-        moveToAnchor(replayed);
+        CountReference.moveToHostAnchor(replayed);
         CountReference.replay(model, replayed, source, sourceRoots(source, skipRoot), position);
 
         model.assertExact(imported, name + ": the import's writer view");
@@ -502,11 +484,11 @@ final class StreamingImportEquivalenceConformanceTest {
       try (final Database<?> db = model.open(database);
           final ResourceSession<?, ?> session = model.session(db);
           final NodeTrx writer = session.beginNodeTrx()) {
-        model.importAsFirstChild(writer, host(model));
+        model.importAsFirstChild(writer, CountReference.host(model));
         writer.commit();
         CountSeam.invoke(writer, "setBulkInsertion", "TXN-903", CountSteps.STREAMING, new Class<?>[] {boolean.class},
             true);
-        moveToAnchor(writer);
+        final long anchor = CountReference.moveToHostAnchor(writer);
         model.importAsFirstChild(writer, model == CountModel.JSON
             ? "[1,[2]]"
             : "<i><j/></i>");
@@ -518,7 +500,7 @@ final class StreamingImportEquivalenceConformanceTest {
         } else {
           ((XmlNodeTrx) writer).insertCommentAsFirstChild("edit");
         }
-        moveToAnchor(writer);
+        assertTrue(writer.moveTo(anchor));
         model.importAsRightSibling(writer, model == CountModel.JSON
             ? "{\"a\":[3]}"
             : "<k>t</k>");
@@ -597,7 +579,7 @@ final class StreamingImportEquivalenceConformanceTest {
     final Path database = model.create(temporary, CountModel.Settings.COUNTS_NONE);
     try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
       try (final NodeTrx writer = session.beginNodeTrx()) {
-        model.importAsFirstChild(writer, host(model));
+        model.importAsFirstChild(writer, CountReference.host(model));
         writer.commit();
       }
       final Long2LongOpenHashMap committed;
@@ -605,7 +587,7 @@ final class StreamingImportEquivalenceConformanceTest {
         committed = model.storedCounts(reader, model.expectedCounts(reader));
       }
       try (final NodeTrx writer = session.beginNodeTrx()) {
-        moveToAnchor(writer);
+        CountReference.moveToHostAnchor(writer);
         final String broken = model == CountModel.JSON
             ? "[1,2,[3,{\"a\":"
             : "<i><j>t</j><k>";

@@ -64,25 +64,6 @@ final class DescendantCountRecoveryConformanceTest {
     StorageEpochTestSupport.setPlainTransactionBound(0);
   }
 
-  /** A document large enough to spill several storage epochs under {@link #SMALL_BOUND}. */
-  static String large(final CountModel model, final int items) {
-    final StringBuilder document = new StringBuilder(items * 24);
-    if (model == CountModel.JSON) {
-      document.append('[');
-      for (int i = 0; i < items; i++) {
-        document.append(i == 0
-            ? ""
-            : ",").append("{\"i\":").append(i).append(",\"a\":[").append(i).append("]}");
-      }
-      return document.append(']').toString();
-    }
-    document.append("<big>");
-    for (int i = 0; i < items; i++) {
-      document.append("<o i=\"").append(i).append("\"><a>").append(i).append("</a></o>");
-    }
-    return document.append("</big>").toString();
-  }
-
   private static Long2LongOpenHashMap committedCounts(final CountModel model, final ResourceSession<?, ?> session,
       final int revision) {
     try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
@@ -112,7 +93,7 @@ final class DescendantCountRecoveryConformanceTest {
       final Long2LongOpenHashMap committed = committedCounts(model, session, 1);
       try (final NodeTrx writer = session.beginNodeTrx()) {
         CountModel.moveToTopLevel(writer);
-        model.importAsFirstChild(writer, large(model, 20_000));
+        model.importAsFirstChild(writer, CountCorpora.arrayOfObjects(model, 20_000));
         assertTrue(StorageEpochTestSupport.rotatedEpochs(writer) > 0, "the import spilled pages before the rollback");
         writer.rollback();
         assertEquals(committed, model.storedCounts(writer, model.expectedCounts(writer)),
@@ -121,7 +102,7 @@ final class DescendantCountRecoveryConformanceTest {
 
         // A following import in the same writer starts clean: no running value survives the rollback.
         CountModel.moveToTopLevel(writer);
-        model.importAsFirstChild(writer, large(model, 3_000));
+        model.importAsFirstChild(writer, CountCorpora.arrayOfObjects(model, 3_000));
         model.assertExact(writer, "the next import in the same writer");
         writer.commit();
       }
@@ -208,7 +189,7 @@ final class DescendantCountRecoveryConformanceTest {
             : "<r><a>t</a><b/></r>");
         writer.commit();
         CountModel.moveToTopLevel(writer);
-        model.importAsFirstChild(writer, large(model, 200));
+        model.importAsFirstChild(writer, CountCorpora.arrayOfObjects(model, 200));
         writer.commit();
       }
       final Long2LongOpenHashMap first = committedCounts(model, session, 1);
@@ -257,7 +238,7 @@ final class DescendantCountRecoveryConformanceTest {
             CountModel.moveToTopLevel(writer);
             model.importAsFirstChild(writer, tiny
                 ? nested(model, 10, 300)
-                : large(model, 4_000));
+                : CountCorpora.arrayOfObjects(model, 4_000));
             if (StorageEpochTestSupport.rotatedEpochs(writer) > 0) {
               System.out.println("SPILLED " + round);
             }
@@ -312,6 +293,7 @@ final class DescendantCountRecoveryConformanceTest {
                                                                       directory.resolve("writer.log").toFile())
                                                                   .start();
     int lastAcknowledged = 0;
+    boolean killedAtTarget = false;
     try (final BufferedReader out =
         new BufferedReader(new InputStreamReader(writer.getInputStream(), StandardCharsets.UTF_8))) {
       final long killAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500 + (long) (Math.random() * 1500));
@@ -324,13 +306,22 @@ final class DescendantCountRecoveryConformanceTest {
             ? line.startsWith("SPILLED ") && lastAcknowledged >= 2
             : lastAcknowledged >= 2 && System.nanoTime() >= killAt;
         if (kill) {
+          assertTrue(writer.isAlive(), "the writer is alive at the requested crash boundary");
           writer.destroyForcibly();
+          killedAtTarget = true;
           break;
         }
       }
+    } finally {
+      if (writer.isAlive()) {
+        writer.destroyForcibly();
+      }
     }
     assertTrue(writer.waitFor(120, TimeUnit.SECONDS), "the writer died");
-    assertTrue(lastAcknowledged >= 1, "the writer committed its base revision");
+    assertTrue(killedAtTarget, "the writer exited before the requested crash boundary: "
+        + Files.readString(directory.resolve("writer.log")));
+    assertTrue(writer.exitValue() != 0, "the writer was forcibly terminated");
+    assertTrue(lastAcknowledged >= 2, "the writer committed before reaching the crash boundary");
 
     Databases.clearGlobalCaches();
     try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
@@ -349,7 +340,7 @@ final class DescendantCountRecoveryConformanceTest {
       }
       try (final NodeTrx writer2 = session.beginNodeTrx()) {
         CountModel.moveToTopLevel(writer2);
-        model.importAsFirstChild(writer2, large(model, 100));
+        model.importAsFirstChild(writer2, CountCorpora.arrayOfObjects(model, 100));
         writer2.commit();
       }
     }

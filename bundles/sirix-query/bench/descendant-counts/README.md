@@ -75,3 +75,10 @@ The allocation legs run in a collector that never collects (`-XX:+UseEpsilonGC`)
 hold every operation of the leg. The plan's heaps (8 GiB for the commit and delete legs, 48 GiB for the
 two-iteration import leg) are first estimates; confirm on the measuring machine before the run and use
 the same value on both arms. Changing them is not a change of any judged bound.
+
+Allocation legs use `io.sirix.benchmark.OperationAllocationProfiler`, which samples the JVM's total
+thread allocation immediately before and after the import/insert/delete and its commit. Resource
+creation and deletion-fixture insertion stay outside those samples. It exports the ledger's
+`gc.alloc.rate.norm` byte metric and requires one thread, single-shot mode and batch size one.
+The ordinary GC profiler's iteration-wide allocation includes invocation fixtures and cannot serve
+as the operation allocation figure for this gate.

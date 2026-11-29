@@ -311,7 +311,8 @@ public final class CountReference {
         final NodeReadOnlyTrx host = session.beginNodeReadOnlyTrx(1);
         final NodeReadOnlyTrx actual = session.beginNodeReadOnlyTrx(revision)) {
       final long hostMax = host.getMaxNodeKey();
-      final long anchor = moveToHostAnchor(actual);
+      final long anchor = moveToHostAnchor(host);
+      assertTrue(actual.moveTo(anchor));
       if (position != Position.FIRST_CHILD && position != Position.LAST_CHILD) {
         assertTrue(((NodeCursor) actual).moveToParent());
       }

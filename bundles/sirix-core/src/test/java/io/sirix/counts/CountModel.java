@@ -145,6 +145,9 @@ public enum CountModel {
     } else {
       CountOracle.assertExact((XmlNodeReadOnlyTrx) trx, context);
     }
+    if (trx instanceof NodeTrx writer && writer.getResourceSession().getResourceConfig().withPathSummary) {
+      CountOracle.assertPathSummaryExact(writer.getPathSummary(), context + ": uncommitted path summary");
+    }
   }
 
   /** The oracle's counts of every counted record (node key to count; leaves map to 0). */

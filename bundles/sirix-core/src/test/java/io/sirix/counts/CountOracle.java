@@ -132,7 +132,8 @@ public final class CountOracle {
    * TXN-901 for the path summary: every path node stores the number of path nodes below it, counted
    * by walking the path summary's own first-child/right-sibling links.
    */
-  public static void assertPathSummaryExact(final PathSummaryReader reader, final String context) {
+  public static Long2LongOpenHashMap expectedPathCounts(final PathSummaryReader reader) {
+    final long saved = reader.getNodeKey();
     reader.moveToDocumentRoot();
     final long root = reader.getNodeKey();
     final LongArrayList order = new LongArrayList();
@@ -153,18 +154,24 @@ public final class CountOracle {
       final long key = order.getLong(i);
       assertTrue(reader.moveTo(key));
       final long own = below.get(key);
+      below.putIfAbsent(key, own);
       if (key != root && reader.moveToParent()) {
         below.addTo(reader.getNodeKey(), own + 1);
       }
     }
-    for (int i = 0; i < order.size(); i++) {
-      final long key = order.getLong(i);
-      if (key == root) {
-        continue;
-      }
+    below.remove(root);
+    reader.moveTo(saved);
+    return below;
+  }
+
+  public static void assertPathSummaryExact(final PathSummaryReader reader, final String context) {
+    final long saved = reader.getNodeKey();
+    final Long2LongOpenHashMap expected = expectedPathCounts(reader);
+    for (final long key : expected.keySet()) {
       assertTrue(reader.moveTo(key));
-      assertEquals(below.get(key), reader.getPathNode().getDescendantCount(),
+      assertEquals(expected.get(key), reader.getPathNode().getDescendantCount(),
           context + ": TXN-901 path-summary count of path node " + key);
     }
+    reader.moveTo(saved);
   }
 }
