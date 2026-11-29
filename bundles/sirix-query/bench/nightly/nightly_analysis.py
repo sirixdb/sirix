@@ -81,6 +81,47 @@ def series_id(key: SeriesKey) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
 
 
+GroupKey = tuple[str, tuple[tuple[str, str], ...]]  # a benchmark and its parameters: what a reader calls one benchmark
+
+
+def group_key(series: Mapping[str, Any]) -> GroupKey:
+    """The benchmark and parameters of a series, whatever its metric, conditions or runner."""
+    return series["benchmark"], tuple(sorted((str(name), str(value)) for name, value in series["params"].items()))
+
+
+def _rendered(benchmark: str, params: Iterable[tuple[str, str]]) -> str:
+    shown = ",".join(f"{name}={value}" for name, value in params)
+    return f"{benchmark}{{{shown}}}" if shown else benchmark
+
+
+def full_name(series: Mapping[str, Any]) -> str:
+    """`Class.method{name=value,...}` with every parameter: the name a series is recorded under."""
+    benchmark, params = group_key(series)
+    return _rendered(benchmark, params)
+
+
+def series_labels(all_series: Iterable[Mapping[str, Any]]) -> dict[GroupKey, str]:
+    """The label each benchmark and parameter set is shown by (CONV-304 Labels).
+
+    `Class.method` plus the parameters whose value is not the same in every parameter set of that
+    method (a parameter some sets do not record differs), sorted by name. Two parameter sets of a
+    method therefore differ in a shown parameter. The recorded benchmark name is kept unchanged.
+    The result depends on the set of series only, never on their order.
+    """
+    sets_of: dict[str, set[GroupKey]] = {}
+    for series in all_series:
+        key = group_key(series)
+        sets_of.setdefault(key[0], set()).add(key)
+    labels: dict[GroupKey, str] = {}
+    for benchmark, keys in sets_of.items():
+        recorded = [dict(params) for _benchmark, params in keys]
+        names = {name for params in recorded for name in params}
+        differing = {name for name in names if len({params.get(name) for params in recorded}) > 1}
+        for key in keys:
+            labels[key] = _rendered(benchmark, [(name, value) for name, value in key[1] if name in differing])
+    return labels
+
+
 def require_otava() -> None:
     """Raise OtavaUnavailable unless Otava's change point analysis can be imported."""
     try:

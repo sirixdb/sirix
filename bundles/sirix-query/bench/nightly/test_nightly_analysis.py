@@ -368,6 +368,91 @@ class OtavaTest(AnalysisTestCase):
         self.assertFalse((self.base / "b.json").exists())
 
 
+class LabelTest(unittest.TestCase):
+    """CONV-304 Labels: a series is shown by `Class.method` and the parameters that differ, never by all of them."""
+
+    METHOD = "JsonWritePathBenchmark.insertNumberAsRightSiblingCommit"
+    FIXED = {
+        "buildPathSummary": "true", "compressionPipeline": "FFI_LZ4", "deweyIdSiblingDistance": "16",
+        "hashKind": "ROLLING", "maxRevisionsToRestore": "3", "storageType": "FILE_CHANNEL",
+        "storeChildCount": "true", "storeDiffs": "true", "storeNodeHistory": "false",
+        "stringCompressionType": "NONE", "useDeweyIDs": "false", "useTextCompression": "false",
+    }  # fmt: skip
+
+    @staticmethod
+    def series(benchmark: str, **params: str) -> dict[str, Any]:
+        return {"benchmark": benchmark, "params": dict(params)}
+
+    def labels(self, *members: dict[str, Any]) -> list[str]:
+        shown = nightly_analysis.series_labels(members)
+        return [shown[nightly_analysis.group_key(member)] for member in members]
+
+    def test_the_maintainers_example_is_shown_as_class_and_method_with_the_full_name_kept(self) -> None:
+        member = self.series(self.METHOD, **self.FIXED, versioningType="SLIDING_SNAPSHOT")
+        self.assertEqual([self.METHOD], self.labels(member))
+        self.assertEqual(
+            self.METHOD + "{buildPathSummary=true,compressionPipeline=FFI_LZ4,deweyIdSiblingDistance=16,hashKind=ROLLING,"
+            "maxRevisionsToRestore=3,storageType=FILE_CHANNEL,storeChildCount=true,storeDiffs=true,storeNodeHistory=false,"
+            "stringCompressionType=NONE,useDeweyIDs=false,useTextCompression=false,versioningType=SLIDING_SNAPSHOT}",
+            nightly_analysis.full_name(member),
+        )
+
+    def test_only_the_parameters_whose_values_differ_between_the_sets_of_a_method_are_shown(self) -> None:
+        sliding = self.series(self.METHOD, **self.FIXED, versioningType="SLIDING_SNAPSHOT")
+        full = self.series(self.METHOD, **self.FIXED, versioningType="FULL")
+        self.assertEqual(
+            [self.METHOD + "{versioningType=SLIDING_SNAPSHOT}", self.METHOD + "{versioningType=FULL}"],
+            self.labels(sliding, full),
+        )
+
+    def test_several_differing_parameters_are_shown_sorted_by_name_and_a_fixed_one_never(self) -> None:
+        one = self.series("A.m", zeta="1", alpha="x", fixed="f")
+        two = self.series("A.m", zeta="2", alpha="x", fixed="f")
+        three = self.series("A.m", zeta="2", alpha="y", fixed="f")
+        self.assertEqual(["A.m{alpha=x,zeta=1}", "A.m{alpha=x,zeta=2}", "A.m{alpha=y,zeta=2}"], self.labels(one, two, three))
+
+    def test_the_methods_of_a_class_are_judged_apart(self) -> None:
+        # `shape` differs within lz77 but has one value in zero: another method's parameters decide nothing.
+        self.assertEqual(
+            ["P.lz77{shape=A}", "P.lz77{shape=B}", "P.zero"],
+            self.labels(self.series("P.lz77", shape="A"), self.series("P.lz77", shape="B"), self.series("P.zero", shape="Z")),
+        )
+
+    def test_a_parameter_that_only_some_sets_record_counts_as_differing_and_is_shown_where_recorded(self) -> None:
+        bare, with_extra = self.series("A.m"), self.series("A.m", extra="1")
+        self.assertEqual(["A.m", "A.m{extra=1}"], self.labels(bare, with_extra))
+
+    def test_every_series_of_one_group_has_the_same_label_whatever_its_metric_or_class(self) -> None:
+        cpu = {**self.series("A.m", p="1"), "metric": CPU, "conditions": "class-a"}
+        alloc = {**self.series("A.m", p="1"), "metric": ALLOC, "conditions": "class-b"}
+        other = self.series("A.m", p="2")
+        shown = nightly_analysis.series_labels([cpu, alloc, other])
+        self.assertEqual(2, len(shown))
+        self.assertEqual(nightly_analysis.group_key(cpu), nightly_analysis.group_key(alloc))
+        self.assertEqual("A.m{p=1}", shown[nightly_analysis.group_key(cpu)])
+
+    def test_the_labels_do_not_depend_on_the_order_of_the_series(self) -> None:
+        members = [self.series("A.m", p=str(p), q=q) for p in (1, 2, 3) for q in ("x", "y")] + [self.series("B.n", r="1")]
+        expected = nightly_analysis.series_labels(members)
+        for ordering in (list(reversed(members)), members[3:] + members[:3], sorted(members, key=lambda m: str(m))):
+            self.assertEqual(expected, nightly_analysis.series_labels(ordering))
+        self.assertEqual(7, len(expected))
+
+    def test_labels_are_unique_for_every_subset_of_a_parameter_grid(self) -> None:
+        grid = [{"a": a, "b": b, "c": c} for a in "12" for b in "xy" for c in "pq"]
+        for mask in range(1, 2 ** len(grid)):
+            chosen = [grid[i] for i in range(len(grid)) if mask >> i & 1]
+            shown = nightly_analysis.series_labels([self.series("G.m", **params) for params in chosen])
+            self.assertEqual(len(chosen), len(set(shown.values())), chosen)
+
+    def test_the_full_name_is_every_parameter_sorted_and_a_bare_name_without_braces(self) -> None:
+        self.assertEqual("A.m{a=1,b=2}", nightly_analysis.full_name(self.series("A.m", b="2", a="1")))
+        self.assertEqual("A.m", nightly_analysis.full_name(self.series("A.m")))
+
+    def test_no_series_has_no_labels(self) -> None:
+        self.assertEqual({}, nightly_analysis.series_labels([]))
+
+
 class ReleasesAndCommandLineTest(AnalysisTestCase):
 
     def test_release_tags_are_read_in_date_order_and_other_tags_are_ignored(self) -> None:

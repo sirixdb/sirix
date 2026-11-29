@@ -13,6 +13,15 @@
   and upload release, and REST-216's supported-kind cases are enabled rather than planned. No
   requirement text changes.
 
+- Show a nightly series by a short label
+  ([CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). The dashboard
+  names a series `Class.method` plus only the parameters whose values differ between the
+  parameter sets of that method, instead of every JMH parameter, most of which are fixed
+  configuration. Labels are unique and deterministic; the full name stays available on the page and
+  remains the series' identity in the ledger, `analysis.json`, the issue marker and
+  the page's anchors, so history, trend judgement, Otava change points and issue de-duplication are
+  unchanged. Requested by the maintainer on 2026-11-29, after the dashboard showed a name of
+  thirteen parameters for a benchmark whose configuration is all fixed.
 - Add [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark),
   the rules of the nightly benchmark set and the document-read benchmark. An entry pins every
   parameter with more than one declared value, and its operation means the same work in the
