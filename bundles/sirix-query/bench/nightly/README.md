@@ -9,7 +9,7 @@ and how to run them.
 
 | File | What it does |
 |---|---|
-| `benchmarks.json` | The curated set: JMH benchmark methods, their parameters and their allocation batch |
+| `benchmarks.json` | The curated set: JMH benchmark methods, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
 | `nightly_run.py` | Records one night: 20 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
 | `nightly_analysis.py` | CONV-304 states and Apache Otava change points for every series, merged into `analysis.json` |
 | `nightly_dashboard.py` | The static dashboard: inline SVG, no script, no request to another site |
@@ -34,6 +34,11 @@ Wall-clock time moves with the neighbours of a shared virtual machine; CPU time 
 not, or far less. The wall-clock series is drawn and analysed all the same, marked as not judged, so the
 dedicated machine of stage 2 has a baseline to be compared with.
 
+One process of the whole set must fit a twentieth of the recorder's budget (the workflow passes
+7800 seconds, so 390 seconds); the recorder stops a night whose first process does not. A change that
+adds entries states its estimate (CONV-305). In the allocation leg nothing is collected, so a process's
+whole allocation, setup included, must fit `allocation_heap`.
+
 The recorder works one process at a time across the whole set, so a time budget that ends a night early
 leaves every series with the same number of processes. A night with fewer than 20 processes is not a
 recorded night of that series (CONV-304) and the job fails.
@@ -52,8 +57,8 @@ this repository's project site is served below it. The address is `DASHBOARD_URL
 
 ## Running it by hand
 
-Commands run from the repository root. A hosted-runner fingerprint must be in
-[`docs/bench/CONDITIONS.md`](../../../../docs/bench/CONDITIONS.md) before the recorder will measure:
+Commands run from the repository root. A dedicated machine's fingerprint must be in
+[`docs/bench/CONDITIONS.md`](../../../../docs/bench/CONDITIONS.md) before the recorder will measure; a hosted class starts its own baseline:
 
 ```bash
 python3 bundles/sirix-query/bench/common/bench_ledger.py fingerprint \
@@ -62,7 +67,7 @@ python3 bundles/sirix-query/bench/common/bench_ledger.py fingerprint \
 python3 bundles/sirix-query/bench/nightly/nightly_run.py \
     --jar bundles/sirix-benchmarks/build/libs/*-jmh.jar --java "$JAVA_HOME/bin/java" \
     --ledger /tmp/ledger.jsonl --night "$(date -u +%F)" --out /tmp/night \
-    --runner kind=hosted,provider=github,label=ubuntu-24.04 --budget-seconds 6000
+    --runner kind=hosted,provider=github,label=ubuntu-24.04 --budget-seconds 7800
 pip install --require-hashes --no-deps -r bundles/sirix-query/bench/nightly/requirements.txt
 python3 bundles/sirix-query/bench/nightly/nightly_analysis.py --ledger /tmp/ledger.jsonl --out /tmp/analysis.json
 python3 bundles/sirix-query/bench/nightly/nightly_dashboard.py --analysis /tmp/analysis.json --out /tmp/site
@@ -74,14 +79,16 @@ python3 bundles/sirix-query/bench/nightly/nightly_issues.py --analysis /tmp/anal
 ledger. Local runs publish nothing: the publisher and the issue step refuse outside a scheduled or
 dispatched run of the default branch of the canonical repository.
 
-## When the recorder refuses a new machine
+## A new CPU class starts its own baseline
 
-CONV-303 refuses to measure when no conditions entry holds the run's fingerprint. A hosted runner's
-fingerprint is its class: the label, the architecture, the CPU model, the logical CPU count and the
-memory. GitHub's pool mixes processors, so the first night on a new CPU model fails with the fingerprint
-printed in the job summary. A maintainer appends a dated entry to `docs/bench/CONDITIONS.md` (a `new
-baseline`, since a different processor is a different condition) and the next night proceeds. Series of
-two conditions are never compared with each other, so each processor builds its own history.
+A hosted runner's fingerprint is its class: the label, the architecture, the CPU model, the logical CPU
+count and the memory. GitHub's pool mixes processors. A night on a class that no conditions entry holds
+does not refuse (CONV-303, automatic class baseline): the run records a conditions id derived from the
+fingerprint (`bench_ledger.py fingerprint --runner ...` prints it), every later night on that class derives
+the same id, and no file is edited. A night is judged only against earlier nights of the same id, Otava
+runs per series, and the dashboard draws each class under its own heading. The recorder still refuses on
+a dedicated or unnamed runner, and on a hosted class whose CPU model, CPU count or memory could not be read.
+A maintainer may describe a class with a `CONDITIONS.md` entry whose id is the derived one.
 
 ## The window
 

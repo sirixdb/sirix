@@ -11,6 +11,90 @@
 - Add FMT-216 for kind-9 projection flags, codec assignments and bounded frame validation.
 - Add FMT-217 for writer conformance, with separate selection and inclusive 20% compression acceptance.
 
+- Add [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark),
+  the rules of the nightly benchmark set and the document-read benchmark. An entry pins every
+  parameter with more than one declared value, and its operation means the same work in the
+  recorder's average-time legs and its single-shot allocation batches, so work undone between two
+  calls is an invocation-level fixture. One process of the set fits a twentieth of the recorder's
+  budget and a change that adds entries states its estimate; a process's whole allocation fits the
+  allocation heap. Added and changed entries start new series and are judged only after CONV-304's
+  recorded nights. `JsonDocumentReadBenchmark` reads a generated document of `records` uniform
+  objects (11 stored nodes each) through a read-only cursor with every page resident: one `moveTo`
+  by node key, one move of a first-child / right-sibling / parent walk, or one node of a descendant
+  scan per operation. Added at the maintainer's request on 2026-11-28, with the HOT lookups and
+  seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit and the Chicago
+  import in the nightly set.
+- Specify descendant counts that are stored independently of node hashes (all requirements are
+  proposed, and no product behaviour changes with this entry):
+  - [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records): an unsigned
+    varint count in container and path-summary records only, present exactly when the resource
+    keeps counts.
+  - [CONF-110](CONF-configuration.md#conf-110--descendant-count-setting): a required
+    `descendantCounts` resource setting, fixed at creation, default on, and mandatory with hashes.
+  - [TXN-901 to TXN-908](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness):
+    - exact counts in every committed revision;
+    - per-operation maintenance along ancestor chains using actual record additions and removals
+      after XML normalization; value updates that add or remove no record never modify counts;
+    - close-time computation of counts and hashes during streaming imports, replacing the
+      commit-time postorder pass;
+    - the frontier is the active path: every ancestor of the current insertion position through
+      the document root, pre-existing and imported alike, plus the neighbour records at the current
+      insertion position, left and right, whether pre-existing or imported; these are exactly the
+      records the import can still write before it ends, with the record lifetime defined by
+      TXN-904 covering commit boundaries and writer reinstantiation; a separate reservation is
+      sized as (pre-existing insertion-point depth + import nesting limit + 2) × record-page frame,
+      outside the storage-epoch intent-log bound; the +2
+      covers the left and right neighbours;
+      pages holding frontier records join the intent log's pinned region only at background or
+      storage-epoch flushes; containers opened and closed between flushes cause no pin unless
+      their page still holds a frontier record; pin/unpin events are O(flushes × depth); a page
+      is unpinned when it no longer holds any frontier record, to a new flushable identity with a
+      forwarding link; the released
+      slot and forwarding entry retire once a later flush writes the page and durably publishes
+      its disk location, with no unresolved old handle; flushes never write pinned pages and
+      fitting imports make zero re-reads;
+      exhaustion uses ordinary page-cache reads whenever needed, with every re-read counted and
+      reported as "reservation exhausted at depth N, M pages re-read", without a fixed reread
+      schedule or bound and without failing the import; this decision of 2026-11-28 replaces the
+      earlier R2 schedule;
+    - frontier hash correction when sibling links change, including fused primitive members,
+      replacing earlier contributions in parent sums and forest aggregates before publication;
+    - stamping at commit boundaries inside an import;
+    - work and allocation budgets with no bookkeeping term in record count: import pin slots and
+      forwarding entries are bounded by O(depth); if safe retirement cannot be proven, the
+      implementation PR must justify the explicit O(flushes × depth) alternative; lazy pinning
+      and retirement were approved by the captain on 2026-11-28 ("Ok");
+    - a CONV-302 write-path gate against today's default.
+  - [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal): the builder
+    option, `hasDescendantCounts()`, and a refusing `getDescendantCount()`.
+  - [REST-214](REST-api.md#rest-214--descendant-count-creation-parameter) and
+    [REST-215](REST-api.md#rest-215--descendant-counts-in-serialized-metadata):
+    `?descendantCounts=false`, and metadata that carries counts only where they exist.
+  - [QRY-701](QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses) and
+    [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter):
+    `sdb:SIRIXDBF0007`, and planner estimates that do not depend on the refusing getter.
+
+  - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
+    [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
+    [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter): remove POSTORDER
+    before the format freeze. 1.0 accepts only NONE and ROLLING, default NONE. Persisted settings
+    and every creation surface refuse POSTORDER and unknown kinds before side effects; REST
+    returns 400 and its required OpenAPI enum is `[NONE, ROLLING]`. The enum, stable manifest
+    and schema changes follow in a separate implementation PR. Decided by the captain on 2026-11-28.
+
+  Decided by the captain on 2026-11-28, in a design interview. The setting is a new default: counts
+  on, while hashes stay off. Its write-path cost is bounded by the CONV-302 gate of TXN-908.
+
+- Add the [QRY](QRY-query-execution.md) chapter (QRY-101 to QRY-601, all proposed): a
+  column-served route for `count`/`sum` over a conjunction of boolean flags and array-membership
+  tests on nested member paths (`$r.user.tags[] = "admin"`). It covers the brackit shapes that are
+  claimed and the ones that stay unclaimed, result and error equality with the interpreter,
+  existential, NULL and type-mismatch semantics, exact integer folds, scope proofs from the path
+  summary, record attribution with nested objects, page seams, page decline versus query refusal,
+  thread-count independence, revision and cache correctness, and work, allocation and timed
+  budgets. The chapter's [decisions](QRY-query-execution.md#decisions-captain-2026-11-28)
+  record the captain's choices on representation and landing order, default activation,
+  projection-index scope and acceptance gates. No product behavior changes with this entry.
 - Schedule the nightly trend tier and give it a hosted-runner class
   ([CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record),
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). A run row may name its `runner`
@@ -26,6 +110,15 @@
   Making Otava the judge is not decided here.
   Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class, not by its
   kernel or image.
+- Start a baseline automatically for each CPU class of the hosted pool
+  ([CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record),
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). A hosted run whose fingerprint
+  no conditions entry holds, and whose provider, label, architecture, CPU model, logical CPU count
+  and memory are all known, no longer refuses: it records a conditions id derived from the fingerprint
+  and starts that class's series. Nights are compared only within a class, Apache Otava runs per
+  series, and the dashboard draws each class separately. Dedicated runs and incomplete fingerprints
+  still refuse. Decided by the maintainer on 2026-11-28, after the hosted pool assigned an Intel Xeon
+  Platinum 8370C the day after the AMD EPYC 7763 entry was added and the night was refused.
 - Record the derived half of
   [TXN-613](TXN-transactions-durability.md#txn-613--backups-include-derived-resources) as
   implemented: a backup copies each backed-up resource's hidden `$derived` resource, a restore

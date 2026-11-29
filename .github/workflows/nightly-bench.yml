@@ -32,7 +32,7 @@ concurrency:
 
 env:
   CANONICAL_REPOSITORY: sirixdb/sirix
-  DASHBOARD_URL: https://sirix.io/sirix/
+  DASHBOARD_URL: https://sirix.io/dashboard/
   NIGHTLY_DIR: bundles/sirix-query/bench/nightly
 
 jobs:
@@ -79,7 +79,8 @@ jobs:
       - name: Record the night
         id: record
         # The recorder's exit status is kept for the last step, so a short night is still published
-        # and analysed before the job reports it as failed.
+        # and analysed before the job reports it as failed. Its budget (130 minutes, a twentieth of it
+        # per process, CONV-305) leaves the other steps, about two minutes, twenty of the job's 150.
         run: |
           set +e
           night="$(date -u +%F)"
@@ -91,12 +92,12 @@ jobs:
             --night "$night" \
             --commit "$GITHUB_SHA" \
             --runner "kind=hosted,provider=github,label=ubuntu-24.04,image=${ImageOS:-unknown}/${ImageVersion:-unknown}" \
-            --budget-seconds 6000 \
+            --budget-seconds 7800 \
             --out "$RUNNER_TEMP/night"
           status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
           if [ "$status" = 2 ]; then
-            echo "::error::The recorder refused to start. For an unknown fingerprint, add the entry printed below to docs/bench/CONDITIONS.md (CONV-303)."
+            echo "::error::The recorder refused to start. An unknown hosted CPU class starts its own baseline (CONV-303); a refusal means an incomplete fingerprint (an unreadable CPU model, CPU count or memory) or a ledger problem. The fields are printed below."
             python3 bundles/sirix-query/bench/common/bench_ledger.py fingerprint --runner "kind=hosted,provider=github,label=ubuntu-24.04" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           exit 0

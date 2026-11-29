@@ -32,7 +32,10 @@ import io.sirix.page.TemporalAggregateIndexPage;
 import io.sirix.page.ChangeLogIndexPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Fixed;
+import io.sirix.counts.CountModel;
+import io.sirix.counts.CountSteps;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
@@ -46,11 +49,16 @@ import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.StringJoiner;
+import java.util.Comparator;
+import java.util.stream.Stream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Golden-file tests: pin the EXACT bytes of representative serialized structures so that any
@@ -379,6 +387,25 @@ public final class GoldenFormatTest {
       joiner.add(type.name() + "=" + type.getID());
     }
     assertEquals(GOLDEN_INDEX_TYPE_IDS, joiner.toString());
+  }
+
+  @Test
+  public void descendantCountFieldVectorsArePinned() throws Exception {
+    Assume.assumeTrue(CountSteps.disabledReason(CountSteps.COUNTS, new String[] {"FMT-501"}),
+        CountSteps.enabled(CountSteps.COUNTS));
+    final Path directory = Files.createTempDirectory("fmt501-golden");
+    try {
+      for (final CountModel model : CountModel.values()) {
+        for (final CountModel.Settings settings : CountModel.Settings.values()) {
+          DescendantCountGoldenImages.assertImages(model, settings, directory, false);
+          DescendantCountGoldenImages.assertImages(model, settings, directory, true);
+        }
+      }
+    } finally {
+      try (final Stream<Path> files = Files.walk(directory)) {
+        files.sorted(Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
+      }
+    }
   }
 
   // ==================== helpers ====================

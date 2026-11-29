@@ -506,8 +506,9 @@ or with the `hashType` store option, or `?hashType=ROLLING` on REST resource cre
 `sdb:hash` change detection and the hash-optimized diff route. The current REST `ETag`/`If-Match`
 mechanism also requires hashes; its planned replacement is the hash-independent
 [conditional-write token](spec/REST-api.md#rest-204--conditional-write-token-preconditions),
-which is not implemented yet. Hashes cost maintenance on every commit plus a stored hash and descendant count
-on every container record. They also leave a trace: an ancestor's hash depends on its
+which is not implemented yet. Hashes cost maintenance on every commit and storage on every
+container record. The [independent descendant-count option](docs/ERASURE_PREPARATION.md#descendant-counts)
+is specified for 1.0, with implementation pending. Node hashes also leave a trace: an ancestor's hash depends on its
 descendants' values, so a deleted value stays confirmable from the revisions in which it existed —
 see [erasure preparation](docs/ERASURE_PREPARATION.md). These hashes do not provide cryptographic
 tamper evidence; see the [storage integrity limits](docs/DISK_FORMAT.md#3-integrity). See the
