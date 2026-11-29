@@ -100,9 +100,9 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      * success and on failure alike (REST-210).
      *
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
-     * before any filesystem access (REST-202). The operation declares `hashType` (REST-216) and
-     * `useDeweyIDs`; both are read before the database is created, so a request refused for an
-     * unsupported value creates nothing, and both apply to every resource of the request. Files are
+     * before accessing the database filesystem (REST-202). The operation declares `hashType`
+     * (REST-216) and `useDeweyIDs`; both are read before the database is created. A request refused
+     * for an unsupported value creates nothing, and both apply to every resource of the request. Files are
      * imported in order under the create-or-replace policy of [createAndWriteResource], which
      * removes a file's own half-built resource when its import fails. The route is therefore
      * ordered rather than atomic across files: a file that replaced an existing resource has
@@ -114,7 +114,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         PathValidation.validatePathParam(databaseName, "database")
 
         val uploads = ctx.fileUploads()
-        // One pass validates every resource name before any filesystem access (REST-202) and keeps
+        // One pass validates every resource name before accessing the database (REST-202) and keeps
         // it for the import below. Indexed loops: no iterator or lambda per upload.
         val resourceNames = ArrayList<String>(uploads.size)
         for (index in uploads.indices) {
