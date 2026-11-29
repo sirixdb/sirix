@@ -103,7 +103,9 @@ public class HOTLeafCodecBenchmark {
       }
       final byte[] bytes = sink.toByteArray();
       if (encoding.equals("ENCODED")) {
-        if (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (keyBytes == 9 ? 0x0c : 0x04)) {
+        if (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (keyBytes == 9
+            ? 0x0c
+            : 0x04)) {
           throw new IllegalStateException("Unexpected fixture envelope");
         }
         if (keyBytes == 9 && (bytes[3] != 0x07 || original.getCommonPrefixLen() != Long.BYTES)) {
@@ -129,7 +131,8 @@ public class HOTLeafCodecBenchmark {
   }
 
   /**
-   * Keys end with the ordinal; widths 2–8 lead with ordinal / 16, width 9 has a fixed eight-byte prefix.
+   * Keys end with the ordinal; widths 2–8 lead with ordinal / 16, width 9 has a fixed eight-byte
+   * prefix.
    */
   private static byte[] key(final int ordinal, final int length) {
     if (length < 1 || length > Long.BYTES + 1) {

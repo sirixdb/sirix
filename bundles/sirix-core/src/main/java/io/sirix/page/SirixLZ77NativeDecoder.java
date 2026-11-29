@@ -21,10 +21,10 @@ import java.lang.invoke.MethodHandle;
  *
  * <h2>Why a native decoder?</h2> The Java decoder's per-token serial dependency chain plateaus at
  * ~3.0 GB/s even with 8-byte {@link sun.misc.Unsafe} stride copies. A C implementation compiled
- * with {@code -O3 -march=native -mavx2 -flto} auto-vectorises literal + match copies into 16-byte
- * SSE moves and tighter instruction scheduling. Measured ~3.3 GB/s on realistic token-dense record
- * heaps vs ~2.2 GB/s for {@code LZ4_decompress_safe} on the same data (LZ4 is our reference
- * baseline).
+ * with the portable flags documented in {@code docs/operations.md} auto-vectorises literal + match
+ * copies into 16-byte SSE moves and tighter instruction scheduling. Measured ~3.3 GB/s on realistic
+ * token-dense record heaps vs ~2.2 GB/s for {@code LZ4_decompress_safe} on the same data (LZ4 is
+ * our reference baseline).
  *
  * <h2>Loading</h2> {@link NativeCodecLibrary} loads the bundled library once per process. If
  * loading fails we fall back to the pure-Java decoder transparently. Staging and platform

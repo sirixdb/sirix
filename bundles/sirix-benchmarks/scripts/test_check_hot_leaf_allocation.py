@@ -119,6 +119,46 @@ class AllocationCohortTest(unittest.TestCase):
                     del row["params"]["keyBytes"]
                 self.assertNotEqual(0, self.check(raw, encoded).returncode)
 
+    def test_single_shot_batches_compare_logical_operation_allocation(self):
+        # CONV-302 allocation legs report bytes per batch; 100 B/op in either arm
+        # must remain equal even when their batches have different sizes.
+        for raw_batch, encoded_batch in ((1, 1), (100_000, 100_000), (50_000, 100_000)):
+            with self.subTest(raw_batch=raw_batch, encoded_batch=encoded_batch):
+                raw, encoded = records("RAW"), records("ENCODED")
+                for rows, batch in ((raw, raw_batch), (encoded, encoded_batch)):
+                    for row in rows:
+                        row["mode"] = "ss"
+                        row["measurementBatchSize"] = batch
+                        metric = row["secondaryMetrics"]["gc.alloc.rate.norm"]
+                        metric["score"] *= batch
+                        metric["rawData"] = [[value * batch for value in fork] for fork in metric["rawData"]]
+                # A 768-byte batch residual is 0.00768 B/op, below the existing
+                # 1 B/op noise allowance, as in the measured uncached selection.
+                metric = encoded[-1]["secondaryMetrics"]["gc.alloc.rate.norm"]
+                residual = 0.00768 * encoded_batch
+                metric["score"] += residual
+                metric["rawData"] = [[value + residual for value in fork] for fork in metric["rawData"]]
+                result = self.check(raw, encoded)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+                # Two extra bytes per logical operation are still a regression.
+                metric["score"] += 2 * encoded_batch
+                metric["rawData"] = [[value + 2 * encoded_batch for value in fork] for fork in metric["rawData"]]
+                result = self.check(raw, encoded)
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertTrue(any(line.startswith("FAIL ") and "keyBytes=9" in line
+                                    for line in result.stdout.splitlines()))
+
+    def test_single_shot_requires_a_positive_integer_batch_size(self):
+        for batch in (0, -1, True, "100000", None):
+            with self.subTest(batch=batch):
+                raw, encoded = records("RAW"), records("ENCODED")
+                for row in encoded:
+                    row["mode"] = "ss"
+                    if batch is not None:
+                        row["measurementBatchSize"] = batch
+                self.assertNotEqual(0, self.check(raw, encoded).returncode)
+
 
 if __name__ == "__main__":
     unittest.main()

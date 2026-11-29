@@ -99,15 +99,9 @@ import java.util.function.IntConsumer;
  * </ul>
  * 
  * <p>
- * <b>Memory Layout:</b>
+ * Ordinary and packed memory layouts and their copy ownership are documented in
+ * {@code docs/HOT_INDEX_SPECIFICATION.md}, sections 3.2 and 3.4.
  * </p>
- * 
- * <pre>
- * ┌─────────────────────────────────────────────────────────────────────────────┐
- * │ Entry format: [u16 keyLen][key bytes][u16 valueLen][value bytes]            │
- * │ Entries are stored contiguously in slotMemory, offsets in slotOffsets array │
- * └─────────────────────────────────────────────────────────────────────────────┘
- * </pre>
  * 
  * @author Johannes Lichtenberger
  * @see KeyValuePage

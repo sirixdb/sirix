@@ -8700,11 +8700,9 @@ public enum PageKind {
    * Envelope flag: this {@link OverflowPage}'s payload is codec-compressed.
    *
    * <p>
-   * Chosen over a bare added field so that the OFF state is byte-for-byte the layout this page kind
-   * has always had: a resource written before this change carries flags {@code 0} and still reads,
-   * and {@code -Dsirix.page.overflow.compress=false} reproduces today's bytes exactly. A resource
-   * written WITH the flag cannot be read by an older build — {@code readVersionAndFlags} refuses an
-   * unknown flag bit loudly rather than misparsing, which is the trade this bit exists to make.
+   * The flag selects the compressed body layout independently of the projection-payload flag.
+   * Disabling {@code sirix.page.overflow.compress} writes raw payload bytes but preserves the
+   * projection marker. The kind-9 wire contract is specified in FMT-216.
    * </p>
    */
   static final byte FLAG_OVERFLOW_PAYLOAD_COMPRESSED = 0x01;
@@ -8716,7 +8714,7 @@ public enum PageKind {
    * Whether an {@link OverflowPage} payload is offered to the codec bake-off on write.
    *
    * <p>
-   * Overflow payloads were the last raw bytes in the file: leaf bodies compress internally, PAX
+   * Overflow payloads were the last raw bytes in the file: record bodies compress internally, PAX
    * regions compress internally, and the resource's default byte handler is {@code none}, so this
    * class — the projection's column segments, the value-dictionary value blocks and every record
    * above {@link io.sirix.settings.Constants#MAX_RECORD_SIZE} — reached the disk verbatim. Measured
@@ -8808,7 +8806,7 @@ public enum PageKind {
   private static final ThreadLocal<ScratchLease> OVERFLOW_DECODE_NATIVE = ThreadLocal.withInitial(ScratchLease::new);
 
   /**
-   * Exhaustive pick-smallest over the same three codecs the leaf body uses, plus STORED.
+   * Exhaustive pick-smallest over the same three codecs the record body uses, plus STORED.
    *
    * <p>
    * Deliberately exhaustive rather than using {@link #emitSmallestBody}'s sticky election: overflow

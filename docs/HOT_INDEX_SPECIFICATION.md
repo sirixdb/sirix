@@ -782,7 +782,7 @@ writer selection is
 
 - Full-image packing changes only the serialized offsets and payload; the source leaf's offsets,
   dirty state and native ownership remain unchanged (`PageKind.HOT_LEAF_PAGE.serializePage`).
-- **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && hasDirty()`
+- **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && getDirtyEntryCount() > 0`
   (`PageKind.serializeHOTLeaf`). A sparse image holds only the entries changed since the page was
   copied from its previous image. Fresh pages from splits and structural rewrites are full images
   with `completeDump = true` (`hot/AbstractHOTIndexWriter.java:6871-6875`; `hot/page/HOTLeafPage.java:3010-3018`).
@@ -938,9 +938,10 @@ The serialized result is sparse unless FULL, no `completePageRef`, or no dirty e
 
 Additional HOT details owned by this specification, beyond the scope of `docs/DISK_FORMAT.md`:
 
-1. No body layout for `HOT_LEAF_PAGE` or `HOT_INDIRECT_PAGE` (§3.2.3, §3.3.2).
-2. The side-map framing: the leading varlong count and signed-ascending composite keys
-   (`page/PageKind.java:6732-6745`); the document shows only the pair mapping (`docs/DISK_FORMAT.md:456-459`).
+1. The indirect-page body layout (§3.3.2); the leaf wire contract is owned by
+   [FMT-210 through FMT-215](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+2. The side-map's in-memory representation and ownership (§3.2.2); its wire framing is owned by
+   [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-directory-and-slot-framing).
 3. Sparse leaf images, the `completeDump` bit and HOT fragment chains (§3.5).
 4. The logical page key in HOT headers vs. the disk key in references (§1.2).
 5. `NamePage` also serializes the HOT allocator map (`page/PageKind.java:5333`, `:5382`); the document

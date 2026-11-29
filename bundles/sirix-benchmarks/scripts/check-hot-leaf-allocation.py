@@ -27,10 +27,15 @@ def metrics(path, encoding):
         forks = metric["rawData"]
         if len(forks) < args.minimum_forks or any(len(fork) < 3 for fork in forks):
             raise ValueError(f"Insufficient forks/measurements in {path}")
+        # CONV-302 single-shot allocation legs report bytes per batch, not per
+        # logical operation. Normalize each arm before applying the B/op limit.
+        batch_size = row.get("measurementBatchSize") if row.get("mode") == "ss" else 1
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError(f"Single-shot measurementBatchSize must be a positive integer in {path}")
         key = (row["benchmark"], row["params"]["content"], row["params"]["keyBytes"])
         if key in found:
             raise ValueError(f"Duplicate fixture: {key}")
-        means = [sum(fork) / len(fork) for fork in forks]
+        means = [sum(fork) / len(fork) / batch_size for fork in forks]
         if any(not math.isfinite(value) for fork in forks for value in fork):
             raise ValueError(f"Non-finite allocation sample in {path}")
         found[key] = means

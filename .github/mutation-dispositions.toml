@@ -791,7 +791,7 @@ patch = '''
 -    return GUARDED_AVAILABLE;
 +    return true;
    }
- 
+
    /**
 '''
 command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:test", "--tests", "io.sirix.page.SirixLZ77CodecFrameBoundsTest", "-Dsirix.lz77Codec.native.disable=true"]

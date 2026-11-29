@@ -1339,12 +1339,8 @@ loaders now read all cache misses together (`trx/NodeStorageEngineReader.java`):
   capacity + 64) (`core/page/SirixLZ77NativeDecoder.java:66-287`; `core/page/SirixLZ77Codec.java:482-574`). Overflow
   payload decode destinations are specified by
   [`PageKind.OVERFLOW_DECODE_NATIVE`](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java).
-- **Native-image registration** (all changed by PR #1214; see
-  [NATIVE_IMAGE.md](NATIVE_IMAGE.md)). `.../sirix-core/reachability-metadata.json:4-17` registers the LZ77 downcall
-  `jint(void*, jint, void*, jint)` with `critical: {allowHeapAccess: true}`, `:18-26` **the `posix_fadvise`
-  signature `jint(jint, jlong, jlong, jint)`** — added by this PR, so the open question of whether the hints
-  silently turn off in a native image no longer arises from a missing registration.
-  The authoritative resource conditions and additional codec-adapter signatures are in
+- **Native-image registration:** the authoritative downcall signatures (including LZ77 and
+  `posix_fadvise`) and resource conditions are in
   [`reachability-metadata.json`](../bundles/sirix-core/src/main/resources/META-INF/native-image/io.sirix/sirix-core/reachability-metadata.json).
 - **FFM downcall initialization.** The portable default, optimized-build opt-in, toolchain
   constraints and measured Q2/Q3 call-path cost are documented in

@@ -26,6 +26,12 @@ RAW and ENCODED must contain exactly matching fixture sets without duplicates.
 Full materialization and uncached selection each require ZERO and REPEATED results for
 both `keyBytes=1` and `keyBytes=9`. Output labels include the key width so an allocation
 regression identifies its cohort. Missing or mismatched widths must fail the check.
+For the protocol's single-shot (`ss`) allocation runs, JMH reports allocation per
+batch. The checker must divide every fork sample by the positive integer
+`measurementBatchSize` before comparing bytes per logical operation; the two
+arms may use different batch sizes. Ordinary unbatched records retain their
+reported units. The one-byte profiler-noise allowance applies per logical
+operation, including when batches contain 100,000 operations.
 Measure cold full and compact lookup,
 uncached selection, warm cached leaf key and value lookup, warm projection-image lookup, and
 allocation with JMH's GC profiler. Include an eight-byte key on the cache
