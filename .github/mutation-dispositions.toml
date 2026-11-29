@@ -1760,3 +1760,127 @@ checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
 justification = """The packed body's 128-byte share of the heap estimate is subtracted instead of added, so a packed leaf's
 estimated retained heap is 256 bytes lower. The estimate only weighs the leaf for cache accounting; no read,
 write or result depends on it. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+# FMT-216 pre-allocation token scan: the diagnostic text of a refusal, and the per-step extension
+# bounds mirrored from the bounded decoders (the same bounds, the same arguments as the
+# SirixLZ77Codec entries above; review round 3 required this scan to carry them).
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "validateOverflowPayload"
+descriptor = "([BIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [39]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
+justification = """The mutated mask only widens the frame byte printed as hexadecimal in the
+IllegalStateException message when a frame's first byte is not its codec's marker. The refusal
+condition on the line before is unchanged, so exactly the same frames are refused with the same
+exception type before any token is read or any destination reserved; only the message text differs,
+which no contract specifies."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "validateOverflowLz77Tokens"
+descriptor = "([BIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [77]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
+justification = """The literal-extension bound (long) literalLength + extension > size - produced becomes
+literalLength - extension > the remaining output. An iteration then passes only while the previous sum
+is at most that remainder plus 255, so the finished literal length is at most the remainder plus 510
+and, for declared sizes below 2^31 - 511 bytes, never wraps. Every length the original refuses inside
+the loop the mutant refuses at most two extension bytes later, or else the literal-span check after
+the loop refuses it, with the same IllegalStateException and before the destination is reserved.
+Valid frames take identical steps, and no byte is exposed while extension bytes are read. Cost differs
+only on such corrupt frames, by the extra extension bytes read inside the stored region before the
+refusal. Same bound and same argument as the SirixLZ77Codec.decodeCoreSafe entry above, captain
+decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "validateOverflowLz77Tokens"
+descriptor = "([BIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [80]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
+justification = """The literal-extension bound literalLength + extension > size - produced becomes
+literalLength + extension > size + produced, which is looser by twice the output produced so far.
+The finished literal length is then at most size + produced, so for declared sizes below
+(2^31 - 1) / 3 no length or sum the following checks compute can wrap, and the literal-span check
+after the loop (literalLength > storedLength - position, literalLength > size - produced) refuses
+every frame the original refuses inside the loop, with the same IllegalStateException and before the
+destination is reserved. Valid frames take identical steps, and no byte is exposed while extension
+bytes are read. Cost differs only on such corrupt frames, by the extra extension bytes read inside
+the stored region before the refusal. Same bound and same argument as the
+SirixLZ77Codec.decodeCoreSafe entry above, captain decision A (key lz77-extension-bound-mutants,
+2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "validateOverflowLz77Tokens"
+descriptor = "([BIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [240]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
+justification = """The match-extension bound (long) matchLength + extension > size - produced becomes
+matchLength - extension > the remaining output. An iteration then passes only while the previous sum
+is at most that remainder plus 255, so the finished match length is at most the remainder plus 510
+and, for declared sizes below 2^31 - 511 bytes, never wraps. The match check after the loop
+(matchLength > size - produced) refuses every frame the original refuses inside the loop, with the
+same IllegalStateException and before the destination is reserved, at most two extension bytes later.
+Valid frames take identical steps, and no byte is exposed while extension bytes are read. Cost differs
+only on such corrupt frames, by the extra extension bytes read inside the stored region before the
+refusal. Same bound and same argument as the SirixLZ77Codec.decodeCoreSafe entry above, captain
+decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "validateOverflowLz77Tokens"
+descriptor = "([BIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [243]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
+justification = """The match-extension bound matchLength + extension > size - produced becomes
+matchLength + extension > size + produced, which is looser by twice the output produced so far. The
+finished match length is then at most size + produced, so for declared sizes below (2^31 - 1) / 3 no
+length or sum the following checks compute can wrap, and the match check after the loop
+(matchLength > size - produced) refuses every frame the original refuses inside the loop, with the
+same IllegalStateException and before the destination is reserved. Valid frames take identical steps,
+and no byte is exposed while extension bytes are read. Cost differs only on such corrupt frames, by
+the extra extension bytes read inside the stored region before the refusal. Same bound and same
+argument as the SirixLZ77Codec.decodeCoreSafe entry above, captain decision A (key
+lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "validateOverflowLz77Tokens"
+descriptor = "([BIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [114]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
+justification = """The second clause of the literal-span check, literalLength > size - produced, becomes
+literalLength > size + produced, which is looser by twice the output produced so far. The first
+clause, literalLength > storedLength - position, is unchanged, so an admitted span still lies inside
+the stored region and the scan reads no byte outside the frame. A literal the original refuses here
+the mutant admits only when it overshoots the remaining output, so produced passes size, the
+produced == size equality that leaves the loop cannot hold, and the match that must follow is
+refused: either fewer than two bytes remain for its distance, or its four-byte minimum exceeds the
+remaining output, which is then negative. For declared sizes below (2^31 - 1) / 3 no sum the loop
+computes can wrap; a larger declared size makes produced wrap, after which the scan refuses the
+exhausted input at the end of the stored region. Every frame is therefore refused with the same
+IllegalStateException before the destination is reserved and before any byte is exposed, and valid
+frames take identical steps. Cost differs only on such corrupt frames, by the few tokens scanned
+inside the frame before the refusal. Same bound and same argument as the SirixLZ77Codec entries
+above, captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""

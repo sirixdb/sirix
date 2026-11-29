@@ -8934,10 +8934,13 @@ public enum PageKind {
       final int length;
       if (tag < 0x80) {
         length = tag + 1;
-        if (length > storedLength - position) {
+        // Advance, then bound the new position: a literal run is at most 128 bytes, so the sum
+        // cannot overflow, and a span that leaves the stored region is refused before the next token
+        // is read. The scan therefore never reads a byte past the frame it was handed.
+        position += length;
+        if (position > storedLength) {
           throw new IllegalStateException("Corrupt OverflowPage payload: truncated literals");
         }
-        position += length;
       } else {
         final boolean repeated;
         if (codec == 0) {
