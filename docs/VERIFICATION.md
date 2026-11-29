@@ -140,7 +140,9 @@ and the additional MCP/offline REST tests run only for Sonar-eligible events, us
 coverage handoff. The query lane also runs the MCP tests and the offline REST authorization tests
 that the former serial Sonar build ran; offline REST needs neither Docker nor Keycloak, and its
 JaCoCo execution data feeds both the REST and query reports. The query lane also generates the
-PIT plugin's JaCoCo XML and uploads it as `coverage-pit-tooling`. Sonar restores it to
+PIT plugin's JaCoCo XML and uploads it as `coverage-pit-tooling`. The same lane runs the benchmark
+module's profiler tests and includes its JaCoCo XML and test results in `coverage-query`; Sonar
+requires that report alongside the engine reports. Sonar restores the PIT tooling report to
 `tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml`, the module's default
 import location, and requires it alongside the engine reports before analysis.
 
