@@ -1,0 +1,253 @@
+package io.sirix.rest.crud
+
+import io.sirix.access.Databases
+import io.sirix.access.trx.node.HashType
+import io.vertx.core.buffer.Buffer
+import io.vertx.ext.web.client.HttpResponse
+import io.vertx.ext.web.client.WebClient
+import io.vertx.ext.web.multipart.MultipartForm
+import io.vertx.kotlin.coroutines.coAwait
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.stream.Collectors
+
+/**
+ * `POST /{database}` — bulk resource creation from a multipart upload (REST-101
+ * `createMultipleResources`, with REST-202, REST-210 and REST-216).
+ *
+ * The contract of the operation in the machine-readable schema, which this suite pins: the request
+ * creates the database when it is missing and **imports every uploaded file as a resource named
+ * after that file**, answering 201 once all of them are created. All parts must be of one type —
+ * all JSON (`application/json`/`text/json`) or all XML (`application/xml`/`text/xml`); a mixture,
+ * an unsupported part content type and a request without a usable part are 400. An upload name
+ * becomes a filesystem path component, so it is validated like a path parameter before any
+ * filesystem access (REST-202): a name carrying `..` or a separator is 400 and creates nothing.
+ * The declared creation parameters `hashType` (REST-216) and `useDeweyIDs` apply to every resource
+ * of the request. Temporary upload files are released on success and on failure (REST-210). An
+ * uploaded file that cannot be imported leaves no half-built resource behind, while files imported
+ * before it stay: the route is ordered, not atomic across files, because a file that replaced an
+ * existing resource already discarded that resource's history and cannot be compensated.
+ *
+ * Before this suite the route took the database-only creation branch of
+ * [AbstractCreateHandler.handle] (`POST /{database}` carries no `resource` path parameter), so it
+ * created the database, answered 201 and left every uploaded file in Vert.x's `file-uploads`
+ * directory.
+ */
+@Tag("offline")
+@Timeout(300)
+class MultipartResourceUploadTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private companion object {
+        const val DB = "uploads"
+
+        /** The default upload directory of Vert.x's [io.vertx.ext.web.handler.BodyHandler]. */
+        val UPLOADS: Path = Path.of("file-uploads")
+
+        fun content(xml: Boolean, name: String) = if (xml) "<$name/>" else """{"$name":true}"""
+
+        fun existing(xml: Boolean) = if (xml) "<existing/>" else """{"existing":true}"""
+    }
+
+    /** One part of a multipart request: the name the client reports, the bytes and the type. */
+    private data class Part(val fileName: String, val content: String, val contentType: String)
+
+    private fun part(xml: Boolean, name: String) =
+        Part(name, content(xml, name), DescendantCountRestSupport.contentType(xml))
+
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    @DisplayName("REST-101 createMultipleResources: every uploaded file becomes its own resource")
+    fun everyUploadedFileBecomesItsOwnResource(xml: Boolean) = runBlocking {
+        val before = stagedUploads()
+        val response = post("", part(xml, "first"), part(xml, "second"))
+        assertEquals(201, response.statusCode(), response.bodyAsString())
+        assertEquals(setOf("first", "second"), resources(xml), "every uploaded file must become a resource")
+        for (name in listOf("first", "second")) {
+            assertEquals(1 to content(xml, name), DescendantCountRestSupport.snapshot(directory, xml, DB, name),
+                "$name must hold the uploaded content in its first revision")
+            // The schema's defaults of the two declared creation parameters.
+            val configuration = DescendantCountRestSupport.configuration(directory, xml, DB, name)
+            assertEquals(HashType.NONE, configuration.hashType, "$name: hashType defaults to NONE")
+            assertFalse(configuration.areDeweyIDsStored, "$name: useDeweyIDs defaults to false")
+        }
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    @DisplayName("REST-210: an upload of an existing name replaces that resource alone")
+    fun anUploadOfAnExistingNameReplacesThatResourceAlone(xml: Boolean) = runBlocking {
+        val before = stagedUploads()
+        var response: HttpResponse<Buffer>? = null
+        DescendantCountRestSupport.withHttp(directory) { client, port ->
+            // The working single-resource route creates both resources first.
+            for (name in listOf("doc", "keep")) {
+                val created = DescendantCountRestSupport.create(client, port, directory,
+                    DescendantCountRestSupport.Route.PUT_RESOURCE, xml, DB, name, "", existing(xml))
+                assertEquals(200, created.statusCode(), created.bodyAsString())
+            }
+            response = client.post(port, "127.0.0.1", "/$DB").sendMultipartForm(form(part(xml, "doc"))).coAwait()
+        }
+        Databases.clearGlobalCaches()
+        val result = requireNotNull(response)
+        assertEquals(201, result.statusCode(), result.bodyAsString())
+        assertEquals(setOf("doc", "keep"), resources(xml), "a replacement must not add or drop a resource")
+        assertEquals(1 to content(xml, "doc"), DescendantCountRestSupport.snapshot(directory, xml, DB, "doc"),
+            "a replacement restarts the history with the uploaded content")
+        assertEquals(1 to existing(xml), DescendantCountRestSupport.snapshot(directory, xml, DB, "keep"),
+            "an unrelated resource must be untouched")
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    @DisplayName("REST-216: the declared creation parameters apply to every resource of the request")
+    fun declaredCreationParametersApplyToEveryResource(xml: Boolean) = runBlocking {
+        val response = post("hashType=ROLLING&useDeweyIDs=true", part(xml, "first"), part(xml, "second"))
+        assertEquals(201, response.statusCode(), response.bodyAsString())
+        for (name in listOf("first", "second")) {
+            val configuration = DescendantCountRestSupport.configuration(directory, xml, DB, name)
+            assertEquals(HashType.ROLLING, configuration.hashType, "$name: hashType must apply to every resource")
+            assertTrue(configuration.areDeweyIDsStored, "$name: useDeweyIDs must apply to every resource")
+        }
+    }
+
+    @Test
+    @DisplayName("REST-101 createMultipleResources: mixed JSON and XML parts are refused")
+    fun mixedPartTypesAreRefusedAndNothingIsCreated() = runBlocking {
+        val before = stagedUploads()
+        val response = post("", part(false, "json"), part(true, "xml"))
+        assertEquals(400, response.statusCode(), response.bodyAsString())
+        assertNothingCreated()
+        assertUploadsReleased(before)
+    }
+
+    @Test
+    @DisplayName("REST-101 createMultipleResources: an unsupported part content type is refused, not ignored")
+    fun anUnsupportedPartContentTypeIsRefused() = runBlocking {
+        val before = stagedUploads()
+        val response = post("", Part("plain", "hello", "text/plain"))
+        assertEquals(400, response.statusCode(), response.bodyAsString())
+        assertNothingCreated()
+        assertUploadsReleased(before)
+    }
+
+    @Test
+    @DisplayName("REST-101 createMultipleResources: a request without an uploaded file is refused")
+    fun aRequestWithoutAnUploadedFileIsRefused() = runBlocking {
+        val response = request { client, port ->
+            client.post(port, "127.0.0.1", "/$DB").sendMultipartForm(MultipartForm.create().attribute("a", "b"))
+                .coAwait()
+        }
+        assertEquals(400, response.statusCode(), response.bodyAsString())
+        assertNothingCreated()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["../escape", "sub/doc", "sub\\doc"])
+    @DisplayName("REST-202: an upload name that is not a safe path component is refused before any write")
+    fun anUnsafeUploadNameIsRefusedBeforeAnyWrite(name: String) = runBlocking {
+        val before = stagedUploads()
+        val response = post("", Part(name, """{"a":1}""", "application/json"))
+        assertEquals(400, response.statusCode(), response.bodyAsString())
+        assertNothingCreated()
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    @DisplayName("REST-210: a malformed upload leaves no half-built resource and releases its upload")
+    fun aMalformedUploadLeavesNoResourceBehind(xml: Boolean) = runBlocking {
+        val before = stagedUploads()
+        val malformed = Part("broken", if (xml) "<broken" else "{broken", DescendantCountRestSupport.contentType(xml))
+        val response = post("", part(xml, "first"), malformed)
+        assertTrue(response.statusCode() >= 400, "a malformed upload must fail: ${response.statusCode()}")
+        val remaining = resources(xml)
+        assertFalse(remaining.contains("broken"), "the failing file must leave no resource behind")
+        // The decoded part order decides whether "first" was imported before the failure; either
+        // way no other resource may appear.
+        assertEquals(emptySet<String>(), remaining - setOf("first"), "only the imported file may remain")
+        assertUploadsReleased(before)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Harness
+    // -----------------------------------------------------------------------------------------
+
+    private suspend fun post(query: String, vararg parts: Part): HttpResponse<Buffer> {
+        val suffix = if (query.isEmpty()) "" else "?$query"
+        return request { client, port ->
+            client.post(port, "127.0.0.1", "/$DB$suffix").sendMultipartForm(form(*parts)).coAwait()
+        }
+    }
+
+    /** Runs one request against the real verticle and reads the result back through fresh handles. */
+    private suspend fun request(
+        send: suspend (WebClient, Int) -> HttpResponse<Buffer>
+    ): HttpResponse<Buffer> {
+        var response: HttpResponse<Buffer>? = null
+        DescendantCountRestSupport.withHttp(directory) { client, port -> response = send(client, port) }
+        Databases.clearGlobalCaches()
+        return requireNotNull(response)
+    }
+
+    private fun form(vararg parts: Part): MultipartForm {
+        val staging = directory.resolve("staging")
+        Files.createDirectories(staging)
+        val form = MultipartForm.create()
+        parts.forEachIndexed { index, part ->
+            // The staged file name is deliberately unrelated to the reported one: the resource name
+            // must come from the part's own file name, which is also what a client controls.
+            val staged = Files.writeString(staging.resolve("part$index"), part.content)
+            form.binaryFileUpload("file$index", part.fileName, staged.toString(), part.contentType)
+        }
+        return form
+    }
+
+    private fun resources(xml: Boolean): Set<String> {
+        val path = DescendantCountRestSupport.database(directory, DB)
+        val database = if (xml) Databases.openXmlDatabase(path) else Databases.openJsonDatabase(path)
+        return database.use { it.listResources().map { resource -> resource.fileName.toString() }.toSet() }
+    }
+
+    private fun assertNothingCreated() {
+        assertFalse(Files.exists(DescendantCountRestSupport.database(directory, DB)),
+            "a refused multipart request must not create database $DB")
+    }
+
+    /**
+     * Waits until the request's staged uploads are gone. The release is the response-end handler of
+     * the route's body handler, which the server may still be running when the client already holds
+     * the response; the bound is a liveness limit, not a latency assertion.
+     */
+    private fun assertUploadsReleased(before: Set<String>) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        var leftBehind = stagedUploads() - before
+        while (leftBehind.isNotEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(50)
+            leftBehind = stagedUploads() - before
+        }
+        assertEquals(emptySet<String>(), leftBehind, "REST-210: the request must release its staged uploads")
+    }
+
+    private fun stagedUploads(): Set<String> {
+        if (!Files.isDirectory(UPLOADS)) {
+            return emptySet()
+        }
+        return Files.list(UPLOADS).use { stream -> stream.map { it.fileName.toString() }.collect(Collectors.toSet()) }
+    }
+}

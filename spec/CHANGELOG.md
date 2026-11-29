@@ -2,6 +2,13 @@
 
 ## 1.0.0 (unreleased)
 
+- Correct the test mappings of [REST-202](REST-api.md#rest-202--path-confinement),
+  [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) and
+  [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter): the multipart
+  `POST /{database}` route now has live-route evidence for upload-name confinement, bulk creation
+  and upload release, and REST-216's supported-kind cases are enabled rather than planned. No
+  requirement text changes.
+
 - Add [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark),
   the rules of the nightly benchmark set and the document-read benchmark. An entry pins every
   parameter with more than one declared value, and its operation means the same work in the

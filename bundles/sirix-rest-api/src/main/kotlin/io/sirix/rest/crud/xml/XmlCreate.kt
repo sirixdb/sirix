@@ -11,7 +11,9 @@ import kotlinx.coroutines.withContext
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
+import io.sirix.access.User
 import io.sirix.access.trx.node.HashType
+import io.sirix.api.Database
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.AbstractCreateHandler
@@ -73,6 +75,24 @@ class XmlCreate(
             withContext(NonCancellable + Dispatchers.IO) {
                 Files.deleteIfExists(tempFilePath)
             }
+        }
+    }
+
+    override fun openDatabase(dbFile: Path, user: User): Database<XmlResourceSession> =
+        Databases.openXmlDatabase(dbFile, user)
+
+    /**
+     * Imports one staged upload of `POST /{database}`. The event reader streams the file, so an
+     * upload is never held in memory as a whole.
+     */
+    override fun insertUploadedResource(manager: XmlResourceSession, file: Path) {
+        manager.beginNodeTrx().use { wtx ->
+            FileInputStream(file.toFile()).use { input ->
+                val eventStream = XmlShredder.createFileReader(input)
+                wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                eventStream.close()
+            }
+            wtx.commit()
         }
     }
 

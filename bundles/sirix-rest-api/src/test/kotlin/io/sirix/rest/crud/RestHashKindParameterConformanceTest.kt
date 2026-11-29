@@ -77,11 +77,8 @@ class RestHashKindParameterConformanceTest {
         }.stream()
     }
 
-    // Planned rather than run today: at this baseline the multipart POST /{database} route creates the
-    // database only and ignores the uploaded files, so no resource exists to read the kind back from.
     @ParameterizedTest(name = "{0} xml={1} ?{2}")
     @MethodSource("supported")
-    @CountPlanned(step = CountSteps.HASH_KINDS, value = ["REST-216"])
     @DisplayName("REST-216: omitted, NONE and ROLLING create resources with the expected persisted hash kind")
     fun supportedKindIsPersisted(route: Route, xml: Boolean, query: String, kind: HashType) = runBlocking {
         DescendantCountRestSupport.withHttp(directory) { client, port ->

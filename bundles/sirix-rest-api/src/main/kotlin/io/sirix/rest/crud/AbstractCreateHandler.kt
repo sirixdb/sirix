@@ -7,11 +7,15 @@ import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import io.sirix.access.MutationGate
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.User
+import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.ResourceSession
 import io.sirix.rest.Auth
@@ -88,6 +92,66 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
     }
 
+    /**
+     * `POST /{database}` (REST-101 `createMultipleResources`): creates the database when it is
+     * missing and imports every uploaded file of the multipart request as a resource named after
+     * that file. The route's body handler has already staged the parts, so the request stream is
+     * not read here; that handler also releases the staged files when the response ends, on
+     * success and on failure alike (REST-210).
+     *
+     * An upload name becomes a filesystem path component, so it is validated like a path parameter
+     * before any filesystem access (REST-202). The operation declares `hashType` (REST-216) and
+     * `useDeweyIDs`; both are read before the database is created, so a request refused for an
+     * unsupported value creates nothing, and both apply to every resource of the request. Files are
+     * imported in order under the create-or-replace policy of [createAndWriteResource], which
+     * removes a file's own half-built resource when its import fails. The route is therefore
+     * ordered rather than atomic across files: a file that replaced an existing resource has
+     * already discarded that resource's history, which no compensation can restore.
+     */
+    suspend fun handleUploads(ctx: RoutingContext): Route {
+        // The route binds `:database`, so the parameter is always present.
+        val databaseName = ctx.pathParam("database")
+        PathValidation.validatePathParam(databaseName, "database")
+
+        val uploads = ctx.fileUploads()
+        // One pass validates every resource name before any filesystem access (REST-202) and keeps
+        // it for the import below. Indexed loops: no iterator or lambda per upload.
+        val resourceNames = ArrayList<String>(uploads.size)
+        for (index in uploads.indices) {
+            // A part without a file name cannot name a resource; the blank rejection names it.
+            val fileName = uploads[index].fileName() ?: ""
+            PathValidation.validatePathParam(fileName, "resource")
+            resourceNames.add(fileName)
+        }
+
+        val hashKind = HashType.valueOf((ctx.queryParam("hashType").getOrNull(0) ?: "NONE").uppercase())
+        val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+
+        val dbFile = location.resolve(databaseName)
+        createDatabaseIfNotExists(dbFile, ctx.vertx().orCreateContext)
+
+        val user = ctx.get<VertxUser>("user")!!
+        withContext(Dispatchers.IO) {
+            openDatabase(dbFile, SirixDBUser.create(ctx)).use { database ->
+                for (index in uploads.indices) {
+                    val upload = uploads[index]
+                    val resPathName = resourceNames[index]
+                    val resConfig = ResourceConfiguration.Builder(resPathName)
+                        .hashKind(hashKind)
+                        .useDeweyIDs(useDeweyIDs)
+                        .build()
+                    createAndWriteResource(database, resConfig, resPathName, user, databaseName) {
+                        database.beginResourceSession(resPathName).use { manager ->
+                            insertUploadedResource(manager, Path.of(upload.uploadedFileName()))
+                        }
+                    }
+                }
+            }
+        }
+        ctx.response().setStatusCode(201).end()
+        return ctx.currentRoute()!!
+    }
+
     suspend fun prepareDatabasePath(dbFile: Path, context: Context): DatabaseConfiguration? {
 
         return context.executeBlocking {
@@ -129,4 +193,10 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     abstract suspend fun insertResource(dbFile: Path?, resPathName: String, ctx: RoutingContext)
     abstract fun serializeResource(manager: T, routingContext: RoutingContext): Buffer
     abstract fun createDatabase(dbConfig: DatabaseConfiguration?)
+
+    /** Opens the database of this handler's type for [user]; the caller closes it. */
+    protected abstract fun openDatabase(dbFile: Path, user: User): Database<T>
+
+    /** Imports one file staged by the route's body handler into [manager] as its first child. */
+    protected abstract fun insertUploadedResource(manager: T, file: Path)
 }

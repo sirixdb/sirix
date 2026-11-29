@@ -12,7 +12,10 @@ import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.ValidTimeConfig
+import io.sirix.access.User
 import io.sirix.access.trx.node.HashType
+import io.sirix.api.Database
+import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
@@ -20,6 +23,7 @@ import io.sirix.rest.crud.AbstractCreateHandler
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.serialize.JsonSerializer
+import io.sirix.service.json.shredder.JsonShredder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Path
@@ -117,6 +121,20 @@ class JsonCreate(
             } else {
                 ctx.response().end()
             }
+        }
+    }
+
+    override fun openDatabase(dbFile: Path, user: User): Database<JsonResourceSession> =
+        Databases.openJsonDatabase(dbFile, user)
+
+    /**
+     * Imports one staged upload of `POST /{database}`. The reader streams the file, so an upload is
+     * never held in memory as a whole.
+     */
+    override fun insertUploadedResource(manager: JsonResourceSession, file: Path) {
+        manager.beginNodeTrx().use { wtx ->
+            wtx.insertSubtreeAsFirstChild(JsonShredder.createFileReader(file), JsonNodeTrx.Commit.NO)
+            wtx.commit()
         }
     }
 

@@ -414,9 +414,17 @@ paths:
       summary: Bulk-create resources from a multipart upload
       description: |
         `multipart/form-data` upload of one or more files; each file becomes a
-        resource named after its filename. All parts must be of one type —
-        either all JSON (`application/json`/`text/json`) or all XML
-        (`application/xml`/`text/xml`).
+        resource named after its filename, and the database is created when it
+        does not exist yet. All parts must be of one type — either all JSON
+        (`application/json`/`text/json`) or all XML
+        (`application/xml`/`text/xml`); a mixture, an unsupported part content
+        type, a request without an uploaded file and a filename that is not a
+        safe path component are rejected with 400 before anything is created.
+        A filename that names an existing resource replaces it with a new
+        history, as `PUT /{database}/{resource}` does, and therefore needs the
+        `modify` and `delete` roles too. Files are imported in order: the
+        request fails on the first file that cannot be imported, that file
+        leaves no resource behind, and the files imported before it remain.
       operationId: createMultipleResources
       parameters:
         - $ref: '#/components/parameters/hashType'
