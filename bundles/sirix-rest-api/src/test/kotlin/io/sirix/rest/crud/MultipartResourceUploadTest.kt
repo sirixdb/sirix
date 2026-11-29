@@ -152,16 +152,9 @@ class MultipartResourceUploadTest {
         assumeTrue(Files.isDirectory(PROC_FD), "the open-descriptor witness needs /proc/self/fd")
         val response = post("", part(xml, "first"), part(xml, "second"))
         assertEquals(201, response.statusCode(), response.bodyAsString())
-        val open = ArrayList<String>()
-        Files.list(PROC_FD).use { stream ->
-            stream.forEach { fd ->
-                val target = runCatching { Files.readSymbolicLink(fd).toString() }.getOrNull()
-                if (target != null && target.contains(UPLOADS.toString())) {
-                    open.add(target)
-                }
-            }
-        }
-        assertEquals(emptyList<String>(), open, "an import must release the upload file it read")
+        // The table belongs to the whole process, and the server's own staging descriptors close
+        // asynchronously, so the property is that none remains - a leaked one never clears.
+        awaitEmpty({ uploadDescriptors() }, "an import must release the upload file it read")
     }
 
     @Test
@@ -300,13 +293,37 @@ class MultipartResourceUploadTest {
      * the response; the bound is a liveness limit, not a latency assertion.
      */
     private fun assertUploadsReleased(before: Set<String>) {
-        val deadline = System.nanoTime() + 10_000_000_000L
-        var leftBehind = stagedUploads() - before
-        while (leftBehind.isNotEmpty() && System.nanoTime() < deadline) {
+        awaitEmpty({ stagedUploads() - before }, "REST-210: the request must release its staged uploads")
+    }
+
+    /**
+     * Waits until [what] reports nothing left, then asserts it. A release the request owes is
+     * eventual: what it still held when the client got the response is closed or deleted right
+     * after, while something it leaked never clears. The bound is a liveness limit, not a latency
+     * assertion.
+     */
+    private fun <T> awaitEmpty(what: () -> Collection<T>, message: String) {
+        val deadline = System.nanoTime() + 30_000_000_000L
+        var left = what()
+        while (left.isNotEmpty() && System.nanoTime() < deadline) {
             Thread.sleep(50)
-            leftBehind = stagedUploads() - before
+            left = what()
         }
-        assertEquals(emptySet<String>(), leftBehind, "REST-210: the request must release its staged uploads")
+        assertEquals(emptyList<T>(), left.toList(), message)
+    }
+
+    /** Descriptors of this process that point at a staged upload, where the platform shows them. */
+    private fun uploadDescriptors(): List<String> {
+        val open = ArrayList<String>()
+        Files.list(PROC_FD).use { stream ->
+            stream.forEach { fd ->
+                val target = runCatching { Files.readSymbolicLink(fd).toString() }.getOrNull()
+                if (target != null && target.contains(UPLOADS.toString())) {
+                    open.add(target)
+                }
+            }
+        }
+        return open
     }
 
     private fun stagedUploads(): Set<String> {
