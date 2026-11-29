@@ -1188,47 +1188,6 @@ same arm."""
 
 [[mutant]]
 class = "io.sirix.page.PageKind"
-method = "framedOverflowPayloadSize"
-descriptor = "([BII)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [144]
-description = "Replaced integer subtraction with addition"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The mutated subtraction only computes the token-byte count printed in the IllegalStateException message
-of the producibility refusal; the bound itself is computed from the unmutated expression on the line
-before, so the same frames are refused with the same exception type before any allocation. Only the
-message text differs, which no contract specifies."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "framedOverflowPayloadSize"
-descriptor = "([BII)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [39]
-description = "Replaced bitwise AND with OR"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The mutated mask only formats the marker byte printed in the IllegalStateException message of the
-marker refusal; the comparison that refuses the frame is unchanged, so the same frames are refused with
-the same exception type. Only the message text differs, which no contract specifies."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "maxProducibleOverflowPayload"
-descriptor = "(II)J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [27]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """bodyBytes > 1 + MAX_RUN_COUNT_BYTES becomes >=; the only input that changes arm is a run-codec body of
-exactly six bytes. The original then returns max(768, 2^35 - 1) and the mutant Integer.MAX_VALUE; both
-exceed every size a stop-bit u32 capped at five bytes can carry into the int it is compared against
-(at most Integer.MAX_VALUE), so every frame is accepted or refused identically."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
 method = "deserializeCompressedOverflowPayload"
 descriptor = "(Lio/sirix/node/BytesIn;IZ)Lio/sirix/page/interfaces/Page;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
@@ -1237,11 +1196,14 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
 justification = """storedLength <= 0 becomes storedLength < 0; the only input that changes arm is a stored length of zero.
-The mutant then reads no frame bytes and still refuses the page with an IllegalStateException before
-exposing a payload: framedOverflowPayloadSize refuses a marker mismatch, an unterminated size, or any
-nonzero size (a body of no bytes can produce at most 0); a zero size that matches the page's decoded
-length reaches the codec, whose decode refuses an empty frame ('missing frame marker'). The array
-allocated on that last path has the zero length the page declares."""
+The mutant reads no frame bytes. validateOverflowPayload refuses a stale scratch marker mismatch,
+an invalid count or a size that differs from decodedLength. If the header matches, run codecs 0 and 2
+still fail validateOverflowRunTokens' final position != storedLength check: consuming the header has
+already advanced position beyond zero. For codec 3, a positive decodedLength fails the literal-span
+bound because storedLength - position is negative. A zero decodedLength skips the LZ77 token loop,
+reserves only a zero-length result and fixed decoder tail slack, then decodeChecked refuses inputLen
+zero as a missing frame marker. Ordinary and projection reads therefore still raise
+IllegalStateException before exposing data, with no positive decoded-payload reservation."""
 
 [[mutant]]
 class = "io.sirix.page.PageKind"
