@@ -1,5 +1,8 @@
 package io.sirix.rest.crud.json
 
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.parsetools.JsonParser
 import io.vertx.ext.auth.User as VertxUser
@@ -12,16 +15,21 @@ import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.ValidTimeConfig
+import io.sirix.access.User
 import io.sirix.access.trx.node.HashType
+import io.sirix.api.Database
+import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
+import io.sirix.service.json.JsonNumber
 import io.sirix.service.json.serialize.JsonSerializer
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 
 
@@ -117,6 +125,35 @@ class JsonCreate(
             } else {
                 ctx.response().end()
             }
+        }
+    }
+
+    override fun openDatabase(dbFile: Path, user: User): Database<JsonResourceSession> =
+        Databases.openJsonDatabase(dbFile, user)
+
+    /**
+     * Imports one staged upload of `POST /{database}`. The reader streams the file, so an upload is
+     * never held in memory as a whole.
+     */
+    override fun insertUploadedResource(manager: JsonResourceSession, file: Path) {
+        manager.beginNodeTrx().use { wtx ->
+            JsonReader(Files.newBufferedReader(file)).use { reader ->
+                reader.setStrictness(Strictness.STRICT)
+                when (reader.peek()) {
+                    JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY ->
+                        wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO)
+                    JsonToken.STRING -> wtx.insertStringValueAsFirstChild(reader.nextString())
+                    JsonToken.NUMBER -> wtx.insertNumberValueAsFirstChild(JsonNumber.stringToNumber(reader.nextString()))
+                    JsonToken.BOOLEAN -> wtx.insertBooleanValueAsFirstChild(reader.nextBoolean())
+                    JsonToken.NULL -> {
+                        reader.nextNull()
+                        wtx.insertNullValueAsFirstChild()
+                    }
+                    else -> throw IllegalArgumentException("Upload must contain one complete JSON document")
+                }
+                require(reader.peek() == JsonToken.END_DOCUMENT) { "Upload must contain one complete JSON document" }
+            }
+            wtx.commit()
         }
     }
 

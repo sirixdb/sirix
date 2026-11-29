@@ -29,7 +29,7 @@ info:
     ## Authentication
     All `/`-rooted data endpoints require a Keycloak-issued JWT
     (`Authorization: Bearer <token>`, obtainable via `POST /token`). Required
-    realm roles per operation: `view` (reads/queries), `create` (PUT),
+    realm roles per operation: `view` (reads/queries), `create` (creation),
     `modify` (mutations), `delete` (DELETE). Per-database roles of the form
     `{database}-view`, `{database}-create`, … are honored as an alternative to
     the global roles. `/health`, `/metrics` and `/openapi.yaml` are
@@ -44,9 +44,10 @@ info:
     `orders-modify` does not authorize a mutation of `tenant-b/orders`.
     Missing mutation permission returns 403 and leaves pending work intact.
 
-    Resource PUT and the query functions `jn:store`, `jn:load`, `xn:store`
-    and `xn:load` require `create` permission. Replacing an existing resource
-    through resource PUT additionally requires `modify` and `delete`, checked before removal;
+    Resource PUT, multipart `POST /{database}` and the query functions
+    `jn:store`, `jn:load`, `xn:store` and `xn:load` require `create` permission.
+    Replacing an existing resource through either creation route additionally
+    requires `modify` and `delete`, checked before removal;
     missing permission returns 403 and leaves that resource unchanged.
     These checks accept global roles or the corresponding
     `{database}-<role>` for the full collection name. Query store/load
@@ -414,9 +415,21 @@ paths:
       summary: Bulk-create resources from a multipart upload
       description: |
         `multipart/form-data` upload of one or more files; each file becomes a
-        resource named after its filename. All parts must be of one type —
-        either all JSON (`application/json`/`text/json`) or all XML
-        (`application/xml`/`text/xml`).
+        resource named after its filename, and the database is created when it
+        does not exist yet. All parts must be of one type — either all JSON
+        (`application/json`/`text/json`) or all XML
+        (`application/xml`/`text/xml`); a mixture, an unsupported part content
+        type, a request without an uploaded file and a filename that is not a
+        safe path component are rejected with 400 before any database or
+        resource is created.
+        A filename that names an existing resource replaces it with a new
+        history, as `PUT /{database}/{resource}` does; replacement authorization
+        follows the Authentication section above. Files are imported in order:
+        the request fails on the first file that cannot be imported. A failed
+        import removes its half-built resource; files imported before the
+        failure remain.
+        See [REST-210](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-210--resource-creation-and-query-import-boundaries)
+        for document validation and upload cleanup.
       operationId: createMultipleResources
       parameters:
         - $ref: '#/components/parameters/hashType'
