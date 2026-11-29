@@ -165,12 +165,14 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                 for (index in uploads.indices) {
                     val upload = uploads[index]
                     val resPathName = resourceNames[index]
-                    val resConfig = ResourceConfiguration.Builder(resPathName)
-                        .hashKind(hashKind)
-                        .useDeweyIDs(useDeweyIDs)
-                        .build()
-                    createAndWriteResource(database, resConfig, resPathName, user, databaseName) {
-                        database.beginResourceSession(resPathName).use { manager ->
+                    val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                        ResourceConfiguration.Builder(name)
+                            .hashKind(hashKind)
+                            .useDeweyIDs(useDeweyIDs)
+                            .build()
+                    }
+                    createAndWriteResource(database, resConfigOf, resPathName, user, databaseName) { target ->
+                        database.beginResourceSession(target).use { manager ->
                             insertUploadedResource(manager, Path.of(upload.uploadedFileName()))
                         }
                     }
