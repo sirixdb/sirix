@@ -343,3 +343,11 @@ tests = ["io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.cr
 [[association]]
 class = "io.sirix.query.function.jn.io.DropResource"
 tests = ["io.sirix.query.function.jn.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest", "io.sirix.query.function.jn.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.io.ReplaceResource"
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.io.ReplaceResourceFrom"
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest"]

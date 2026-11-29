@@ -47,7 +47,7 @@ class ContentImportAuthorizationTest {
     lateinit var directory: Path
 
     @ParameterizedTest
-    @ValueSource(strings = ["jn:import", "jn:load", "xn:import", "xn:load"])
+    @ValueSource(strings = ["jn:import", "jn:load", "xn:import", "xn:load", "jn:replace-resource-from", "xn:replace-resource-from"])
     fun serverFilesAndUrlsAreRejectedBeforeAnyMutation(function: String) {
         val json = function.startsWith("jn:")
         val secret = if (json) "{\"secret\":true}" else "<secret>private</secret>"
@@ -252,6 +252,33 @@ class ContentImportAuthorizationTest {
             fixture.run("$function('auth','fresh','$content')")
             assertEquals(setOf("doc", "fresh"), fixture.resources())
             assertEquals(1, fixture.revision())
+        }
+    }
+
+    @Test
+    fun xmlNodeReplacementWorksThroughTheRestStore() {
+        withStore(false, arrayOf("view", "create", "modify", "delete")) { fixture ->
+            fixture.run("xn:replace-resource('auth','doc',<replacement/>)")
+            assertEquals(1, fixture.revision())
+            assertEquals(setOf("doc"), fixture.resources())
+            assertEquals("replacement",
+                (fixture.run("local-name(xn:doc('auth','doc')/*)") as Str).stringValue())
+            assertFalse(fixture.hasWriter())
+        }
+    }
+
+    @Test
+    fun xmlReplacementFromUsesValidatedInlineContentThroughTheRestStore() {
+        withStore(false, arrayOf("view", "create", "modify", "delete")) { fixture ->
+            fixture.run("xn:replace-resource-from('auth','doc','<replacement/>')")
+            assertEquals(1, fixture.revision())
+            assertEquals("replacement",
+                (fixture.run("local-name(xn:doc('auth','doc')/*)") as Str).stringValue())
+            assertStatus(400) { fixture.run("xn:replace-resource-from('auth','doc','<broken')") }
+            assertEquals(1, fixture.revision())
+            assertEquals("replacement",
+                (fixture.run("local-name(xn:doc('auth','doc')/*)") as Str).stringValue())
+            assertFalse(fixture.hasWriter())
         }
     }
 

@@ -174,8 +174,9 @@ and `xn:store`/`xn:load` with six — MUST be refused when the query is compiled
 any part of the query is evaluated, with an error naming
 `jn:replace-resource`/`xn:replace-resource` and
 `jn:drop-resource`/`xn:drop-resource`. A call whose fourth argument is statically a
-boolean MUST be refused the same way at compile time; every documented legacy call has
-that shape, since the flag was written `true()` or `false()`. The error MUST name the removed
+boolean MUST be refused the same way at compile time. Explicit casts to xs:boolean and
+xs:boolean constructors, resolved by the XML Schema namespace, are included without general
+type inference. Every documented legacy call has that shape, since the flag was written `true()` or `false()`. The error MUST name the removed
 argument as well as the replacement functions: a caller reading it must see both what went and
 what to call instead. Because function resolution
 binds a call by name and arity only, a fourth argument that is a boolean merely at run
@@ -193,6 +194,15 @@ For prefixed calls the recognizer uses the namespace URI, including bindings dec
 parsed module. When that binding is unavailable before analysis, canonical and unprefixed legacy
 shapes retain compile-time refusal; other calls retain the before-effect runtime check. The
 recognizer does not infer general expression types or resolve imported module bodies.
+
+XML historical reader caches MUST use the resource identity returned by the engine, for both
+revision and timestamp reads. Releasing a resource session MUST evict both caches by that identity
+before closure, even if a subsequent replacement or drop is refused. Equivalent resource spellings
+such as first and ./first MUST share this lifecycle behavior.
+
+The node argument of xn:replace-resource remains a node in every store. Content-only REST stores
+interpret only xn:replace-resource-from's source string as a validated inline XML document; that
+function MUST NOT read a server-side URI or file.
 
 A retired call MUST NOT be silently reinterpreted: it MUST NOT behave as an add, a
 replace or a no-op.

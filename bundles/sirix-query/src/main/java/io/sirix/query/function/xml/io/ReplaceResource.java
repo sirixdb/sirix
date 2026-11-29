@@ -5,20 +5,16 @@ import io.brackit.query.QueryException;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.function.AbstractFunction;
-import io.brackit.query.atomic.Atomic;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Iter;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.node.Node;
-import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.util.annotation.FunctionAnnotation;
-import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.FunUtil;
-import io.sirix.query.function.ImportInput;
 import io.sirix.query.function.ResourceReplacements;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
@@ -100,7 +96,7 @@ public final class ReplaceResource extends AbstractFunction {
       }
       // Acquire and validate the input before the target is prepared: over REST the argument is
       // supplied content, never a server path (REST-210).
-      final NodeSubtreeParser parser = parserOf(content, store instanceof ContentOnlyStore);
+      final NodeSubtreeParser parser = parserOf(content);
       ResourceReplacements.replace(XMLFun.ERR_RESOURCE_NOT_FOUND, collectionName, collection.getDatabase(),
           resourceName, () -> releaseSession(collection, resourceName),
           staged -> write(collection, staged, parser, commitMessage, commitTimestamp));
@@ -118,15 +114,7 @@ public final class ReplaceResource extends AbstractFunction {
     collection.importResource(stagedResourceName, parser, commitMessage, commitTimestamp);
   }
 
-  /** Exactly one node, or one inline document over REST, replaces one resource. */
-  private static NodeSubtreeParser parserOf(final Sequence content, final boolean contentOnly) {
-    if (contentOnly) {
-      final Sequence validated = ImportInput.strings(content, true);
-      if (!(validated instanceof Atomic document)) {
-        throw new QueryException(new QNm("Exactly one document replaces a resource"));
-      }
-      return new DocumentParser(document.stringValue());
-    }
+  private static NodeSubtreeParser parserOf(final Sequence content) {
     try (final Iter iterator = content.iterate()) {
       final Item item = iterator.next();
       if (!(item instanceof Node<?> node)) {

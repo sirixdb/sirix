@@ -159,11 +159,18 @@ public final class RetiredStoreFlag {
     if (type == XQ.ParenthesizedExpr && argument.getChildCount() == 1) {
       return isStaticallyBoolean(argument.getChild(0), namespaces);
     }
+    if (type == XQ.CastExpr
+        && argument.getChild(1).getChild(0).getChild(0).getValue() instanceof QNm target) {
+      return isXsBoolean(target, namespaces);
+    }
     if (type == XQ.Bool || type == XQ.ComparisonExpr || type == XQ.AndExpr || type == XQ.OrExpr
         || type == XQ.QuantifiedExpr || type == XQ.InstanceofExpr || type == XQ.CastableExpr) {
       return true;
     }
     if (type == XQ.FunctionCall && argument.getValue() instanceof QNm called) {
+      if (argument.getChildCount() == 1 && isXsBoolean(called, namespaces)) {
+        return true;
+      }
       final String namespace = namespaceOf(called, namespaces, argument.getChildCount());
       if (!Namespaces.FN_NSURI.equals(namespace)) {
         return false;
@@ -176,6 +183,10 @@ public final class RetiredStoreFlag {
       };
     }
     return false;
+  }
+
+  private static boolean isXsBoolean(final QNm name, final Namespaces namespaces) {
+    return "boolean".equals(name.getLocalName()) && Namespaces.XS_NSURI.equals(namespaceOf(name, namespaces, 1));
   }
 
   private static String namespaceOf(final QNm name, final Namespaces namespaces, final int arity) {

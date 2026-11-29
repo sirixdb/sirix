@@ -7,6 +7,8 @@ import io.sirix.api.Database;
 import io.sirix.access.Databases;
 import io.sirix.access.User;
 import io.sirix.query.SirixCompileChain;
+import io.sirix.query.ContentOnlyStore;
+import io.sirix.query.node.XmlDBStore;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.BasicXmlDBStore;
@@ -22,11 +24,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 /**
  * {@code xn:replace-resource} and {@code xn:replace-resource-from}
@@ -152,46 +158,83 @@ final class ReplaceResourceTest {
   }
 
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void replacementInvalidatesBothHistoricalReaderCaches(final boolean fromSource) {
+  @CsvSource({"false,first,first", "true,first,first", "false,first,./first", "true,first,./first",
+      "false,./first,first", "true,./first,first"})
+  void replacementInvalidatesBothHistoricalReaderCaches(final boolean fromSource, final String readName,
+      final String mutationName) {
     withDatabase("cached-replace-" + fromSource, (chain, context, store) -> {
       final Instant future = Instant.parse("2100-01-01T00:00:00Z");
-      assertEquals("first-1", store.lookup("db").getDocument("first", 1).getValue().stringValue());
-      assertEquals("first-2", store.lookup("db").getDocument("first", future).getValue().stringValue());
+      assertEquals("first-1", store.lookup("db").getDocument(readName, 1).getValue().stringValue());
+      assertEquals("first-2", store.lookup("db").getDocument(readName, future).getValue().stringValue());
       final String query = fromSource
-          ? "xn:replace-resource-from('db','first','" + sources.resolve("replacement.xml").toUri() + "')"
-          : "xn:replace-resource('db','first',<v>replaced</v>)";
+          ? "xn:replace-resource-from('db','" + mutationName + "','" + sources.resolve("replacement.xml").toUri() + "')"
+          : "xn:replace-resource('db','" + mutationName + "',<v>replaced</v>)";
       run(chain, context, query);
       final String expected = fromSource ? "from-source" : "replaced";
-      assertEquals(expected, store.lookup("db").getDocument("first", 1).getValue().stringValue());
-      assertEquals(expected, store.lookup("db").getDocument("first", future).getValue().stringValue());
+      assertEquals(expected, store.lookup("db").getDocument(readName, 1).getValue().stringValue());
+      assertEquals(expected, store.lookup("db").getDocument(readName, future).getValue().stringValue());
       assertEquals(1, revisions(store, "first"));
     });
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"replace-resource", "replace-resource-from", "drop-resource"})
-  void aRefusedMutationLeavesHistoricalReadsUsable(final String operation) {
+  @CsvSource({"replace-resource,first,first", "replace-resource-from,first,first", "drop-resource,first,first",
+      "replace-resource,first,./first", "replace-resource-from,first,./first", "drop-resource,first,./first",
+      "replace-resource,./first,first", "replace-resource-from,./first,first", "drop-resource,./first,first"})
+  void aRefusedMutationLeavesHistoricalReadsUsable(final String operation, final String readName,
+      final String mutationName) {
     withDatabase("cached-refusal-" + operation, (chain, context, store) -> {
       final Instant future = Instant.parse("2100-01-01T00:00:00Z");
-      assertEquals("first-1", store.lookup("db").getDocument("first", 1).getValue().stringValue());
-      assertEquals("first-2", store.lookup("db").getDocument("first", future).getValue().stringValue());
+      assertEquals("first-1", store.lookup("db").getDocument(readName, 1).getValue().stringValue());
+      assertEquals("first-2", store.lookup("db").getDocument(readName, future).getValue().stringValue());
       final Path databasePath = store.lookup("db").getDatabase().getDatabaseConfig().getDatabaseFile();
       try (Database<XmlResourceSession> other = Databases.openXmlDatabase(databasePath,
           new User("other", UUID.randomUUID()));
           XmlResourceSession held = other.beginResourceSession("first")) {
         final String query = switch (operation) {
-          case "replace-resource" -> "xn:replace-resource('db','first',<v>replaced</v>)";
-          case "replace-resource-from" -> "xn:replace-resource-from('db','first','"
+          case "replace-resource" -> "xn:replace-resource('db','" + mutationName + "',<v>replaced</v>)";
+          case "replace-resource-from" -> "xn:replace-resource-from('db','" + mutationName + "','"
               + sources.resolve("replacement.xml").toUri() + "')";
-          case "drop-resource" -> "xn:drop-resource('db','first')";
+          case "drop-resource" -> "xn:drop-resource('db','" + mutationName + "')";
           default -> throw new AssertionError(operation);
         };
         assertThrows(RuntimeException.class, () -> run(chain, context, query));
-        assertEquals("first-1", store.lookup("db").getDocument("first", 1).getValue().stringValue());
-        assertEquals("first-2", store.lookup("db").getDocument("first", future).getValue().stringValue());
+        assertEquals("first-1", store.lookup("db").getDocument(readName, 1).getValue().stringValue());
+        assertEquals("first-2", store.lookup("db").getDocument(readName, future).getValue().stringValue());
         assertEquals(2, revisions(store, "first"));
         assertEquals(2, held.getMostRecentRevisionNumber());
+      }
+    });
+  }
+
+  @Test
+  void aFailedHistoricalOpenDoesNotLeaveClosedReadersCached() {
+    withDatabase("cached-invalid-revision", (chain, context, store) -> {
+      final Instant future = Instant.parse("2100-01-01T00:00:00Z");
+      assertEquals("first-1", store.lookup("db").getDocument("first", 1).getValue().stringValue());
+      assertEquals("first-2", store.lookup("db").getDocument("./first", future).getValue().stringValue());
+      assertThrows(RuntimeException.class, () -> store.lookup("db").getDocument("./first", 999));
+      assertEquals("first-1", store.lookup("db").getDocument("./first", 1).getValue().stringValue());
+      assertEquals("first-2", store.lookup("db").getDocument("first", future).getValue().stringValue());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void contentOnlyStoresKeepTheFunctionInputTypes(final boolean fromSource) {
+    withDatabase("content-only-" + fromSource, (ignoredChain, ignoredContext, store) -> {
+      final XmlDBStore contentOnly = mock(XmlDBStore.class,
+          withSettings().extraInterfaces(ContentOnlyStore.class).defaultAnswer(delegatesTo(store)));
+      try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(contentOnly);
+          final SirixQueryContext context = SirixQueryContext.createWithNodeStore(contentOnly)) {
+        final String query = fromSource
+            ? "xn:replace-resource-from('db','first','<v>inline</v>')"
+            : "xn:replace-resource('db','first',<v>node</v>)";
+        run(chain, context, query);
+        assertEquals(fromSource ? "inline" : "node",
+            store.lookup("db").getDocument("first", 1).getValue().stringValue());
+        assertEquals(1, revisions(store, "first"));
+        assertEquals(List.of("first", "other"), resources(store));
       }
     });
   }

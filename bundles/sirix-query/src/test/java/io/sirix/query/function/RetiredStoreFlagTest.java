@@ -174,7 +174,8 @@ final class RetiredStoreFlagTest {
   @ValueSource(strings = {"1 = 1", "1 eq 1", "<a/> is <a/>", "fn:true() and fn:false()",
       "fn:true() or fn:false()", "some $v in (1,2) satisfies $v = 1", "every $v in (1,2) satisfies $v > 0",
       "1 instance of xs:integer", "'1' castable as xs:integer", "fn:true()", "fn:false()",
-      "fn:not(())", "fn:boolean(1)", "fn:exists(1)", "fn:empty(())"})
+      "fn:not(())", "fn:boolean(1)", "fn:exists(1)", "fn:empty(())",
+      "1 cast as xs:boolean", "xs:boolean(1)"})
   void booleanExpressionsAreRefusedDuringCompilation(final String expression) {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
@@ -240,6 +241,34 @@ final class RetiredStoreFlagTest {
         final QueryException refused = assertThrows(QueryException.class,
             () -> new Query(chain, name + "('db','r','{}',true(),{})"));
         assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1 cast as schema:boolean", "schema:boolean(1)"})
+  void booleanTypesAreRecognizedByTheirResolvedNamespace(final String expression) {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        for (final String function : List.of("jn:store", "jn:load", "xn:store", "xn:load")) {
+          final QueryException refused = assertThrows(QueryException.class, () -> new Query(chain,
+              "declare namespace schema = 'http://www.w3.org/2001/XMLSchema'; "
+                  + function + "('db','r','ignored',(" + expression + "))"));
+          final boolean json = function.startsWith("jn:");
+          assertNamesTheReplacements(refused, json ? "jn:replace-resource" : "xn:replace-resource",
+              json ? "jn:drop-resource" : "xn:drop-resource");
+        }
+      }
+    });
+  }
+
+  @Test
+  void aNonBooleanCastStillWorksAsAnXmlCommitMessage() {
+    withXmlDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+        run(chain, context, "xn:store('db','added',<v>created</v>,1 cast as xs:string)");
+        assertTrue(run(chain, context, "xn:doc('db','added')").contains("created"));
       }
     });
   }

@@ -84,3 +84,30 @@ notification-cardinality rule on the engine.
 
 Focused follow-up verification passed 152 cases with no failures or skips: io.sirix.access.ResourceReplacementTest (45), io.sirix.query.function.RetiredStoreFlagTest (40), io.sirix.query.function.xml.io.ReplaceResourceTest (13), io.sirix.query.function.ReplaceAndDropAuthorizationTest (9), io.sirix.rest.crud.PutPreconditionHttpTest (20), io.sirix.rest.crud.XmlCreateUploadCleanupTest (4), io.sirix.rest.crud.CreateOrReplacePreconditionTest (9), io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest (12).
 The engine/query classes ran through filtered test tasks with unrelated lifecycle dependencies omitted in a temporary worktree-local init script; the REST classes ran through the existing filtered offlineTest task. The temporary script was removed after verification. Full test, lint and mutation gates remain with the outer executor.
+
+
+## Follow-up: canonical XML identity and typed replacement input
+
+- R13/R20: historical keys and eviction used caller spellings while session ownership used the
+  engine-normalized resource. Both cache populations now use the name in the opened resource
+  configuration; release derives that same identity before evicting either cache and closing.
+  Canonical-name cache hits keep their existing direct lookup. Reader/writer failure closures use
+  that same eviction boundary. Tests cover both spelling directions (first and ./first), both
+  replacement inputs, refused replacements/drops, and an invalid historical read followed by valid
+  revision and timestamp reads.
+- R18: ContentOnlyStore selected string parsing even for the node-taking replace-resource.
+  Node parsing is now independent of the store marker; validated inline string parsing resides
+  only in replace-resource-from's content-only branch. REST-store queries assert successful node
+  replacement and inline-source replacement, unchanged history after invalid content, and no
+  server file/URI reads. The parser representation, rather than the store, determines input handling.
+- R19: explicit boolean casts and XML Schema boolean constructors escaped compile-time migration
+  refusal. The shared recognizer now includes those two language-defined forms by namespace
+  identity, including rebound schema prefixes, without general type inference. Each form is
+  exercised through compilation of all four store/load functions, with ordinary string casts and
+  existing dynamic before-effect refusal retained.
+- Oracles: the approved typed replace signatures, TXN-405, REST-210, the historical-reader ownership
+  contract and compile-time migration contract in STORE_LOAD_FUNCTIONS_SPEC.md. The focused run
+  follows all edits; broader test, lint and mutation phases remain with the outer executor.
+
+Focused verification passed 115 cases with no failures or skips: io.sirix.query.function.RetiredStoreFlagTest (45), io.sirix.query.function.xml.io.ReplaceResourceTest (26), io.sirix.query.node.XmlCollectionQueryRegressionTest (11), io.sirix.query.function.ReplaceAndDropAuthorizationTest (9), io.sirix.rest.crud.ContentImportAuthorizationTest (24).
+The four query classes ran through the filtered test task with unrelated lifecycle dependencies omitted by a temporary worktree-local init script; the REST-store class ran through the existing filtered offlineTest task. The temporary script and parser source archive were removed after verification. Broader validation remains with the outer executor.

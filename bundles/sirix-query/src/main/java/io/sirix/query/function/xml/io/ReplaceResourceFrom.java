@@ -3,6 +3,7 @@ package io.sirix.query.function.xml.io;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.DateTime;
+import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.Sequence;
@@ -14,6 +15,7 @@ import io.brackit.query.util.annotation.FunctionAnnotation;
 import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.FunUtil;
+import io.sirix.query.function.ImportInput;
 import io.sirix.query.function.ResourceReplacements;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
@@ -72,14 +74,9 @@ public final class ReplaceResourceFrom extends AbstractFunction {
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
     final XmlDBStore store = (XmlDBStore) ctx.getNodeStore();
-    if (store instanceof ContentOnlyStore) {
-      // REST: the argument is supplied content, not a source the server reads (REST-210).
-      return new ReplaceResource(ReplaceResource.REPLACE_RESOURCE, getSignature()).execute(sctx, ctx, args);
-    }
     try {
       final String collectionName = FunUtil.getString(args, 0, "collName", "collection", null, true);
       final String resourceName = FunUtil.getString(args, 1, "resName", null, null, true);
-      final String source = FunUtil.getString(args, 2, "source", null, null, true);
       final String commitMessage = args.length >= 4
           ? FunUtil.getString(args, 3, "commitMessage", null, null, false)
           : null;
@@ -95,6 +92,19 @@ public final class ReplaceResourceFrom extends AbstractFunction {
       ResourceReplacements.requireExistingResource(XMLFun.ERR_RESOURCE_NOT_FOUND, collectionName,
           collection.getDatabase(), resourceName);
 
+      if (store instanceof ContentOnlyStore) {
+        final Sequence validated = ImportInput.strings(args[2], true);
+        if (!(validated instanceof Atomic document)) {
+          throw new QueryException(new QNm("Exactly one document replaces a resource"));
+        }
+        final NodeSubtreeParser parser = new DocumentParser(document.stringValue());
+        ResourceReplacements.replace(XMLFun.ERR_RESOURCE_NOT_FOUND, collectionName, collection.getDatabase(),
+            resourceName, () -> ReplaceResource.releaseSession(collection, resourceName),
+            staged -> write(collection, staged, parser, commitMessage, commitTimestamp));
+        return null;
+      }
+
+      final String source = FunUtil.getString(args, 2, "source", null, null, true);
       // Acquire the source before the target is prepared (REST-210).
       try (final InputStream input = URIHandler.getInputStream(source)) {
         final NodeSubtreeParser parser = new DocumentParser(input);
