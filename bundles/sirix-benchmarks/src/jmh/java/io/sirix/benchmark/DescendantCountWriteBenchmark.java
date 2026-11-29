@@ -6,12 +6,12 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.page.StorageEpochBenchmarkSupport;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -82,14 +82,13 @@ import java.util.concurrent.TimeUnit;
  * build is not the pre-implementation {@code main} TXN-908 names as the baseline.
  *
  * <p>
- * Benchmark 2 must import at least eight times the storage-epoch intent-log bound. That bound is
- * one eighth of the off-heap budget in 64 KiB record-page frames, floored at 16 pages
- * ({@code NodeStorageEngineWriter.storageEpochLogEntryCount}, package-private, so it is restated
- * here). The fork therefore fixes {@code -Dsirix.allocator.maxSize=256M}, a bound of 512 pages, and
- * the corpus holds {@value #IMPORT_ITEMS} items of three record slots each (4,500,000 slots, more
- * than 8 x 512 pages x 1,024 slots per page = 4,194,304). Setup recomputes the bound from the
- * running allocator and refuses a corpus that is too small, so a changed budget cannot silently
- * shrink the benchmark below what TXN-908 asks for.
+ * Benchmark 2 must import at least eight times the storage-epoch intent-log bound. Setup fixes
+ * that bound at 512 pages through the existing test seam on both arms. The corpus holds
+ * {@value #IMPORT_ITEMS} items of three record slots each (4,500,000 slots, more than
+ * 8 x 512 pages x 1,024 slots per page = 4,194,304). The separate 2 GiB off-heap budget lets the
+ * baseline finish its post-import hash repair, which retains modified pages until commit.
+ * Increasing memory must not increase the epoch bound and turn this into an in-memory import.
+ * Setup also checks the configured async-flush floor and refuses a corpus that is too small.
  *
  * <p>
  * Every operation is timed in single-shot mode with its untimed preparation in an invocation-level
@@ -104,7 +103,7 @@ import java.util.concurrent.TimeUnit;
 @Fork(value = 1,
     jvmArgs = {"--add-opens=java.base/sun.nio.ch=ALL-UNNAMED", "--add-opens=java.base/java.nio=ALL-UNNAMED",
         "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED", "--enable-preview",
-        "-Ddisable.single.threaded.check", "-Dsirix.allocator.maxSize=256M", "-Xms2g", "-Xmx8g"})
+        "-Ddisable.single.threaded.check", "-Dsirix.allocator.maxSize=2G", "-Xms2g", "-Xmx8g"})
 public class DescendantCountWriteBenchmark {
 
   /** Names the arm a fork measures: {@code baseline} or {@code candidate}. Required. */
@@ -137,12 +136,8 @@ public class DescendantCountWriteBenchmark {
   /** TXN-908 benchmark 2: the corpus is at least this many times the storage-epoch bound. */
   static final int EPOCH_BOUND_MULTIPLE = 8;
 
-  /** The floor of the storage-epoch bound, {@code sirix.asyncFlush.maxLogEntries}' default. */
-  static final int EPOCH_BOUND_FLOOR_PAGES = 16;
-
-  static final double EPOCH_BUDGET_SHARE = 0.125d;
-
-  static final long RECORD_PAGE_FRAME_BYTES = 1L << 16;
+  /** Fixed on both arms independently of the memory needed by the baseline's hash repair. */
+  static final int IMPORT_EPOCH_BOUND_PAGES = 512;
 
   private static final String RESOURCE = "doc";
 
@@ -269,11 +264,12 @@ public class DescendantCountWriteBenchmark {
 
     @Setup(Level.Trial)
     public void corpus() throws Exception {
+      final int boundPages = StorageEpochBenchmarkSupport.setBound(IMPORT_EPOCH_BOUND_PAGES);
+      requireAtLeastEightEpochBounds(boundPages);
       directory = Files.createTempDirectory("sirix-jmh-txn908-import");
       corpus = "JSON".equals(model)
           ? jsonImportCorpus()
           : xmlImportCorpus();
-      requireAtLeastEightEpochBounds();
     }
 
     @Setup(Level.Invocation)
@@ -291,8 +287,12 @@ public class DescendantCountWriteBenchmark {
 
     @TearDown(Level.Trial)
     public void close() {
-      if (store != null) {
-        store.close();
+      try {
+        if (store != null) {
+          store.close();
+        }
+      } finally {
+        StorageEpochBenchmarkSupport.setBound(0);
       }
     }
   }
@@ -431,16 +431,13 @@ public class DescendantCountWriteBenchmark {
     return xml.append("</r>").toString();
   }
 
-  /** Refuses a corpus smaller than eight storage-epoch bounds of the running allocator. */
-  static void requireAtLeastEightEpochBounds() {
-    final long budget = FrameSlotAllocator.getInstance().getMaxBufferSize();
-    final long boundPages =
-        Math.max(EPOCH_BOUND_FLOOR_PAGES, (long) (budget * EPOCH_BUDGET_SHARE) / RECORD_PAGE_FRAME_BYTES);
+  /** Refuses a corpus smaller than eight configured storage-epoch bounds. */
+  static void requireAtLeastEightEpochBounds(final long boundPages) {
     final long corpusPages = (long) IMPORT_ITEMS * IMPORT_SLOTS_PER_ITEM / Constants.NDP_NODE_COUNT;
     if (corpusPages < EPOCH_BOUND_MULTIPLE * boundPages) {
       throw new IllegalStateException("TXN-908 benchmark 2: the corpus fills " + corpusPages
           + " record pages, fewer than " + EPOCH_BOUND_MULTIPLE + " x the storage-epoch bound of " + boundPages
-          + " pages for an off-heap budget of " + budget + " bytes; run the fork with -Dsirix.allocator.maxSize=256M");
+          + " pages; lower sirix.asyncFlush.maxLogEntries to at most " + IMPORT_EPOCH_BOUND_PAGES);
     }
   }
 

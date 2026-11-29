@@ -35,10 +35,12 @@ A `regression` refuses the change. An `unstable` case is not acceptance: open th
 CONV-302 and answer it by a new run. If benchmark 1 or 3 cannot pass, TXN-902's per-operation design is
 reconsidered with the captain (option Q1 B). No bound is widened.
 
-The bulk import's corpus fills at least eight storage-epoch bounds: the fork fixes
-`-Dsirix.allocator.maxSize=256M` (a bound of 512 record pages) and imports 1,500,000 items of three
-record slots each; the benchmark refuses to run if the running allocator would make the corpus smaller
-than that.
+The bulk import's corpus fills at least eight storage-epoch bounds: setup fixes the bound at 512
+record pages through `NodeStorageEngineWriter.setStorageEpochLogEntryCountForTesting` on both arms
+and imports 1,500,000 items of three record slots each. The fork separately fixes
+`-Dsirix.allocator.maxSize=2G` so the baseline's post-import hash repair can finish without exhausting
+the allocator. This extra memory does not change the epoch bound. Setup refuses a configured
+`sirix.asyncFlush.maxLogEntries` floor that makes the corpus smaller than eight bounds.
 
 ## Running it
 
