@@ -184,6 +184,9 @@ public final class RetiredStoreFlag {
     final String namespace = declared != null && !declared.isEmpty() ? declared
         : prefix == null || prefix.isEmpty() ? namespaces.getDefaultFunctionNamespace() : namespaces.resolve(prefix);
     if (Namespaces.DEFAULT_FN_NSURI.equals(namespace)) {
+      if (NAMES.contains(name.getLocalName())) {
+        return JSONFun.JSON_NSURI;
+      }
       final var resolved = new Functions().resolve(new QNm(namespace, name.getLocalName()), arity);
       return resolved == null ? namespace : resolved.getName().getNamespaceURI();
     }

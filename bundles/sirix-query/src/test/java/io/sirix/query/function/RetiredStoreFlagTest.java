@@ -194,10 +194,11 @@ final class RetiredStoreFlagTest {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
-        assertEquals("ok", run(chain, context, "declare namespace json = 'urn:app'; "
-            + "declare function json:store($a,$b,$c,$d) { 'ok' }; json:store(1,2,3,true())"));
-        assertEquals("", run(chain, context, "declare namespace app = 'urn:app'; "
-            + "declare function app:true() { {} }; jn:store('db','added','{}',app:true())"));
+        for (final String name : List.of("store", "load")) {
+          assertEquals("1", run(chain, context, "declare function local:" + name
+              + "($a,$b,$c,$d) { $a }; local:" + name + "(1,2,3,true())"));
+        }
+        assertEquals("", run(chain, context, "declare function local:true() { {} }; jn:store('db','added','{}',local:true())"));
         for (final String namespace : List.of("http://jsoniq.org/functions", "https://sirix.io/xml")) {
           final QueryException refused = assertThrows(QueryException.class, () -> new Query(chain,
               "declare namespace db = '" + namespace + "'; db:store('db','r','ignored',true())"));
@@ -213,6 +214,31 @@ final class RetiredStoreFlagTest {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
         final QueryException refused = assertThrows(QueryException.class,
             () -> new Query(chain, "store('db','added','{}',true())"));
+        assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
+      }
+    });
+  }
+
+  @Test
+  void localFunctionsAreNotRefusedInAnXmlQuery() {
+    withXmlDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+        for (final String name : List.of("store", "load")) {
+          assertEquals("1", run(chain, context, "declare function local:" + name
+              + "($a,$b,$c,$d) { $a }; local:" + name + "(1,2,3,true())"));
+        }
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"store", "load"})
+  void unprefixedObsoleteAritiesHaveTheMigrationMessage(final String name) {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final QueryException refused = assertThrows(QueryException.class,
+            () -> new Query(chain, name + "('db','r','{}',true(),{})"));
         assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
       }
     });

@@ -4,6 +4,7 @@
 package io.sirix.access;
 
 import io.sirix.access.InMemoryLifetimeFixture.Model;
+import io.sirix.access.trx.node.AbstractResourceSession;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.sirix.api.Database;
@@ -22,8 +23,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.OpenOption;
+import java.nio.file.AccessDeniedException;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.List;
 import java.util.Set;
+import java.util.HashSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -521,6 +527,184 @@ final class ResourceReplacementTest {
             .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(name)))).build()));
     try (ResourceSession<?, ?> session = database.beginResourceSession(name)) {
       commitFirstValue(session, Model.JSON, value);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "ord"})
+  void aTornDecisionWriteLeavesTheDatabaseOpenable(final String partial) throws IOException {
+    buildInterruptedPublish(InterruptedPublish.STAGED_WITHOUT_RECORD);
+    final Path staged = resourceDirectories().stream()
+        .filter(path -> ReplacementNames.isStagedName(path.getFileName().toString())).findFirst().orElseThrow();
+    final AssertionError crash = new AssertionError("interrupted decision write");
+    try (MockedStatic<Files> files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+      files.when(() -> Files.writeString(any(Path.class), any(CharSequence.class), eq(StandardCharsets.UTF_8),
+          any(OpenOption[].class))).thenAnswer(call -> {
+            Files.write(call.getArgument(0, Path.class), partial.getBytes(StandardCharsets.UTF_8));
+            throw crash;
+          });
+      assertThrows(AssertionError.class, () -> ReplacementNames.writePublishMarker(staged, TARGET));
+    }
+    assertSurvivesReopen(OLD, 1);
+    assertNoLeftovers();
+  }
+
+  @Test
+  void anUnreadableRecoveryDirectoryRefusesAdmissionUntilItCanBeScanned() {
+    buildInterruptedPublish(InterruptedPublish.RECORDED_AFTER_THE_MOVE);
+    try (MockedStatic<Files> files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+      files.when(() -> Files.list(dataDirectory())).thenThrow(new AccessDeniedException(dataDirectory().toString()));
+      assertThrows(SirixIOException.class, () -> {
+        try (Database<? extends ResourceSession<?, ?>> ignored = open(Model.JSON, databasePath)) {
+          throw new AssertionError("unresolved database must not be admitted");
+        }
+      });
+    }
+    assertSurvivesReopen(NEW, 1);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @Timeout(30)
+  void replacementLifecycleLetsAdmittedCallbacksReadMetadata(final boolean publish) throws Exception {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      stage(database, "other", OLD);
+      final CountDownLatch ready = new CountDownLatch(1);
+      final CountDownLatch invoke = new CountDownLatch(1);
+      final CountDownLatch entered = new CountDownLatch(1);
+      final CountDownLatch inspect = new CountDownLatch(1);
+      final CompletableFuture<Void> changed = new CompletableFuture<>();
+      final CompletableFuture<Void> read = new CompletableFuture<>();
+      final AtomicInteger delivered = new AtomicInteger();
+      final Set<Integer> deliveredRevisions = new HashSet<>();
+      final Thread lifecycle = new Thread(() -> {
+        try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+          stage(database, replacement.stagedResourceName(), NEW);
+          final ResourceSession<?, ?> retained = database.beginResourceSession(replacement.stagedResourceName());
+          ready.countDown();
+          invoke.await();
+          if (publish) {
+            replacement.publish();
+          } else {
+            replacement.close();
+          }
+          assertTrue(retained.isClosed());
+          changed.complete(null);
+        } catch (final Throwable failure) {
+          changed.completeExceptionally(failure);
+        }
+      });
+      lifecycle.start();
+      try (ResourceSession<?, ?> other = database.beginResourceSession("other")) {
+        assertTrue(ready.await(10, TimeUnit.SECONDS));
+        final AbstractResourceSession<?, ?> notifications = (AbstractResourceSession<?, ?>) other;
+        final int firstRevision = other.getMostRecentRevisionNumber() + 1;
+        notifications.addRevisionListener(revision -> {
+          try {
+            deliveredRevisions.add(revision);
+            if (delivered.getAndIncrement() == 0) {
+              entered.countDown();
+              assertTrue(inspect.await(10, TimeUnit.SECONDS));
+            }
+            assertTrue(database.existsResource(TARGET));
+            assertEquals(Set.of(TARGET, "other"), resourceNames(database));
+            read.complete(null);
+          } catch (final Throwable failure) {
+            read.completeExceptionally(failure);
+          }
+        });
+        InMemoryLifetimeFixture.commitNextValue(other, Model.JSON, 2, "next");
+        assertTrue(entered.await(10, TimeUnit.SECONDS));
+        InMemoryLifetimeFixture.commitNextValue(other, Model.JSON, 2, "queued");
+        invoke.countDown();
+        while (!changed.isDone() && lifecycle.getState() != Thread.State.TIMED_WAITING) {
+          Thread.yield();
+        }
+        assertFalse(changed.isDone());
+        inspect.countDown();
+        read.get(10, TimeUnit.SECONDS);
+        changed.get(10, TimeUnit.SECONDS);
+        for (int revision = firstRevision; revision <= other.getMostRecentRevisionNumber(); revision++) {
+          assertTrue(deliveredRevisions.contains(revision), "every published revision must reach the listener");
+        }
+      } finally {
+        invoke.countDown();
+        inspect.countDown();
+        lifecycle.join(10000);
+      }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(publish ? NEW : OLD, firstValue(session));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2})
+  void splitCompanionMovesAreResolvedBeforePublication(final int cut) {
+    createDatabase(Model.JSON, databasePath);
+    final String staged = ReplacementNames.stagedName(TARGET);
+    final String superseded = ReplacementNames.supersededName(TARGET);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      stage(database, "pending", NEW);
+      stage(database, "old-companion", "old-derived");
+      stage(database, "new-companion", "new-derived");
+    }
+    renameResource("pending", staged);
+    ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+    if (cut != 0) {
+      renameResource(TARGET, superseded);
+    }
+    renameResource("old-companion", (cut == 2 ? TARGET : superseded) + "$derived");
+    renameResource("new-companion", (cut == 1 ? TARGET : staged) + "$derived");
+    assertSurvivesReopen(NEW, 1);
+    assertNoLeftovers();
+    renameResource(TARGET + "$derived", "observed");
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
+        ResourceSession<?, ?> session = database.beginResourceSession("observed")) {
+      assertEquals("new-derived", firstValue(session));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void replacementPreservesExternalKeysWithTheSameResourceBasename(final boolean derived) {
+    createDatabase(Model.JSON, databasePath);
+    final Path keyOwner = databasePath.resolve("key-owner");
+    createDatabase(Model.JSON, keyOwner);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, keyOwner)) {
+      createEncryptedResource(database, TARGET, OLD);
+    }
+    final Path external = keyOwner.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(TARGET);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(replacement.stagedResourceName())
+            .storageType(StorageType.FILE_CHANNEL).buildPathSummary(false)
+            .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(external)));
+        if (derived) {
+          builder.validTimePaths("lo", "hi");
+        }
+        assertTrue(database.createResource(builder.build()));
+        try (ResourceSession<?, ?> session = database.beginResourceSession(replacement.stagedResourceName())) {
+          commitFirstValue(session, Model.JSON, NEW);
+          if (derived) {
+            ((AbstractResourceSession<?, ?>) session).enableDerivedIndexes();
+          }
+        }
+        replacement.publish();
+      }
+    }
+    assertSurvivesReopen(NEW, 1);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
+        ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+      assertTrue(session.getResourceConfig().byteHandlePipeline.getComponents().contains(new Encryptor(external)));
+    }
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, keyOwner);
+        ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+      assertEquals(OLD, firstValue(session));
     }
   }
 

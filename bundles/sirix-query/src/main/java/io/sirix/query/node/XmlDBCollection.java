@@ -94,6 +94,8 @@ public interface XmlDBCollection extends TemporalNodeCollection<AbstractTemporal
 
   void addAll(List<NodeSubtreeParser> parsers);
 
+  void releaseResourceSession(String resourceName);
+
   @Override
   void close();
 }

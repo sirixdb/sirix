@@ -151,7 +151,7 @@ tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceO
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
 class = "io.sirix.query.node.XmlDBCollectionImpl"
-tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest"]
+tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest"]
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
@@ -161,11 +161,11 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 # classes is specified by one suite whose name matches none of them.
 [[association]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
-tests = ["io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
+tests = ["io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlCreate"
-tests = ["io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
+tests = ["io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonCreate"
@@ -333,7 +333,7 @@ tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.io.DropResource"
-tests = ["io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest"]
+tests = ["io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest", "io.sirix.query.function.xml.io.ReplaceResourceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreatePreconditions"

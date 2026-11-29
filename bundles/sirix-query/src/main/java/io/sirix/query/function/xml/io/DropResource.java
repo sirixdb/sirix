@@ -12,7 +12,6 @@ import io.sirix.query.MutationAuthorization;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
-import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.node.XmlDBStore;
 
 /**
@@ -69,13 +68,8 @@ public final class DropResource extends AbstractFunction {
       throw new QueryException(XMLFun.ERR_RESOURCE_NOT_FOUND, "Resource '%s' does not exist in database '%s'",
           resourceName, collectionName);
     }
-    // Release the session this store holds for the resource before removing it, and remove it
-    // through the collection so its cached documents go with it, as jn:drop-resource does.
-    final long id;
-    try (final XmlResourceSession session = collection.getDocument(resourceName).getTrx().getResourceSession()) {
-      id = session.getResourceConfig().getID();
-    }
-    collection.remove(id);
+    collection.releaseResourceSession(resourceName);
+    collection.getDatabase().removeResource(resourceName);
     return null;
   }
 

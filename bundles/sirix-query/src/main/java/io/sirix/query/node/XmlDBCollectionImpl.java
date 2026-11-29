@@ -217,12 +217,18 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     if (documentID >= 0) {
       final String resourceName = database.getResourceName((int) documentID);
       if (resourceName != null) {
+        releaseResourceSession(resourceName);
         database.removeResource(resourceName);
-
-        removeFromDocumentDataToXmlDBNodes(resourceName);
-        removeFromInstantDocumentDataToXmlDBNode(resourceName);
       }
     }
+  }
+
+  @Override
+  public void releaseResourceSession(final String resourceName) {
+    requireNonNull(resourceName);
+    removeFromDocumentDataToXmlDBNodes(resourceName);
+    removeFromInstantDocumentDataToXmlDBNode(resourceName);
+    database.beginResourceSession(resourceName).close();
   }
 
   private void removeFromInstantDocumentDataToXmlDBNode(String resourceName) {

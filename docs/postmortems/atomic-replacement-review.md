@@ -32,7 +32,55 @@
 - Verification command: `./gradlew :sirix-core:test --tests io.sirix.access.ResourceReplacementTest
   :sirix-query:test --tests io.sirix.query.function.RetiredStoreFlagTest
   --tests io.sirix.query.function.jn.io.ReplaceResourceTest`.
-- Verification result: 88 focused engine/query cases passed, with no failures or skips.\n- Vision check: preserves the engine's bytes, result and historical-read contracts during the
+- Verification result: 88 focused engine/query cases passed, with no failures or skips.
+- Vision check: preserves the engine's bytes, result and historical-read contracts during the
   captain-approved explicit history replacement; introduces no new product default.
 - Lesson: see [Lessons](../LESSONS.md). Mutation execution remains owned by the outer validation
   phase; associations include the new regression coverage.
+
+
+## Follow-up: recovery, notification, cache and upload ownership
+
+- Findings R2–R6 and R10 were rechecked against HEAD: their persistent-staging guard, exact
+  decision-name check, listing monitor, restoration and ID registration are present and retain
+  their behavior tests.
+- R11: direct marker creation exposed empty or partial records after a crash. The decision is now
+  written and forced as a temporary file, then atomically installed. A partial-write fault at the
+  filesystem boundary must leave the old resource readable through two fresh database opens.
+- R12: publication and discard held the metadata monitor while session closure waited for callbacks
+  that were allowed to read metadata. Retirement now encloses monitor acquisition. Publish/discard
+  tests retain a staged session and two pending notifications, and require both metadata reads and
+  lifecycle completion without dropping the queued callback.
+- R13: cached revision and timestamp nodes outlived their closed session. Collection-owned release
+  now evicts both caches before closure, shared by replace, replace-from, drop and collection remove.
+  Tests read both histories after successful replacement and after a mutation another holder refuses.
+- R14: database creation and XML upload preceded the precondition. Missing-database preparation now
+  checks under its database gate; XML upload acquisition is inside the existing authorized resource
+  hold. HTTP tests send headers without a body and require 412 before body arrival, with no database
+  directory; upload tests assert no upload is acquired for authorization/precondition refusal.
+- R15: rollback could strand a companion at an absent target while its source was superseded.
+  Replay reconciles that split before moving staging. A failed replay with no restored target retains
+  its decision for the next open rather than discarding staging. Three persisted split states cover
+  forward movement, rollback and restoration, checking the published source and companion content.
+- R16: basename matching mistook an external key owner for the resource being relocated. Comparison
+  now uses the full canonical parent and family path. Source and derived replacement tests use a key
+  owned by another database under the same resource basename, and assert both databases remain readable.
+- R17: a failed directory scan was reported as empty. All recovery scans now propagate failure,
+  including a missing resource directory; admission remains refused until a later successful scan.
+- R9 correction: unprefixed JSONiq store/load calls keep the migration refusal, including obsolete
+  arities. Local user functions with those names compile normally in JSON and XML contexts; the
+  language references and limits of pre-analysis resolution are recorded beside the contract.
+- Test oracles: TXN-405, REST-217, the approved migration contract and explicit external-key ownership;
+  faults target filesystem and transport boundaries, never implementation source text. This review
+  round applies all corrections before its focused run; the outer phases own mutation/lint/CI.
+
+
+The companion tests also exposed two sibling boundaries: snapshot cleanup could revisit a companion
+already removed with its source, and reservation checks treated a staged source's internal companion
+as unowned. Cleanup now skips paths already removed in that snapshot; internal create/open resolves
+companion ownership through the staged source while user entry points still refuse derived names.
+Notification coverage checks delivery of each published revision, without imposing an unrelated
+notification-cardinality rule on the engine.
+
+Focused follow-up verification passed 152 cases with no failures or skips: io.sirix.access.ResourceReplacementTest (45), io.sirix.query.function.RetiredStoreFlagTest (40), io.sirix.query.function.xml.io.ReplaceResourceTest (13), io.sirix.query.function.ReplaceAndDropAuthorizationTest (9), io.sirix.rest.crud.PutPreconditionHttpTest (20), io.sirix.rest.crud.XmlCreateUploadCleanupTest (4), io.sirix.rest.crud.CreateOrReplacePreconditionTest (9), io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest (12).
+The engine/query classes ran through filtered test tasks with unrelated lifecycle dependencies omitted in a temporary worktree-local init script; the REST classes ran through the existing filtered offlineTest task. The temporary script was removed after verification. Full test, lint and mutation gates remain with the outer executor.

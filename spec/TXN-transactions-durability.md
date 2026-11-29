@@ -324,6 +324,12 @@ name with no staged resource, no superseded resource and no publish record left:
 | no staged resource, target absent, superseded resource present | nothing was published: restore the superseded resource under the target name |
 | a publish record inside the target | the publish got through: remove the record |
 
+A publish decision MUST appear atomically as a complete record; an interrupted temporary record
+MUST be treated as no decision. Recovery MUST reconcile a companion stranded by a forward move,
+rollback or restoration before publishing its source. Every recovery directory scan MUST succeed
+before a database handle is admitted. Notification callbacks MUST quiesce before publication or
+discard acquires the database monitor, so supported callback metadata reads can finish.
+
 Staging MUST use persistent storage. Encryption key resolution MUST follow a resource and its
 derived companion through publication and recovery. Decision records MUST preserve the exact target
 name and agree with the staged name before any relocation. Resource listings and name/id lookups

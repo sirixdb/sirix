@@ -9,8 +9,11 @@ import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.ext.web.client.WebClient
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.vertx.kotlin.coroutines.coAwait
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
@@ -21,6 +24,8 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
+import java.nio.file.Files
+import java.net.Socket
 
 /**
  * REST-217 over the HTTP route (spec/REST-api.md#rest-217--resource-create-or-replace-preconditions):
@@ -79,7 +84,7 @@ class PutPreconditionHttpTest {
         withHttp { client, port ->
             val refused = put(client, port, xml, body(xml), "If-Match" to "*")
             assertEquals(412, refused.statusCode(), refused.bodyAsString())
-            assertAbsent(xml)
+            assertAbsent()
 
             assertEquals(201, put(client, port, xml, body(xml)).statusCode())
             assertEquals(200, put(client, port, xml, replacement(xml), "If-Match" to "*").statusCode())
@@ -187,15 +192,29 @@ class PutPreconditionHttpTest {
         }
     }
 
-    /** A refused create must not leave a resource behind. */
-    private fun assertAbsent(xml: Boolean) {
+    private fun assertAbsent() {
         val path = directory.resolve("sirix-data/auth")
-        if (!Databases.existsDatabase(path)) {
-            return
-        }
-        val database = if (xml) Databases.openXmlDatabase(path) else Databases.openJsonDatabase(path)
-        database.use {
-            assertTrue(it.listResources().isEmpty(), "a refused create must not leave a resource: ${it.listResources()}")
+        assertFalse(Databases.existsDatabase(path), "a refused PUT must not create a database")
+        assertFalse(Files.exists(path), "a refused PUT must not leave a database directory")
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun aRefusedPreconditionAnswersBeforeTheBodyArrives(xml: Boolean) = runBlocking {
+        withHttp { _, port ->
+            val status = withContext(Dispatchers.IO) {
+                Socket("127.0.0.1", port).use { socket ->
+                    socket.soTimeout = 10000
+                    val headers = "PUT /auth/doc HTTP/1.1\r\nHost: localhost\r\n" +
+                        "Content-Type: " + (if (xml) "application/xml" else "application/json") +
+                        "\r\nContent-Length: 10000\r\nIf-Match: *\r\nConnection: close\r\n\r\n"
+                    socket.getOutputStream().write(headers.toByteArray(Charsets.US_ASCII))
+                    socket.getOutputStream().flush()
+                    socket.getInputStream().bufferedReader(Charsets.US_ASCII).readLine()
+                }
+            }
+            assertEquals("412", status.split(" ")[1], status)
+            assertAbsent()
         }
     }
 

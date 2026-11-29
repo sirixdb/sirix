@@ -34,6 +34,7 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Tag
@@ -54,8 +55,8 @@ class XmlCreateUploadCleanupTest {
     lateinit var directory: Path
 
     @ParameterizedTest
-    @CsvSource("false,false", "true,false", "true,true")
-    fun bufferedUploadIsReleasedOnSuccessRefusalAndCancellation(allowed: Boolean, cancelled: Boolean) {
+    @CsvSource("false,false,false", "true,false,false", "true,true,false", "true,false,true")
+    fun bufferedUploadIsReleasedOnSuccessRefusalAndCancellation(allowed: Boolean, cancelled: Boolean, precondition: Boolean) {
         val path = directory.resolve("auth")
         Databases.createXmlDatabase(DatabaseConfiguration(path))
         Databases.openXmlDatabase(path).use { database ->
@@ -84,6 +85,7 @@ class XmlCreateUploadCleanupTest {
             `when`(vertx.fileSystem()).thenReturn(fileSystem)
             val request = mock(HttpServerRequest::class.java)
             `when`(request.pause()).thenReturn(request)
+            `when`(request.getHeader("If-None-Match")).thenReturn(if (precondition) "*" else null)
             val buffered = AtomicReference(Buffer.buffer("<replacement/>"))
             // A paused transport may deliver all buffered bytes immediately when resumed.
             // Without a registered consumer that delivery is lost; a pipe owns subsequent flow.
@@ -113,22 +115,26 @@ class XmlCreateUploadCleanupTest {
                 assertThrows(CancellationException::class.java) {
                     runBlocking(execution) { XmlCreate(directory).insertResource(path, "doc", context) }
                 }
-            } else if (allowed) {
+            } else if (allowed && !precondition) {
                 runBlocking(execution) { XmlCreate(directory).insertResource(path, "doc", context) }
             } else {
                 val refusal = assertThrows(HttpException::class.java) {
                     runBlocking(execution) { XmlCreate(directory).insertResource(path, "doc", context) }
                 }
-                assertEquals(403, refusal.statusCode)
+                assertEquals(if (precondition) 412 else 403, refusal.statusCode)
             }
-            assertNotNull(uploaded.get())
-            assertFalse(Files.exists(uploaded.get()), "a refused PUT must release its upload")
+            if (allowed && !precondition) {
+                assertNotNull(uploaded.get())
+                assertFalse(Files.exists(uploaded.get()), "an acquired upload must be released")
+            } else {
+                assertNull(uploaded.get(), "a refused PUT must not acquire an upload")
+            }
             Databases.openXmlDatabase(path).use { database ->
                 database.beginResourceSession("doc").use { session ->
                     assertEquals(1, session.mostRecentRevisionNumber)
                     session.beginNodeReadOnlyTrx().use { reader ->
                         reader.moveToFirstChild()
-                        assertEquals(if (allowed && !cancelled) "replacement" else "original", reader.name.localName)
+                        assertEquals(if (allowed && !cancelled && !precondition) "replacement" else "original", reader.name.localName)
                     }
                 }
             }

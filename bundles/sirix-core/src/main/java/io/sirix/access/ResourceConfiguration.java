@@ -1032,14 +1032,18 @@ public final class ResourceConfiguration {
           final Path keyResource = DerivedIndexMaintainer.isDerivedResourceName(resourceName)
               ? file.resolveSibling(resourceName.substring(0, resourceName.length() - DerivedIndexMaintainer.SUFFIX.length()))
               : file;
-          final String originalName = encryptor.getResourcePath().getFileName().toString();
-          final String currentName = keyResource.getFileName().toString();
-          final String originalTarget = ReplacementNames.targetOf(originalName);
-          final String currentTarget = ReplacementNames.targetOf(currentName);
-          final String originalIdentity = originalTarget == null ? originalName : originalTarget;
-          final String currentIdentity = currentTarget == null ? currentName : currentTarget;
-          handlerList.add((originalTarget != null || currentTarget != null) && originalIdentity.equals(currentIdentity)
-              ? new Encryptor(keyResource) : handler);
+          final Path originalPath = encryptor.getResourcePath().toAbsolutePath().normalize();
+          final String originalTarget = ReplacementNames.targetOf(originalPath.getFileName().toString());
+          final String currentTarget = ReplacementNames.targetOf(keyResource.getFileName().toString());
+          if (originalTarget == null && currentTarget == null) {
+            handlerList.add(handler);
+          } else {
+            final Path originalFamily = originalPath.getParent().toRealPath()
+                .resolve(originalTarget == null ? originalPath.getFileName().toString() : originalTarget);
+            final Path currentFamily = keyResource.toAbsolutePath().getParent().toRealPath()
+                .resolve(currentTarget == null ? keyResource.getFileName().toString() : currentTarget);
+            handlerList.add(originalFamily.equals(currentFamily) ? new Encryptor(keyResource) : handler);
+          }
         } else {
           handlerList.add(handler);
         }

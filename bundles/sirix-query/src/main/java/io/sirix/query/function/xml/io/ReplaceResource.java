@@ -145,6 +145,6 @@ public final class ReplaceResource extends AbstractFunction {
    * way before removing a resource.
    */
   static void releaseSession(final XmlDBCollection collection, final String resourceName) {
-    collection.getDocument(resourceName).getTrx().getResourceSession().close();
+    collection.releaseResourceSession(resourceName);
   }
 }

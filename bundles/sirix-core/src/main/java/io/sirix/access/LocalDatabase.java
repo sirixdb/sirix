@@ -212,7 +212,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
     if (!Files.exists(resourcePath) || hiddenInMemoryLeftovers.contains(canonicalName)
         || InMemoryResources.isRetiredResourceName(canonicalName)
-        || (ReplacementNames.isReplacementName(canonicalName) && !reservedReplacements.containsKey(canonicalName))) {
+        || (ReplacementNames.isReplacementName(canonicalName) && !isReservedReplacement(canonicalName))) {
       throw new SirixUsageException("Resource could not be opened (since it was not created?) at location",
           resourcePath.toString());
     }
@@ -571,6 +571,12 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * Refuse reserved resource names: derived-index names for a user store, and the retirement marker
    * of retirement tombstones (TXN-615, TXN-616).
    */
+  private boolean isReservedReplacement(final String name) {
+    final String source = DerivedIndexMaintainer.isDerivedResourceName(name)
+        ? name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length()) : name;
+    return reservedReplacements.containsKey(source);
+  }
+
   private void requireCreatableResourceName(final ResourceConfiguration resourceConfig, final boolean hasUserStore) {
     if (hasUserStore && DerivedIndexMaintainer.isDerivedResourceName(canonicalResourceName(resourceConfig.getName()))) {
       throw new SirixUsageException("Derived resource names are reserved");
@@ -579,7 +585,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       throw new SirixUsageException("Resource names containing " + InMemoryResources.RETIRED_MARKER + " are reserved");
     }
     final String name = canonicalResourceName(resourceConfig.getName());
-    if (ReplacementNames.isReplacementName(name) && !reservedReplacements.containsKey(name)) {
+    if (ReplacementNames.isReplacementName(name) && !isReservedReplacement(name)) {
       throw new SirixUsageException("Resource names of a replacement are reserved: " + name);
     }
   }
@@ -857,17 +863,21 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * before the record leaves the replaced resource in place; one after it leaves a state the next
    * open completes (TXN-405).
    */
-  private synchronized void publishResourceReplacement(final String target, final String staged) {
-    assertAcceptingResources();
-    final Path stagedPath = resourceDirectory(staged);
-    if (!Files.exists(stagedPath) || ResourceConfiguration.ResourcePaths.compareStructure(stagedPath) != 0) {
-      throw new SirixUsageException("No content was staged for the replacement of", target);
+  private void publishResourceReplacement(final String target, final String staged) {
+    try (var retirement = notifications.retire()) {
+      synchronized (this) {
+        assertAcceptingResources();
+        final Path stagedPath = resourceDirectory(staged);
+        if (!Files.exists(stagedPath) || ResourceConfiguration.ResourcePaths.compareStructure(stagedPath) != 0) {
+          throw new SirixUsageException("No content was staged for the replacement of", target);
+        }
+        requireNoOpenResourceSessions(resourceDirectory(target), target);
+        closeResourceSessions(stagedPath);
+        requirePersistentStaging(stagedPath);
+        ReplacementNames.writePublishMarker(stagedPath, target);
+        completeResourceReplacement(staged, target);
+      }
     }
-    requireNoOpenResourceSessions(resourceDirectory(target), target);
-    closeResourceSessions(stagedPath);
-    requirePersistentStaging(stagedPath);
-    ReplacementNames.writePublishMarker(stagedPath, target);
-    completeResourceReplacement(staged, target);
   }
 
   /**
@@ -878,6 +888,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     final Path stagedPath = resourceDirectory(staged);
     requirePersistentStaging(stagedPath);
     final Path targetPath = resourceDirectory(target);
+    reconcileSupersededCompanion(target);
     final String superseded = Files.exists(targetPath) ? ReplacementNames.supersededName(target) : null;
     try {
       if (superseded != null) {
@@ -890,7 +901,11 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
           if (superseded != null && Files.exists(resourceDirectory(superseded))) {
             moveResource(superseded, target);
           }
-          ReplacementNames.removePublishMarker(stagedPath);
+          if (Files.exists(targetPath)) {
+            ReplacementNames.removePublishMarker(stagedPath);
+          } else {
+            replacementFailure = failure;
+          }
         } catch (final RuntimeException restorationFailure) {
           failure.addSuppressed(restorationFailure);
           replacementFailure = failure;
@@ -903,6 +918,22 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     reservedReplacements.remove(staged);
   }
 
+  private void reconcileSupersededCompanion(final String target) {
+    final Path targetPath = resourceDirectory(target);
+    final Path companion = derivedCompanion(targetPath);
+    if (Files.exists(targetPath) || Files.notExists(companion)) {
+      return;
+    }
+    for (final Path resource : resourceDirectoryEntries()) {
+      final String name = resource.getFileName().toString();
+      if (ReplacementNames.isSupersededName(name) && !DerivedIndexMaintainer.isDerivedResourceName(name)
+          && target.equals(ReplacementNames.targetOf(name)) && Files.notExists(derivedCompanion(resource))) {
+        moveDirectory(companion, derivedCompanion(resource));
+        return;
+      }
+    }
+  }
+
   private void requirePersistentStaging(final Path stagedPath) {
     if (ResourceConfiguration.deserialize(stagedPath).storageType == StorageType.IN_MEMORY
         || knownInMemoryResources.containsKey(stagedPath) || InMemoryResources.isInMemoryOwned(stagedPath)) {
@@ -911,16 +942,20 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   /** Discard an unpublished staging resource and its derived state. */
-  private synchronized void discardStagedResource(final String staged) {
-    final Path stagedPath = resourceDirectory(staged);
-    if (Files.notExists(stagedPath)) {
-      return;
-    }
-    closeResourceSessions(stagedPath);
-    if (knownInMemoryResources.containsKey(stagedPath) || InMemoryResources.isInMemoryOwned(stagedPath)) {
-      retireInMemoryResource(stagedPath, staged);
-    } else {
-      removeResourceDirectory(stagedPath);
+  private void discardStagedResource(final String staged) {
+    try (var retirement = notifications.retire()) {
+      synchronized (this) {
+        final Path stagedPath = resourceDirectory(staged);
+        if (Files.notExists(stagedPath)) {
+          return;
+        }
+        closeResourceSessions(stagedPath);
+        if (knownInMemoryResources.containsKey(stagedPath) || InMemoryResources.isInMemoryOwned(stagedPath)) {
+          retireInMemoryResource(stagedPath, staged);
+        } else {
+          removeResourceDirectory(stagedPath);
+        }
+      }
     }
   }
 
@@ -1008,7 +1043,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   private void removeSupersededResources(final String target) {
     for (final Path resource : resourceDirectoryEntries()) {
       final String name = resource.getFileName().toString();
-      if (ReplacementNames.isSupersededName(name) && target.equals(ReplacementNames.targetOf(name))) {
+      if (ReplacementNames.isSupersededName(name) && target.equals(ReplacementNames.targetOf(name))
+          && !Files.notExists(resource)) {
         removeResourceDirectory(resource);
       }
     }
@@ -1034,14 +1070,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * superseded resource is removed when its target is back or restored when it is the only copy.
    */
   synchronized void recoverInterruptedReplacements() {
-    final Path data = dataDirectory();
-    if (Files.notExists(data)) {
-      return;
-    }
-    // A database whose resource directory cannot be read is unusable anyway, and refusing to open
-    // it here would replace the error its own discovery scan reports. The next open that can read
-    // the directory resolves what an interrupted publish left.
-    final List<Path> entries = listableResourceDirectoryEntries();
+    final List<Path> entries = resourceDirectoryEntries();
     for (final Path resource : entries) {
       final String name = resource.getFileName().toString();
       if (!ReplacementNames.isStagedName(name) || DerivedIndexMaintainer.isDerivedResourceName(name)) {
@@ -1055,7 +1084,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         completeResourceReplacement(name, recordedTarget);
       }
     }
-    for (final Path resource : listableResourceDirectoryEntries()) {
+    for (final Path resource : resourceDirectoryEntries()) {
       final String name = resource.getFileName().toString();
       if (!ReplacementNames.isSupersededName(name) || DerivedIndexMaintainer.isDerivedResourceName(name)) {
         continue;
@@ -1074,7 +1103,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
     // A publish that crashed after its rename left its decision record inside the resource it
     // published. The record has done its work by then, so it goes.
-    for (final Path resource : listableResourceDirectoryEntries()) {
+    for (final Path resource : resourceDirectoryEntries()) {
       if (!ReplacementNames.isReplacementName(resource.getFileName().toString())
           && Files.exists(resource.resolve(ReplacementNames.PUBLISH_MARKER_FILE))) {
         ReplacementNames.removePublishMarker(resource);
@@ -1096,24 +1125,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
   private List<Path> resourceDirectoryEntries() {
     final Path data = dataDirectory();
-    if (Files.notExists(data)) {
-      return List.of();
-    }
     try (final Stream<Path> entries = Files.list(data)) {
       return entries.toList();
     } catch (final IOException e) {
       throw new SirixIOException("Could not list the resources of " + dbConfig.getDatabaseFile(), e);
-    }
-  }
-
-  /** The resources this instance can see, or none when the directory cannot be read right now. */
-  private List<Path> listableResourceDirectoryEntries() {
-    try {
-      return resourceDirectoryEntries();
-    } catch (final SirixIOException unreadable) {
-      logger.warn("Could not scan {} for interrupted replacements: {}", dataDirectory(),
-          unreadable.getMessage());
-      return List.of();
     }
   }
 

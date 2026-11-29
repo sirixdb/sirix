@@ -183,6 +183,17 @@ time MUST be refused with the same message before any database, resource or sour
 content is touched, rather than being read as `$options` (`jn`) or the commit message
 (`xn`).
 
+Unprefixed calls count as builtin calls, including the legacy JSON store/load shapes. JSONiq
+[§8.8 Builtin Functions](https://www.jsoniq.org/docs/Introduction_to_JSONiq/html/ch08s08.html)
+distinguishes unprefixed builtins from local and imported functions, and
+[§12.4 User-Defined Functions](https://www.jsoniq.org/docs/Introduction_to_JSONiq/html/ch12s04.html)
+requires main-query user functions to be declared and called with the local prefix.
+Thus local:store and local:load are application functions and MUST NOT receive this refusal.
+For prefixed calls the recognizer uses the namespace URI, including bindings declared in the
+parsed module. When that binding is unavailable before analysis, canonical and unprefixed legacy
+shapes retain compile-time refusal; other calls retain the before-effect runtime check. The
+recognizer does not infer general expression types or resolve imported module bodies.
+
 A retired call MUST NOT be silently reinterpreted: it MUST NOT behave as an add, a
 replace or a no-op.
 

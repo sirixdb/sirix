@@ -200,9 +200,17 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         ctx: RoutingContext
     ) {
         val dbFile = location.resolve(databaseName)
-        val context = ctx.vertx().orCreateContext
         ctx.request().pause()
-        createDatabaseIfNotExists(dbFile, context)
+        withContext(Dispatchers.IO) {
+            if (!Databases.existsDatabase(dbFile)) {
+                MutationGate.acquireDatabase(dbFile).use {
+                    if (!Databases.existsDatabase(dbFile)) {
+                        CreatePreconditions.of(ctx).check(resPathName, false)
+                        createDatabase(DatabaseConfiguration(dbFile))
+                    }
+                }
+            }
+        }
         // DON'T resume here - let insertResource/shredder handle resume AFTER setting up handlers
         insertResource(dbFile, resPathName, ctx)
     }

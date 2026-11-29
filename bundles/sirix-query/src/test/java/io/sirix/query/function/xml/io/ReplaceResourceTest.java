@@ -3,6 +3,9 @@ package io.sirix.query.function.xml.io;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.api.Database;
+import io.sirix.access.Databases;
+import io.sirix.access.User;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.xml.XMLFun;
@@ -14,8 +17,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -142,6 +148,51 @@ final class ReplaceResourceTest {
       assertTrue(run(chain, context, "xn:doc('db','first')").contains("first-2"));
       assertEquals(2, revisions(store, "first"));
       assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void replacementInvalidatesBothHistoricalReaderCaches(final boolean fromSource) {
+    withDatabase("cached-replace-" + fromSource, (chain, context, store) -> {
+      final Instant future = Instant.parse("2100-01-01T00:00:00Z");
+      assertEquals("first-1", store.lookup("db").getDocument("first", 1).getValue().stringValue());
+      assertEquals("first-2", store.lookup("db").getDocument("first", future).getValue().stringValue());
+      final String query = fromSource
+          ? "xn:replace-resource-from('db','first','" + sources.resolve("replacement.xml").toUri() + "')"
+          : "xn:replace-resource('db','first',<v>replaced</v>)";
+      run(chain, context, query);
+      final String expected = fromSource ? "from-source" : "replaced";
+      assertEquals(expected, store.lookup("db").getDocument("first", 1).getValue().stringValue());
+      assertEquals(expected, store.lookup("db").getDocument("first", future).getValue().stringValue());
+      assertEquals(1, revisions(store, "first"));
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"replace-resource", "replace-resource-from", "drop-resource"})
+  void aRefusedMutationLeavesHistoricalReadsUsable(final String operation) {
+    withDatabase("cached-refusal-" + operation, (chain, context, store) -> {
+      final Instant future = Instant.parse("2100-01-01T00:00:00Z");
+      assertEquals("first-1", store.lookup("db").getDocument("first", 1).getValue().stringValue());
+      assertEquals("first-2", store.lookup("db").getDocument("first", future).getValue().stringValue());
+      final Path databasePath = store.lookup("db").getDatabase().getDatabaseConfig().getDatabaseFile();
+      try (Database<XmlResourceSession> other = Databases.openXmlDatabase(databasePath,
+          new User("other", UUID.randomUUID()));
+          XmlResourceSession held = other.beginResourceSession("first")) {
+        final String query = switch (operation) {
+          case "replace-resource" -> "xn:replace-resource('db','first',<v>replaced</v>)";
+          case "replace-resource-from" -> "xn:replace-resource-from('db','first','"
+              + sources.resolve("replacement.xml").toUri() + "')";
+          case "drop-resource" -> "xn:drop-resource('db','first')";
+          default -> throw new AssertionError(operation);
+        };
+        assertThrows(RuntimeException.class, () -> run(chain, context, query));
+        assertEquals("first-1", store.lookup("db").getDocument("first", 1).getValue().stringValue());
+        assertEquals("first-2", store.lookup("db").getDocument("first", future).getValue().stringValue());
+        assertEquals(2, revisions(store, "first"));
+        assertEquals(2, held.getMostRecentRevisionNumber());
+      }
     });
   }
 

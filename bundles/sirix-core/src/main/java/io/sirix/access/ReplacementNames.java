@@ -129,13 +129,15 @@ public final class ReplacementNames {
    */
   public static void writePublishMarker(final Path stagedResource, final String targetName) {
     final Path marker = stagedResource.resolve(PUBLISH_MARKER_FILE);
+    final Path temporary = stagedResource.resolve(PUBLISH_MARKER_FILE + ".tmp");
     try {
-      Files.writeString(marker, targetName, StandardCharsets.UTF_8, StandardOpenOption.CREATE,
-          StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.SYNC);
+      Files.writeString(temporary, targetName, StandardCharsets.UTF_8, StandardOpenOption.CREATE,
+          StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+      DurableFiles.forceFile(temporary);
+      DurableFiles.replace(temporary, marker);
     } catch (final IOException e) {
       throw new SirixIOException("Could not record the replacement of " + targetName, e);
     }
-    DurableFiles.syncDirectory(stagedResource);
   }
 
   /**
