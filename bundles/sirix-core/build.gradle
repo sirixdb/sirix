@@ -359,6 +359,21 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
     }
 }
 
+// TXN-907 clause 5: the descendant-count allocation budget counts allocation as the code writes it,
+// in a clean JVM with escape analysis and the Graal JIT off as in CONV-302's allocation legs (the
+// Unlock flag makes -UseJVMCICompiler a no-op on a HotSpot build without JVMCI). Planned until
+// descendant-count steps 2 and 3 land (io.sirix.counts.CountSteps); until then it reports skipped.
+def descendantCountAllocationTest = tasks.register('descendantCountAllocationTest', Test) {
+    group = 'verification'
+    description = 'Checks the TXN-907 clause 5 descendant-count allocation budget in a clean JVM.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching 'io.sirix.budget.DescendantCountAllocationBudgetTest'
+    }
+}
+
 def storageEpochStoreIdentityTest = tasks.register('storageEpochStoreIdentityTest', Test) {
     group = 'verification'
     description = 'Checks rotating and plain stores byte-for-byte with deterministic codec selection.'
@@ -458,7 +473,7 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
@@ -513,12 +528,15 @@ gradle.projectsEvaluated {
     storageEpochStoreIdentityTest.configure {
         systemProperty 'sirix.codecBakeoff.probeInterval', '1'
     }
+    descendantCountAllocationTest.configure {
+        jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:-DoEscapeAnalysis'
+    }
 }
 
 // The standard test excludes these suites, so its execution data alone omits their coverage.
 tasks.named('jacocoTestReport') {
     executionData validTimeDisabledLookupCacheTest.get(), dictionaryReadViewAllocationTest.get(),
-            storageEpochStoreIdentityTest.get(), configurationStartupTest.get(), allocatorColdStartupTest.get(), cleanerStartupTest.get()
+            descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(), allocatorColdStartupTest.get(), cleanerStartupTest.get()
     executionData sharedArenaPolicyTests.collect { it.get() }
     executionData lz4OwnershipTests.collect { it.get() }
 }
@@ -576,11 +594,13 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/PageEnvelopeAllocationTest*.class'
     exclude 'io/sirix/cache/FrameReuseAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/CompactImageAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/DescendantCountAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochStoreIdentityTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochDifferentialTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochFsstInlineDecisionTest*.class'
     dependsOn validTimeDisabledLookupCacheTest
     dependsOn dictionaryReadViewAllocationTest
+    dependsOn descendantCountAllocationTest
     dependsOn storageEpochStoreIdentityTest
 }
 

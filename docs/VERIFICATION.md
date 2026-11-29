@@ -623,6 +623,10 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # compilation, via :sirix-query:bitemporalLoaderAllocationTest; run that task alone to isolate it.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
+# The core test task runs the planned TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
+# way, via :sirix-core:descendantCountAllocationTest. The descendant-count work budgets
+# (DescendantCountWorkBudgetTest, StreamingImportReReadBudgetTest) are planned until their
+# CountSteps step lands; -Dsirix.counts.planned=run runs them now.
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
@@ -634,6 +638,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # Timed acceptance verdict, results ledger, nightly trend and the kits' run record (CONV-302 to
 # CONV-304). Standard-library Python, nothing timed; the `Benchmark protocol tooling` CI job runs it.
 (cd bundles/sirix-query/bench/common && python3 -B -m unittest discover -p 'test_*.py')
+# TXN-908's write-path gate definition (descendant counts); see its README for the timed run.
+(cd bundles/sirix-query/bench/descendant-counts && python3 -B -m unittest discover -p 'test_*.py')
 
 # Mutation testing (report: bundles/sirix-core/build/reports/pitest/index.html)
 ./gradlew :sirix-core:pitest
