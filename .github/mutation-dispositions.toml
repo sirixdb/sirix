@@ -907,23 +907,6 @@ class = "io.sirix.rest.crud.AbstractCreateHandler"
 method = "handleUploads"
 descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [253]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 database-creation boundary: this resumption check belongs to the suspension that creates
-the database when it is missing. No admitted request can resume it with a failure: the name is
-validated beforehand, the same step creates the parent directory, and an existing database is left
-alone. If that step did fail on a filesystem error with this check removed, the handler would
-continue into the open of the same path, which throws and produces the same failure response; no
-success, resource, persisted byte or upload release differs. MultipartResourceUploadTest covers
-creation into a missing database, into an existing one, and a refusal before this step."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler"
-method = "handleUploads"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [263]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
 kind = "equivalent"

@@ -89,8 +89,13 @@ class XmlCreate(
         manager.beginNodeTrx().use { wtx ->
             FileInputStream(file.toFile()).use { input ->
                 val eventStream = XmlShredder.createFileReader(input)
-                wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
-                eventStream.close()
+                try {
+                    wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                    while (!eventStream.nextEvent().isEndDocument) {
+                    }
+                } finally {
+                    eventStream.close()
+                }
             }
             wtx.commit()
         }

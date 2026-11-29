@@ -47,3 +47,29 @@
   created resources back — a success status proves nothing about a route whose failure mode is doing
   nothing. See [LESSONS.md](../LESSONS.md)
   (fragment convention: [changelog.d/README.md](../../changelog.d/README.md)).
+
+## Review corrections: document completeness and creation failure
+
+- Symptom / trigger: multipart imports of `{"kept":1} {"lost":2}` or `<kept/><lost/>` could
+  commit only the first root; valid scalar JSON roots were refused by the subtree API.
+- Root cause: the multipart boundary treated subtree parsing as whole-document validation. The
+  subtree API deliberately accepts a container subtree and stops at its end; it neither establishes
+  end-of-document nor supports scalar roots. Multipart JSON now uses a strict streaming reader,
+  inserts scalar roots through the value API and checks end-of-document. XML consumes the epilog
+  through end-of-document before commit. PUT import behavior is unchanged.
+- Why tests missed it: fixtures covered ordinary container documents and malformed starts, but no
+  valid prefix followed by invalid content, scalar root, or valid XML epilog.
+- Regression tests: `MultipartResourceUploadTest.everyJsonRootKindIsImported`,
+  `incompleteOrTrailingJsonIsRefused`, `incompleteOrTrailingXmlIsRefused` and
+  `validXmlEpilogIsAccepted` exercise the live route, persisted serialization and upload release.
+  The fix-round command is `./gradlew :sirix-rest-api:offlineTest --tests
+  'io.sirix.rest.crud.MultipartResourceUploadTest'`; pre-fix execution was excluded by the
+  review phase's single final-verification rule. The focused fix-round run passed all 44 cases,
+  with no failures or skips.
+- The database-creation failure waiver also assumed readable settings implied successful creation.
+  Settings publication precedes its directory durability barrier, so that equivalence is false.
+  The waiver is removed. `databaseCreationFailurePreventsImports` injects a one-shot failure at
+  that boundary for JSON and XML and requires a failed response, no imported resources through a
+  fresh database handle, and released uploads even though the database remains readable.
+- Lesson: validate the full input contract at the upload boundary, and test failure propagation
+  after publication as well as before it; readable state does not prove acknowledged durability.

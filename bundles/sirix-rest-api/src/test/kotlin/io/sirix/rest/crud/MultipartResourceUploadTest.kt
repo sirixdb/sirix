@@ -3,6 +3,8 @@ package io.sirix.rest.crud
 import io.sirix.access.Databases
 import io.sirix.access.DatabasesInternals
 import io.sirix.access.trx.node.HashType
+import io.sirix.exception.SirixIOException
+import io.sirix.io.DurableFiles
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.ext.web.client.WebClient
@@ -18,11 +20,13 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.Isolated
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.stream.Collectors
 
 /**
@@ -49,6 +53,7 @@ import java.util.stream.Collectors
  */
 @Tag("offline")
 @Timeout(300)
+@Isolated
 class MultipartResourceUploadTest {
     @TempDir
     lateinit var directory: Path
@@ -242,6 +247,71 @@ class MultipartResourceUploadTest {
         // The decoded part order decides whether "first" was imported before the failure; either
         // way no other resource may appear.
         assertEquals(emptySet<String>(), remaining - setOf("first"), "only the imported file may remain")
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["42", "true", "false", "null", "\"héllo\"", "[]", "{}", "123456789012345678901234567890", "0.12345678901234567890123456789"])
+    @DisplayName("REST-210: every JSON root kind is persisted without changing its value")
+    fun everyJsonRootKindIsImported(document: String) = runBlocking {
+        val before = stagedUploads()
+        val response = post("", Part("doc", " \n$document\t\n", "application/json"))
+        assertEquals(201, response.statusCode(), response.bodyAsString())
+        assertEquals(1 to document, DescendantCountRestSupport.snapshot(directory, false, DB, "doc"))
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["{\"kept\":1} {\"lost\":2}", "[] []", "42 43", "true false", "null {}", "\"kept\" \"lost\"", "{} garbage", "{} /* trailing comment */", ""])
+    @DisplayName("REST-210: a JSON upload must contain exactly one complete document")
+    fun incompleteOrTrailingJsonIsRefused(document: String) = runBlocking {
+        val before = stagedUploads()
+        val response = post("", Part("broken", document, "application/json"))
+        assertTrue(response.statusCode() >= 400, "invalid document must fail: ${response.statusCode()}")
+        assertEquals(emptySet<String>(), resources(false), "no prefix may remain as a resource")
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["<kept/><lost/>", "<kept/>garbage", "<kept/><!--unfinished", ""])
+    @DisplayName("REST-210: an XML upload must contain exactly one complete document")
+    fun incompleteOrTrailingXmlIsRefused(document: String) = runBlocking {
+        val before = stagedUploads()
+        val response = post("", Part("broken", document, "application/xml"))
+        assertTrue(response.statusCode() >= 400, "invalid document must fail: ${response.statusCode()}")
+        assertEquals(emptySet<String>(), resources(true), "no prefix may remain as a resource")
+        assertUploadsReleased(before)
+    }
+
+    @Test
+    @DisplayName("REST-210: XML whitespace, comments and processing instructions after the root are valid")
+    fun validXmlEpilogIsAccepted() = runBlocking {
+        val before = stagedUploads()
+        val response = post("", Part("doc", "<kept/> \n<!--done--><?done ok?>\n", "application/xml"))
+        assertEquals(201, response.statusCode(), response.bodyAsString())
+        assertEquals(1 to "<kept/>", DescendantCountRestSupport.snapshot(directory, true, DB, "doc"))
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    @DisplayName("REST-210: database creation durability failure prevents every upload import")
+    fun databaseCreationFailurePreventsImports(xml: Boolean) = runBlocking {
+        val before = stagedUploads()
+        val path = DescendantCountRestSupport.database(directory, DB).toAbsolutePath().normalize()
+        val failed = AtomicBoolean()
+        val response = DurableFiles.observeBarriers { synced ->
+            if (synced.toAbsolutePath().normalize() == path &&
+                Files.isRegularFile(path.resolve("dbsetting.obj")) &&
+                Files.size(path.resolve("dbsetting.obj")) > 0 && failed.compareAndSet(false, true)) {
+                throw SirixIOException("Injected database settings durability failure")
+            }
+        }.use {
+            post("", part(xml, "first"), part(xml, "second"))
+        }
+        assertTrue(failed.get(), "the failure must occur after publishing the database settings")
+        assertTrue(response.statusCode() >= 400, "failed creation must fail: ${response.statusCode()}")
+        assertEquals(emptySet<String>(), resources(xml), "readable settings do not authorize importing files")
         assertUploadsReleased(before)
     }
 

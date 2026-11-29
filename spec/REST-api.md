@@ -178,6 +178,13 @@ The authorization/existence decision MUST remain valid through the complete reso
 failure cleanup, including concurrent replacements. Temporary upload files MUST be released on
 success and failure, including authorization refusal.
 
+For multipart `POST /{database}`, each file MUST contain exactly one complete document and MUST
+be consumed through its end before commit. JSON objects, arrays and scalar roots (strings, numbers,
+booleans and null) MUST be accepted. Empty, malformed or trailing document content MUST fail the
+request and remove that file's half-built resource. Database-creation failure, including a durability
+failure after publishing its settings, MUST prevent all file imports and a success response. These
+boundaries MUST retain streaming input and release staged uploads on either outcome.
+
 The four query store/load functions MUST create only a missing database and MUST preserve all
 unrelated resources. Exactly one input MUST use the named target regardless of sequence
 representation, applying the unconditional refusal above. Several inputs MUST

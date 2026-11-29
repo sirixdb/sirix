@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify REST-210's multipart import boundary: one complete document per file, all JSON root
+  kinds, and database-creation failure propagation before importing files.
+
 - Correct the test mappings of [REST-202](REST-api.md#rest-202--path-confinement),
   [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter): the multipart
