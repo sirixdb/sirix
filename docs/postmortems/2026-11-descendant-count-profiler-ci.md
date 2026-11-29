@@ -22,4 +22,10 @@
   artifact upload/download paths; hosted Sonar reanalysis remains with the outer executor.
 - Lesson: include a newly analyzed module in every coverage handoff boundary, and derive counter
   tests from zero, disabled and unsupported states as well as positive samples. See the
-  [lesson fragment](../lessons.d/descendant-count-profiler-ci.md) and [lessons index](../LESSONS.md).
+  [lessons index](../LESSONS.md).
+- Follow-up CI failure (run 46256412209): the lesson was written as a plain bullet without the
+  required fragment front matter, so validation rejected it before release collection could run.
+  The earlier verification covered profiler behavior and coverage delivery but omitted fragment
+  validation. Add `kind: note` and resolve the evidence link from the collected lessons file.
+  Regression evidence: `python3 .github/scripts/changelog_fragments.py check --base-sha
+  f75fb4215dded7056288d1abc3a22afeffbf361a` exits 2 before the correction and 0 afterward.
