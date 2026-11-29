@@ -210,14 +210,16 @@ bytes past the stored length.
 Hardening one codec and leaving its siblings is not a partial fix but no
 fix, because the codec id is attacker-chosen.
 Two declared lengths agreeing is not a producible length, and neither is a
-declared length with some tokens after it: before reserving anything, require
-the declared size to fit what the bytes after the frame header could emit.
-Count the opcode bytes when deriving that ceiling — a run's count is
-introduced by an opcode, so an N-byte body carries an (N-1)-byte count, and a
-ceiling that forgets the opcode admits a gibibyte from five bytes. Let it
-climb with the bytes present and stop constraining where a short legitimate
-frame really does declare a gibibyte. Keep it a necessary condition and leave
-exact production to the decoder, so no second grammar implementation appears.
+declared length with some tokens after it. FMT-216 requires a scan of the actual
+stored token stream before reserving either heap or native decoded storage.
+After checking header agreement, validate literal spans, run counts and repeat
+bytes, LZ77 extensions and match distances, and require exact declared output
+production without allocating or writing output. Apply this boundary to codecs
+0, 2 and 3 on both ordinary and projection overflow reads. A theoretical
+expansion ceiling cannot establish what the actual tokens produce: six zero
+token bytes encode only three one-byte literals, even when both headers declare
+a gibibyte. Keep the decoder's own bounds after the scan. See the
+[token preallocation postmortem](postmortems/2026-11-28-overflow-token-preallocation.md).
 Bound a running length BEFORE adding to it, against the output still owed and
 in a wider type than the length: adding first and testing afterwards survives
 only on the headroom an unsigned type happens to have, and the same shape in
@@ -231,9 +233,13 @@ do not ask its caller to be careful, and do not hand its work to a slower
 decoder either: that pays for safety in latency the change was measured not
 to spend. Put the bounds inside the fast loop and select them at compile
 time, the way LZ4 specialises one decode body into its safe and fast
-entry points. One grammar, two specialisations, no drift; resolve the
-guarded symbol separately so an older library serves trusted frames instead
-of silently losing a refusal.
+entry points. Share the decode body between guarded and trusted
+specialisations; this does not replace the separate pre-allocation token scan.
+The scan and decoders must enforce the same format rules, including the
+run codecs' exact consumption and LZ77's permitted unread terminal token.
+Exercise valid and malformed frames through both checks to detect drift.
+Resolve the guarded symbol separately so an older library serves trusted
+frames instead of silently losing a refusal.
 Decode a valid payload before each malformed one so leaked
 scratch is recognisable instead of zeros, and measure a refusal's
 allocation against a frame declaring a small size rather than against a
