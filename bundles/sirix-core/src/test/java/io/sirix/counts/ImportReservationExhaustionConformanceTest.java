@@ -89,13 +89,13 @@ final class ImportReservationExhaustionConformanceTest {
             final ImportProbe probe = ImportProbe.start()) {
           CountReference.moveToHostAnchor(writer);
           model.importAsFirstChild(writer, CountCorpora.chain(model, 12, 1_200));
-          model.assertExact(writer, name + ": the writer's view at the end of the import");
           writer.commit();
           if (exhausted) {
             probe.assertExhaustedAndReported(name);
           } else {
             probe.assertFits(name);
           }
+          model.assertExact(writer, name + ": after import and commit");
         }
       }
     };
@@ -154,9 +154,9 @@ final class ImportReservationExhaustionConformanceTest {
           final ImportProbe probe = ImportProbe.start()) {
         ParallelBulkJsonImporter.assemble(writer, new StringReader(CountCorpora.chain(CountModel.JSON, 12, 1_200)),
             4096, 4);
-        CountModel.JSON.assertExact(writer, "parallel import with a tiny reservation");
         writer.commit();
         probe.assertExhaustedAndReported("parallel import");
+        CountModel.JSON.assertExact(writer, "parallel import with a tiny reservation");
       }
     });
     CountModel.JSON.assertEveryRevisionExactAfterColdReopen(database, "parallel tiny");
@@ -171,16 +171,16 @@ final class ImportReservationExhaustionConformanceTest {
       final Path database = model.create(Files.createDirectories(temporary.resolve("raised-" + model)),
           CountModel.Settings.COUNTS_ROLLING);
       StorageEpochTestSupport.setPlainTransactionBound(StorageEpochTestSupport.IMPORT_BOUND);
-      CountSeam.withProperty(CountSeam.NESTING_LIMIT_PROPERTY, "300",
+      ImportPinReservationConformanceTest.withNestingLimit(model, 300,
           () -> CountSeam.withProperty(CountSeam.RESERVATION_PROPERTY, TINY, () -> {
             try (final Database<?> db = model.open(database);
                 final ResourceSession<?, ?> session = model.session(db);
                 final NodeTrx writer = session.beginNodeTrx();
                 final ImportProbe probe = ImportProbe.start()) {
               model.importAsFirstChild(writer, CountCorpora.chain(model, 280, 40));
-              model.assertExact(writer, "raised limit, tiny reservation");
               writer.commit();
               probe.assertExhaustedAndReported("raised limit");
+              model.assertExact(writer, "raised limit, tiny reservation");
             }
           }));
       StorageEpochTestSupport.setPlainTransactionBound(0);

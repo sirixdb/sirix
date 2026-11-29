@@ -273,6 +273,7 @@ final class DescendantCountRecordLayoutConformanceTest {
   @DisplayName("FMT-501: every container image holds exactly one minimal unsigned LEB128 count field, golden vectors")
   void containerImagesCarryTheHandWrittenField(final CountModel model, final CountModel.Settings settings)
       throws Exception {
+    DescendantCountGoldenImages.assertImages(model, settings, temporary, false);
     final Map<NodeKind, List<byte[]>> images = containerImages(model, settings);
     final List<NodeKind> expectedKinds = model == CountModel.JSON
         ? List.of(NodeKind.JSON_DOCUMENT, NodeKind.OBJECT, NodeKind.ARRAY, NodeKind.OBJECT_NAMED_OBJECT,
@@ -596,30 +597,4 @@ final class DescendantCountRecordLayoutConformanceTest {
     }
   }
 
-  /**
-   * Field vectors for {@link GoldenFormatTest}: the OBJECT or ELEMENT image per count under (true,
-   * NONE).
-   */
-  static Map<Long, byte[]> topLevelContainerImages(final CountModel model, final Path directory) throws Exception {
-    final Map<Long, byte[]> images = new LinkedHashMap<>();
-    final Path database = model.create(directory, CountModel.Settings.COUNTS_NONE);
-    try (final Database<?> db = model.open(database);
-        final ResourceSession<?, ?> session = model.session(db);
-        final NodeTrx writer = session.beginNodeTrx()) {
-      model.importAsFirstChild(writer, model == CountModel.JSON
-          ? "{}"
-          : "<r/>");
-      writer.commit();
-      CountModel.moveToTopLevel(writer);
-      final long key = writer.getNodeKey();
-      for (final long count : FIELD.keySet()) {
-        final DataRecord record =
-            writer.getStorageEngineWriter().prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-        ((StructNode) record).setDescendantCount(count);
-        images.put(count, image(record, session.getResourceConfig()));
-      }
-      writer.rollback();
-    }
-    return images;
-  }
 }

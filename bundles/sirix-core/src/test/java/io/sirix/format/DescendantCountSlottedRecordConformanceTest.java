@@ -56,7 +56,7 @@ final class DescendantCountSlottedRecordConformanceTest {
     }
   }
 
-  private static KeyValueLeafPage page(final ResourceConfiguration configuration) {
+  static KeyValueLeafPage page(final ResourceConfiguration configuration) {
     return new KeyValueLeafPage(0, IndexType.DOCUMENT, configuration, 1, null, null, false);
   }
 
@@ -65,7 +65,7 @@ final class DescendantCountSlottedRecordConformanceTest {
     return source instanceof FlyweightNode flyweight ? flyweight.toSnapshot() : source;
   }
 
-  private static void install(final KeyValueLeafPage page, final DataRecord record,
+  static void install(final KeyValueLeafPage page, final DataRecord record,
       final ResourceConfiguration configuration) {
     if (record instanceof FlyweightNode flyweight) {
       flyweight.setWriteSingleton(true);
@@ -114,12 +114,9 @@ final class DescendantCountSlottedRecordConformanceTest {
     }
   }
 
-  static void assertGoldenVectors(final CountModel model, final Path directory) throws Exception {
-    assertVectors(model, CountModel.Settings.COUNTS_NONE, directory);
-  }
-
   private static void assertVectors(final CountModel model, final CountModel.Settings settings, final Path directory)
       throws Exception {
+    DescendantCountGoldenImages.assertImages(model, settings, directory, true);
     final Path database = fixture(directory, model, settings);
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);

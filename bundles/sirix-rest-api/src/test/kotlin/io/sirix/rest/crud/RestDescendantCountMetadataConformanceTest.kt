@@ -4,6 +4,8 @@ import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.json.JsonNodeTrx
+import io.sirix.counts.CountModel
+import io.sirix.counts.CountReference
 import io.sirix.counts.CountOracle
 import io.sirix.counts.CountPlanned
 import io.sirix.counts.CountSeam
@@ -12,7 +14,6 @@ import io.sirix.node.NodeKind
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.service.json.shredder.JsonShredder
 import io.vertx.core.json.Json
-import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
@@ -73,6 +74,9 @@ class RestDescendantCountMetadataConformanceTest {
     private var objectKey = 0L
     private var cKey = 0L
     private var aKey = 0L
+    private var bKey = 0L
+    private val topLevelKeys = HashSet<Long>()
+    private val cSubtrees = HashMap<Resource, Map<Int, Set<Long>>>()
     private val emptyContainerKeys = HashSet<Long>()
 
     private companion object {
@@ -82,28 +86,26 @@ class RestDescendantCountMetadataConformanceTest {
         const val REVISION_1 =
             """{"a":{},"b":[],"c":[1,{"d":"x","e":[true,null]},[]],"f":{"g":{"h":1}},"s":"v","n":2.5,"t":false,"z":null}"""
 
-        /** Branches of REST-203 with full metadata; `{object}`, `{c}`, `{a}` are replaced by node keys. */
-        val FULL_BRANCHES = listOf(
-            "withMetaData=true",
-            "withMetaData=all",
-            "withMetaData=true&revision=1",
-            "withMetaData=true&prettyPrint=true",
-            "withMetaData=true&start-revision=1&end-revision=2",
-            "withMetaData=true&nodeId={c}",
-            "withMetaData=true&maxLevel=2",
-            "withMetaData=true&maxChildren=1",
-            "withMetaData=true&numberOfNodes=6",
-            "withMetaData=true&nodeId={object}&nextTopLevelNodes=2",
-            "withMetaData=true&nodeId={object}&nextTopLevelNodes=2&startNodeKey={a}",
-            "withMetaData=true&nextTopLevelNodes=1&start-revision=1&end-revision=2",
-            "withMetaData=true&query=%24%24",
-            "withMetaData=true&nodeId={c}&query=%24%24&startResultSeqIndex=0&endResultSeqIndex=0"
-        )
+        enum class Coverage { ALL, C_SUBTREE, TOP_LEVEL, FIRST_CHILD, FIRST_TWO, AFTER_A }
+        data class Branch(val query: String, val coverage: Coverage = Coverage.ALL,
+                          val revisions: Set<Int> = setOf(2))
 
-        /** The branches whose output covers every container of the selected revisions. */
-        val COMPLETE_BRANCHES = setOf(
-            "withMetaData=true", "withMetaData=all", "withMetaData=true&revision=1",
-            "withMetaData=true&prettyPrint=true", "withMetaData=true&start-revision=1&end-revision=2"
+        val FULL_BRANCHES = listOf(
+            Branch("withMetaData=true"),
+            Branch("withMetaData=all"),
+            Branch("withMetaData=true&revision=1", revisions = setOf(1)),
+            Branch("withMetaData=true&prettyPrint=true"),
+            Branch("withMetaData=true&start-revision=1&end-revision=2", revisions = setOf(1, 2)),
+            Branch("withMetaData=true&nodeId={c}", Coverage.C_SUBTREE),
+            Branch("withMetaData=true&maxLevel=2", Coverage.TOP_LEVEL),
+            Branch("withMetaData=true&maxChildren=1", Coverage.FIRST_CHILD),
+            Branch("withMetaData=true&numberOfNodes=6", Coverage.FIRST_TWO),
+            Branch("withMetaData=true&nodeId={object}&nextTopLevelNodes=2", Coverage.FIRST_TWO),
+            Branch("withMetaData=true&nodeId={object}&nextTopLevelNodes=2&startNodeKey={a}", Coverage.AFTER_A),
+            Branch("withMetaData=true&nextTopLevelNodes=1&start-revision=1&end-revision=2",
+                Coverage.FIRST_CHILD, setOf(1, 2)),
+            Branch("withMetaData=true&query=%24%24"),
+            Branch("withMetaData=true&nodeId={c}&query=%24%24&startResultSeqIndex=0&endResultSeqIndex=0", Coverage.C_SUBTREE)
         )
 
         val OTHER_MODES = listOf("nodeKey", "nodeKeyAndChildCount")
@@ -127,8 +129,10 @@ class RestDescendantCountMetadataConformanceTest {
                         objectKey = writer.nodeKey
                         assertTrue(writer.moveToFirstChild())
                         do {
+                            topLevelKeys.add(writer.nodeKey)
                             when (writer.name.localName) {
                                 "a" -> aKey = writer.nodeKey
+                                "b" -> bKey = writer.nodeKey
                                 "c" -> cKey = writer.nodeKey
                             }
                         } while (writer.moveToRightSibling())
@@ -139,6 +143,7 @@ class RestDescendantCountMetadataConformanceTest {
                         writer.commit()
                     }
                     val revisions = HashMap<Int, Map<Long, Long?>>()
+                    val subtrees = HashMap<Int, Set<Long>>()
                     for (revision in 1..2) {
                         session.beginNodeReadOnlyTrx(revision).use { reader ->
                             val counts = CountOracle.expectedCounts(reader)
@@ -152,9 +157,21 @@ class RestDescendantCountMetadataConformanceTest {
                                 }
                             }
                             revisions[revision] = expected
+                            val subtree = HashSet<Long>()
+                            for (key in CountReference.preorder(CountModel.JSON, reader)) {
+                                assertTrue(reader.moveTo(key))
+                                do {
+                                    if (reader.nodeKey == cKey) {
+                                        subtree.add(key)
+                                        break
+                                    }
+                                } while (reader.moveToParent())
+                            }
+                            subtrees[revision] = subtree
                         }
                     }
                     oracle[resource] = revisions
+                    cSubtrees[resource] = subtrees
                 }
             }
         }
@@ -173,23 +190,12 @@ class RestDescendantCountMetadataConformanceTest {
         DescendantCountRestSupport.withHttp(directory) { client, port ->
             for (resource in Resource.entries) {
                 for (branch in FULL_BRANCHES) {
-                    val query = resolve(branch)
+                    val query = resolve(branch.query)
                     val response = client.get(port, "127.0.0.1", "/$DB/${resource.name}?$query")
                         .putHeader("accept", "application/json").send().coAwait()
                     assertEquals(200, response.statusCode(), "$resource ?$query: ${response.bodyAsString()}")
-                    val seen = HashMap<Int, MutableSet<Long>>()
-                    walk(Json.decodeValue(requireNotNull(response.bodyAsString())), if (query.contains("&revision=1")) 1 else 2) { revision, metadata ->
-                        check(resource, revision, metadata, "$resource ?$query")
-                        seen.getOrPut(revision) { HashSet() }.add(metadata.getLong("nodeKey"))
-                    }
-                    if (branch in COMPLETE_BRANCHES) {
-                        assertFalse(seen.isEmpty(), "$resource ?$query emitted no metadata nodes")
-                        for ((revision, keys) in seen) {
-                            val containers = oracle[resource]!![revision]!!.filter { it.value != null && it.key != 0L }.keys
-                            assertTrue(keys.containsAll(containers),
-                                "$resource ?$query revision $revision: every container must be serialized, missing ${containers - keys}")
-                        }
-                    }
+                    verifyCoverage(resource, branch, Json.decodeValue(requireNotNull(response.bodyAsString())),
+                        "$resource ?$query")
                 }
             }
         }
@@ -206,7 +212,7 @@ class RestDescendantCountMetadataConformanceTest {
                 assertEquals(200, response.statusCode(), response.bodyAsString())
                 val zeros = HashSet<Long>()
                 var leaves = 0
-                walk(Json.decodeValue(requireNotNull(response.bodyAsString())), 2) { _, metadata ->
+                DescendantCountMetadataCoverage.walk(Json.decodeValue(requireNotNull(response.bodyAsString())), 2) { _, metadata ->
                     val key = metadata.getLong("nodeKey")
                     if (key in emptyContainerKeys) {
                         assertEquals(0L, metadata.getLong("descendantCount"), "$resource: empty container $key")
@@ -230,7 +236,7 @@ class RestDescendantCountMetadataConformanceTest {
         DescendantCountRestSupport.withHttp(directory) { client, port ->
             for (mode in OTHER_MODES) {
                 for (branch in FULL_BRANCHES) {
-                    val query = resolve(branch).replace("withMetaData=true", "withMetaData=$mode")
+                    val query = resolve(branch.query).replace("withMetaData=true", "withMetaData=$mode")
                         .replace("withMetaData=all", "withMetaData=$mode")
                     val outputs = Resource.entries.associateWith { resource ->
                         val response = client.get(port, "127.0.0.1", "/$DB/${resource.name}?$query")
@@ -239,7 +245,9 @@ class RestDescendantCountMetadataConformanceTest {
                         val body = requireNotNull(response.bodyAsString())
                         assertFalse(body.contains("\"descendantCount\""), "$resource ?$query: $mode never carries counts")
                         assertFalse(body.contains("\"hash\""), "$resource ?$query: $mode never carries hashes")
-                        Json.decodeValue(body)
+                        val value = Json.decodeValue(body)
+                        verifyCoverage(resource, branch, value, "$resource ?$query", full = false)
+                        value
                     }
                     assertEquals(outputs[Resource.OFF], outputs[Resource.ON_NONE], "?$query: counts must not change $mode output")
                     assertEquals(outputs[Resource.OFF], outputs[Resource.ON_ROLLING], "?$query: hashes must not change $mode output")
@@ -257,14 +265,12 @@ class RestDescendantCountMetadataConformanceTest {
                 database.beginResourceSession(resource.name).use { session ->
                     val writer = StringWriter()
                     JsonSerializer.newBuilder(session, writer).withMetaData(true).build().call()
-                    walk(Json.decodeValue(writer.toString()), 2) { revision, metadata ->
-                        check(resource, revision, metadata, "$resource JsonSerializer (characters)")
-                    }
+                    verifyCoverage(resource, Branch("characters"), Json.decodeValue(writer.toString()),
+                        "$resource JsonSerializer (characters)")
                     val bytes = ByteArrayOutputStream()
                     JsonSerializer.newBuilder(session, bytes).withMetaData(true).build().call()
-                    walk(Json.decodeValue(bytes.toString(Charsets.UTF_8)), 2) { revision, metadata ->
-                        check(resource, revision, metadata, "$resource JsonSerializer (UTF-8 bytes)")
-                    }
+                    verifyCoverage(resource, Branch("UTF-8"), Json.decodeValue(bytes.toString(Charsets.UTF_8)),
+                        "$resource JsonSerializer (UTF-8 bytes)")
                 }
             }
         }
@@ -315,26 +321,23 @@ class RestDescendantCountMetadataConformanceTest {
         }
     }
 
-    /**
-     * Visits every `{"metadata": {"nodeKey": ...}}` object in [value], with the revision it belongs
-     * to: an item `{"revisionNumber": r, "revision": ...}` of a revision or query envelope selects
-     * `r` for its content, otherwise [revision] applies.
-     */
-    private fun walk(value: Any?, revision: Int, visit: (Int, JsonObject) -> Unit) {
-        when (value) {
-            is JsonObject -> {
-                val current = if (value.containsKey("revisionNumber") && value.containsKey("revision"))
-                    value.getInteger("revisionNumber") else revision
-                val metadata = value.getValue("metadata")
-                if (metadata is JsonObject && metadata.containsKey("nodeKey")) {
-                    visit(current, metadata)
-                }
-                for (name in value.fieldNames()) {
-                    if (name != "metadata") walk(value.getValue(name), current, visit)
-                }
+    private fun verifyCoverage(resource: Resource, branch: Branch, value: Any?, context: String, full: Boolean = true) {
+        val expected = branch.revisions.associateWith { revision ->
+            when (branch.coverage) {
+                Coverage.ALL -> oracle.getValue(resource).getValue(revision).keys - 0L
+                Coverage.C_SUBTREE -> cSubtrees.getValue(resource).getValue(revision)
+                Coverage.TOP_LEVEL -> topLevelKeys + objectKey
+                Coverage.FIRST_CHILD -> setOf(objectKey, aKey)
+                Coverage.FIRST_TWO -> setOf(objectKey, aKey, bKey)
+                Coverage.AFTER_A -> cSubtrees.getValue(resource).getValue(revision) + setOf(objectKey, bKey)
             }
-            is JsonArray -> for (element in value) walk(element, revision, visit)
-            else -> Unit
+        }
+        DescendantCountMetadataCoverage.verify(value, branch.revisions.max(), expected, context) { revision, metadata ->
+            if (full) check(resource, revision, metadata, context)
+            else {
+                assertFalse(metadata.containsKey("descendantCount"), context)
+                assertFalse(metadata.containsKey("hash"), context)
+            }
         }
     }
 }

@@ -50,8 +50,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.StringJoiner;
 import java.util.Comparator;
-import java.util.HexFormat;
-import java.util.Map;
 import java.util.stream.Stream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -391,12 +389,6 @@ public final class GoldenFormatTest {
     assertEquals(GOLDEN_INDEX_TYPE_IDS, joiner.toString());
   }
 
-  /**
-   * FMT-501's hand-written count-field vectors (planned until descendant-count step 2 lands): the
-   * image of a top-level OBJECT and ELEMENT record holding each count is its count-0 image with the
-   * one-byte field replaced by the minimal unsigned LEB128 vector, at one offset. The vectors and the
-   * per-kind, per-setting cases are {@link DescendantCountRecordLayoutConformanceTest}.
-   */
   @Test
   public void descendantCountFieldVectorsArePinned() throws Exception {
     Assume.assumeTrue(CountSteps.disabledReason(CountSteps.COUNTS, new String[] {"FMT-501"}),
@@ -404,18 +396,9 @@ public final class GoldenFormatTest {
     final Path directory = Files.createTempDirectory("fmt501-golden");
     try {
       for (final CountModel model : CountModel.values()) {
-        DescendantCountSlottedRecordConformanceTest.assertGoldenVectors(model,
-            Files.createDirectories(directory.resolve(model.name() + "-slotted")));
-        final Map<Long, byte[]> images = DescendantCountRecordLayoutConformanceTest.topLevelContainerImages(model,
-            Files.createDirectories(directory.resolve(model.name())));
-        final byte[] zero = images.get(0L);
-        final int offset = DescendantCountRecordLayoutConformanceTest.spliceOffset(zero, images.get(128L),
-            HexFormat.of().parseHex("8001"));
-        assertTrue(model + ": the nonzero vector locates the field", offset >= 0);
-        for (final Map.Entry<Long, String> vector : DescendantCountRecordLayoutConformanceTest.FIELD.entrySet()) {
-          assertTrue(model + " count " + vector.getKey() + " carries " + vector.getValue(),
-              DescendantCountRecordLayoutConformanceTest.fieldAt(zero, images.get(vector.getKey()),
-                  HexFormat.of().parseHex(vector.getValue()), offset));
+        for (final CountModel.Settings settings : CountModel.Settings.values()) {
+          DescendantCountGoldenImages.assertImages(model, settings, directory, false);
+          DescendantCountGoldenImages.assertImages(model, settings, directory, true);
         }
       }
     } finally {
