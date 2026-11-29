@@ -1,3 +1,6 @@
+---
+kind: note
+---
 When migrating an HTTP status contract, check each assertion's response ownership as well as its
 expected status. A token response retained in the same test can make a later operation's assertion
 pass without checking that operation at all. Exercise create, replace and delete through the actual
@@ -22,3 +25,6 @@ empty: process-wide revision-offset caches can survive a database instance.
 
 Test hidden companions through an owned derived reader or the engine factory; keep user-level
 resource-name refusals in force when constructing recovery fixtures.
+
+Lesson fragments containing prose need `kind: note` front matter even when their Markdown renders
+correctly on its own. Run the fragment check after adding or extending release documentation.

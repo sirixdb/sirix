@@ -69,3 +69,20 @@
   historical reads and bounded ownership. Restores existing response contracts; introduces no
   storage format or default change.
 - Lesson: [fragment](../lessons.d/store-api-rest-ci.md), collected into [LESSONS.md](../LESSONS.md).
+
+## CI follow-up: Missing lesson metadata
+
+- Symptom / trigger: PR #1527's Changelog fragments check rejected
+  `docs/lessons.d/store-api-rest-ci.md` before validating the remaining fragments.
+- Root cause: the prose lesson omitted the required `---` / `kind: note` / `---` front matter.
+  Both validation and release collection require this metadata to distinguish prose from table rows.
+- Why tests missed it: the existing parser regression rejects missing metadata, but exercises
+  fixtures rather than every repository fragment. CI first exposed this malformed documentation.
+- Regression evidence: `python3 -B .github/scripts/changelog_fragments.py check --base-sha
+  f75fb4215dded7056288d1abc3a22afeffbf361a` reproduced exit 2 before the fix. The same command
+  returned 0 after adding the note header. All 63 tests passed with `python3 -B -m unittest discover
+  -s .github/scripts/tests -p 'test_changelog_fragments.py'`, including
+  `ParseFragment.test_missing_front_matter_is_rejected`. The oracle is `changelog.d/README.md`;
+  accepting an untyped prose fragment would violate it.
+- Lesson: [Collected lessons](../LESSONS.md): validate fragment metadata after documentation edits.
+- Vision check: restores the documented release format without changing engine behavior or defaults.
