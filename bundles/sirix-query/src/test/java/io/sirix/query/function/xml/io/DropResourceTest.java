@@ -8,6 +8,8 @@ import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.node.XmlDBNode;
+import java.time.Instant;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
@@ -33,7 +35,11 @@ final class DropResourceTest {
   @Test
   void aDroppedResourceIsGoneAndTheRestIsKept() {
     withDatabase((chain, context, store) -> {
+      final XmlDBNode revision = store.lookup("db").getDocument("first", 1);
+      final XmlDBNode timestamp = store.lookup("db").getDocument("first", Instant.parse("2100-01-01T00:00:00Z"));
       run(chain, context, "xn:drop-resource('db','first')");
+      assertTrue(revision.getTrx().isClosed(), "drop releases the caller's revision reader");
+      assertTrue(timestamp.getTrx().isClosed(), "drop releases the caller's timestamp reader");
       assertEquals(List.of("other"), resources(store));
       assertTrue(run(chain, context, "xn:doc('db','other')").contains("other"), "the rest must be readable");
       // The name is free again, so an ordinary store may use it.

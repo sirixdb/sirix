@@ -90,7 +90,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    */
   private volatile boolean isClosed;
   private volatile boolean closing;
-  private volatile @Nullable RuntimeException replacementFailure;
+  private final AtomicReference<RuntimeException> replacementFailure = new AtomicReference<>();
 
   private @Nullable DerivedIndexMaintainer derivedMaintainer;
 
@@ -775,7 +775,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
   @Override
   public ResourceReplacement beginResourceReplacement(final String resourceName) {
-    notifications.assertNotInCallback();
     assertAcceptingResources();
     final String target = canonicalResourceName(requireNonNull(resourceName, "resourceName"));
     if (DerivedIndexMaintainer.isDerivedResourceName(target) || ReplacementNames.isReplacementName(target)
@@ -848,7 +847,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       }
       closed = true;
       try {
-        if (!published && replacementFailure == null) {
+        if (!published && replacementFailure.get() == null) {
           discardStagedResource(staged);
         }
       } finally {
@@ -874,8 +873,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
           throw new SirixUsageException("No content was staged for the replacement of", target);
         }
         requireNoOpenResourceSessions(resourceDirectory(target), target);
-        closeResourceSessions(stagedPath);
+        closeResourceFamily(stagedPath);
         requirePersistentStaging(stagedPath);
+        closeResourceFamily(resourceDirectory(target));
         ReplacementNames.writePublishMarker(stagedPath, target);
         completeResourceReplacement(staged, target);
       }
@@ -888,7 +888,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    */
   private void completeResourceReplacement(final String staged, final String target) {
     final Path stagedPath = resourceDirectory(staged);
-    requirePersistentStaging(stagedPath);
     final Path targetPath = resourceDirectory(target);
     reconcileSupersededCompanion(target);
     final String superseded = Files.exists(targetPath)
@@ -900,19 +899,17 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       }
       moveResource(staged, target);
     } catch (final RuntimeException failure) {
-      if (replacementFailure == null) {
+      if (replacementFailure.get() == null) {
         try {
           if (superseded != null && Files.exists(resourceDirectory(superseded))) {
             moveResource(superseded, target);
           }
           if (Files.exists(targetPath)) {
             ReplacementNames.removePublishMarker(stagedPath);
-          } else {
-            replacementFailure = failure;
           }
         } catch (final RuntimeException restorationFailure) {
           failure.addSuppressed(restorationFailure);
-          replacementFailure = failure;
+          replacementFailure.set(failure);
         }
       }
       throw failure;
@@ -953,7 +950,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         if (Files.notExists(stagedPath)) {
           return;
         }
-        closeResourceSessions(stagedPath);
+        closeResourceFamily(stagedPath);
         if (knownInMemoryResources.containsKey(stagedPath) || InMemoryResources.isInMemoryOwned(stagedPath)) {
           retireInMemoryResource(stagedPath, staged);
         } else {
@@ -976,14 +973,12 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     final long id = ResourceConfiguration.deserialize(fromPath).getID();
     final boolean hasDerived = Files.exists(fromDerived);
     try {
+      forgetResourcePath(fromPath, from);
       if (hasDerived) {
-        closeResourceSessions(fromDerived);
         forgetResourcePath(fromDerived, fromDerived.getFileName().toString());
         forgetResourcePath(toDerived, toDerived.getFileName().toString());
         moveDirectory(fromDerived, toDerived);
       }
-      closeResourceSessions(fromPath);
-      forgetResourcePath(fromPath, from);
       forgetResourcePath(toPath, to);
       moveDirectory(fromPath, toPath);
       biMapForcePut(id, to);
@@ -998,7 +993,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         biMapForcePut(id, from);
       } catch (final RuntimeException restorationFailure) {
         failure.addSuppressed(restorationFailure);
-        replacementFailure = failure;
+        replacementFailure.set(failure);
       }
       throw failure;
     }
@@ -1019,9 +1014,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
   /** Drop every cached state and registration keyed by one resource path. */
   private void forgetResourcePath(final Path resourceFile, final String canonicalName) {
-    if (derivedMaintainer != null) {
-      derivedMaintainer.remove(resourceFile);
-    }
     if (Files.exists(resourceFile)) {
       discardResourceState(resourceFile);
     }
@@ -1029,7 +1021,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     forgetResource(resourceFile, canonicalName);
   }
 
-  /** Close the sessions this process holds for one resource, so its directory can be renamed. */
+  /** Retire a source and its companion before recording publication or discarding staging. */
+  private void closeResourceFamily(final Path resourceFile) {
+    if (derivedMaintainer != null) {
+      derivedMaintainer.remove(resourceFile);
+    }
+    closeResourceSessions(resourceFile);
+    closeResourceSessions(derivedCompanion(resourceFile));
+  }
+
   private void closeResourceSessions(final Path resourceFile) {
     final Set<ResourceSession<?, ?>> users = resourceSessions.asMap().get(resourceFile);
     if (users != null) {
@@ -1060,7 +1060,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     if (!DerivedIndexMaintainer.isDerivedResourceName(name) && Files.exists(derived)) {
       removeResourceDirectory(derived);
     }
-    closeResourceSessions(resourceFile);
     forgetResourcePath(resourceFile, name);
     // The same durable removal ordinary resource removal uses (TXN-616): a crash in the middle
     // leaves a tombstone no listing shows and the next open deletes, never a half-removed resource
@@ -1517,8 +1516,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   private void assertNotClosed() {
-    if (replacementFailure != null) {
-      throw new IllegalStateException("Database replacement requires recovery on reopen", replacementFailure);
+    final RuntimeException failure = replacementFailure.get();
+    if (failure != null) {
+      throw new IllegalStateException("Database replacement requires recovery on reopen", failure);
     }
     if (isClosed) {
       throw new IllegalStateException("Database is already closed.");

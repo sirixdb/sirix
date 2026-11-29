@@ -149,33 +149,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
   private JsonDBItem getDocumentInternal(final String resName, final Instant pointInTime) {
     // Borrowed-session ownership is defined by Database.beginResourceSession: close only our trx.
     final JsonResourceSession resource = database.beginResourceSession(resName);
-    JsonNodeReadOnlyTrx trx = null;
-    try {
-      trx = resource.beginNodeReadOnlyTrx(pointInTime);
-
-      if (trx.getRevisionTimestamp().isAfter(pointInTime)) {
-        final int revision = trx.getRevisionNumber();
-
-        if (revision > 1) {
-          trx.close();
-
-          trx = resource.beginNodeReadOnlyTrx(revision - 1);
-        } else {
-          // Even the earliest revision was committed after the requested point
-          // in time, i.e. the resource did not exist yet. Return the empty
-          // sequence instead of anachronistically yielding the first revision.
-          trx.close();
-          return null;
-        }
-      }
-
-      return getItem(trx);
-    } catch (final Exception e) {
-      if (trx != null && !trx.isClosed()) {
-        trx.close();
-      }
-      throw e;
-    }
+    // The engine selects the floor revision; getItem owns the reader, including empty revision 0.
+    return getItem(resource.beginNodeReadOnlyTrx(pointInTime));
   }
 
   private JsonDBItem getDocumentInternal(final String resName, final int revision) {

@@ -75,17 +75,20 @@ final class ReplaceResourceTest {
     });
   }
 
-  @Test
-  void theCommitMessageAndTimestampReachThePublishedResource() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theCommitMessageAndTimestampReachThePublishedResource(final boolean fromSource) {
     withDatabase("replace-message", (chain, context, store) -> {
-      run(chain, context, "xn:replace-resource('db','first',<v>replaced</v>,'swapped')");
+      final String call = fromSource
+          ? "xn:replace-resource-from('db','first','" + sources.resolve("replacement.xml").toUri() + "'"
+          : "xn:replace-resource('db','first',<v>replaced</v>";
+      run(chain, context, call + ",'swapped')");
       try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("first")) {
         assertEquals(List.of("swapped"),
             session.getHistory().stream().map(revision -> revision.getCommitMessage().orElse("")).toList());
       }
 
-      run(chain, context,
-          "xn:replace-resource('db','first',<v>stamped</v>,'stamped',xs:dateTime('2024-01-01T00:00:00Z'))");
+      run(chain, context, call + ",'stamped',xs:dateTime('2024-01-01T00:00:00Z'))");
       try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("first")) {
         assertEquals(List.of("stamped"),
             session.getHistory().stream().map(revision -> revision.getCommitMessage().orElse("")).toList());
@@ -125,7 +128,7 @@ final class ReplaceResourceTest {
       final QueryException absentDatabase = assertThrows(QueryException.class,
           () -> run(chain, context, "xn:replace-resource('nodb','first',<v>replaced</v>)"));
       assertEquals(XMLFun.ERR_RESOURCE_NOT_FOUND, absentDatabase.getCode(), absentDatabase.getMessage());
-      final String source = sources.resolve("replacement.xml").toUri().toString();
+      final String source = sources.resolve("absent.xml").toUri().toString();
       final QueryException absentResource = assertThrows(QueryException.class,
           () -> run(chain, context, "xn:replace-resource-from('db','missing','" + source + "')"));
       assertEquals(XMLFun.ERR_RESOURCE_NOT_FOUND, absentResource.getCode(), absentResource.getMessage());
@@ -138,8 +141,8 @@ final class ReplaceResourceTest {
   void malformedContentLeavesTheResourceUnchanged() throws IOException {
     Files.writeString(sources.resolve("broken.xml"), "<broken");
     withDatabase("replace-broken", (chain, context, store) -> {
-      assertThrows(QueryException.class, () -> run(chain, context,
-          "xn:replace-resource-from('db','first','" + sources.resolve("broken.xml").toUri() + "')"));
+      final String query = "xn:replace-resource-from('db','first','" + sources.resolve("broken.xml").toUri() + "')";
+      assertThrows(QueryException.class, () -> run(chain, context, query));
       assertTrue(run(chain, context, "xn:doc('db','first')").contains("first-2"));
       assertEquals(2, revisions(store, "first"));
       assertEquals(List.of("first", "other"), resources(store));
@@ -149,8 +152,8 @@ final class ReplaceResourceTest {
   @Test
   void anUnavailableSourceLeavesTheResourceUnchanged() {
     withDatabase("replace-bad-source", (chain, context, store) -> {
-      assertThrows(QueryException.class, () -> run(chain, context,
-          "xn:replace-resource-from('db','first','" + sources.resolve("absent.xml").toUri() + "')"));
+      final String query = "xn:replace-resource-from('db','first','" + sources.resolve("absent.xml").toUri() + "')";
+      assertThrows(QueryException.class, () -> run(chain, context, query));
       assertTrue(run(chain, context, "xn:doc('db','first')").contains("first-2"));
       assertEquals(2, revisions(store, "first"));
       assertEquals(List.of("first", "other"), resources(store));
@@ -176,6 +179,31 @@ final class ReplaceResourceTest {
       assertEquals(expected, store.lookup("db").getDocument(readName, 1).getValue().stringValue());
       assertEquals(expected, store.lookup("db").getDocument(readName, future).getValue().stringValue());
       assertEquals(1, revisions(store, "first"));
+    });
+  }
+
+  /**
+   * TXN-405: releasing the replaced resource must preserve other resources and their cached readers.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void replacementPreservesOtherHistoricalReaders(final boolean fromSource) {
+    withDatabase("cached-other-" + fromSource, (chain, context, store) -> {
+      final var collection = store.lookup("db");
+      final Instant future = Instant.parse("2100-01-01T00:00:00Z");
+      final var revision = collection.getDocument("other", 1);
+      final var timestamp = collection.getDocument("other", future);
+      final XmlResourceSession session = collection.getDatabase().beginResourceSession("other");
+      final int readers = session.activeTrxCount();
+      final String query = fromSource
+          ? "xn:replace-resource-from('db','first','" + sources.resolve("replacement.xml").toUri() + "')"
+          : "xn:replace-resource('db','first',<v>replaced</v>)";
+      run(chain, context, query);
+      assertEquals("other-1", revision.getValue().stringValue());
+      assertEquals("other-2", timestamp.getValue().stringValue());
+      assertEquals("other-1", collection.getDocument("other", 1).getValue().stringValue());
+      assertEquals("other-2", collection.getDocument("other", future).getValue().stringValue());
+      assertEquals(readers, session.activeTrxCount(), "an unrelated replacement must preserve cached reads");
     });
   }
 

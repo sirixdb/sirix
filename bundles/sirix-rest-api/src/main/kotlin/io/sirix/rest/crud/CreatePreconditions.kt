@@ -36,16 +36,12 @@ data class CreatePreconditions(val requireAbsent: Boolean, val requirePresent: B
             val ifNoneMatch = ctx.request().getHeader("If-None-Match")?.trim()
             val ifMatch = ctx.request().getHeader("If-Match")?.trim()
 
-            if (ifNoneMatch != null && ifNoneMatch != ANY) {
-                throw IllegalArgumentException(
-                    "If-None-Match on resource creation accepts only '*' (create-only): '$ifNoneMatch'"
-                )
+            require(ifNoneMatch == null || ifNoneMatch == ANY) {
+                "If-None-Match on resource creation accepts only '*' (create-only): '$ifNoneMatch'"
             }
-            if (ifMatch != null && ifMatch != ANY) {
-                throw IllegalArgumentException(
-                    "If-Match on resource creation accepts only '*' until conditional-write tokens are issued: " +
-                        "'$ifMatch'"
-                )
+            require(ifMatch == null || ifMatch == ANY) {
+                "If-Match on resource creation accepts only '*' until conditional-write tokens are issued: " +
+                    "'$ifMatch'"
             }
             return CreatePreconditions(requireAbsent = ifNoneMatch != null, requirePresent = ifMatch != null)
         }

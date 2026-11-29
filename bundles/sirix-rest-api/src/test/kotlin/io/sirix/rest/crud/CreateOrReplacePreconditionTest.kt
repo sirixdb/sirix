@@ -16,11 +16,24 @@ import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import kotlinx.coroutines.launch
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.mockito.Mockito
+import org.mockito.AdditionalAnswers
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import io.sirix.api.ResourceReplacement
 
 /**
  * REST-217 (spec/REST-api.md#rest-217--resource-create-or-replace-preconditions) and TXN-405: PUT
@@ -32,6 +45,78 @@ import java.nio.file.Path
 class CreateOrReplacePreconditionTest {
     @TempDir
     lateinit var directory: Path
+
+    /** The write boundary preserves a suspended writer's result on both create and replace. */
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun aSuspendedWriterReturnsItsResult(replace: Boolean) {
+        withDatabase { database ->
+            val name = if (replace) "doc" else "fresh"
+            val result = AbstractCreateHandler.createAndWriteResource(
+                database, ::config, name, userWith("create|modify|delete"), "auth"
+            ) { target ->
+                suspendCoroutine<Unit> { pending -> launch { pending.resume(Unit) } }
+                writeValue(database, target, 9)
+                "written"
+            }
+            assertEquals("written", result)
+            assertEquals(9, value(database, name))
+            assertEquals(1, revisions(database, name))
+        }
+    }
+
+    /** TXN-405: suspension must not turn a failed write into a successful publication. */
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun aSuspendedWriterFailureKeepsThePreviousState(replace: Boolean) {
+        withDatabase { database ->
+            val name = if (replace) "doc" else "fresh"
+            val failure = IllegalArgumentException("invalid streamed body")
+            val refused = assertThrows(IllegalArgumentException::class.java) {
+                AbstractCreateHandler.createAndWriteResource(
+                    database, ::config, name, userWith("create|modify|delete"), "auth"
+                ) { target ->
+                    writeValue(database, target, 9)
+                    suspendCoroutine<Unit> { pending -> launch { pending.resumeWithException(failure) } }
+                }
+            }
+            assertSame(failure, refused)
+            assertEquals(setOf("doc"), resources(database))
+            assertEquals(2, value(database, "doc"))
+            assertEquals(2, revisions(database, "doc"))
+        }
+    }
+
+    /** TXN-405: completing or abandoning a replacement releases its hold for another caller. */
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun aReplacementReleasesItsHoldAfterSuccessOrFailure(failed: Boolean) {
+        withDatabase { database ->
+            val captured = AtomicReference<ResourceReplacement>()
+            val boundary = Mockito.mock(Database::class.java, AdditionalAnswers.delegatesTo<Database<*>>(database))
+            Mockito.doAnswer {
+                database.beginResourceReplacement("doc").also { captured.set(it) }
+            }.`when`(boundary).beginResourceReplacement("doc")
+            val operation = {
+                AbstractCreateHandler.createAndWriteResource(
+                    boundary, ::config, "doc", userWith("create|modify|delete"), "auth"
+                ) { target ->
+                    writeValue(database, target, 9)
+                    if (failed) throw IllegalArgumentException("invalid body")
+                }
+            }
+            try {
+                if (failed) assertThrows(IllegalArgumentException::class.java) { operation() } else operation()
+                CompletableFuture.supplyAsync {
+                    database.beginResourceReplacement("doc").use { true }
+                }.get(10, TimeUnit.SECONDS)
+                assertEquals(if (failed) 2 else 9, value(database, "doc"))
+            } finally {
+                // Release the captured public handle even when an assertion fails.
+                captured.get()?.close()
+            }
+        }
+    }
 
     /** `If-None-Match: *` on an existing resource: 412, and the resource keeps its history. */
     @Test

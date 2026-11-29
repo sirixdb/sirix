@@ -5,7 +5,6 @@ import io.vertx.core.file.OpenOptions
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
@@ -58,26 +57,22 @@ class XmlCreate(
                     ctx.pathParam("database")!!, CreatePreconditions.of(ctx),
                     { isCreation -> created = isCreation }
                 ) { target ->
-                    withContext(requestContext) {
-                        val tempFilePath = withContext(Dispatchers.IO) {
-                            Files.createTempFile(UUID.randomUUID().toString(), null)
-                        }
-                        try {
+                    val tempFilePath = Files.createTempFile(UUID.randomUUID().toString(), null)
+                    try {
+                        withContext(requestContext) {
                             val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
                             ctx.request().pipeTo(file).coAwait()
                             withContext(Dispatchers.IO) {
                                 database.beginResourceSession(target).use { manager ->
                                     val maxNodeKey = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
-                                    if (maxNodeKey < MAX_NODES_TO_SERIALIZE) {
+                                    if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                                         body = serializeResource(manager, ctx)
                                     }
                                 }
                             }
-                        } finally {
-                            withContext(NonCancellable + Dispatchers.IO) {
-                                Files.deleteIfExists(tempFilePath)
-                            }
                         }
+                    } finally {
+                        Files.deleteIfExists(tempFilePath)
                     }
                 }
             }

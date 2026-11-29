@@ -31,6 +31,7 @@ import org.jspecify.annotations.Nullable;
  * @author Johannes Lichtenberger
  */
 public final class MutationAuthorization {
+  private static final String DATABASE_NAME = "databaseName";
   private static final ScopedValue<MutationAuthorizer> AUTHORIZER = ScopedValue.newInstance();
 
   public static ScopedValue.Carrier where(final MutationAuthorizer authorizer) {
@@ -91,7 +92,7 @@ public final class MutationAuthorization {
 
   public static void requireWritable(final QueryContext ctx, final String databaseName, final String resourceName) {
     Objects.requireNonNull(ctx, "ctx");
-    Objects.requireNonNull(databaseName, "databaseName");
+    Objects.requireNonNull(databaseName, DATABASE_NAME);
     Objects.requireNonNull(resourceName, "resourceName");
     final MutationAuthorizer authorizer = authorizerOf(ctx);
     if (authorizer != null) {
@@ -114,7 +115,7 @@ public final class MutationAuthorization {
    */
   public static void requireDelete(final QueryContext ctx, final String databaseName) {
     Objects.requireNonNull(ctx, "ctx");
-    Objects.requireNonNull(databaseName, "databaseName");
+    Objects.requireNonNull(databaseName, DATABASE_NAME);
     final MutationAuthorizer authorizer = authorizerOf(ctx);
     if (authorizer != null) {
       authorizer.authorizeDelete(databaseName);
@@ -124,7 +125,7 @@ public final class MutationAuthorization {
   public static void requireCreate(final QueryContext ctx, final String databaseName,
       final @Nullable String resourceName) {
     Objects.requireNonNull(ctx, "ctx");
-    Objects.requireNonNull(databaseName, "databaseName");
+    Objects.requireNonNull(databaseName, DATABASE_NAME);
     final MutationAuthorizer authorizer = authorizerOf(ctx);
     if (authorizer != null) {
       authorizer.authorizeCreate(databaseName, resourceName);

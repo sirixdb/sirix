@@ -3,6 +3,8 @@ package io.sirix.access;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.sirix.exception.SirixIOException;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.bytepipe.Encryptor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -33,6 +35,24 @@ import static org.mockito.AdditionalAnswers.delegatesTo;
 final class ResourceConfigurationTest {
   @TempDir
   Path directory;
+
+  /** Reading persisted settings preserves an external key reference without opening its storage. */
+  @Test
+  void externalEncryptionSettingsCanBeInspectedWhileTheKeyOwnerIsOffline() throws Exception {
+    final Path external = directory.resolve("offline/resources/resource");
+    final DatabaseConfiguration database = new DatabaseConfiguration(directory).setDatabaseType(DatabaseType.JSON);
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder("resource")
+                             .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(external)))
+                             .build();
+    config.setDatabaseConfiguration(database);
+    Files.createDirectories(config.getResource());
+    ResourceConfiguration.serialize(config);
+    assertFalse(Files.exists(external.getParent()), "the key owner's storage is offline");
+    final ResourceConfiguration read = ResourceConfiguration.deserialize(config.getResource());
+    assertEquals(external, ((Encryptor) read.byteHandlePipeline.getComponents().getFirst()).getResourcePath());
+    assertFalse(Files.exists(external.getParent()), "settings inspection must not create the key owner's storage");
+  }
 
   enum PublicationFailure {
     TEMPORARY_OPEN, TEMPORARY_FORCE, DIRECTORY_OPEN, DIRECTORY_FORCE, DIRECTORY_CLOSE

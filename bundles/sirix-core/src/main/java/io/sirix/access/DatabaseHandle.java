@@ -78,7 +78,6 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
 
   @Override
   public ResourceReplacement beginResourceReplacement(final String resourceName) {
-    owner.localDatabase.getNotifications().assertNotInCallback();
     Objects.requireNonNull(resourceName, "resourceName");
     return database().beginResourceReplacement(resourceName);
   }

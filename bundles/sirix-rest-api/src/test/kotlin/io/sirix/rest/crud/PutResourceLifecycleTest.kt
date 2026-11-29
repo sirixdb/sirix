@@ -5,6 +5,7 @@ import io.sirix.api.json.JsonResourceSession
 import io.vertx.core.buffer.Buffer
 import io.sirix.access.DatabasesInternals
 import io.sirix.access.Databases
+import io.sirix.access.ValidTimeConfig
 import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.query.node.BasicXmlDBStore
 import io.brackit.query.node.parser.DocumentParser
@@ -60,7 +61,8 @@ class PutResourceLifecycleTest {
         }
         withHttp { client, port ->
             for (attempt in 1..2) {
-                val response = client.put(port, "127.0.0.1", "/auth/doc?commitTimestamp=2024-01-01T00:00:00Z&useDeweyIDs=${!large}")
+                val validTime = if (xml) "" else "&validFromPath=from&validToPath=to"
+                val response = client.put(port, "127.0.0.1", "/auth/doc?commitTimestamp=2024-01-01T00:00:00Z&useDeweyIDs=${!large}$validTime")
                     .putHeader("content-type", if (xml) "application/xml" else "application/json")
                     .sendBuffer(Buffer.buffer(content)).coAwait()
                 // RFC 9110: the first PUT creates the resource (201), the second replaces it (200).
@@ -74,6 +76,31 @@ class PutResourceLifecycleTest {
                 }
                 assertNoRequestHandles()
                 assertPersisted(xml, content, !large)
+            }
+        }
+    }
+
+    /** OpenAPI createResource 200/201: a max node key of 5000 is still a small echoed resource. */
+    @ParameterizedTest
+    @CsvSource("true,4999", "true,5000", "true,5001", "false,4999", "false,5000", "false,5001")
+    fun putEchoesThroughTheAdvertisedNodeLimit(xml: Boolean, maxNodeKey: Int) = runBlocking {
+        val content = if (xml) "<loaded>" + "<v/>".repeat(maxNodeKey - 1) + "</loaded>"
+            else "[" + List(maxNodeKey - 1) { "1" }.joinToString(",") + "]"
+        withHttp { client, port ->
+            for (attempt in 1..2) {
+                val response = client.put(port, "127.0.0.1", "/auth/doc")
+                    .putHeader("content-type", if (xml) "application/xml" else "application/json")
+                    .sendBuffer(Buffer.buffer(content)).coAwait()
+                assertEquals(if (attempt == 1) 201 else 200, response.statusCode(), response.bodyAsString())
+                assertEquals(maxNodeKey <= 5000, (response.body()?.length() ?: 0) > 0,
+                    "OpenAPI includes max node key 5000 in the echoed response")
+                val path = directory.resolve("sirix-data/auth")
+                val database = if (xml) Databases.openXmlDatabase(path) else Databases.openJsonDatabase(path)
+                database.use {
+                    it.beginResourceSession("doc").use { session ->
+                        session.beginNodeReadOnlyTrx().use { reader -> assertEquals(maxNodeKey.toLong(), reader.maxNodeKey) }
+                    }
+                }
             }
         }
     }
@@ -156,6 +183,7 @@ class PutResourceLifecycleTest {
                 assertEquals(1, session.mostRecentRevisionNumber, "replacement must restart history")
                 assertEquals(deweyIDs, session.resourceConfig.areDeweyIDsStored,
                     "explicit resource options must survive creation and replacement")
+                if (!xml) assertEquals(ValidTimeConfig.withPaths("from", "to"), session.resourceConfig.validTimeConfig)
                 val output = ByteArrayOutputStream()
                 if (session is XmlResourceSession) XmlSerializer.newBuilder(session, output).build().call()
                 else JsonSerializer.newBuilder(session as JsonResourceSession, output).build().call()

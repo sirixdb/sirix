@@ -445,7 +445,7 @@ class AuthNegativeTest {
                         .sendBuffer(Buffer.buffer("{}")).coAwait()
 
                     testContext.verify {
-                        assertEquals(200, httpResponse.statusCode())
+                        assertEquals(201, httpResponse.statusCode())
                     }
 
                     // Now use viewer to read
@@ -500,7 +500,7 @@ class AuthNegativeTest {
                         .sendBuffer(Buffer.buffer("{}")).coAwait()
 
                     testContext.verify {
-                        assertEquals(200, putResponse.statusCode())
+                        assertEquals(201, putResponse.statusCode())
                     }
 
                     // Try to delete with viewer
@@ -533,7 +533,7 @@ class AuthNegativeTest {
                         .sendBuffer(Buffer.buffer("{\"foo\":\"bar\"}")).coAwait()
 
                     testContext.verify {
-                        assertEquals(200, putResponse.statusCode())
+                        assertEquals(201, putResponse.statusCode())
                     }
 
                     // Try to modify with viewer (POST with JSON body to modify)
@@ -568,7 +568,7 @@ class AuthNegativeTest {
                         .sendBuffer(Buffer.buffer("{}")).coAwait()
 
                     testContext.verify {
-                        assertEquals(200, putResponse.statusCode())
+                        assertEquals(201, putResponse.statusCode())
                     }
 
                     // Try to delete the resource with viewer

@@ -70,8 +70,4 @@ public final class DropResource extends AbstractFunction {
     return null;
   }
 
-  @Override
-  public boolean isUpdating() {
-    return true;
-  }
 }

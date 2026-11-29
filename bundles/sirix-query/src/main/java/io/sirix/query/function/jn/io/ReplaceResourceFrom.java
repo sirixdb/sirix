@@ -69,7 +69,8 @@ public final class ReplaceResourceFrom extends AbstractFunction {
     final JsonDBStore store = (JsonDBStore) ctx.getJsonItemStore();
     if (store instanceof ContentOnlyStore) {
       // REST: the argument is supplied content, not a source the server reads (REST-210).
-      return new ReplaceResource(ReplaceResource.REPLACE_RESOURCE, getSignature()).execute(sctx, ctx, args);
+      new ReplaceResource(ReplaceResource.REPLACE_RESOURCE, getSignature()).execute(sctx, ctx, args);
+      return null;
     }
     try {
       final String collectionName = FunUtil.getString(args, 0, "collectionName", "collection", null, true);

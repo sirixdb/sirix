@@ -69,6 +69,7 @@ failure table and tells the reader where the work went.
 
 | Test | Path | Fails when |
 |---|---|---|
+| `ResourceReplacementRetirementWorkBudgetTest` | JSON/XML publication and abandonment on file-channel and mapped storage | retired content retains cached roots, unique staging paths retain revision-index metadata, a failed-commit recovery owner survives retirement, or unrelated warm roots are evicted; positive controls warm actual pages and register recovery ownership |
 | `sirix-mcp` `BoundedQueryResultWorkBudgetTest` | oversized stored arrays, singly and within sequences | output bounding materializes all array members or reads beyond a bounded prefix; item offsets must skip arrays without traversing them |
 | `sirix-mcp` `BoundedDiffWorkBudgetTest` | initial and continuation diff pages over array updates | revision readers or path summaries are reopened per operation, readers leak, or array positions repeatedly walk the same prefix |
 | `sirix-mcp` `BoundedSerializationAllocationBudgetTest` | bounded query pages | per-item serialization scratch is reallocated; the allocation allowance includes returned strings and has a per-row scratch positive control |

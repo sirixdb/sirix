@@ -125,7 +125,7 @@ class JsonCreate(
                     manager.use {
                         val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile?.fileName?.toString())
 
-                        if (maxNodeKey < MAX_NODES_TO_SERIALIZE) {
+                        if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                             body = serializeResource(manager, ctx)
                         }
                     }

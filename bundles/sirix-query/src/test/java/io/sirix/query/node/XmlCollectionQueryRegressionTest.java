@@ -3,10 +3,17 @@ package io.sirix.query.node;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
+import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.node.parser.DocumentParser;
+import io.sirix.api.Database;
+import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixException;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import java.util.concurrent.atomic.AtomicReference;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.settings.VersioningType;
+import io.sirix.api.xml.XmlResourceSession;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,6 +28,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 class XmlCollectionQueryRegressionTest {
   @TempDir
@@ -80,8 +96,9 @@ class XmlCollectionQueryRegressionTest {
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       store.create("collection", new DocumentParser("<value>seed</value>"));
-      assertThrows(QueryException.class, () -> new Query(chain,
-          "xn:load('collection',(),('" + invalid.toUri() + "','" + valid.toUri() + "'))").evaluate(context));
+      final Query load =
+          new Query(chain, "xn:load('collection',(),('" + invalid.toUri() + "','" + valid.toUri() + "'))");
+      assertThrows(QueryException.class, () -> load.evaluate(context));
     }
     try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT);
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
@@ -112,6 +129,150 @@ class XmlCollectionQueryRegressionTest {
       assertEquals("two", value(chain, context, "tree", ",2"));
       assertEquals("one", value(chain, context, "tree", ",1"));
       assertEquals("one", collection.getDocument("tree", timestamp).getValue().stringValue());
+    }
+  }
+
+  /** VER-202: timestamp lookup selects the last commit at or before the requested instant. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void timestampLookupSelectsTheFloorAndKeepsTheSharedSession(final boolean beforeFirst) {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final XmlDBCollection collection = store.create("collection");
+      final XmlDBNode first =
+          collection.add("tree", new DocumentParser("<value>one</value>"), null, Instant.parse("2001-01-01T00:00:00Z"));
+      first.getTrx().close();
+      final XmlResourceSession session = collection.getDatabase().beginResourceSession("tree");
+      try (final var writer = session.beginNodeTrx()) {
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(writer.moveToFirstChild());
+        writer.setValue("two");
+        writer.commit(null, Instant.parse("2003-01-01T00:00:00Z"));
+      }
+      final int baseline = session.activeTrxCount();
+      final Instant time = Instant.parse(beforeFirst
+          ? "2000-01-01T00:00:00Z"
+          : "2002-12-01T00:00:00Z");
+      final XmlDBNode result = collection.getDocument("tree", time);
+      if (beforeFirst) {
+        assertNull(result, "there was no committed document yet");
+      } else {
+        assertEquals("one", result.getValue().stringValue(), "the nearer future commit must not leak backwards");
+        assertEquals(1, result.getTrx().getRevisionNumber());
+      }
+      assertEquals(baseline + (beforeFirst
+          ? 0
+          : 1), session.activeTrxCount(), "only a returned document may retain its lookup transaction");
+      assertFalse(session.isClosed(), "a lookup must keep the collection's shared session usable");
+      assertEquals("two", collection.getDocument("tree").getValue().stringValue());
+    }
+  }
+
+  /** The collection ownership contract releases failed sessions and evicts both historical caches. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"revision", "enumeration-io", "enumeration-runtime", "enumeration-engine", "writer-open", "parser"})
+  void failedOperationsReleaseReadersAndAllowAFreshHistoricalRead(final String operation) {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final XmlDBCollection original = store.create("collection", new DocumentParser("<value>seed</value>"));
+      final Database<XmlResourceSession> database = original.getDatabase();
+      @SuppressWarnings("unchecked")
+      final Database<XmlResourceSession> boundary = mock(Database.class, delegatesTo(database));
+      final XmlDBCollection collection = new XmlDBCollectionImpl("collection", boundary);
+      final XmlDBNode revision = collection.getDocument("resource1", 1);
+      final Instant timestamp = revision.getTrx().getRevisionTimestamp();
+      final XmlDBNode timed = collection.getDocument("resource1", timestamp);
+      final XmlResourceSession session = database.beginResourceSession("resource1");
+      final XmlResourceSession failingSession = mock(XmlResourceSession.class, delegatesTo(session));
+      doReturn(failingSession).when(boundary).beginResourceSession("resource1");
+      switch (operation) {
+        case "revision" -> assertThrows(RuntimeException.class, () -> collection.getDocument("resource1", 99));
+        case "enumeration-io", "enumeration-runtime", "enumeration-engine" -> {
+          final RuntimeException failure = switch (operation) {
+            case "enumeration-io" -> new SirixIOException("reader unavailable");
+            case "enumeration-engine" -> new SirixException(new IllegalStateException("reader unavailable"));
+            default -> new IllegalStateException("reader unavailable");
+          };
+          doThrow(failure).when(failingSession).beginNodeReadOnlyTrx();
+          assertThrows(RuntimeException.class, collection::getDocuments);
+        }
+        case "writer-open" -> {
+          doThrow(new IllegalStateException("writer unavailable")).when(failingSession).beginNodeTrx(anyInt());
+          assertThrows(RuntimeException.class,
+              () -> collection.importResource("resource1", new DocumentParser("<value>new</value>"), null, null));
+        }
+        case "parser" -> assertThrows(DocumentException.class, () -> collection.importResource("resource1", handler -> {
+          throw new DocumentException("invalid document");
+        }, null, null));
+        default -> throw new AssertionError(operation);
+      }
+      assertTrue(session.isClosed(), "failed operations release their resource session");
+      assertTrue(revision.getTrx().isClosed());
+      assertTrue(timed.getTrx().isClosed());
+      doReturn(database.beginResourceSession("resource1")).when(boundary).beginResourceSession("resource1");
+      assertEquals("seed", collection.getDocument("resource1", 1).getValue().stringValue());
+      assertEquals("seed", collection.getDocument("resource1", timestamp).getValue().stringValue());
+    }
+  }
+
+  /** Borrowed timestamp lookups retain a reader only when they return a document. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void timestampFailuresReleaseOnlyTheirAcquiredReader(final boolean afterAcquisition) {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final XmlDBCollection original = store.create("collection", new DocumentParser("<value>seed</value>"));
+      final Database<XmlResourceSession> database = original.getDatabase();
+      final XmlResourceSession session = database.beginResourceSession("resource1");
+      final int baseline = session.activeTrxCount();
+      final XmlResourceSession failing = mock(XmlResourceSession.class, delegatesTo(session));
+      @SuppressWarnings("unchecked")
+      final Database<XmlResourceSession> boundary = mock(Database.class, delegatesTo(database));
+      doReturn(failing).when(boundary).beginResourceSession("resource1");
+      final Instant time = Instant.parse("2100-01-01T00:00:00Z");
+      final SirixIOException failure = new SirixIOException("timestamp reader unavailable");
+      final AtomicReference<XmlNodeReadOnlyTrx> acquired = new AtomicReference<>();
+      doAnswer(call -> {
+        if (!afterAcquisition) {
+          throw failure;
+        }
+        final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(time);
+        acquired.set(reader);
+        final XmlNodeReadOnlyTrx view = mock(XmlNodeReadOnlyTrx.class, delegatesTo(reader));
+        doThrow(failure).when(view).getNodeKey();
+        return view;
+      }).when(failing).beginNodeReadOnlyTrx(time);
+      final XmlDBCollection collection = new XmlDBCollectionImpl("collection", boundary);
+      assertSame(failure, assertThrows(SirixIOException.class, () -> collection.getDocument("resource1", time)));
+      assertEquals(baseline, session.activeTrxCount(), "no unreturned document may retain a reader");
+      assertFalse(session.isClosed(), "a timestamp lookup borrows the collection's session");
+      if (afterAcquisition) {
+        assertTrue(acquired.get().isClosed());
+      }
+      doReturn(session).when(boundary).beginResourceSession("resource1");
+      final XmlDBNode result = collection.getDocument("resource1", time);
+      assertEquals("seed", result.getValue().stringValue());
+      assertEquals(baseline + 1, session.activeTrxCount(), "only the returned document owns a reader");
+      result.getTrx().close();
+    }
+  }
+
+  /** Removing by the public document ID releases the same readers as a named drop. */
+  @Test
+  void removalByIdReleasesHistoricalReadersAndFreesTheName() {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final XmlDBCollection collection = store.create("collection", new DocumentParser("<value>old</value>"));
+      final XmlDBNode revision = collection.getDocument("resource1", 1);
+      final Instant timestamp = revision.getTrx().getRevisionTimestamp();
+      final XmlDBNode timed = collection.getDocument("resource1", timestamp);
+      final long id = collection.getDatabase().beginResourceSession("resource1").getResourceConfig().getID();
+      collection.remove(id);
+      assertEquals(0, collection.getDocumentCount());
+      assertTrue(revision.getTrx().isClosed());
+      assertTrue(timed.getTrx().isClosed());
+      collection.add("resource1", new DocumentParser("<value>new</value>")).getTrx().close();
+      assertEquals("new", collection.getDocument("resource1", 1).getValue().stringValue());
+      assertEquals("new",
+          collection.getDocument("resource1", Instant.parse("2100-01-01T00:00:00Z")).getValue().stringValue());
     }
   }
 

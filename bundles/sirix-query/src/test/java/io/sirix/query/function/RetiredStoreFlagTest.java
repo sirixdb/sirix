@@ -2,10 +2,16 @@ package io.sirix.query.function;
 
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.Bool;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.module.Namespaces;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.function.xml.io.Load;
+import io.sirix.query.function.xml.io.Store;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
@@ -14,6 +20,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -114,6 +121,29 @@ final class RetiredStoreFlagTest {
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
         assertThrows(QueryException.class,
             () -> run(chain, context, "let $flag := (1 = 1) return xn:store('db','added',<a/>,$flag)"));
+        assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
+      }
+    });
+  }
+
+  /** The public function interface reports the migration error before inspecting XML or a URI. */
+  @ParameterizedTest
+  @ValueSource(strings = {"store", "load"})
+  void embeddedXmlCallsRefuseTheRetiredFlagBeforeAnyEffect(final String name) {
+    withXmlDatabase(store -> {
+      try (final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+        final Sequence input = name.equals("store")
+            ? store.lookup("db").getDocument("first")
+            : new Str(directory.resolve("absent.xml").toUri().toString());
+        final Sequence[] arguments = {new Str("db"), new Str("added"), input, Bool.TRUE};
+        final QueryException refused = assertThrows(QueryException.class, () -> {
+          if (name.equals("store")) {
+            new Store().execute(null, context, arguments);
+          } else {
+            new Load().execute(null, context, arguments);
+          }
+        });
+        assertNamesTheReplacements(refused, "xn:replace-resource", "xn:drop-resource");
         assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
       }
     });
@@ -269,12 +299,40 @@ final class RetiredStoreFlagTest {
     });
   }
 
+  /** Compiling an imported library has the same migration contract as compiling a main module. */
+  @Test
+  void libraryNamespaceAliasesRetainCompileTimeMigrationErrors() {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final QueryException refused = assertThrows(QueryException.class,
+            () -> chain.compile(
+                "module namespace lib = 'urn:library'; declare namespace db = 'http://jsoniq.org/functions'; "
+                    + "declare function lib:write() { db:store('db','added','{}',fn:true()) };"));
+        assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
+      }
+    });
+  }
+
   @Test
   void theDefaultFunctionNamespaceUsesBrackitsResolvedFunctionIdentity() {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
         final QueryException refused =
             assertThrows(QueryException.class, () -> new Query(chain, "store('db','added','{}',true())"));
+        assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
+      }
+    });
+  }
+
+  /** The published JSONiq builtin namespace resolves unprefixed boolean and store functions. */
+  @ParameterizedTest
+  @ValueSource(strings = {"true()", "boolean(1)"})
+  void anExplicitBuiltinDefaultNamespaceKeepsCompileTimeMigrationErrors(final String expression) {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final QueryException refused =
+            assertThrows(QueryException.class, () -> new Query(chain, "declare default function namespace '"
+                + Namespaces.DEFAULT_FN_NSURI + "'; store('db','added','{}'," + expression + ")"));
         assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
       }
     });
@@ -326,12 +384,13 @@ final class RetiredStoreFlagTest {
     });
   }
 
-  @Test
-  void aNonBooleanCastStillWorksAsAnXmlCommitMessage() {
+  @ParameterizedTest
+  @ValueSource(strings = {"1 cast as xs:string", "('message')", "fn:string(1)", "xs:string(1)", "string(1)"})
+  void aNonBooleanExpressionStillWorksAsAnXmlCommitMessage(final String expression) {
     withXmlDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
-        run(chain, context, "xn:store('db','added',<v>created</v>,1 cast as xs:string)");
+        run(chain, context, "xn:store('db','added',<v>created</v>," + expression + ")");
         assertTrue(run(chain, context, "xn:doc('db','added')").contains("created"));
       }
     });
@@ -355,7 +414,7 @@ final class RetiredStoreFlagTest {
     assertTrue(message.contains("$create-new"), "the refusal must name the removed argument: " + message);
   }
 
-  private void withJsonDatabase(final java.util.function.Consumer<BasicJsonDBStore> body) {
+  private void withJsonDatabase(final Consumer<BasicJsonDBStore> body) {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory.resolve("json")).build()) {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
@@ -365,7 +424,7 @@ final class RetiredStoreFlagTest {
     }
   }
 
-  private void withXmlDatabase(final java.util.function.Consumer<BasicXmlDBStore> body) {
+  private void withXmlDatabase(final Consumer<BasicXmlDBStore> body) {
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory.resolve("xml")).build()) {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {

@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.Objects;
 
 /**
@@ -181,10 +182,6 @@ public final class ReplacementNames {
   private static String randomSuffix() {
     final byte[] bytes = new byte[8];
     RANDOM.nextBytes(bytes);
-    final StringBuilder hex = new StringBuilder(16);
-    for (final byte value : bytes) {
-      hex.append(Character.forDigit((value >> 4) & 0xF, 16)).append(Character.forDigit(value & 0xF, 16));
-    }
-    return hex.toString();
+    return HexFormat.of().formatHex(bytes);
   }
 }

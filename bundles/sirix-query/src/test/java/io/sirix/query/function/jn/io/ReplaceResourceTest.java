@@ -8,6 +8,7 @@ import io.sirix.api.RevisionInfo;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixIOException;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.jn.JNFun;
@@ -31,6 +32,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 
 /**
  * {@code jn:replace-resource} and {@code jn:replace-resource-from}
@@ -77,11 +81,18 @@ final class ReplaceResourceTest {
   }
 
   /** The options object reaches the published resource: it configures the new incarnation. */
-  @Test
-  void aReplacementAppliesItsOptions() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aReplacementAppliesItsOptions(final boolean fromSource) {
     withDatabase("replace-options", (chain, context, store) -> {
-      run(chain, context, "jn:replace-resource('db','first','{\"v\":\"replaced\"}',{\"commitMessage\":\"swapped\"})");
-      assertEquals("{\"v\":\"replaced\"}", run(chain, context, "jn:doc('db','first')"));
+      final String query = fromSource
+          ? "jn:replace-resource-from('db','first','" + sources.resolve("replacement.json").toUri() + "',{"
+              + "\"commitMessage\":\"swapped\"})"
+          : "jn:replace-resource('db','first','{\"v\":\"replaced\"}',{\"commitMessage\":\"swapped\"})";
+      run(chain, context, query);
+      assertEquals(fromSource
+          ? "{\"v\":\"from-source\"}"
+          : "{\"v\":\"replaced\"}", run(chain, context, "jn:doc('db','first')"));
       try (final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("first")) {
         assertEquals(List.of("swapped"),
             session.getHistory().stream().map(RevisionInfo::getCommitMessage).flatMap(Optional::stream).toList(),
@@ -127,8 +138,8 @@ final class ReplaceResourceTest {
   @Test
   void anUnavailableSourceLeavesTheResourceUnchanged() {
     withDatabase("replace-bad-source", (chain, context, store) -> {
-      assertThrows(QueryException.class, () -> run(chain, context,
-          "jn:replace-resource-from('db','first','" + sources.resolve("absent.json").toUri() + "')"));
+      final String query = "jn:replace-resource-from('db','first','" + sources.resolve("absent.json").toUri() + "')";
+      assertThrows(QueryException.class, () -> run(chain, context, query));
       assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
       assertEquals(2, revisions(store, "first"));
       assertEquals(List.of("first", "other"), resources(store));
@@ -158,7 +169,7 @@ final class ReplaceResourceTest {
   @Test
   void theFromVariantRefusesAnAbsentResourceAndAnAbsentDatabase() {
     withDatabase("replace-from-absent", (chain, context, store) -> {
-      final String source = sources.resolve("replacement.json").toUri().toString();
+      final String source = sources.resolve("absent.json").toUri().toString();
       final QueryException absentResource = assertThrows(QueryException.class,
           () -> run(chain, context, "jn:replace-resource-from('db','missing','" + source + "')"));
       assertEquals(JNFun.ERR_RESOURCE_NOT_FOUND, absentResource.getCode(), absentResource.getMessage());
@@ -177,6 +188,21 @@ final class ReplaceResourceTest {
       assertEquals("", run(chain, context,
           "jn:replace-resource-from('db','first','" + sources.resolve("replacement.json").toUri() + "')"));
       assertEquals("{\"v\":\"from-source\"}", run(chain, context, "jn:doc('db','first')"));
+    });
+  }
+
+  /** REST-210: -from consumes inline content in a content-only store, never a server URI. */
+  @Test
+  void aContentOnlyStoreReplacesFromInlineJson() {
+    withDatabase("content-only", (ignoredChain, ignoredContext, store) -> {
+      final JsonDBStore contentOnly = mock(JsonDBStore.class,
+          withSettings().extraInterfaces(ContentOnlyStore.class).defaultAnswer(delegatesTo(store)));
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(contentOnly);
+          final SirixQueryContext context = SirixQueryContext.createWithJsonStore(contentOnly)) {
+        run(chain, context, "jn:replace-resource-from('db','first','{\"v\":\"inline\"}')");
+        assertEquals("{\"v\":\"inline\"}", run(chain, context, "jn:doc('db','first')"));
+        assertEquals(1, revisions(store, "first"));
+      }
     });
   }
 

@@ -105,7 +105,7 @@ public final class RetiredStoreFlag {
     } else if (ast.getType() == XQ.DefaultFunctionNamespace) {
       namespaces.setDefaultFunctionNamespace(ast.getChild(0).getStringValue());
     } else if (ast.getType() == XQ.XQuery || ast.getType() == XQ.MainModule || ast.getType() == XQ.LibraryModule
-        || ast.getType() == XQ.Prolog || ast.getType() == XQ.ModuleImport) {
+        || ast.getType() == XQ.Prolog) {
       for (int i = 0; i < ast.getChildCount(); i++) {
         collectNamespaces(ast.getChild(i), namespaces);
       }
@@ -153,9 +153,6 @@ public final class RetiredStoreFlag {
   }
 
   private static boolean isStaticallyBoolean(final AST argument, final Namespaces namespaces) {
-    if (argument == null) {
-      return false;
-    }
     final int type = argument.getType();
     if (type == XQ.ParenthesizedExpr && argument.getChildCount() == 1) {
       return isStaticallyBoolean(argument.getChild(0), namespaces);
@@ -190,13 +187,14 @@ public final class RetiredStoreFlag {
   }
 
   private static String namespaceOf(final QNm name, final Namespaces namespaces, final int arity) {
-    final String declared = name.getNamespaceURI();
     final String prefix = name.getPrefix();
-    final String namespace = declared != null && !declared.isEmpty()
-        ? declared
-        : prefix == null || prefix.isEmpty()
-            ? namespaces.getDefaultFunctionNamespace()
-            : namespaces.resolve(prefix);
+    final String namespace;
+    // This hook runs before name resolution; parsed QNames carry a non-null lexical prefix.
+    if (prefix.isEmpty()) {
+      namespace = namespaces.getDefaultFunctionNamespace();
+    } else {
+      namespace = namespaces.resolve(prefix);
+    }
     if (Namespaces.DEFAULT_FN_NSURI.equals(namespace)) {
       if (NAMES.contains(name.getLocalName())) {
         return JSONFun.JSON_NSURI;

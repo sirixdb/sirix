@@ -1,7 +1,6 @@
 package io.sirix.query.function;
 
 import io.brackit.query.Query;
-import io.brackit.query.QueryException;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.MutationAuthorizer;
