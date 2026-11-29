@@ -404,6 +404,8 @@ public final class GoldenFormatTest {
     final Path directory = Files.createTempDirectory("fmt501-golden");
     try {
       for (final CountModel model : CountModel.values()) {
+        DescendantCountSlottedRecordConformanceTest.assertGoldenVectors(model,
+            Files.createDirectories(directory.resolve(model.name() + "-slotted")));
         final Map<Long, byte[]> images = DescendantCountRecordLayoutConformanceTest.topLevelContainerImages(model,
             Files.createDirectories(directory.resolve(model.name())));
         final byte[] zero = images.get(0L);

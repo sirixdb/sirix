@@ -146,11 +146,11 @@ final class DescendantCountRecordLayoutConformanceTest {
     return keys;
   }
 
-  private static boolean carriesCount(final NodeKind kind) {
+  static boolean carriesCount(final NodeKind kind) {
     return kind == NodeKind.PATH || CountOracle.isContainer(kind);
   }
 
-  private static DataRecord record(final NodeTrx writer, final Map.Entry<NodeKind, Long> entry) {
+  static DataRecord record(final NodeTrx writer, final Map.Entry<NodeKind, Long> entry) {
     return writer.getStorageEngineWriter().prepareRecordForModification(entry.getValue(),
         entry.getKey() == NodeKind.PATH ? IndexType.PATH_SUMMARY : IndexType.DOCUMENT,
         entry.getKey() == NodeKind.PATH ? 0 : -1);
@@ -218,8 +218,8 @@ final class DescendantCountRecordLayoutConformanceTest {
   }
 
   /** A fixture resource under {@code settings} with the document committed. */
-  private Path fixture(final CountModel model, final CountModel.Settings settings) throws Exception {
-    final Path database = model.create(Files.createTempDirectory(temporary, model + "-" + settings + "-"), settings);
+  static Path fixture(final Path directory, final CountModel model, final CountModel.Settings settings) throws Exception {
+    final Path database = model.create(Files.createTempDirectory(directory, model + "-" + settings + "-"), settings);
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);
         final NodeTrx writer = session.beginNodeTrx()) {
@@ -245,7 +245,7 @@ final class DescendantCountRecordLayoutConformanceTest {
   private Map<NodeKind, List<byte[]>> containerImages(final CountModel model, final CountModel.Settings settings)
       throws Exception {
     final Map<NodeKind, List<byte[]>> images = new EnumMap<>(NodeKind.class);
-    final Path database = fixture(model, settings);
+    final Path database = fixture(temporary, model, settings);
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);
         final NodeTrx writer = session.beginNodeTrx()) {
@@ -338,7 +338,7 @@ final class DescendantCountRecordLayoutConformanceTest {
   private Map<NodeKind, byte[]> firstImages(final CountModel model, final CountModel.Settings settings)
       throws Exception {
     final Map<NodeKind, byte[]> images = new EnumMap<>(NodeKind.class);
-    final Path database = fixture(model, settings);
+    final Path database = fixture(temporary, model, settings);
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);
         final NodeTrx writer = session.beginNodeTrx()) {
@@ -357,7 +357,7 @@ final class DescendantCountRecordLayoutConformanceTest {
   @DisplayName("FMT-501: each image decodes under its own setting and every field round-trips")
   void imagesRoundTrip(final CountModel model) throws Exception {
     for (final CountModel.Settings settings : CountModel.Settings.values()) {
-      final Path database = fixture(model, settings);
+      final Path database = fixture(temporary, model, settings);
       try (final Database<?> db = model.open(database);
           final ResourceSession<?, ?> session = model.session(db);
           final NodeTrx writer = session.beginNodeTrx()) {
@@ -399,7 +399,7 @@ final class DescendantCountRecordLayoutConformanceTest {
   void decoderRefusesMalformedCounts(final String name, final String field, final boolean truncate) throws Exception {
     for (final CountModel model : CountModel.values()) {
       for (final CountModel.Settings settings : CountModel.Settings.withCounts()) {
-        final Path database = fixture(model, settings);
+        final Path database = fixture(temporary, model, settings);
         try (final Database<?> db = model.open(database);
             final ResourceSession<?, ?> session = model.session(db);
             final NodeTrx writer = session.beginNodeTrx()) {
@@ -440,7 +440,7 @@ final class DescendantCountRecordLayoutConformanceTest {
   @CountPlanned(step = CountSteps.COUNTS, value = "FMT-501")
   @DisplayName("FMT-501: the writer refuses a negative count before it changes any page state")
   void writerRefusesNegativeCounts(final CountModel model) throws Exception {
-    final Path database = fixture(model, CountModel.Settings.COUNTS_NONE);
+    final Path database = fixture(temporary, model, CountModel.Settings.COUNTS_NONE);
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);
         final NodeTrx writer = session.beginNodeTrx()) {
@@ -549,7 +549,7 @@ final class DescendantCountRecordLayoutConformanceTest {
     for (final CountModel model : CountModel.values()) {
       final Map<CountModel.Settings, byte[]> images = new EnumMap<>(CountModel.Settings.class);
       for (final CountModel.Settings settings : CountModel.Settings.values()) {
-        final Path database = fixture(model, settings);
+        final Path database = fixture(temporary, model, settings);
         try (final Database<?> db = model.open(database);
             final ResourceSession<?, ?> session = model.session(db);
             final PathSummaryReader paths = session.openPathSummary()) {
@@ -580,7 +580,7 @@ final class DescendantCountRecordLayoutConformanceTest {
   @CountPlanned(step = CountSteps.COUNTS, value = {"FMT-501", "JAPI-112"})
   @DisplayName("FMT-501: after commit, close and cold reopen every container reads its count, or refuses when off")
   void coldReopenRoundTrip(final CountModel model, final CountModel.Settings settings) throws Exception {
-    final Path database = fixture(model, settings);
+    final Path database = fixture(temporary, model, settings);
     Databases.clearGlobalCaches();
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);

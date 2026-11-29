@@ -21,7 +21,6 @@ judged. Standard library only.
 
     txn908_gate.py plan
     txn908_gate.py accept --run DIR          # a judged run directory (bench_ledger.py judge --run DIR)
-    txn908_gate.py accept --verdicts FILE    # verdict rows, JSON Lines, as bench_ledger.py writes them
 
 Exit status of accept: 0 accepted, 1 refused (a regression, a missing improvement or a failed allocation
 check), 2 invalid input, 3 not acceptance yet (an unstable case: CONV-302's issue rule, then a new run).
@@ -263,28 +262,12 @@ def accept(verdicts: Iterable[Mapping[str, Any]]) -> Acceptance:
     return Acceptance(outcome, lines)
 
 
-def _read_verdicts(path: Path) -> list[dict[str, Any]]:
-    rows = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise GateError(f"{path}:{number}: not a JSON object: {error.msg}") from error
-        if row.get("kind", "verdict") == "verdict":
-            rows.append(row)
-    return rows
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="TXN-908 write-path gate definition (CONV-302).")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("plan", help="print the gate's plan and the commands a driver runs")
     accepted = commands.add_parser("accept", help="apply TXN-908 to a judged run")
-    source = accepted.add_mutually_exclusive_group(required=True)
-    source.add_argument("--run", type=Path, help="a run directory judged by bench_ledger.py judge")
-    source.add_argument("--verdicts", type=Path, help="verdict rows, JSON Lines")
+    accepted.add_argument("--run", type=Path, required=True, help="a run directory judged by bench_ledger.py judge")
     args = parser.parse_args(argv)
     try:
         if args.command == "plan":
@@ -296,12 +279,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
             print(json.dumps(document, indent=2))
             return 0
-        if args.run is not None:
-            import bench_ledger  # noqa: PLC0415 - only the run-directory form needs the ledger
+        import bench_ledger
 
-            rows = bench_ledger.recorded_judgement(args.run).verdicts
-        else:
-            rows = _read_verdicts(args.verdicts)
+        rows = bench_ledger.recorded_judgement(args.run).verdicts
         result = accept(rows)
     except (GateError, OSError, ValueError) as error:
         print(f"txn908_gate.py: {error}", file=sys.stderr)

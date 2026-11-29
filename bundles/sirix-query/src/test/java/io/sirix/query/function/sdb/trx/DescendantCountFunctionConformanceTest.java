@@ -7,7 +7,14 @@ import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.node.parser.DocumentParser;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.api.Database;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
 import io.sirix.counts.CountModel;
+import io.sirix.counts.CountReference;
 import io.sirix.counts.CountModel.Settings;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -30,6 +37,7 @@ import io.sirix.query.node.XmlDBCollection;
 import io.sirix.service.json.shredder.JsonShredder;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -287,6 +295,26 @@ final class DescendantCountFunctionConformanceTest {
     }
   }
 
+  @Test
+  void leafSelectorsDescendFromTheDocumentRoot() {
+    for (final CountModel model : CountModel.values()) {
+      final Path database = model.create(directory, ResourceConfiguration.newBuilder(CountModel.RESOURCE)
+          .hashKind(HashType.ROLLING).useDeweyIDs(false).build());
+      try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
+        try (final NodeTrx writer = session.beginNodeTrx()) {
+          model.importAsFirstChild(writer, model == CountModel.JSON ? "[1]" : "<r>t</r>");
+          writer.commit();
+        }
+        try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+          final long leaf = model == CountModel.JSON
+              ? firstLeafKey((JsonNodeReadOnlyTrx) reader) : firstLeafKey((XmlNodeReadOnlyTrx) reader);
+          assertTrue(reader.moveTo(leaf));
+          assertEquals(model == CountModel.JSON ? "1" : "t", reader.getValue());
+        }
+      }
+    }
+  }
+
   private static long firstChildKey(final JsonNodeReadOnlyTrx reader) {
     reader.moveToDocumentRoot();
     assertTrue(reader.moveToFirstChild());
@@ -307,8 +335,8 @@ final class DescendantCountFunctionConformanceTest {
 
   /** The first leaf in document order: a record without a first child that is not a container. */
   private static long firstLeafKey(final JsonNodeReadOnlyTrx reader) {
-    reader.moveToDocumentRoot();
-    while (reader.moveToNext()) {
+    for (final long nodeKey : CountReference.preorder(CountModel.JSON, reader)) {
+      assertTrue(reader.moveTo(nodeKey));
       if (!CountOracle.isContainer(reader.getKind()) && !reader.isFusedSyntheticChild()) {
         final long key = reader.getNodeKey();
         reader.moveToDocumentRoot();
@@ -319,8 +347,8 @@ final class DescendantCountFunctionConformanceTest {
   }
 
   private static long firstLeafKey(final XmlNodeReadOnlyTrx reader) {
-    reader.moveToDocumentRoot();
-    while (reader.moveToNext()) {
+    for (final long nodeKey : CountReference.preorder(CountModel.XML, reader)) {
+      assertTrue(reader.moveTo(nodeKey));
       if (reader.getKind() == NodeKind.TEXT) {
         final long key = reader.getNodeKey();
         reader.moveToDocumentRoot();

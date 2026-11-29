@@ -14,7 +14,6 @@ import io
 import json
 import math
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -209,18 +208,6 @@ class AcceptanceTest(unittest.TestCase):
         judgement = timed_gate.judge(rows, benchmarks=txn908_gate.plan()["judged_benchmarks"])
         self.assertEqual("accepted", txn908_gate.accept(judgement.verdicts).outcome)
 
-    def test_accept_reads_verdict_rows_and_returns_the_exit_status(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "verdicts.jsonl"
-            rows = passing()
-            rows[0]["verdict"] = timed_gate.REGRESSION
-            path.write_text("".join(json.dumps({"schema": 1, "kind": "verdict", **row}) + "\n" for row in rows),
-                            encoding="utf-8")
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(1, txn908_gate.main(["accept", "--verdicts", str(path)]))
-            path.write_text("not json\n", encoding="utf-8")
-            with contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(2, txn908_gate.main(["accept", "--verdicts", str(path)]))
 
 
 if __name__ == "__main__":

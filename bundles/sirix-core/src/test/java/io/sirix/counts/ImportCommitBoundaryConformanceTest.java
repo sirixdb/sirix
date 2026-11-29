@@ -9,7 +9,8 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.counts.CountReference.Position;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * each container's count must equal the oracle on that revision's content and, with ROLLING, each
  * hash must equal a per-operation reference that inserted the same prefix and committed
  * ({@link CountReference#assertRevisionEqualsOneAtATime}). The record-modification counter must
- * show at most one count modification per pre-existing container of the affected chain at each
+ * show at most one count modification per container of the affected chain at each
  * boundary.
  *
  * <p>
@@ -124,13 +125,11 @@ final class ImportCommitBoundaryConformanceTest {
     final CountModel model = shape.model();
     final Path directory = Files.createDirectories(temporary.resolve("actual"));
     final Path database = model.create(directory, settings);
-    final long hostMax;
     final int boundaries;
     try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
       try (final NodeTrx writer = session.beginNodeTrx()) {
         model.importAsFirstChild(writer, CountReference.host(model));
         writer.commit();
-        hostMax = writer.getMaxNodeKey();
       }
       try (final NodeTrx writer = session.beginNodeTrx(publishing.maxNodeCount, publishing.state)) {
         CountReference.moveToHostAnchor(writer);
@@ -147,17 +146,16 @@ final class ImportCommitBoundaryConformanceTest {
         } else {
           assertTrue(boundaries > 1, "the import crossed " + publishing.maxNodeCount + " mutations");
         }
-        final Long2IntOpenHashMap perKey = new Long2IntOpenHashMap();
-        for (final long key : modified) {
-          if (key <= hostMax) {
-            perKey.addTo(key, 1);
-          }
+        final long[][] modifications = CountSeam.containerCountModifiedKeysByImportBoundary();
+        assertEquals(boundaries, modifications.length, "one diagnostic group per published import boundary");
+        final LongArrayList recorded = new LongArrayList();
+        for (int boundary = 0; boundary < modifications.length; boundary++) {
+          final long[] keys = modifications[boundary];
+          assertEquals(keys.length, new LongOpenHashSet(keys).size(),
+              shape + ": each container is modified at most once at boundary " + (boundary + 1));
+          recorded.addElements(recorded.size(), keys);
         }
-        for (final long key : perKey.keySet()) {
-          assertTrue(perKey.get(key) <= boundaries,
-              shape + ": pre-existing container " + key + " modified " + perKey.get(key) + " times over " + boundaries
-                  + " boundaries; at most one count modification per boundary");
-        }
+        assertEquals(new LongArrayList(modified), recorded, "every count modification belongs to its import boundary");
       }
       final int head = session.getMostRecentRevisionNumber();
       for (int revision = 2; revision <= head; revision++) {

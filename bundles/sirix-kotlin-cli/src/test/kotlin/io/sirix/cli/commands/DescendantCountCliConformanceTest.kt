@@ -35,18 +35,13 @@ import java.util.concurrent.TimeUnit
  * (CONV-103). CONF-110 cases are planned until descendant-count step 2 lands, CONF-111 cases until
  * step 1 ([CountSteps]). The commands run in a fresh JVM through the CLI's own `main`, because a
  * refusal may end the process (the create commands call `exitProcess`), and the test then inspects
- * the exit status, the output and the file system. The CLI has no hash-kind option yet; the
- * specification names none, so this test assumes [HASH_OPTION] (rebind it here if the
- * implementation chooses another spelling).
+ * the exit status, the output and the file system. Hash kind is selected through the existing `sirix.hashType` JVM property.
  */
 internal class DescendantCountCliConformanceTest {
 
     companion object {
         /** CONF-110's CLI option. */
         const val COUNTS_OPTION = "--descendant-counts"
-
-        /** The hash-kind option the CLI creation commands accept under CONF-111 (assumed name). */
-        const val HASH_OPTION = "--hash-type"
 
         const val RESOURCE = "res"
 
@@ -128,14 +123,14 @@ internal class DescendantCountCliConformanceTest {
         for (type in listOf("json", "xml")) {
             val fresh = directory.resolve("combined-create-$type")
             val created = cli(listOf("-l", fresh.toString(), "create", type, "-r", RESOURCE, "-d", data(type),
-                HASH_OPTION, "ROLLING", COUNTS_OPTION, "false"))
+                COUNTS_OPTION, "false"), "ROLLING")
             assertNotEquals(0, created.exit, created.output)
             assertNamesBoth(created.output)
             assertFalse(Files.exists(fresh), "CONF-110: nothing is created")
 
             val existing = existingDatabase(type, "combined-resource-$type")
-            val resource = cli(listOf("-l", existing.toString(), "create-resource", HASH_OPTION, "ROLLING",
-                COUNTS_OPTION, "false", RESOURCE))
+            val resource = cli(listOf("-l", existing.toString(), "create-resource",
+                COUNTS_OPTION, "false", RESOURCE), "ROLLING")
             assertNotEquals(0, resource.exit, resource.output)
             assertNamesBoth(resource.output)
             assertNoResource(existing)
@@ -154,20 +149,14 @@ internal class DescendantCountCliConformanceTest {
             for (kind in listOf(null, "NONE", "ROLLING")) {
                 val database = directory.resolve("hash-create-$type-$kind")
                 val arguments = mutableListOf("-l", database.toString(), "create", type, "-r", RESOURCE, "-d", data(type))
-                if (kind != null) {
-                    arguments += listOf(HASH_OPTION, kind)
-                }
-                val result = cli(arguments)
+                val result = cli(arguments, kind)
                 assertEquals(0, result.exit, result.output)
                 assertEquals(kind ?: "NONE", persistedHashKind(database, RESOURCE))
 
                 val existing = existingDatabase(type, "hash-resource-$type-$kind")
                 val resourceArguments = mutableListOf("-l", existing.toString(), "create-resource")
-                if (kind != null) {
-                    resourceArguments += listOf(HASH_OPTION, kind)
-                }
                 resourceArguments += RESOURCE
-                val resource = cli(resourceArguments)
+                val resource = cli(resourceArguments, kind)
                 assertEquals(0, resource.exit, resource.output)
                 assertEquals(kind ?: "NONE", persistedHashKind(existing, RESOURCE))
             }
@@ -181,20 +170,19 @@ internal class DescendantCountCliConformanceTest {
         for (type in listOf("json", "xml")) {
             for (kind in listOf("POSTORDER", "SHA256")) {
                 val fresh = directory.resolve("bad-hash-create-$type-$kind")
-                val created = cli(listOf("-l", fresh.toString(), "create", type, "-r", RESOURCE, "-d", data(type),
-                    HASH_OPTION, kind))
+                val created = cli(listOf("-l", fresh.toString(), "create", type, "-r", RESOURCE, "-d", data(type)), kind)
                 assertNotEquals(0, created.exit, created.output)
                 assertNamesChoiceAndDomain(created.output, kind)
                 assertFalse(Files.exists(fresh), "CONF-111: a refused create leaves no database for $kind")
 
                 val existing = existingDatabase(type, "bad-hash-resource-$type-$kind")
-                val resource = cli(listOf("-l", existing.toString(), "create-resource", HASH_OPTION, kind, RESOURCE))
+                val resource = cli(listOf("-l", existing.toString(), "create-resource", RESOURCE), kind)
                 assertNotEquals(0, resource.exit, resource.output)
                 assertNamesChoiceAndDomain(resource.output, kind)
                 assertNoResource(existing)
 
                 // A subsequent supported request succeeds.
-                val retry = cli(listOf("-l", existing.toString(), "create-resource", HASH_OPTION, "NONE", RESOURCE))
+                val retry = cli(listOf("-l", existing.toString(), "create-resource", RESOURCE), "NONE")
                 assertEquals(0, retry.exit, retry.output)
                 assertEquals(HashType.NONE.name, persistedHashKind(existing, RESOURCE))
             }
@@ -205,7 +193,7 @@ internal class DescendantCountCliConformanceTest {
 
     private class Result(val exit: Int, val output: String)
 
-    private fun cli(arguments: List<String>): Result {
+    private fun cli(arguments: List<String>, hashType: String? = null): Result {
         val output = Files.createTempFile(directory, "cli", ".log")
         val command = mutableListOf(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
@@ -215,7 +203,10 @@ internal class DescendantCountCliConformanceTest {
             "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
             "--add-opens", "java.base/java.nio=ALL-UNNAMED",
             "-Xmx512m",
-            "-Djava.io.tmpdir=$directory",
+            "-Djava.io.tmpdir=$directory"
+        )
+        if (hashType != null) command += "-Dsirix.hashType=$hashType"
+        command += listOf(
             "-cp", System.getProperty("java.class.path"),
             "io.sirix.cli.MainKt"
         )

@@ -12,6 +12,7 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.counts.CountReference.Position;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
@@ -22,7 +23,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import io.sirix.counts.StreamingImportEquivalenceConformanceTest.Input;
+import io.sirix.service.json.serialize.JsonSerializer;
+import com.google.gson.JsonParser;
 
+import java.io.StringWriter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -62,6 +72,62 @@ final class CountHarnessSelfTest {
                                                         .build()));
     }
     return database;
+  }
+
+  static Stream<Arguments> streamInputs() {
+    final List<Arguments> cases = new ArrayList<>();
+    for (final Input input : Input.values()) {
+      for (final Position position : Position.values()) {
+        if (input != Input.LDJSON || position == Position.FIRST_CHILD || position == Position.LAST_CHILD) {
+          cases.add(Arguments.of(input, position));
+        }
+      }
+    }
+    return cases.stream();
+  }
+
+  @ParameterizedTest(name = "{0} {1}")
+  @MethodSource("streamInputs")
+  @DisplayName("Harness: streaming entry-point fixtures preserve their content and requested insertion position")
+  void streamingFixturesReachEveryEntryPoint(final Input input, final Position position) throws Exception {
+    final Path database = rolling(CountModel.JSON, "input-" + input + position);
+    final String document = input == Input.LDJSON ? CountCorpora.LDJSON_WRAPPED : CountCorpora.ENTRY_POINT_JSON;
+    final String middle = switch (position) {
+      case FIRST_CHILD -> "[" + document + ",\"x\"]";
+      case LAST_CHILD -> "[\"x\"," + document + "]";
+      case LEFT_SIBLING -> document + ",[\"x\"]";
+      case RIGHT_SIBLING -> "[\"x\"]," + document;
+    };
+    try (final Database<?> db = CountModel.JSON.open(database);
+        final ResourceSession<?, ?> session = CountModel.JSON.session(db)) {
+      try (final NodeTrx writer = session.beginNodeTrx()) {
+        CountModel.JSON.importAsFirstChild(writer, CountReference.host(CountModel.JSON));
+        writer.commit();
+        CountReference.moveToHostAnchor(writer);
+        StreamingImportEquivalenceConformanceTest.streamInput(input, CountModel.JSON, writer, document, position, false);
+        writer.commit();
+      }
+      final StringWriter serialized = new StringWriter();
+      JsonSerializer.newBuilder((JsonResourceSession) session, serialized).build().call();
+      assertEquals(JsonParser.parseString("[[\"L\"," + middle + ",\"R\"]]"),
+          JsonParser.parseString(serialized.toString()));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(CountModel.class)
+  @DisplayName("Harness: recovery chains parse at multiple depths and contain every nested level")
+  void recoveryChainsAreValidAtEveryDepth(final CountModel model) throws Exception {
+    final Path database = rolling(model, "chain-" + model);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      for (final int depth : new int[] {2, 12}) {
+        model.importAsFirstChild(writer, CountCorpora.chain(model, depth, 3));
+        assertEquals(depth * 5L + 1, model.recordsInRevision(writer));
+        writer.rollback();
+      }
+    }
   }
 
   @ParameterizedTest

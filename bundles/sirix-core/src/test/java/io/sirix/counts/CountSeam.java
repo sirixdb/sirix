@@ -63,6 +63,12 @@ import java.lang.reflect.Modifier;
  * <td>TXN-902 (the row's last column), TXN-903</td>
  * </tr>
  * <tr>
+ * <td>{@code long[][] containerCountModifiedKeysByImportBoundary()}</td>
+ * <td>one group per import commit, containing all count modifications since the preceding boundary,
+ * including imported containers; concatenation equals {@code containerCountModifiedKeys()}</td>
+ * <td>TXN-905</td>
+ * </tr>
+ * <tr>
  * <td>{@code long pathCountModifications()}, {@code long[] pathCountModifiedKeys()}</td>
  * <td>the same for path-summary nodes</td>
  * <td>TXN-901 (path-summary ancestors)</td>
@@ -232,6 +238,10 @@ public final class CountSeam {
 
   public static long[] containerCountModifiedKeys() {
     return (long[]) staticCall("containerCountModifiedKeys", "TXN-902", CountSteps.COUNTS);
+  }
+
+  public static long[][] containerCountModifiedKeysByImportBoundary() {
+    return (long[][]) staticCall("containerCountModifiedKeysByImportBoundary", "TXN-905", CountSteps.STREAMING);
   }
 
   public static long pathCountModifications() {

@@ -16,6 +16,9 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.counts.CountReference.Position;
+import io.sirix.counts.CountCorpora.Streaming;
+import io.brackit.query.jdm.Item;
+import io.sirix.service.json.shredder.JacksonJsonShredder;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -58,8 +61,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * assembler and the parallel importer (1 and 4 workers) on a resource with counts on and hashing
  * off; and a parse error part-way. The TXN-904 C/D fixture lives in
  * {@link ImportPinRegionConformanceTest}. The REST streaming shredder
- * ({@code KotlinJsonStreamingShredder}) is a sirix-rest-api class; its arm of this equivalence is
- * not exercised from sirix-core.
+ * ({@code KotlinJsonStreamingShredder}) is covered by RestStreamingImportEquivalenceConformanceTest
+ * in sirix-rest-api.
  *
  * <p>
  * Written from {@code spec/TXN-transactions-durability.md} alone, before the implementation
@@ -80,50 +83,45 @@ final class StreamingImportEquivalenceConformanceTest {
   // Corpora and hosts
   // ---------------------------------------------------------------------------------------------
 
-  enum Corpus {
-    FLAT_SCALARS(CountModel.JSON), DEEP_OBJECTS(CountModel.JSON), MIXED_JSON(CountModel.JSON), MIXED_XML(
-        CountModel.XML);
+  enum Input {
+    GSON, JACKSON, ITEM, LDJSON
+  }
 
-    final CountModel model;
-
-    Corpus(final CountModel model) {
-      this.model = model;
+  static void streamInput(final Input input, final CountModel model, final NodeTrx writer,
+      final String document, final Position position, final boolean skipRoot) throws Exception {
+    if (input == Input.GSON) {
+      streamAt(model, writer, document, position, skipRoot);
+      return;
     }
-
-    String text() {
-      return switch (this) {
-        case FLAT_SCALARS -> {
-          final StringBuilder json = new StringBuilder(700_000).append('[');
-          for (int i = 0; i < 100_000; i++) {
-            json.append(i == 0
-                ? ""
-                : ",")
-                .append(i % 3 == 0
-                    ? "\"s" + i + "\""
-                    : Integer.toString(i));
-          }
-          yield json.append(']').toString();
-        }
-        case DEEP_OBJECTS -> {
-          // 10,000 objects nested to depth 64: 157 chains of 64 nested objects (10,048 objects).
-          final StringBuilder json = new StringBuilder(400_000).append('[');
-          for (int chain = 0; chain < 157; chain++) {
-            json.append(chain == 0
-                ? ""
-                : ",");
-            for (int depth = 0; depth < 64; depth++) {
-              json.append("{\"v\":").append(depth).append(",\"c\":");
-            }
-            json.append("null");
-            json.append("}".repeat(64));
-          }
-          yield json.append(']').toString();
-        }
-        case MIXED_JSON -> "{\"a\":{},\"b\":{},\"s\":\"x\",\"n\":1.5,\"t\":true,\"z\":null,\"arr\":[1,\"two\",[],{},"
-            + "[3,{\"k\":[false,null]}],{\"o\":{\"p\":[]}}],\"e\":[]}";
-        case MIXED_XML -> "<m:root xmlns:m=\"urn:m\" xmlns=\"urn:d\" a=\"1\">lead<e x=\"1\" y=\"2\"/>mid"
-            + "<p:q xmlns:p=\"urn:p\" p:z=\"3\"><!--c--><?pi d?>t<r/></p:q>tail<empty/></m:root>";
-      };
+    final JsonNodeTrx json = (JsonNodeTrx) writer;
+    final JsonNodeTrx.SkipRootToken skip = skipRoot ? JsonNodeTrx.SkipRootToken.YES : JsonNodeTrx.SkipRootToken.NO;
+    if (input == Input.ITEM) {
+      final Item item = CountCorpora.jsonItem(document);
+      switch (position) {
+        case FIRST_CHILD -> json.insertSubtreeAsFirstChild(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, skip);
+        case LAST_CHILD -> json.insertSubtreeAsLastChild(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, skip);
+        case LEFT_SIBLING -> json.insertSubtreeAsLeftSibling(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, skip);
+        case RIGHT_SIBLING -> json.insertSubtreeAsRightSibling(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, skip);
+      }
+      return;
+    }
+    final String text = input == Input.LDJSON ? CountCorpora.LDJSON : document;
+    try (final var parser = JacksonJsonShredder.createStringParser(text)) {
+      if (input == Input.LDJSON) {
+        final JsonNodeTrx.LdjsonResult result = switch (position) {
+          case FIRST_CHILD -> json.insertLdjsonAsFirstChild(parser, JsonNodeTrx.Commit.NO);
+          case LAST_CHILD -> json.insertLdjsonAsLastChild(parser, JsonNodeTrx.Commit.NO);
+          default -> throw new IllegalArgumentException("LDJSON has no " + position + " entry point");
+        };
+        assertEquals(3, result.documentCount());
+        return;
+      }
+      switch (position) {
+        case FIRST_CHILD -> json.insertSubtreeAsFirstChild(parser, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, skip);
+        case LAST_CHILD -> json.insertSubtreeAsLastChild(parser, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, skip);
+        case LEFT_SIBLING -> json.insertSubtreeAsLeftSibling(parser, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, skip);
+        case RIGHT_SIBLING -> json.insertSubtreeAsRightSibling(parser, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, skip);
+      }
     }
   }
 
@@ -200,8 +198,9 @@ final class StreamingImportEquivalenceConformanceTest {
    * reference in a second host resource, and compares both in the writer's view, after commit and
    * after cold reopen. Returns the import's pre-existing container modifications.
    */
-  private void assertEquivalent(final CountModel model, final CountModel.Settings settings, final String document,
-      final Position position, final boolean skipRoot, final String name, final int epochBound) throws Exception {
+  private void assertEquivalent(final Input input, final CountModel model, final CountModel.Settings settings,
+      final String document, final Position position, final boolean skipRoot, final String name, final int epochBound)
+      throws Exception {
     final Path corpus = corpusResource(model, document, name);
     final Path actual = model.create(Files.createDirectories(temporary.resolve("actual-" + name)), settings);
     final Path reference = model.create(Files.createDirectories(temporary.resolve("reference-" + name)), settings);
@@ -226,22 +225,17 @@ final class StreamingImportEquivalenceConformanceTest {
         final ResourceSession<?, ?> referenceSession = model.session(referenceDb)) {
       try (final NodeTrx imported = actualSession.beginNodeTrx();
           final NodeTrx replayed = referenceSession.beginNodeTrx()) {
-        CountReference.moveToHostAnchor(imported);
         final Long2LongOpenHashMap before = model.expectedCounts(imported);
-        CountReference.moveToHostAnchor(imported);
-        CountSeam.resetDiagnostics();
-        streamAt(model, imported, document, position, skipRoot);
-        final long[] modified = CountSeam.containerCountModifiedKeys();
-
         CountReference.moveToHostAnchor(replayed);
         CountReference.replay(model, replayed, source, sourceRoots(source, skipRoot), position);
 
+        CountReference.moveToHostAnchor(imported);
+        CountSeam.resetDiagnostics();
+        streamInput(input, model, imported, document, position, skipRoot);
         model.assertExact(imported, name + ": the import's writer view");
         CountReference.assertSameCountsAndHashes(model, imported, replayed, hashes, name + " in the writer view");
-        if (settings.hashKind == HashType.NONE) {
-          assertOneCombinedUpdatePerBoundary(model, imported, before, modified, name);
-        }
         imported.commit();
+        assertOneCombinedUpdatePerBoundary(model, imported, before, CountSeam.containerCountModifiedKeys(), name);
         replayed.commit();
       }
     }
@@ -261,6 +255,8 @@ final class StreamingImportEquivalenceConformanceTest {
   /** Pre-existing containers modified for counts: exactly those whose count changed, once each. */
   static void assertOneCombinedUpdatePerBoundary(final CountModel model, final NodeReadOnlyTrx imported,
       final Long2LongOpenHashMap before, final long[] modified, final String name) {
+    assertEquals(modified.length, new LongOpenHashSet(modified).size(),
+        name + ": at most one count modification per container, including imported records");
     final Long2LongOpenHashMap after = model.expectedCounts(imported);
     final LongOpenHashSet expected = new LongOpenHashSet();
     for (final long key : before.keySet()) {
@@ -286,7 +282,7 @@ final class StreamingImportEquivalenceConformanceTest {
 
   static Stream<Arguments> corpusCases() {
     final List<Arguments> cases = new ArrayList<>();
-    for (final Corpus corpus : Corpus.values()) {
+    for (final Streaming corpus : Streaming.values()) {
       for (final Position position : positions(corpus.model)) {
         for (final CountModel.Settings settings : CountModel.Settings.withCounts()) {
           cases.add(Arguments.of(corpus, position, settings));
@@ -300,11 +296,38 @@ final class StreamingImportEquivalenceConformanceTest {
   @MethodSource("corpusCases")
   @CountPlanned(step = CountSteps.STREAMING, value = {"TXN-903", "TXN-901"})
   @DisplayName("TXN-903: each corpus imported in each position equals one-at-a-time insertion, counts and hashes")
-  void corpusImportEqualsOneAtATimeInsertion(final Corpus corpus, final Position position,
+  void corpusImportEqualsOneAtATimeInsertion(final Streaming corpus, final Position position,
       final CountModel.Settings settings) throws Exception {
     CountSeam.requireDiagnostics("TXN-903");
-    assertEquivalent(corpus.model, settings, corpus.text(), position, false, corpus + "-" + position + "-" + settings,
+    assertEquivalent(Input.GSON, corpus.model, settings, corpus.text(), position, false, corpus + "-" + position + "-" + settings,
         0);
+  }
+
+  static Stream<Arguments> additionalInputs() {
+    final List<Arguments> cases = new ArrayList<>();
+    for (final Input input : new Input[] {Input.JACKSON, Input.ITEM, Input.LDJSON}) {
+      for (final Position position : Position.values()) {
+        if (input == Input.LDJSON && position != Position.FIRST_CHILD && position != Position.LAST_CHILD) continue;
+        for (final CountModel.Settings settings : CountModel.Settings.withCounts()) {
+          for (final boolean skip : input == Input.LDJSON ? new boolean[] {false} : new boolean[] {false, true}) {
+            cases.add(Arguments.of(input, position, settings, skip));
+          }
+        }
+      }
+    }
+    return cases.stream();
+  }
+
+  @ParameterizedTest(name = "{0} {1} {2} skip={3}")
+  @MethodSource("additionalInputs")
+  @CountPlanned(step = CountSteps.STREAMING, value = {"TXN-903", "TXN-901"})
+  @DisplayName("TXN-903: Jackson, Item and LDJSON entry points equal one-at-a-time insertion")
+  void additionalStreamingInputsEqualTheReference(final Input input, final Position position,
+      final CountModel.Settings settings, final boolean skip) throws Exception {
+    CountSeam.requireDiagnostics("TXN-903");
+    final String document = input == Input.LDJSON ? CountCorpora.LDJSON_WRAPPED : CountCorpora.ENTRY_POINT_JSON;
+    assertEquivalent(input, CountModel.JSON, settings, document, position, skip,
+        input + "-" + position + "-" + settings + "-" + skip, 0);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -388,7 +411,7 @@ final class StreamingImportEquivalenceConformanceTest {
   void skippedRootForestsEqualOneAtATimeInsertion(final String forest, final Position position,
       final CountModel.Settings settings) throws Exception {
     CountSeam.requireDiagnostics("TXN-903");
-    assertEquivalent(CountModel.JSON, settings, forest, position, true,
+    assertEquivalent(Input.GSON, CountModel.JSON, settings, forest, position, true,
         "forest-" + Integer.toHexString(forest.hashCode()) + "-" + position + "-" + settings, 0);
   }
 
@@ -425,10 +448,10 @@ final class StreamingImportEquivalenceConformanceTest {
     // the depth-3 array anchor accepts whatever their kind.
     final String repeated = "[" + (document + ",").repeat(200) + document + "]";
     if (tiny) {
-      CountSeam.withProperty(CountSeam.RESERVATION_PROPERTY, "1", () -> assertEquivalent(CountModel.JSON,
+      CountSeam.withProperty(CountSeam.RESERVATION_PROPERTY, "1", () -> assertEquivalent(Input.GSON, CountModel.JSON,
           CountModel.Settings.COUNTS_ROLLING, repeated, position, skip, name, StorageEpochTestSupport.IMPORT_BOUND));
     } else {
-      assertEquivalent(CountModel.JSON, CountModel.Settings.COUNTS_ROLLING, repeated, position, skip, name,
+      assertEquivalent(Input.GSON, CountModel.JSON, CountModel.Settings.COUNTS_ROLLING, repeated, position, skip, name,
           StorageEpochTestSupport.IMPORT_BOUND);
     }
   }
@@ -451,8 +474,8 @@ final class StreamingImportEquivalenceConformanceTest {
   void xmlAttributesAndNamespacesContributeToHashesNotCounts(final String first, final String varied) throws Exception {
     for (final Position position : positions(CountModel.XML)) {
       final String name = "xml-" + Integer.toHexString(first.hashCode()) + "-" + position;
-      assertEquivalent(CountModel.XML, CountModel.Settings.COUNTS_ROLLING, first, position, false, name, 0);
-      assertEquivalent(CountModel.XML, CountModel.Settings.COUNTS_ROLLING, varied, position, false, name + "-v", 0);
+      assertEquivalent(Input.GSON, CountModel.XML, CountModel.Settings.COUNTS_ROLLING, first, position, false, name, 0);
+      assertEquivalent(Input.GSON, CountModel.XML, CountModel.Settings.COUNTS_ROLLING, varied, position, false, name + "-v", 0);
       final long firstHash = rootHash(temporary.resolve("actual-" + name));
       final long variedHash = rootHash(temporary.resolve("actual-" + name + "-v"));
       assertNotEquals(firstHash, variedHash, "a varied attribute value or namespace URI changes the hash");
@@ -526,7 +549,7 @@ final class StreamingImportEquivalenceConformanceTest {
   @CountPlanned(step = CountSteps.STREAMING, value = "TXN-903")
   @DisplayName("TXN-903: the bulk assembler and parallel importer accept counts on with NONE and store exact counts")
   void bulkPathsMaintainCounts(final String path, final int workers) throws Exception {
-    for (final Corpus corpus : new Corpus[] {Corpus.FLAT_SCALARS, Corpus.DEEP_OBJECTS, Corpus.MIXED_JSON}) {
+    for (final Streaming corpus : new Streaming[] {Streaming.FLAT_SCALARS, Streaming.DEEP_OBJECTS, Streaming.MIXED_JSON}) {
       final String name = path + workers + corpus;
       final Path actual =
           CountModel.JSON.create(Files.createDirectories(temporary.resolve(name)), CountModel.Settings.COUNTS_NONE);

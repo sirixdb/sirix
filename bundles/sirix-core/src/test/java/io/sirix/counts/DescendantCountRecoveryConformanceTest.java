@@ -130,7 +130,7 @@ final class DescendantCountRecoveryConformanceTest {
         final Long2LongOpenHashMap committed = committedCounts(model, session, 1);
         try (final NodeTrx writer = session.beginNodeTrx()) {
           CountModel.moveToTopLevel(writer);
-          model.importAsFirstChild(writer, nested(model, 12, 400));
+          model.importAsFirstChild(writer, CountCorpora.chain(model, 12, 400));
           assertTrue(CountSeam.importExhaustionDepth() >= 0, "the tiny reservation was exhausted");
           writer.rollback();
         }
@@ -138,38 +138,12 @@ final class DescendantCountRecoveryConformanceTest {
         assertEquals(committed, committedCounts(model, session, 1));
         try (final NodeTrx writer = session.beginNodeTrx()) {
           CountModel.moveToTopLevel(writer);
-          model.importAsFirstChild(writer, nested(model, 12, 400));
+          model.importAsFirstChild(writer, CountCorpora.chain(model, 12, 400));
           writer.commit();
         }
       }
     });
     model.assertEveryRevisionExactAfterColdReopen(database, "commit after exhausted reservation");
-  }
-
-  /**
-   * Nested containers of {@code depth}, each holding {@code leaves} leaves before the next opening.
-   */
-  static String nested(final CountModel model, final int depth, final int leaves) {
-    final StringBuilder document = new StringBuilder();
-    for (int level = 0; level < depth; level++) {
-      if (model == CountModel.JSON) {
-        document.append('[');
-        for (int i = 0; i < leaves; i++) {
-          document.append(i).append(',');
-        }
-      } else {
-        document.append("<n>");
-        for (int i = 0; i < leaves; i++) {
-          document.append("<l/>");
-        }
-      }
-    }
-    for (int level = 0; level < depth; level++) {
-      document.append(model == CountModel.JSON
-          ? "0]"
-          : "</n>");
-    }
-    return document.toString();
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -237,7 +211,7 @@ final class DescendantCountRecoveryConformanceTest {
           try (final NodeTrx writer = session.beginNodeTrx()) {
             CountModel.moveToTopLevel(writer);
             model.importAsFirstChild(writer, tiny
-                ? nested(model, 10, 300)
+                ? CountCorpora.chain(model, 10, 300)
                 : CountCorpora.arrayOfObjects(model, 4_000));
             if (StorageEpochTestSupport.rotatedEpochs(writer) > 0) {
               System.out.println("SPILLED " + round);
