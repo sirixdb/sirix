@@ -9,11 +9,9 @@ import io.brackit.query.function.json.JSONFun;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
-import io.sirix.access.ResourceConfiguration;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.function.jn.JNFun;
 import io.sirix.query.json.JsonDBCollection;
-import io.sirix.query.json.JsonDBItem;
 
 /**
  * <p>
@@ -73,10 +71,8 @@ public final class DropResource extends AbstractFunction {
           resourceName, collectionName);
     }
 
-    JsonDBItem document = collection.getDocument(resourceName);
-
-    long id;
-    try (final var resourceSession = document.getResourceSession()) {
+    final long id;
+    try (final var resourceSession = collection.getDatabase().beginResourceSession(resourceName)) {
       id = resourceSession.getResourceConfig().getID();
     }
 

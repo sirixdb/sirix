@@ -170,6 +170,54 @@ final class RetiredStoreFlagTest {
     });
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"1 = 1", "1 eq 1", "<a/> is <a/>", "fn:true() and fn:false()",
+      "fn:true() or fn:false()", "some $v in (1,2) satisfies $v = 1", "every $v in (1,2) satisfies $v > 0",
+      "1 instance of xs:integer", "'1' castable as xs:integer", "fn:true()", "fn:false()",
+      "fn:not(())", "fn:boolean(1)", "fn:exists(1)", "fn:empty(())"})
+  void booleanExpressionsAreRefusedDuringCompilation(final String expression) {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        for (final String function : List.of("jn:store", "jn:load", "xn:store", "xn:load")) {
+          final QueryException refused = assertThrows(QueryException.class,
+              () -> new Query(chain, "xquery version '3.1'; " + function + "('db','added','ignored',(" + expression + "))"));
+          final boolean json = function.startsWith("jn:");
+          assertNamesTheReplacements(refused, json ? "jn:replace-resource" : "xn:replace-resource",
+              json ? "jn:drop-resource" : "xn:drop-resource");
+        }
+      }
+    });
+  }
+
+  @Test
+  void namespaceIdentityDeterminesWhichFunctionsAreRefused() {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
+        assertEquals("ok", run(chain, context, "declare namespace json = 'urn:app'; "
+            + "declare function json:store($a,$b,$c,$d) { 'ok' }; json:store(1,2,3,true())"));
+        assertEquals("", run(chain, context, "declare namespace app = 'urn:app'; "
+            + "declare function app:true() { {} }; jn:store('db','added','{}',app:true())"));
+        for (final String namespace : List.of("http://jsoniq.org/functions", "https://sirix.io/xml")) {
+          final QueryException refused = assertThrows(QueryException.class, () -> new Query(chain,
+              "declare namespace db = '" + namespace + "'; db:store('db','r','ignored',true())"));
+          assertTrue(String.valueOf(refused.getCode()).contains("$create-new"));
+        }
+      }
+    });
+  }
+
+  @Test
+  void theDefaultFunctionNamespaceUsesBrackitsResolvedFunctionIdentity() {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final QueryException refused = assertThrows(QueryException.class,
+            () -> new Query(chain, "store('db','added','{}',true())"));
+        assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
+      }
+    });
+  }
+
   private static void assertNamesTheReplacements(final QueryException refused, final String replace,
       final String drop) {
     final String message = String.valueOf(refused.getMessage()) + " " + String.valueOf(refused.getCode());

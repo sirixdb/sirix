@@ -48,6 +48,8 @@ import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerKind;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.FFILz4Compressor;
+import io.sirix.io.bytepipe.Encryptor;
+import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.node.NodeSerializerImpl;
 import io.sirix.node.interfaces.RecordSerializer;
 import io.sirix.settings.RegionCompressionType;
@@ -1024,7 +1026,23 @@ public final class ResourceConfiguration {
         jsonReader.beginObject();
         @SuppressWarnings("unchecked")
         final Class<ByteHandler> clazzName = (Class<ByteHandler>) Class.forName(jsonReader.nextName());
-        handlerList.add(ByteHandlerKind.getKind(clazzName).deserialize(jsonReader));
+        final ByteHandler handler = ByteHandlerKind.getKind(clazzName).deserialize(jsonReader);
+        if (handler instanceof Encryptor encryptor) {
+          final String resourceName = file.getFileName().toString();
+          final Path keyResource = DerivedIndexMaintainer.isDerivedResourceName(resourceName)
+              ? file.resolveSibling(resourceName.substring(0, resourceName.length() - DerivedIndexMaintainer.SUFFIX.length()))
+              : file;
+          final String originalName = encryptor.getResourcePath().getFileName().toString();
+          final String currentName = keyResource.getFileName().toString();
+          final String originalTarget = ReplacementNames.targetOf(originalName);
+          final String currentTarget = ReplacementNames.targetOf(currentName);
+          final String originalIdentity = originalTarget == null ? originalName : originalTarget;
+          final String currentIdentity = currentTarget == null ? currentName : currentTarget;
+          handlerList.add((originalTarget != null || currentTarget != null) && originalIdentity.equals(currentIdentity)
+              ? new Encryptor(keyResource) : handler);
+        } else {
+          handlerList.add(handler);
+        }
         jsonReader.endObject();
       }
       jsonReader.endArray();

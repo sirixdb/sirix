@@ -6,6 +6,8 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.RevisionInfo;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixIOException;
+import io.sirix.query.json.JsonDBStore;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.jn.JNFun;
@@ -19,11 +21,16 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 
 /**
  * {@code jn:replace-resource} and {@code jn:replace-resource-from}
@@ -180,6 +187,67 @@ final class ReplaceResourceTest {
     withDatabase("replace-bad-content", (chain, context, store) -> {
       assertThrows(QueryException.class,
           () -> run(chain, context, "jn:replace-resource('db','first','{\"v\":')"));
+      assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
+      assertEquals(2, revisions(store, "first"));
+    });
+  }
+
+  @Test
+  void malformedSourceLeavesTheOldHistoryIntact() throws IOException {
+    Files.writeString(sources.resolve("malformed.json"), "{\"v\":");
+    withDatabase("malformed-source", (chain, context, store) -> {
+      assertThrows(QueryException.class, () -> run(chain, context,
+          "jn:replace-resource-from('db','first','" + sources.resolve("malformed.json").toUri() + "')"));
+      assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
+      assertEquals(2, revisions(store, "first"));
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  @Test
+  void emptyResourcesCanBeReplacedAndDropped() {
+    withDatabase("empty-targets", (chain, context, store) -> {
+      run(chain, context, "jn:store('db','empty','')");
+      run(chain, context, "jn:replace-resource('db','empty','{\"v\":1}')");
+      assertEquals("{\"v\":1}", run(chain, context, "jn:doc('db','empty')"));
+      run(chain, context, "jn:replace-resource('db','empty','')");
+      run(chain, context, "jn:replace-resource-from('db','empty','"
+          + sources.resolve("replacement.json").toUri() + "')");
+      assertEquals("{\"v\":\"from-source\"}", run(chain, context, "jn:doc('db','empty')"));
+      run(chain, context, "jn:replace-resource('db','empty','')");
+      run(chain, context, "jn:drop-resource('db','empty')");
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"inline", "empty", "source"})
+  void storageFailureCannotPublishStaging(final String variant) {
+    withDatabase("write-failure-" + variant, (chain, context, store) -> {
+      final JsonDBStore failingStore = spy(store);
+      store.lookup("db").setJsonDBStore(failingStore);
+      doThrow(new SirixIOException("injected storage failure"))
+          .when(failingStore).beginImportTrx(any(JsonResourceSession.class));
+      final String query = switch (variant) {
+        case "inline" -> "jn:replace-resource('db','first','{\"v\":1}')";
+        case "empty" -> "jn:replace-resource('db','first','')";
+        case "source" -> "jn:replace-resource-from('db','first','"
+            + sources.resolve("replacement.json").toUri() + "')";
+        default -> throw new AssertionError(variant);
+      };
+      assertThrows(QueryException.class, () -> run(chain, context, query));
+      store.lookup("db").setJsonDBStore(store);
+      assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
+      assertEquals(2, revisions(store, "first"));
+      assertEquals(List.of("first", "other"), resources(store));
+    });
+  }
+
+  @Test
+  void inMemoryOptionsCannotPublishAReplacement() {
+    withDatabase("ram-options", (chain, context, store) -> {
+      assertThrows(QueryException.class, () -> run(chain, context,
+          "jn:replace-resource('db','first','{\"v\":1}',{\"storageType\":\"IN_MEMORY\"})"));
       assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
       assertEquals(2, revisions(store, "first"));
     });

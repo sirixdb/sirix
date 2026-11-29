@@ -150,10 +150,11 @@ public final class ReplacementNames {
       return null;
     }
     try {
-      final String recorded = Files.readString(marker, StandardCharsets.UTF_8).strip();
-      return recorded.isEmpty()
-          ? null
-          : recorded;
+      final String recorded = Files.readString(marker, StandardCharsets.UTF_8);
+      if (recorded.isEmpty() || !recorded.equals(targetOf(resource.getFileName().toString()))) {
+        throw new SirixIOException("Invalid replacement target in " + marker);
+      }
+      return recorded;
     } catch (final IOException e) {
       throw new SirixIOException("Could not read the replacement record in " + resource, e);
     }

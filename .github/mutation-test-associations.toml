@@ -32,7 +32,7 @@ tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDisc
 
 [[association]]
 class = "io.sirix.access.ResourceConfiguration"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.format.FormatVersionBaselineTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.format.FormatVersionBaselineTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest"]
 
 # The release contract exercises refused and admitted grouping through every public compiler
 # factory, including cold reopen; its name spans these entry points.
@@ -146,7 +146,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest"]
+tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
@@ -342,4 +342,4 @@ tests = ["io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.cr
 # Authorization and the drop functions (docs/STORE_LOAD_FUNCTIONS_SPEC.md, "Authorization"/"Drop").
 [[association]]
 class = "io.sirix.query.function.jn.io.DropResource"
-tests = ["io.sirix.query.function.jn.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest"]
+tests = ["io.sirix.query.function.jn.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest", "io.sirix.query.function.jn.io.ReplaceResourceTest"]

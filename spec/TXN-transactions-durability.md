@@ -324,6 +324,12 @@ name with no staged resource, no superseded resource and no publish record left:
 | no staged resource, target absent, superseded resource present | nothing was published: restore the superseded resource under the target name |
 | a publish record inside the target | the publish got through: remove the record |
 
+Staging MUST use persistent storage. Encryption key resolution MUST follow a resource and its
+derived companion through publication and recovery. Decision records MUST preserve the exact target
+name and agree with the staged name before any relocation. Resource listings and name/id lookups
+MUST observe a complete publication. A live relocation failure MUST restore the old resource before
+admitting more operations; if restoration fails, the database MUST refuse further access until reopen.
+
 A reader MUST NOT be able to observe an unresolved state: resolution happens before the database
 serves a resource. The published
 replacement MUST draw and durably publish a new incarnation id (FMT-209) before any part of the

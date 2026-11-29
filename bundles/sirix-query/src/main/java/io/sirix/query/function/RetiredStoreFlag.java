@@ -8,6 +8,10 @@ import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.XQ;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Type;
+import io.brackit.query.function.json.JSONFun;
+import io.brackit.query.module.Namespaces;
+import io.brackit.query.module.Functions;
+import io.sirix.query.function.xml.XMLFun;
 
 import java.util.Objects;
 import java.util.Set;
@@ -42,9 +46,6 @@ import java.util.Set;
  * @author Johannes Lichtenberger
  */
 public final class RetiredStoreFlag {
-
-  /** The function prefixes the flag was removed from, as they appear before name resolution. */
-  private static final Set<String> PREFIXES = Set.of("jn", "xn", "json", "xml", "");
 
   /** The function names the flag was removed from. */
   private static final Set<String> NAMES = Set.of("store", "load");
@@ -94,12 +95,34 @@ public final class RetiredStoreFlag {
     if (ast == null) {
       return;
     }
-    if (ast.getType() == XQ.FunctionCall && ast.getValue() instanceof QNm name && NAMES.contains(name.getLocalName())
-        && PREFIXES.contains(prefixOf(name))) {
-      refuseRetiredCall(ast, name);
+    final Namespaces namespaces = new Namespaces();
+    collectNamespaces(ast, namespaces);
+    refuseRetiredCalls(ast, namespaces);
+  }
+
+  private static void collectNamespaces(final AST ast, final Namespaces namespaces) {
+    if (ast.getType() == XQ.NamespaceDeclaration && ast.getChildCount() == 2) {
+      namespaces.declare(ast.getChild(0).getStringValue(), ast.getChild(1).getStringValue());
+    } else if (ast.getType() == XQ.DefaultFunctionNamespace) {
+      namespaces.setDefaultFunctionNamespace(ast.getChild(0).getStringValue());
+    } else if (ast.getType() == XQ.XQuery || ast.getType() == XQ.MainModule
+        || ast.getType() == XQ.LibraryModule || ast.getType() == XQ.Prolog || ast.getType() == XQ.ModuleImport) {
+      for (int i = 0; i < ast.getChildCount(); i++) {
+        collectNamespaces(ast.getChild(i), namespaces);
+      }
     }
-    for (int i = 0, children = ast.getChildCount(); i < children; i++) {
-      refuseRetiredCalls(ast.getChild(i));
+  }
+
+  private static void refuseRetiredCalls(final AST ast, final Namespaces namespaces) {
+    if (ast.getType() == XQ.FunctionCall && ast.getValue() instanceof QNm name
+        && NAMES.contains(name.getLocalName())) {
+      final String namespace = namespaceOf(name, namespaces, ast.getChildCount());
+      if (JSONFun.JSON_NSURI.equals(namespace) || XMLFun.XML_NSURI.equals(namespace)) {
+        refuseRetiredCall(ast, name, namespace, namespaces);
+      }
+    }
+    for (int i = 0; i < ast.getChildCount(); i++) {
+      refuseRetiredCalls(ast.getChild(i), namespaces);
     }
   }
 
@@ -117,47 +140,53 @@ public final class RetiredStoreFlag {
     }
   }
 
-  private static void refuseRetiredCall(final AST call, final QNm name) {
-    final String function = qualifiedName(name);
+  private static void refuseRetiredCall(final AST call, final QNm name, final String namespace,
+      final Namespaces namespaces) {
+    final boolean json = JSONFun.JSON_NSURI.equals(namespace);
+    final String function = (json ? "jn:" : "xn:") + name.getLocalName();
     final int arity = call.getChildCount();
-    final boolean json = !"xn".equals(prefixOf(name)) && !"xml".equals(prefixOf(name));
-    if (arity > (json
-        ? MAX_JSON_ARITY
-        : MAX_XML_ARITY)) {
-      throw new QueryException(new QNm(message(function)));
-    }
-    if (arity >= 4 && isStaticallyBoolean(call.getChild(3))) {
+    if (arity > (json ? MAX_JSON_ARITY : MAX_XML_ARITY)
+        || arity >= 4 && isStaticallyBoolean(call.getChild(3), namespaces)) {
       throw new QueryException(new QNm(message(function)));
     }
   }
 
-  /** Whether an argument expression is a boolean without evaluating anything: the legacy shape. */
-  private static boolean isStaticallyBoolean(final AST argument) {
+  private static boolean isStaticallyBoolean(final AST argument, final Namespaces namespaces) {
     if (argument == null) {
       return false;
     }
-    if (argument.getType() == XQ.Bool) {
+    final int type = argument.getType();
+    if (type == XQ.ParenthesizedExpr && argument.getChildCount() == 1) {
+      return isStaticallyBoolean(argument.getChild(0), namespaces);
+    }
+    if (type == XQ.Bool || type == XQ.ComparisonExpr || type == XQ.AndExpr || type == XQ.OrExpr
+        || type == XQ.QuantifiedExpr || type == XQ.InstanceofExpr || type == XQ.CastableExpr) {
       return true;
     }
-    if (argument.getType() == XQ.FunctionCall && argument.getChildCount() == 0
-        && argument.getValue() instanceof QNm called) {
-      final String local = called.getLocalName();
-      return "true".equals(local) || "false".equals(local);
+    if (type == XQ.FunctionCall && argument.getValue() instanceof QNm called) {
+      final String namespace = namespaceOf(called, namespaces, argument.getChildCount());
+      if (!Namespaces.FN_NSURI.equals(namespace)) {
+        return false;
+      }
+      final int arity = argument.getChildCount();
+      return switch (called.getLocalName()) {
+        case "true", "false" -> arity == 0;
+        case "not", "boolean", "exists", "empty" -> arity == 1;
+        default -> false;
+      };
     }
     return false;
   }
 
-  private static String prefixOf(final QNm name) {
+  private static String namespaceOf(final QNm name, final Namespaces namespaces, final int arity) {
+    final String declared = name.getNamespaceURI();
     final String prefix = name.getPrefix();
-    return prefix == null
-        ? ""
-        : prefix;
-  }
-
-  private static String qualifiedName(final QNm name) {
-    final String prefix = prefixOf(name);
-    return prefix.isEmpty()
-        ? "jn:" + name.getLocalName()
-        : prefix + ":" + name.getLocalName();
+    final String namespace = declared != null && !declared.isEmpty() ? declared
+        : prefix == null || prefix.isEmpty() ? namespaces.getDefaultFunctionNamespace() : namespaces.resolve(prefix);
+    if (Namespaces.DEFAULT_FN_NSURI.equals(namespace)) {
+      final var resolved = new Functions().resolve(new QNm(namespace, name.getLocalName()), arity);
+      return resolved == null ? namespace : resolved.getName().getNamespaceURI();
+    }
+    return namespace;
   }
 }

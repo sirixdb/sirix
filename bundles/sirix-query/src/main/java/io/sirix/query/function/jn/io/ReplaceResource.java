@@ -123,6 +123,6 @@ public final class ReplaceResource extends AbstractFunction {
    * way before removing a resource.
    */
   static void releaseSession(final JsonDBCollection collection, final String resourceName) {
-    collection.getDocument(resourceName).getResourceSession().close();
+    collection.getDatabase().beginResourceSession(resourceName).close();
   }
 }
