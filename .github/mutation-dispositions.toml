@@ -1041,12 +1041,13 @@ class = "io.sirix.rest.crud.json.JsonCreate"
 method = "insertUploadedResource"
 descriptor = "(Lio/sirix/api/json/JsonResourceSession;Ljava/nio/file/Path;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [96, 81]
+indexes = [192, 207]
 description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
 kind = "equivalent"
-checked_at = "d9488f97b63e1412e7dc3f09e882d295301955c3"
-justification = """REST-210 write-transaction ownership: the commit on the preceding line has already published the
-imported revision, so this close releases a transaction whose work is done. Both owners that
+checked_at = "46c8f822341dc427e7d0bdd688ed978dafc5ee66"
+justification = """REST-210 write-transaction ownership: on success the preceding commit has published the
+imported revision; on failure the enclosing resource-session close aborts the unfinished writer
+before createAndWriteResource removes the failed resource. Both owners that
 outlive it close it anyway inside the same request: the resource session this importer was handed,
 and the database handle, each closed by its own enclosing use-block before the response is
 written. Removing this close therefore changes no persisted revision, no response, no later writer
@@ -1076,12 +1077,13 @@ class = "io.sirix.rest.crud.xml.XmlCreate"
 method = "insertUploadedResource"
 descriptor = "(Lio/sirix/api/xml/XmlResourceSession;Ljava/nio/file/Path;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [114, 99]
+indexes = [137, 122]
 description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
 kind = "equivalent"
-checked_at = "d9488f97b63e1412e7dc3f09e882d295301955c3"
-justification = """REST-210 write-transaction ownership: the commit on the preceding line has already published the
-imported revision, so this close releases a transaction whose work is done. Both owners that
+checked_at = "46c8f822341dc427e7d0bdd688ed978dafc5ee66"
+justification = """REST-210 write-transaction ownership: on success the preceding commit has published the
+imported revision; on failure the enclosing resource-session close aborts the unfinished writer
+before createAndWriteResource removes the failed resource. Both owners that
 outlive it close it anyway inside the same request: the resource session this importer was handed,
 and the database handle, each closed by its own enclosing use-block before the response is
 written. Removing this close therefore changes no persisted revision, no response, no later writer

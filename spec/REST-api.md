@@ -180,10 +180,12 @@ success and failure, including authorization refusal.
 
 For multipart `POST /{database}`, each file MUST contain exactly one complete document and MUST
 be consumed through its end before commit. JSON objects, arrays and scalar roots (strings, numbers,
-booleans and null) MUST be accepted. Empty, malformed or trailing document content MUST fail the
+booleans and null) MUST be accepted using strict JSON syntax, including lowercase literal names
+and escaped control characters in strings. Empty, malformed or trailing document content MUST fail the
 request and remove that file's half-built resource. Database-creation failure, including a durability
 failure after publishing its settings, MUST prevent all file imports and a success response. These
-boundaries MUST retain streaming input and release staged uploads on either outcome.
+boundaries MUST retain streaming input and release staged uploads and their open descriptors on
+either outcome, including failure while constructing a document reader.
 
 The four query store/load functions MUST create only a missing database and MUST preserve all
 unrelated resources. Exactly one input MUST use the named target regardless of sequence

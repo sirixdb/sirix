@@ -73,3 +73,41 @@
   fresh database handle, and released uploads even though the database remains readable.
 - Lesson: validate the full input contract at the upload boundary, and test failure propagation
   after publication as well as before it; readable state does not prove acknowledged durability.
+
+## CI correction: strict syntax and exceptional reader ownership
+
+- Symptom: the changed-source PIT check in run `46287107910` failed after the document-boundary
+  correction, reporting an undetected strictness removal, an undetected XML input close removal,
+  and two stale transaction-close dispositions.
+- Root cause: the JSON refusal fixtures covered incomplete documents and suffixes but omitted
+  nonstandard literals and unescaped control characters that Gson's compatibility mode accepts.
+  The descriptor witness covered successful imports alone. The importer edits also changed the
+  transaction-close instruction identities without refreshing their reviewed records.
+- Regression oracles: REST-210 and JSON's grammar require lowercase literals and escaped string
+  control characters for scalar, array and object roots. `nonstandardJsonSyntaxIsRefused` checks
+  the real HTTP refusal, absence of a persisted resource and upload release. REST-210 also requires
+  both JSON and XML imports to release upload descriptors on success and parsing failure;
+  `anImportHoldsNoDescriptorOfItsUpload` checks the process descriptor table after those requests.
+  `aReaderConstructionFailureReleasesItsUploadDescriptor` supplies an unsupported XML encoding:
+  construction fails before an event reader can take ownership of the input. Unlike ordinary EOF
+  and truncated XML, this failure does not implicitly close the input in the StAX parser.
+- The transaction-close records are matched to the new identities in the complete CI artifact.
+  Their ownership argument still holds: success commits before the enclosing session closes;
+  failure aborts the unfinished writer when that session closes, before failed-resource removal.
+- Lesson: exercise the difference between strict syntax and parser compatibility, include
+  exceptional acquisition in ownership checks, and re-review exact mutation identities after
+  editing the method they describe. These checks preserve the vision's strict input and immutable
+  revision guarantees without adding a default or changing the import path.
+- Verification: `./gradlew :sirix-rest-api:offlineTest --tests
+  'io.sirix.rest.crud.MultipartResourceUploadTest' -PtestHeapMin=256m -PtestHeapMax=3g` passed
+  all **53** cases with no failures or skips. The blocking changed-source run, selected against
+  base `9460c86a38839873ae5619d5022f534061b46fe0`, passed with all **59** mutants analyzed,
+  no uncovered or unresolved changed-line mutants and no failing dispositions. PIT's
+  counterfactuals fail `nonstandardJsonSyntaxIsRefused` when strictness is removed and
+  `aReaderConstructionFailureReleasesItsUploadDescriptor` when the XML input close is removed.
+  Commands: `python3 .github/scripts/pr_mutation.py select --base
+  9460c86a38839873ae5619d5022f534061b46fe0 --head 46c8f822341dc427e7d0bdd688ed978dafc5ee66
+  --output build/ci-mutation-final`, then `python3 .github/scripts/pr_mutation.py run
+  --output build/ci-mutation-final --seconds 600 --blocking`. Compile `:sirix-kotlin-cli:classes`
+  too when reproducing locally: the checker validates existing CLI dispositions against compiled
+  classes even though this PR mutates only REST sources.

@@ -149,20 +149,44 @@ class MultipartResourceUploadTest {
     }
 
     @ParameterizedTest
-    @CsvSource("true", "false")
-    @DisplayName("REST-210: a completed import holds no descriptor of the upload it read")
-    fun aCompletedImportHoldsNoDescriptorOfItsUpload(xml: Boolean) = runBlocking {
+    @CsvSource("true, false", "false, false", "true, true", "false, true")
+    @DisplayName("REST-210: a successful or failed import holds no descriptor of its upload")
+    fun anImportHoldsNoDescriptorOfItsUpload(xml: Boolean, malformed: Boolean) = runBlocking {
         // The witness is the process's own descriptor table, which only Linux exposes as a
         // directory; elsewhere the case reports itself skipped rather than asserting less.
         assumeTrue(Files.isDirectory(PROC_FD), "the open-descriptor witness needs /proc/self/fd")
         // The table belongs to the whole process, so the request is judged on its own delta: a
         // descriptor another request in this JVM already held is not this one's to release.
         val before = uploadDescriptors()
-        val response = post("", part(xml, "first"), part(xml, "second"))
-        assertEquals(201, response.statusCode(), response.bodyAsString())
+        val response = if (malformed) {
+            post("", Part("broken", if (xml) "<broken" else "{broken", DescendantCountRestSupport.contentType(xml)))
+        } else {
+            post("", part(xml, "first"), part(xml, "second"))
+        }
+        if (malformed) {
+            assertTrue(response.statusCode() >= 400, "a malformed upload must fail: ${response.statusCode()}")
+            assertEquals(emptySet<String>(), resources(xml), "a failed import must leave no resource")
+        } else {
+            assertEquals(201, response.statusCode(), response.bodyAsString())
+        }
         // The import closes its reader before the response, so the bound only absorbs an
         // asynchronous close by the server; a descriptor the import leaked never clears.
         awaitEmpty({ uploadDescriptors() - before }, 5, "an import must release the upload file it read")
+    }
+
+    @Test
+    @DisplayName("REST-210: failure to construct an XML reader releases the upload descriptor")
+    fun aReaderConstructionFailureReleasesItsUploadDescriptor() = runBlocking {
+        assumeTrue(Files.isDirectory(PROC_FD), "the open-descriptor witness needs /proc/self/fd")
+        val descriptorsBefore = uploadDescriptors()
+        val uploadsBefore = stagedUploads()
+        // An unsupported declared encoding fails before a reader exists to close the input.
+        val document = "<?xml version=\"1.0\" encoding=\"invalid-encoding\"?><broken/>"
+        val response = post("", Part("broken", document, "application/xml"))
+        assertTrue(response.statusCode() >= 400, "an unreadable XML declaration must fail: ${response.statusCode()}")
+        assertEquals(emptySet<String>(), resources(true), "reader acquisition failure must leave no resource")
+        assertUploadsReleased(uploadsBefore)
+        awaitEmpty({ uploadDescriptors() - descriptorsBefore }, 5, "reader acquisition must release its input")
     }
 
     @Test
@@ -269,6 +293,19 @@ class MultipartResourceUploadTest {
         val response = post("", Part("broken", document, "application/json"))
         assertTrue(response.statusCode() >= 400, "invalid document must fail: ${response.statusCode()}")
         assertEquals(emptySet<String>(), resources(false), "no prefix may remain as a resource")
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["TRUE", "[False]", "{\"a\":NULL}", "\"line\nbreak\"", "[\"line\nbreak\"]", "{\"a\":\"line\nbreak\"}"])
+    @DisplayName("REST-210: JSON literals and strings follow strict syntax in every root kind")
+    fun nonstandardJsonSyntaxIsRefused(document: String) = runBlocking {
+        // JSON's grammar requires lowercase literals and escaped control characters; a parser's
+        // compatibility mode may accept these bytes, but they are not valid uploaded documents.
+        val before = stagedUploads()
+        val response = post("", Part("broken", document, "application/json"))
+        assertTrue(response.statusCode() >= 400, "nonstandard JSON must fail: ${response.statusCode()}")
+        assertEquals(emptySet<String>(), resources(false), "invalid syntax must leave no resource")
         assertUploadsReleased(before)
     }
 
