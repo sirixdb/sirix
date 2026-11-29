@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.Databases
+import io.sirix.access.DatabasesInternals
 import io.sirix.access.trx.node.HashType
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.client.HttpResponse
@@ -11,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -56,6 +58,9 @@ class MultipartResourceUploadTest {
 
         /** The default upload directory of Vert.x's [io.vertx.ext.web.handler.BodyHandler]. */
         val UPLOADS: Path = Path.of("file-uploads")
+
+        /** This process's descriptor table, where the platform exposes one. */
+        val PROC_FD: Path = Path.of("/proc/self/fd")
 
         fun content(xml: Boolean, name: String) = if (xml) "<$name/>" else """{"$name":true}"""
 
@@ -110,6 +115,66 @@ class MultipartResourceUploadTest {
             "a replacement restarts the history with the uploaded content")
         assertEquals(1 to existing(xml), DescendantCountRestSupport.snapshot(directory, xml, DB, "keep"),
             "an unrelated resource must be untouched")
+        assertUploadsReleased(before)
+    }
+
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    @DisplayName("REST-210: a completed upload releases what it owned, and the same name may be uploaded again")
+    fun aCompletedUploadReleasesItsHandlesAndTheNameMayBeUploadedAgain(xml: Boolean) = runBlocking {
+        val again = if (xml) "<again/>" else """{"again":true}"""
+        DescendantCountRestSupport.withHttp(directory) { client, port ->
+            val created = client.post(port, "127.0.0.1", "/$DB").sendMultipartForm(form(part(xml, "doc"))).coAwait()
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            // The documented public snapshot lists live user handles, not temporary backends.
+            val path = DescendantCountRestSupport.database(directory, DB).toRealPath()
+            assertTrue(DatabasesInternals.getOpenDatabases()[path].isNullOrEmpty(),
+                "a completed bulk creation must release its request-owned database handle")
+            // Nothing the first request held may block a second upload of the same name.
+            val replaced = client.post(port, "127.0.0.1", "/$DB")
+                .sendMultipartForm(form(Part("doc", again, DescendantCountRestSupport.contentType(xml)))).coAwait()
+            assertEquals(201, replaced.statusCode(), replaced.bodyAsString())
+            assertTrue(DatabasesInternals.getOpenDatabases()[path].isNullOrEmpty(),
+                "the second bulk creation must release its request-owned database handle too")
+        }
+        Databases.clearGlobalCaches()
+        assertEquals(setOf("doc"), resources(xml), "re-uploading a name must not add a resource")
+        assertEquals(1 to again, DescendantCountRestSupport.snapshot(directory, xml, DB, "doc"),
+            "the second upload must replace the first with a new history")
+    }
+
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    @DisplayName("REST-210: a completed import holds no descriptor of the upload it read")
+    fun aCompletedImportHoldsNoDescriptorOfItsUpload(xml: Boolean) = runBlocking {
+        // The witness is the process's own descriptor table, which only Linux exposes as a
+        // directory; elsewhere the case reports itself skipped rather than asserting less.
+        assumeTrue(Files.isDirectory(PROC_FD), "the open-descriptor witness needs /proc/self/fd")
+        val response = post("", part(xml, "first"), part(xml, "second"))
+        assertEquals(201, response.statusCode(), response.bodyAsString())
+        val open = ArrayList<String>()
+        Files.list(PROC_FD).use { stream ->
+            stream.forEach { fd ->
+                val target = runCatching { Files.readSymbolicLink(fd).toString() }.getOrNull()
+                if (target != null && target.contains(UPLOADS.toString())) {
+                    open.add(target)
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), open, "an import must release the upload file it read")
+    }
+
+    @Test
+    @DisplayName("REST-202: an unsafe database name is refused before any write")
+    fun anUnsafeDatabaseNameIsRefusedBeforeAnyWrite() = runBlocking {
+        val before = stagedUploads()
+        val name = "up..loads"
+        val response = request { client, port ->
+            client.post(port, "127.0.0.1", "/$name").sendMultipartForm(form(part(false, "doc"))).coAwait()
+        }
+        assertEquals(400, response.statusCode(), response.bodyAsString())
+        assertFalse(Files.exists(DescendantCountRestSupport.database(directory, name)),
+            "a refused database name must not create database $name")
         assertUploadsReleased(before)
     }
 

@@ -133,7 +133,10 @@ class JsonCreate(
      */
     override fun insertUploadedResource(manager: JsonResourceSession, file: Path) {
         manager.beginNodeTrx().use { wtx ->
-            wtx.insertSubtreeAsFirstChild(JsonShredder.createFileReader(file), JsonNodeTrx.Commit.NO)
+            // The subtree insert does not close the reader it reads, so this handler owns it.
+            JsonShredder.createFileReader(file).use { reader ->
+                wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO)
+            }
             wtx.commit()
         }
     }
