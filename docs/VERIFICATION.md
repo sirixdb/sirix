@@ -140,7 +140,9 @@ and the additional MCP/offline REST tests run only for Sonar-eligible events, us
 coverage handoff. The query lane also runs the MCP tests and the offline REST authorization tests
 that the former serial Sonar build ran; offline REST needs neither Docker nor Keycloak, and its
 JaCoCo execution data feeds both the REST and query reports. The query lane also generates the
-PIT plugin's JaCoCo XML and uploads it as `coverage-pit-tooling`. Sonar restores it to
+PIT plugin's JaCoCo XML and uploads it as `coverage-pit-tooling`. The same lane runs the benchmark
+module's profiler tests and includes its JaCoCo XML and test results in `coverage-query`; Sonar
+requires that report alongside the engine reports. Sonar restores the PIT tooling report to
 `tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml`, the module's default
 import location, and requires it alongside the engine reports before analysis.
 
@@ -623,6 +625,10 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # compilation, via :sirix-query:bitemporalLoaderAllocationTest; run that task alone to isolate it.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
+# The core test task runs the planned TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
+# way, via :sirix-core:descendantCountAllocationTest. The descendant-count work budgets
+# (DescendantCountWorkBudgetTest, StreamingImportReReadBudgetTest) are planned until their
+# CountSteps step lands; -Dsirix.counts.planned=run runs them now.
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
@@ -634,6 +640,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # Timed acceptance verdict, results ledger, nightly trend and the kits' run record (CONV-302 to
 # CONV-304). Standard-library Python, nothing timed; the `Benchmark protocol tooling` CI job runs it.
 (cd bundles/sirix-query/bench/common && python3 -B -m unittest discover -p 'test_*.py')
+# TXN-908's write-path gate definition (descendant counts); see its README for the timed run.
+(cd bundles/sirix-query/bench/descendant-counts && python3 -B -m unittest discover -p 'test_*.py')
 
 # Mutation testing (report: bundles/sirix-core/build/reports/pitest/index.html)
 ./gradlew :sirix-core:pitest
