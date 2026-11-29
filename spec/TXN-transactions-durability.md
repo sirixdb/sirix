@@ -1293,6 +1293,13 @@ modifications, not zero.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Decided by the captain on 2026-11-28. The baseline is today's default: no hashes and no counts. With counts on, single-insert commits, bulk import and deletes may each be at most 4% slower, and a hashed import must become faster. Under CONV-302, a slowdown of at most 4% beyond the noise threshold is exactly the absence of a `regression` verdict, because 4% is that rule's floor. Holding the hashed-import improvement on an import large enough to spill pages, and adding the counts-off arm, were accepted in the captain's review of 2026-11-28. An import that fits in memory re-reads nothing today, so it has nothing to gain.
 
+**Planned / pending baseline arm:** benchmark 2's JSON and XML ROLLING imports of 1,500,000 items
+exhaust the fixed 256 MiB `FrameSlotAllocator` on current main during post-import hash reconstruction
+(exit 1, no measurement); JSON also fails with record-page and fragment caches reduced to 8 MiB and
+4 MiB. Track this as a [separate baseline bug](../docs/postmortems/2026-11-txn908-baseline-memory.md).
+Later 2 GiB smoke runs are not CONV-302/303 acceptance evidence. The gate remains a runnable
+definition, with the eight-epoch workload unchanged and no timed run recorded.
+
 Before the implementation merges, it MUST pass a CONV-302 timed comparison. The baseline is the
 product built from the `main` commit the implementation branches from, with resources created
 under its defaults (`hashKind` NONE, so no counts are stored or maintained). The candidate is the

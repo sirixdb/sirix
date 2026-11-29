@@ -156,7 +156,18 @@ public class DescendantCountWriteBenchmark {
 
   // ===== benchmark 2: bulk import ===========================================================
 
-  /** A streaming import at least eight times the storage-epoch bound, one commit at the end. */
+  /**
+   * A streaming import at least eight times the storage-epoch bound, one commit at the end.
+   *
+   * <p>
+   * Planned (TXN-908): the ROLLING baseline arm's timed comparison is pending the separate
+   * baseline bug recorded in {@code docs/postmortems/2026-11-txn908-baseline-memory.md}. On current
+   * main, JSON and XML imports of 1,500,000 items exhaust the fixed 256 MiB FrameSlotAllocator
+   * during post-import hash reconstruction (exit 1, no measurement). JSON also fails with
+   * record-page and fragment caches reduced to 8 MiB and 4 MiB. The 2 GiB smoke runs are not
+   * CONV-302/303 acceptance evidence; this remains a runnable gate definition, with no timed run
+   * recorded.
+   */
   @Benchmark
   @Warmup(iterations = 2)
   @Measurement(iterations = 10)
