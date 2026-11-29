@@ -150,12 +150,14 @@ class MultipartResourceUploadTest {
         // The witness is the process's own descriptor table, which only Linux exposes as a
         // directory; elsewhere the case reports itself skipped rather than asserting less.
         assumeTrue(Files.isDirectory(PROC_FD), "the open-descriptor witness needs /proc/self/fd")
+        // The table belongs to the whole process, so the request is judged on its own delta: a
+        // descriptor another request in this JVM already held is not this one's to release.
+        val before = uploadDescriptors()
         val response = post("", part(xml, "first"), part(xml, "second"))
         assertEquals(201, response.statusCode(), response.bodyAsString())
-        // The table belongs to the whole process: the import closes its reader before the
-        // response, so the bound only absorbs the server's own asynchronous close of the file it
-        // staged, while a descriptor the import leaked never clears.
-        awaitEmpty({ uploadDescriptors() }, 5, "an import must release the upload file it read")
+        // The import closes its reader before the response, so the bound only absorbs an
+        // asynchronous close by the server; a descriptor the import leaked never clears.
+        awaitEmpty({ uploadDescriptors() - before }, 5, "an import must release the upload file it read")
     }
 
     @Test
@@ -313,9 +315,12 @@ class MultipartResourceUploadTest {
         assertEquals(emptyList<T>(), left.toList(), message)
     }
 
-    /** Descriptors of this process that point at a staged upload, where the platform shows them. */
-    private fun uploadDescriptors(): List<String> {
-        val open = ArrayList<String>()
+    /**
+     * The staged-upload files this process still has open, by the path each descriptor points at,
+     * where the platform shows its descriptor table.
+     */
+    private fun uploadDescriptors(): Set<String> {
+        val open = HashSet<String>()
         Files.list(PROC_FD).use { stream ->
             stream.forEach { fd ->
                 val target = runCatching { Files.readSymbolicLink(fd).toString() }.getOrNull()
