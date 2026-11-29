@@ -212,9 +212,9 @@ final class ShellPromptTest {
     for (final String input : List.of("jn:doc('a','b') + 1", "jn:store('a','b',$data)",
         // The options form is a shape the prompt does not track, so it stays neutral; the
         // three-argument store is tracked and is asserted below.
-        "jn:store('a','b','[]',{})", "jn:doc('a','b',1,2)", "", "(: comment only :)", "let $d", "let $d := jn:doc(", "let $d = jn:doc('a','b')",
-        "let $d := jn:doc('a','b') return 42", "let $d := jn:doc('a','b') return delete json $d",
-        "let $d := jn:doc('a','b') return replace json value",
+        "jn:store('a','b','[]',{})", "jn:doc('a','b',1,2)", "", "(: comment only :)", "let $d", "let $d := jn:doc(",
+        "let $d = jn:doc('a','b')", "let $d := jn:doc('a','b') return 42",
+        "let $d := jn:doc('a','b') return delete json $d", "let $d := jn:doc('a','b') return replace json value",
         "let $d := jn:doc('a','b') return replace json value of $d",
         "let $d := jn:doc('a','b',1) return delete json $d[0]",
         "let $d := jn:doc('a','b') return if (false()) then delete json $d[0] else ()",

@@ -49,8 +49,8 @@ class XmlCollectionResourceConfigurationTest {
             Instant.parse("2020-01-01T00:00:00Z"));
         new Query(chain, "xn:store('collection','element',<value>one</value>)").evaluate(context);
         new Query(chain, "xn:store('collection','document',document {<value>one</value>})").evaluate(context);
-        new Query(chain,
-            "xn:store('collection',(),(<value>one</value>,document {<value>one</value>}))").evaluate(context);
+        new Query(chain, "xn:store('collection',(),(<value>one</value>,document {<value>one</value>}))").evaluate(
+            context);
         final Path first = Files.writeString(directory.resolve("first.xml"), "<value>one</value>");
         new Query(chain, "xn:load('collection','loaded','" + first.toUri() + "')").evaluate(context);
         assertEquals(9, collection.getDocumentCount());

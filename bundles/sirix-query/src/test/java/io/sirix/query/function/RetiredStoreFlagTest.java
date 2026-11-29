@@ -20,10 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The removed {@code $create-new} argument (docs/STORE_LOAD_FUNCTIONS_SPEC.md, "Removed
- * $create-new and migration"): a retired call is refused with a message naming the replace and
- * drop functions, nothing is written, and the fourth argument now carries the options
- * ({@code jn}) or the commit message ({@code xn}).
+ * The removed {@code $create-new} argument (docs/STORE_LOAD_FUNCTIONS_SPEC.md, "Removed $create-new
+ * and migration"): a retired call is refused with a message naming the replace and drop functions,
+ * nothing is written, and the fourth argument now carries the options ({@code jn}) or the commit
+ * message ({@code xn}).
  */
 final class RetiredStoreFlagTest {
 
@@ -73,8 +73,8 @@ final class RetiredStoreFlagTest {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
-        final QueryException refused = assertThrows(QueryException.class, () -> run(chain, context,
-            "(jn:store('db','x','{\"v\":1}'), jn:store('db','y','{\"v\":2}',true()))"));
+        final QueryException refused = assertThrows(QueryException.class,
+            () -> run(chain, context, "(jn:store('db','x','{\"v\":1}'), jn:store('db','y','{\"v\":2}',true()))"));
         assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
         assertEquals(List.of("first"), resources(store), "neither store may have run");
       }
@@ -87,8 +87,8 @@ final class RetiredStoreFlagTest {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
-        final QueryException refused = assertThrows(QueryException.class, () -> run(chain, context,
-            "let $flag := (1 = 1) return jn:load('db','added','{\"v\":1}',$flag)"));
+        final QueryException refused = assertThrows(QueryException.class,
+            () -> run(chain, context, "let $flag := (1 = 1) return jn:load('db','added','{\"v\":1}',$flag)"));
         assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
         assertEquals(List.of("first"), resources(store), "a refused call writes nothing");
       }
@@ -96,16 +96,16 @@ final class RetiredStoreFlagTest {
   }
 
   /**
-   * The XML functions carry the commit message in that position, so a boolean that is only known
-   * at run time is refused as a type error — before any effect, which is what the clause requires.
+   * The XML functions carry the commit message in that position, so a boolean that is only known at
+   * run time is refused as a type error — before any effect, which is what the clause requires.
    */
   @Test
   void aDynamicallyBooleanFourthXmlArgumentIsRefusedBeforeAnyEffect() {
     withXmlDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
-        assertThrows(QueryException.class, () -> run(chain, context,
-            "let $flag := (1 = 1) return xn:store('db','added',<a/>,$flag)"));
+        assertThrows(QueryException.class,
+            () -> run(chain, context, "let $flag := (1 = 1) return xn:store('db','added',<a/>,$flag)"));
         assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
       }
     });
@@ -113,8 +113,8 @@ final class RetiredStoreFlagTest {
 
   /** A fourth argument that is neither an options object nor the retired flag is a type error. */
   @ParameterizedTest
-  @ValueSource(strings = {"jn:store('db','added','{\"v\":1}','not-an-object')",
-      "jn:store('db','added','{\"v\":1}',42)", "jn:load('db','added','{\"v\":1}','not-an-object')"})
+  @ValueSource(strings = {"jn:store('db','added','{\"v\":1}','not-an-object')", "jn:store('db','added','{\"v\":1}',42)",
+      "jn:load('db','added','{\"v\":1}','not-an-object')"})
   void aFourthArgumentOfTheWrongKindIsATypeError(final String query) {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
@@ -137,8 +137,8 @@ final class RetiredStoreFlagTest {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
-        final QueryException refused = assertThrows(QueryException.class, () -> run(chain, context,
-            "let $flag := (1 = 1) return jn:store('db','added','{\"v\":1}',$flag)"));
+        final QueryException refused = assertThrows(QueryException.class,
+            () -> run(chain, context, "let $flag := (1 = 1) return jn:store('db','added','{\"v\":1}',$flag)"));
         assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
         assertEquals(List.of("first"), resources(store), "a refused call writes nothing");
       }
@@ -171,20 +171,23 @@ final class RetiredStoreFlagTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1 = 1", "1 eq 1", "<a/> is <a/>", "fn:true() and fn:false()",
-      "fn:true() or fn:false()", "some $v in (1,2) satisfies $v = 1", "every $v in (1,2) satisfies $v > 0",
-      "1 instance of xs:integer", "'1' castable as xs:integer", "fn:true()", "fn:false()",
-      "fn:not(())", "fn:boolean(1)", "fn:exists(1)", "fn:empty(())",
-      "1 cast as xs:boolean", "xs:boolean(1)"})
+  @ValueSource(strings = {"1 = 1", "1 eq 1", "<a/> is <a/>", "fn:true() and fn:false()", "fn:true() or fn:false()",
+      "some $v in (1,2) satisfies $v = 1", "every $v in (1,2) satisfies $v > 0", "1 instance of xs:integer",
+      "'1' castable as xs:integer", "fn:true()", "fn:false()", "fn:not(())", "fn:boolean(1)", "fn:exists(1)",
+      "fn:empty(())", "1 cast as xs:boolean", "xs:boolean(1)"})
   void booleanExpressionsAreRefusedDuringCompilation(final String expression) {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
         for (final String function : List.of("jn:store", "jn:load", "xn:store", "xn:load")) {
-          final QueryException refused = assertThrows(QueryException.class,
-              () -> new Query(chain, "xquery version '3.1'; " + function + "('db','added','ignored',(" + expression + "))"));
+          final QueryException refused = assertThrows(QueryException.class, () -> new Query(chain,
+              "xquery version '3.1'; " + function + "('db','added','ignored',(" + expression + "))"));
           final boolean json = function.startsWith("jn:");
-          assertNamesTheReplacements(refused, json ? "jn:replace-resource" : "xn:replace-resource",
-              json ? "jn:drop-resource" : "xn:drop-resource");
+          assertNamesTheReplacements(refused, json
+              ? "jn:replace-resource"
+              : "xn:replace-resource",
+              json
+                  ? "jn:drop-resource"
+                  : "xn:drop-resource");
         }
       }
     });
@@ -196,10 +199,11 @@ final class RetiredStoreFlagTest {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
         for (final String name : List.of("store", "load")) {
-          assertEquals("1", run(chain, context, "declare function local:" + name
-              + "($a,$b,$c,$d) { $a }; local:" + name + "(1,2,3,true())"));
+          assertEquals("1", run(chain, context,
+              "declare function local:" + name + "($a,$b,$c,$d) { $a }; local:" + name + "(1,2,3,true())"));
         }
-        assertEquals("", run(chain, context, "declare function local:true() { {} }; jn:store('db','added','{}',local:true())"));
+        assertEquals("",
+            run(chain, context, "declare function local:true() { {} }; jn:store('db','added','{}',local:true())"));
         for (final String namespace : List.of("http://jsoniq.org/functions", "https://sirix.io/xml")) {
           final QueryException refused = assertThrows(QueryException.class, () -> new Query(chain,
               "declare namespace db = '" + namespace + "'; db:store('db','r','ignored',true())"));
@@ -213,8 +217,8 @@ final class RetiredStoreFlagTest {
   void theDefaultFunctionNamespaceUsesBrackitsResolvedFunctionIdentity() {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
-        final QueryException refused = assertThrows(QueryException.class,
-            () -> new Query(chain, "store('db','added','{}',true())"));
+        final QueryException refused =
+            assertThrows(QueryException.class, () -> new Query(chain, "store('db','added','{}',true())"));
         assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
       }
     });
@@ -226,8 +230,8 @@ final class RetiredStoreFlagTest {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
         for (final String name : List.of("store", "load")) {
-          assertEquals("1", run(chain, context, "declare function local:" + name
-              + "($a,$b,$c,$d) { $a }; local:" + name + "(1,2,3,true())"));
+          assertEquals("1", run(chain, context,
+              "declare function local:" + name + "($a,$b,$c,$d) { $a }; local:" + name + "(1,2,3,true())"));
         }
       }
     });
@@ -238,8 +242,8 @@ final class RetiredStoreFlagTest {
   void unprefixedObsoleteAritiesHaveTheMigrationMessage(final String name) {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
-        final QueryException refused = assertThrows(QueryException.class,
-            () -> new Query(chain, name + "('db','r','{}',true(),{})"));
+        final QueryException refused =
+            assertThrows(QueryException.class, () -> new Query(chain, name + "('db','r','{}',true(),{})"));
         assertNamesTheReplacements(refused, "jn:replace-resource", "jn:drop-resource");
       }
     });
@@ -251,12 +255,16 @@ final class RetiredStoreFlagTest {
     withJsonDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
         for (final String function : List.of("jn:store", "jn:load", "xn:store", "xn:load")) {
-          final QueryException refused = assertThrows(QueryException.class, () -> new Query(chain,
-              "declare namespace schema = 'http://www.w3.org/2001/XMLSchema'; "
-                  + function + "('db','r','ignored',(" + expression + "))"));
+          final QueryException refused = assertThrows(QueryException.class,
+              () -> new Query(chain, "declare namespace schema = 'http://www.w3.org/2001/XMLSchema'; " + function
+                  + "('db','r','ignored',(" + expression + "))"));
           final boolean json = function.startsWith("jn:");
-          assertNamesTheReplacements(refused, json ? "jn:replace-resource" : "xn:replace-resource",
-              json ? "jn:drop-resource" : "xn:drop-resource");
+          assertNamesTheReplacements(refused, json
+              ? "jn:replace-resource"
+              : "xn:replace-resource",
+              json
+                  ? "jn:drop-resource"
+                  : "xn:drop-resource");
         }
       }
     });
@@ -282,8 +290,7 @@ final class RetiredStoreFlagTest {
   }
 
   private void withJsonDatabase(final java.util.function.Consumer<BasicJsonDBStore> body) {
-    try (final BasicJsonDBStore store =
-        BasicJsonDBStore.newBuilder().location(directory.resolve("json")).build()) {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory.resolve("json")).build()) {
       try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
         run(chain, context, "jn:store('db','first','{\"v\":\"first\"}')");
@@ -293,8 +300,7 @@ final class RetiredStoreFlagTest {
   }
 
   private void withXmlDatabase(final java.util.function.Consumer<BasicXmlDBStore> body) {
-    try (final BasicXmlDBStore store =
-        BasicXmlDBStore.newBuilder().location(directory.resolve("xml")).build()) {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory.resolve("xml")).build()) {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
         run(chain, context, "xn:store('db','first',<first/>)");

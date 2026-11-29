@@ -63,8 +63,7 @@ final class XmlDBCollectionAutomaticNamesTest {
       run(chain, context, "xn:store('db','resource3',<kept/>)");
       switch (entryPoint) {
         case "xn:store" -> run(chain, context, "xn:store('db',(),(<a/>,<b/>))");
-        case "xn:load" ->
-          run(chain, context, "xn:load('db',(),('" + first.toUri() + "','" + second.toUri() + "'))");
+        case "xn:load" -> run(chain, context, "xn:load('db',(),('" + first.toUri() + "','" + second.toUri() + "'))");
         case "addAll" -> collection.addAll(List.of(new DocumentParser("<a/>"), new DocumentParser("<b/>")));
         default -> throw new IllegalArgumentException(entryPoint);
       }

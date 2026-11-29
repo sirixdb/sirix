@@ -67,8 +67,10 @@ final class DropResourceTest {
         assertEquals(1, holder.getMostRecentRevisionNumber());
         final Throwable refused =
             assertThrows(Throwable.class, () -> run(chain, context, "xn:drop-resource('db','first')"));
-        assertTrue(String.valueOf(refused.getMessage()).contains("first")
-            || String.valueOf(refused.getCause()).contains("first"), "the refusal must name the resource: " + refused);
+        assertTrue(
+            String.valueOf(refused.getMessage()).contains("first")
+                || String.valueOf(refused.getCause()).contains("first"),
+            "the refusal must name the resource: " + refused);
       }
       assertEquals(List.of("first", "other"), resources(store), "the resource must survive the refusal");
       assertTrue(run(chain, context, "xn:doc('db','first')").contains("first"));

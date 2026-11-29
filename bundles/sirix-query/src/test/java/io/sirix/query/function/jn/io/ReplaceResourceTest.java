@@ -80,8 +80,7 @@ final class ReplaceResourceTest {
   @Test
   void aReplacementAppliesItsOptions() {
     withDatabase("replace-options", (chain, context, store) -> {
-      run(chain, context,
-          "jn:replace-resource('db','first','{\"v\":\"replaced\"}',{\"commitMessage\":\"swapped\"})");
+      run(chain, context, "jn:replace-resource('db','first','{\"v\":\"replaced\"}',{\"commitMessage\":\"swapped\"})");
       assertEquals("{\"v\":\"replaced\"}", run(chain, context, "jn:doc('db','first')"));
       try (final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("first")) {
         assertEquals(List.of("swapped"),
@@ -108,9 +107,9 @@ final class ReplaceResourceTest {
   }
 
   /**
-   * The caller's own read does not block its replacement: the function releases the session its
-   * store holds for the target first, as {@code jn:drop-resource} does before removing a resource.
-   * A session another caller holds still refuses the replacement — that refusal is specified at the
+   * The caller's own read does not block its replacement: the function releases the session its store
+   * holds for the target first, as {@code jn:drop-resource} does before removing a resource. A
+   * session another caller holds still refuses the replacement — that refusal is specified at the
    * engine level by {@code ResourceReplacementTest.replacementIsRefusedWhileASessionHoldsTheTarget}.
    */
   @Test
@@ -185,8 +184,7 @@ final class ReplaceResourceTest {
   @Test
   void invalidContentLeavesTheResourceUnchanged() {
     withDatabase("replace-bad-content", (chain, context, store) -> {
-      assertThrows(QueryException.class,
-          () -> run(chain, context, "jn:replace-resource('db','first','{\"v\":')"));
+      assertThrows(QueryException.class, () -> run(chain, context, "jn:replace-resource('db','first','{\"v\":')"));
       assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
       assertEquals(2, revisions(store, "first"));
     });
@@ -211,8 +209,8 @@ final class ReplaceResourceTest {
       run(chain, context, "jn:replace-resource('db','empty','{\"v\":1}')");
       assertEquals("{\"v\":1}", run(chain, context, "jn:doc('db','empty')"));
       run(chain, context, "jn:replace-resource('db','empty','')");
-      run(chain, context, "jn:replace-resource-from('db','empty','"
-          + sources.resolve("replacement.json").toUri() + "')");
+      run(chain, context,
+          "jn:replace-resource-from('db','empty','" + sources.resolve("replacement.json").toUri() + "')");
       assertEquals("{\"v\":\"from-source\"}", run(chain, context, "jn:doc('db','empty')"));
       run(chain, context, "jn:replace-resource('db','empty','')");
       run(chain, context, "jn:drop-resource('db','empty')");
@@ -226,13 +224,12 @@ final class ReplaceResourceTest {
     withDatabase("write-failure-" + variant, (chain, context, store) -> {
       final JsonDBStore failingStore = spy(store);
       store.lookup("db").setJsonDBStore(failingStore);
-      doThrow(new SirixIOException("injected storage failure"))
-          .when(failingStore).beginImportTrx(any(JsonResourceSession.class));
+      doThrow(new SirixIOException("injected storage failure")).when(failingStore)
+                                                               .beginImportTrx(any(JsonResourceSession.class));
       final String query = switch (variant) {
         case "inline" -> "jn:replace-resource('db','first','{\"v\":1}')";
         case "empty" -> "jn:replace-resource('db','first','')";
-        case "source" -> "jn:replace-resource-from('db','first','"
-            + sources.resolve("replacement.json").toUri() + "')";
+        case "source" -> "jn:replace-resource-from('db','first','" + sources.resolve("replacement.json").toUri() + "')";
         default -> throw new AssertionError(variant);
       };
       assertThrows(QueryException.class, () -> run(chain, context, query));
@@ -246,8 +243,8 @@ final class ReplaceResourceTest {
   @Test
   void inMemoryOptionsCannotPublishAReplacement() {
     withDatabase("ram-options", (chain, context, store) -> {
-      assertThrows(QueryException.class, () -> run(chain, context,
-          "jn:replace-resource('db','first','{\"v\":1}',{\"storageType\":\"IN_MEMORY\"})"));
+      assertThrows(QueryException.class,
+          () -> run(chain, context, "jn:replace-resource('db','first','{\"v\":1}',{\"storageType\":\"IN_MEMORY\"})"));
       assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"));
       assertEquals(2, revisions(store, "first"));
     });

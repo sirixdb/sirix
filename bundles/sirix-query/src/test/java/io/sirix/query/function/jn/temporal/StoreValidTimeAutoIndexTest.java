@@ -51,9 +51,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * END-TO-END test for creating a resource with valid-time support and an AUTO-CREATED valid-time
- * interval index purely via JSONiq: {@code jn:store($coll, $res, $data, $options)} with the
- * options {@code validFromPath}/{@code validToPath} (or {@code useConventionalValidTime}). No Java
- * API calls are needed to configure the resource — the options object drives the
+ * interval index purely via JSONiq: {@code jn:store($coll, $res, $data, $options)} with the options
+ * {@code validFromPath}/{@code validToPath} (or {@code useConventionalValidTime}). No Java API
+ * calls are needed to configure the resource — the options object drives the
  * {@link ValidTimeConfig} and the interval index is created in the same transaction/revision as the
  * initial shred.
  *
@@ -147,8 +147,7 @@ public final class StoreValidTimeAutoIndexTest {
     final List<Record> records = buildDataset();
     final String json = toJson(records, "_validFrom", "_validTo");
 
-    storeViaQuery(
-        "jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"useConventionalValidTime\": true()})");
+    storeViaQuery("jn:store('" + DB + "','" + RES + "','" + json + "', " + "{\"useConventionalValidTime\": true()})");
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(sirixPath.resolve(DB));
         JsonResourceSession session = database.beginResourceSession(RES)) {

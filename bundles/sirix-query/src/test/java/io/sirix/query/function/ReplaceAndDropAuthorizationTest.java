@@ -35,10 +35,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.withSettings;
 
 /**
- * Authorization of the replace and drop functions
- * (docs/STORE_LOAD_FUNCTIONS_SPEC.md, "Authorization"): replacing discards a history, so it needs
- * CREATE, MODIFY and DELETE, all checked before anything is read or written; dropping needs DELETE.
- * A refusal leaves the resource, its revisions and the database's resource list as they were.
+ * Authorization of the replace and drop functions (docs/STORE_LOAD_FUNCTIONS_SPEC.md,
+ * "Authorization"): replacing discards a history, so it needs CREATE, MODIFY and DELETE, all
+ * checked before anything is read or written; dropping needs DELETE. A refusal leaves the resource,
+ * its revisions and the database's resource list as they were.
  *
  * <p>
  * The source a {@code -from} call names does not exist, which is how the order is observed: a call
@@ -72,10 +72,8 @@ final class ReplaceAndDropAuthorizationTest {
       withXml((store, authorizer) -> {
         refuse(authorizer, role, refusal);
         final List<String> before = resourceDirectories();
-        assertRefusal(refusal,
-            () -> runXml(store, authorizer,
-                query.replace("jn:", "xn:").replace("'{\"v\":\"replaced\"}'", "<v>replaced</v>")),
-            query);
+        assertRefusal(refusal, () -> runXml(store, authorizer,
+            query.replace("jn:", "xn:").replace("'{\"v\":\"replaced\"}'", "<v>replaced</v>")), query);
         assertEquals(before, resourceDirectories(), query + " must stage nothing");
         assertEquals(2, xmlRevisions(store), query);
       });
@@ -114,16 +112,14 @@ final class ReplaceAndDropAuthorizationTest {
     if ("json".equals(model)) {
       withJson((store, authorizer) -> {
         refuse(authorizer, "delete", refusal);
-        assertRefusal(refusal, () -> run(store, authorizer, "jn:drop-resource('db','first')"),
-            "jn:drop-resource");
+        assertRefusal(refusal, () -> run(store, authorizer, "jn:drop-resource('db','first')"), "jn:drop-resource");
         assertEquals(List.of("first", "other"), jsonResources(store));
         assertEquals(2, jsonRevisions(store));
       });
     } else {
       withXml((store, authorizer) -> {
         refuse(authorizer, "delete", refusal);
-        assertRefusal(refusal, () -> runXml(store, authorizer, "xn:drop-resource('db','first')"),
-            "xn:drop-resource");
+        assertRefusal(refusal, () -> runXml(store, authorizer, "xn:drop-resource('db','first')"), "xn:drop-resource");
         assertEquals(List.of("first", "other"), xmlResources(store));
         assertEquals(2, xmlRevisions(store));
       });
@@ -150,11 +146,10 @@ final class ReplaceAndDropAuthorizationTest {
   }
 
   /**
-   * The authorizer's refusal must reach the caller: a function may hand it on as it is or wrap it,
-   * as long as it is in the chain. REST maps it by walking that chain, so either shape works there.
+   * The authorizer's refusal must reach the caller: a function may hand it on as it is or wrap it, as
+   * long as it is in the chain. REST maps it by walking that chain, so either shape works there.
    */
-  private static void assertRefusal(final SecurityException refusal, final Executable call,
-      final String message) {
+  private static void assertRefusal(final SecurityException refusal, final Executable call, final String message) {
     final Throwable thrown = assertThrows(Throwable.class, call, message);
     final boolean carriesTheRefusal =
         Stream.iterate(thrown, Objects::nonNull, Throwable::getCause).anyMatch(failure -> failure == refusal);
@@ -220,8 +215,7 @@ final class ReplaceAndDropAuthorizationTest {
     }
   }
 
-  private static String serialize(final SirixCompileChain chain, final SirixQueryContext context,
-      final String query) {
+  private static String serialize(final SirixCompileChain chain, final SirixQueryContext context, final String query) {
     final StringWriter out = new StringWriter();
     try (final PrintWriter writer = new PrintWriter(out)) {
       new Query(chain, query).serialize(context, writer);

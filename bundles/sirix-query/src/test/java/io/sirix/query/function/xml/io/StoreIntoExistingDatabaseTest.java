@@ -145,8 +145,7 @@ final class StoreIntoExistingDatabaseTest {
   void loadReturnsTheCollectionItLoadedInto() {
     withDatabase("load-result", (chain, context, store) -> {
       assertEquals("true", run(chain, context, "exists(" + call("load", "added") + ")"));
-      assertEquals("true",
-          run(chain, context, "exists(" + call("load", "first").replace("'db'", "'created'") + ")"));
+      assertEquals("true", run(chain, context, "exists(" + call("load", "first").replace("'db'", "'created'") + ")"));
     });
   }
 

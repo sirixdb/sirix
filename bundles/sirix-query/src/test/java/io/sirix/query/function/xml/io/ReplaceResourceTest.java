@@ -170,7 +170,9 @@ final class ReplaceResourceTest {
           ? "xn:replace-resource-from('db','" + mutationName + "','" + sources.resolve("replacement.xml").toUri() + "')"
           : "xn:replace-resource('db','" + mutationName + "',<v>replaced</v>)";
       run(chain, context, query);
-      final String expected = fromSource ? "from-source" : "replaced";
+      final String expected = fromSource
+          ? "from-source"
+          : "replaced";
       assertEquals(expected, store.lookup("db").getDocument(readName, 1).getValue().stringValue());
       assertEquals(expected, store.lookup("db").getDocument(readName, future).getValue().stringValue());
       assertEquals(1, revisions(store, "first"));
@@ -188,8 +190,9 @@ final class ReplaceResourceTest {
       assertEquals("first-1", store.lookup("db").getDocument(readName, 1).getValue().stringValue());
       assertEquals("first-2", store.lookup("db").getDocument(readName, future).getValue().stringValue());
       final Path databasePath = store.lookup("db").getDatabase().getDatabaseConfig().getDatabaseFile();
-      try (Database<XmlResourceSession> other = Databases.openXmlDatabase(databasePath,
-          new User("other", UUID.randomUUID()));
+      try (
+          Database<XmlResourceSession> other =
+              Databases.openXmlDatabase(databasePath, new User("other", UUID.randomUUID()));
           XmlResourceSession held = other.beginResourceSession("first")) {
         final String query = switch (operation) {
           case "replace-resource" -> "xn:replace-resource('db','" + mutationName + "',<v>replaced</v>)";
@@ -231,8 +234,9 @@ final class ReplaceResourceTest {
             ? "xn:replace-resource-from('db','first','<v>inline</v>')"
             : "xn:replace-resource('db','first',<v>node</v>)";
         run(chain, context, query);
-        assertEquals(fromSource ? "inline" : "node",
-            store.lookup("db").getDocument("first", 1).getValue().stringValue());
+        assertEquals(fromSource
+            ? "inline"
+            : "node", store.lookup("db").getDocument("first", 1).getValue().stringValue());
         assertEquals(1, revisions(store, "first"));
         assertEquals(List.of("first", "other"), resources(store));
       }

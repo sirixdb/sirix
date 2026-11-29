@@ -73,8 +73,7 @@ final class JsonDBCollectionAutomaticNamesTest {
       run(chain, context, "jn:store('db','resource21','{\"v\":\"kept\"}')");
       switch (entryPoint) {
         case "jn:store" -> run(chain, context, "jn:store('db',(),('{\"v\":\"a\"}','{\"v\":\"b\"}'))");
-        case "jn:load" ->
-          run(chain, context, "jn:load('db',(),('" + first.toUri() + "','" + second.toUri() + "'))");
+        case "jn:load" -> run(chain, context, "jn:load('db',(),('" + first.toUri() + "','" + second.toUri() + "'))");
         case "addAll" -> collection.addAll(List.of(reader("{\"v\":\"a\"}"), reader("{\"v\":\"b\"}")),
             new ArrayObject(new QNm[0], new Sequence[0]));
         default -> throw new IllegalArgumentException(entryPoint);

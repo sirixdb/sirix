@@ -45,8 +45,8 @@ final class LoadSourceOwnershipTest {
       uris.when(() -> URIHandler.getInputStream("second")).thenReturn(second);
       uris.when(() -> URIHandler.getInputStream("missing")).thenThrow(missing);
       final QueryException failure =
-          assertThrows(QueryException.class, () -> new Load(Load.LOAD).execute(null, context, new Sequence[] {new Str("db"),
-              null, new ItemSequence(new Str("first"), new Str("second"), new Str("missing"))}));
+          assertThrows(QueryException.class, () -> new Load(Load.LOAD).execute(null, context, new Sequence[] {
+              new Str("db"), null, new ItemSequence(new Str("first"), new Str("second"), new Str("missing"))}));
       assertSame(missing, failure.getCause());
       assertTrue(first.closed);
       assertTrue(second.closed, "one close failure must not prevent release of later sources");

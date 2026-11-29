@@ -56,8 +56,7 @@ public final class LoadIntegrationTest {
 
       // Use Query to load a JSON file into the store with a commit message.
       final var str = jsonArray.toAbsolutePath().toString();
-      final String query =
-          "jn:load('json-path1','mydoc.jn','" + str + "', {\"commitMessage\": \"commitMessage\"})";
+      final String query = "jn:load('json-path1','mydoc.jn','" + str + "', {\"commitMessage\": \"commitMessage\"})";
       new Query(chain, query).evaluate(ctx);
     }
   }

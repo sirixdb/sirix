@@ -205,8 +205,8 @@ final class ResourceReplacementTest {
   }
 
   /**
-   * Clause: an in-memory resource cannot be replaced — its committed state lives in the process
-   * keyed by its path and does not move with the resource (TXN-615) — and stays as it was.
+   * Clause: an in-memory resource cannot be replaced — its committed state lives in the process keyed
+   * by its path and does not move with the resource (TXN-615) — and stays as it was.
    */
   @Test
   void anInMemoryResourceCannotBeReplaced() {
@@ -258,8 +258,8 @@ final class ResourceReplacementTest {
   }
 
   /**
-   * Clause: a staged resource is not listed, and a replacement name no open replacement reserves
-   * can be neither created nor opened — which is what a leftover of another process's crash is.
+   * Clause: a staged resource is not listed, and a replacement name no open replacement reserves can
+   * be neither created nor opened — which is what a leftover of another process's crash is.
    */
   @Test
   void replacementNamesAreInternal() {
@@ -272,9 +272,8 @@ final class ResourceReplacementTest {
 
       final String unreserved = ReplacementNames.stagedName("other");
       assertThrows(SirixUsageException.class,
-          () -> database.createResource(ResourceConfiguration.newBuilder(unreserved)
-                                                             .storageType(StorageType.FILE_CHANNEL)
-                                                             .build()),
+          () -> database.createResource(
+              ResourceConfiguration.newBuilder(unreserved).storageType(StorageType.FILE_CHANNEL).build()),
           "an unreserved replacement name must not be creatable");
 
       try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
@@ -360,9 +359,12 @@ final class ResourceReplacementTest {
     }
     final Path externalResource = keyOwner.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(TARGET);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
-      assertTrue(database.createResource(ResourceConfiguration.newBuilder(TARGET)
-          .storageType(StorageType.FILE_CHANNEL).buildPathSummary(false)
-          .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(externalResource))).build()));
+      assertTrue(database.createResource(
+          ResourceConfiguration.newBuilder(TARGET)
+                               .storageType(StorageType.FILE_CHANNEL)
+                               .buildPathSummary(false)
+                               .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(externalResource)))
+                               .build()));
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
         commitFirstValue(session, Model.JSON, NEW);
       }
@@ -441,7 +443,9 @@ final class ResourceReplacementTest {
       try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
         stage(database, replacement.stagedResourceName(), NEW);
         try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
-          final Path from = resourceDirectory(failurePoint < 2 ? TARGET : replacement.stagedResourceName());
+          final Path from = resourceDirectory(failurePoint < 2
+              ? TARGET
+              : replacement.stagedResourceName());
           files.when(() -> DurableFiles.rename(eq(from), any(Path.class))).thenAnswer(invocation -> {
             if ((failurePoint & 1) != 0) {
               invocation.callRealMethod();
@@ -473,7 +477,7 @@ final class ResourceReplacementTest {
         stage(database, replacement.stagedResourceName(), NEW);
         try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
           files.when(() -> DurableFiles.rename(any(Path.class), eq(resourceDirectory(TARGET))))
-              .thenThrow(new IOException("injected destination failure"));
+               .thenThrow(new IOException("injected destination failure"));
           assertThrows(SirixIOException.class, replacement::publish);
         }
       }
@@ -519,12 +523,18 @@ final class ResourceReplacementTest {
     }
   }
 
-  private void createEncryptedResource(final Database<? extends ResourceSession<?, ?>> database,
-      final String name, final String value) {
-    assertTrue(database.createResource(ResourceConfiguration.newBuilder(name)
-        .storageType(StorageType.FILE_CHANNEL).buildPathSummary(false)
-        .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(database.getDatabaseConfig().getDatabaseFile()
-            .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(name)))).build()));
+  private void createEncryptedResource(final Database<? extends ResourceSession<?, ?>> database, final String name,
+      final String value) {
+    assertTrue(database.createResource(
+        ResourceConfiguration.newBuilder(name)
+                             .storageType(StorageType.FILE_CHANNEL)
+                             .buildPathSummary(false)
+                             .byteHandlerPipeline(new ByteHandlerPipeline(
+                                 new Encryptor(database.getDatabaseConfig()
+                                                       .getDatabaseFile()
+                                                       .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
+                                                       .resolve(name))))
+                             .build()));
     try (ResourceSession<?, ?> session = database.beginResourceSession(name)) {
       commitFirstValue(session, Model.JSON, value);
     }
@@ -534,8 +544,11 @@ final class ResourceReplacementTest {
   @ValueSource(strings = {"", "ord"})
   void aTornDecisionWriteLeavesTheDatabaseOpenable(final String partial) throws IOException {
     buildInterruptedPublish(InterruptedPublish.STAGED_WITHOUT_RECORD);
-    final Path staged = resourceDirectories().stream()
-        .filter(path -> ReplacementNames.isStagedName(path.getFileName().toString())).findFirst().orElseThrow();
+    final Path staged =
+        resourceDirectories().stream()
+                             .filter(path -> ReplacementNames.isStagedName(path.getFileName().toString()))
+                             .findFirst()
+                             .orElseThrow();
     final AssertionError crash = new AssertionError("interrupted decision write");
     try (MockedStatic<Files> files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
       files.when(() -> Files.writeString(any(Path.class), any(CharSequence.class), eq(StandardCharsets.UTF_8),
@@ -635,7 +648,9 @@ final class ResourceReplacementTest {
         lifecycle.join(10000);
       }
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
-        assertEquals(publish ? NEW : OLD, firstValue(session));
+        assertEquals(publish
+            ? NEW
+            : OLD, firstValue(session));
       }
     }
   }
@@ -657,8 +672,12 @@ final class ResourceReplacementTest {
     if (cut != 0) {
       renameResource(TARGET, superseded);
     }
-    renameResource("old-companion", (cut == 2 ? TARGET : superseded) + "$derived");
-    renameResource("new-companion", (cut == 1 ? TARGET : staged) + "$derived");
+    renameResource("old-companion", (cut == 2
+        ? TARGET
+        : superseded) + "$derived");
+    renameResource("new-companion", (cut == 1
+        ? TARGET
+        : staged) + "$derived");
     assertSurvivesReopen(NEW, 1);
     assertNoLeftovers();
     renameResource(TARGET + "$derived", "observed");
@@ -681,9 +700,11 @@ final class ResourceReplacementTest {
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       stage(database, TARGET, OLD);
       try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
-        final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(replacement.stagedResourceName())
-            .storageType(StorageType.FILE_CHANNEL).buildPathSummary(false)
-            .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(external)));
+        final ResourceConfiguration.Builder builder =
+            ResourceConfiguration.newBuilder(replacement.stagedResourceName())
+                                 .storageType(StorageType.FILE_CHANNEL)
+                                 .buildPathSummary(false)
+                                 .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(external)));
         if (derived) {
           builder.validTimePaths("lo", "hi");
         }
@@ -760,16 +781,16 @@ final class ResourceReplacementTest {
   }
 
   /**
-   * Clause 2: the published replacement is a new incarnation (FMT-209). The staged resource draws
-   * its own incarnation id while the replaced resource is still complete and still carries its own,
-   * and the published resource keeps exactly that drawn id across a cold reopen: the replacement
-   * neither inherits the replaced identity nor draws again after the publish.
+   * Clause 2: the published replacement is a new incarnation (FMT-209). The staged resource draws its
+   * own incarnation id while the replaced resource is still complete and still carries its own, and
+   * the published resource keeps exactly that drawn id across a cold reopen: the replacement neither
+   * inherits the replaced identity nor draws again after the publish.
    *
    * <p>
-   * The expected values come from the specification, not from the code: FMT-209 makes
-   * whole-resource replacement a draw site and TXN-405 requires the new id to be durably published
-   * before any part of the replaced resource is removed. A resource whose settings were copied from
-   * the replaced resource, or whose id were drawn after the publish, fails this test.
+   * The expected values come from the specification, not from the code: FMT-209 makes whole-resource
+   * replacement a draw site and TXN-405 requires the new id to be durably published before any part
+   * of the replaced resource is removed. A resource whose settings were copied from the replaced
+   * resource, or whose id were drawn after the publish, fails this test.
    * </p>
    */
   @Test
@@ -820,8 +841,8 @@ final class ResourceReplacementTest {
 
   /**
    * Build one of TXN-405's interrupted on-disk states and return the content the resolution must
-   * leave under the target name. The states are built between two database instances: a crash is
-   * what leaves them, and recovery reads nothing but the disk.
+   * leave under the target name. The states are built between two database instances: a crash is what
+   * leaves them, and recovery reads nothing but the disk.
    */
   private String buildInterruptedPublish(final InterruptedPublish state) {
     return buildInterruptedPublish(state, false);
@@ -851,11 +872,14 @@ final class ResourceReplacementTest {
     // is what the publish does, so what remains is the state a crash leaves.
     renameResource("pending", staged);
     if (encrypted) {
-      final Path settings = resourceDirectory(staged).resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
+      final Path settings =
+          resourceDirectory(staged).resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
       try {
         final JsonObject config = JsonParser.parseString(Files.readString(settings)).getAsJsonObject();
-        config.getAsJsonArray("byteHandlerClasses").get(0).getAsJsonObject()
-            .addProperty(Encryptor.class.getName(), resourceDirectory(staged).toString());
+        config.getAsJsonArray("byteHandlerClasses")
+              .get(0)
+              .getAsJsonObject()
+              .addProperty(Encryptor.class.getName(), resourceDirectory(staged).toString());
         Files.writeString(settings, config.toString());
       } catch (final IOException failure) {
         throw new AssertionError(failure);
@@ -982,8 +1006,8 @@ final class ResourceReplacementTest {
    */
   private void forgetProcessCachesFor(final String resourceName) {
     final Path resource = resourceDirectory(resourceName);
-    final Path dataFile = resource.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-                                  .resolve(IOStorage.FILENAME);
+    final Path dataFile =
+        resource.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(IOStorage.FILENAME);
     final var cache = StorageType.CACHE_REPOSITORY.remove(dataFile);
     if (cache != null) {
       cache.synchronous().invalidateAll();
