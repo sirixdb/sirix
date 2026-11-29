@@ -510,6 +510,8 @@ PAX-region + `structuralFlags` extension points without a format break.
 A logical posting list is split into chunks of 65,536 node keys. A base slot uses
 `logicalPrefix || chunkIndex_BE4`; its ordinary `NodeReferences` payload holds the low 16 bits.
 The chunk index is unsigned, preserving node keys throughout `[0, 2^48)`.
+Packed leaf posting representations follow
+[FMT-214](../spec/FMT-disk-format.md#fmt-214--hot-posting-frames-of-reference).
 
 CAS prefixes have a fixed 10-byte header (sign-flipped path class, type id), followed by the
 atomic value's existing order-preserving encoding with `00` escaped as `00 FF`, then `00 00`.
@@ -903,21 +905,11 @@ RevisionRootPage → ProjectionIndexPage (PageKind 16) → per-definition HOT su
     subId is always 0 here — a referenced blob or segment slot owns exactly one page, since
     the slot IS the segment. |ownerSlotKey| < 2^47 is enforced by the composite encoder.
   OverflowPage (PageKind 9): offset identity, no fragments, whole-page last-writer-wins;
-    integrity = descriptor/marker byteLen + xxh3 (its only checksum). TWO bodies, selected by
-    envelope flag 0x01 (FLAG_OVERFLOW_PAYLOAD_COMPRESSED):
-      flag clear: { i32 dataLength; bytes[dataLength] }
-      flag set:   { i32 dataLength; i32 storedLength; u8 codec; bytes[storedLength] }
-                  codec 0 = ZeroRunByte, 2 = ByteRun, 3 = SirixLZ77 (1 is not used here).
-                  dataLength is the DECODED size; the decoder refuses a frame that produces
-                  anything else rather than returning a short payload.
-    The COMPRESSED body is the DEFAULT. A payload of OVERFLOW_COMPRESSION_MIN_BYTES = 64 bytes or
-    more is offered to a codec bake-off on write, and takes the flag only when the winner beats the
-    raw payload by more than the 5 bytes of extra framing (storedLength + codec byte); payloads
-    under 64 bytes, and payloads no codec shrinks by that margin, keep the flag-clear body. Since
-    overflow pages carry oversized records, projection column segments and value-dictionary blocks,
-    the flag-set form is the common case on a real resource.
-    `-Dsirix.page.overflow.compress=false` skips the bake-off and reproduces the flag-clear bytes
-    exactly, which is also what every resource written before the flag existed carries.
+    integrity = descriptor/marker byteLen + xxh3 (its only checksum).
+    Envelope, codec framing and projection writer selection: see "Projection overflow
+    payloads (kind 9, V0)" above and its normative FMT-216/FMT-217 references.
+    `-Dsirix.page.overflow.compress=false` disables the write-time codec bake-off;
+    projection payloads retain their typed marker. Readers still accept compressed pages.
     (Reused for referenced segments AND referenced blobs; the bespoke ProjectionSegmentPage was retired.)
 
 Segment ids: 0 = KEYS, 4c+1 = BODY(c), 4c+2 = DICT(c), 4c+3 = SET_COUNTS(c),

@@ -22,8 +22,8 @@ import java.util.List;
  * <li>the projection index stores a <em>referenced</em> column segment here (the segments a
  * {@link io.sirix.index.projection.RowGroupDescriptor} does not inline — see
  * {@code docs/PROJECTION_INDEX_HYBRID_INLINE_SEGMENTS.md} §3.1a). It replaced the near-identical
- * bespoke {@code ProjectionSegmentPage}: same immutable bytes, same throwing structural accessors,
- * same {@code [id][ver+flags][int len][data]} wire form.</li>
+ * bespoke {@code ProjectionSegmentPage}. The kind-9 envelope and codec contract are specified in
+ * {@code spec/FMT-disk-format.md}, FMT-216.</li>
  * </ul>
  *
  * <p>
