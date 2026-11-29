@@ -152,9 +152,10 @@ class MultipartResourceUploadTest {
         assumeTrue(Files.isDirectory(PROC_FD), "the open-descriptor witness needs /proc/self/fd")
         val response = post("", part(xml, "first"), part(xml, "second"))
         assertEquals(201, response.statusCode(), response.bodyAsString())
-        // The table belongs to the whole process, and the server's own staging descriptors close
-        // asynchronously, so the property is that none remains - a leaked one never clears.
-        awaitEmpty({ uploadDescriptors() }, "an import must release the upload file it read")
+        // The table belongs to the whole process: the import closes its reader before the
+        // response, so the bound only absorbs the server's own asynchronous close of the file it
+        // staged, while a descriptor the import leaked never clears.
+        awaitEmpty({ uploadDescriptors() }, 5, "an import must release the upload file it read")
     }
 
     @Test
@@ -293,17 +294,17 @@ class MultipartResourceUploadTest {
      * the response; the bound is a liveness limit, not a latency assertion.
      */
     private fun assertUploadsReleased(before: Set<String>) {
-        awaitEmpty({ stagedUploads() - before }, "REST-210: the request must release its staged uploads")
+        awaitEmpty({ stagedUploads() - before }, 30, "REST-210: the request must release its staged uploads")
     }
 
     /**
-     * Waits until [what] reports nothing left, then asserts it. A release the request owes is
-     * eventual: what it still held when the client got the response is closed or deleted right
-     * after, while something it leaked never clears. The bound is a liveness limit, not a latency
-     * assertion.
+     * Waits up to [seconds] for [what] to report nothing left, then asserts it. A release the
+     * request owes is eventual: what it still held when the client got the response is closed or
+     * deleted right after, while something it leaked never clears. The bound is a liveness limit,
+     * not a latency assertion.
      */
-    private fun <T> awaitEmpty(what: () -> Collection<T>, message: String) {
-        val deadline = System.nanoTime() + 30_000_000_000L
+    private fun <T> awaitEmpty(what: () -> Collection<T>, seconds: Long, message: String) {
+        val deadline = System.nanoTime() + seconds * 1_000_000_000L
         var left = what()
         while (left.isNotEmpty() && System.nanoTime() < deadline) {
             Thread.sleep(50)
