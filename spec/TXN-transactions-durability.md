@@ -605,8 +605,10 @@ At backup start, subject to TXN-615 clause 10, backup MUST pin the set of resour
   - Leftovers are removed at close and at the next open. A resource directory is retired by renaming it to `$retired-<uuid>` before deleting it, so a failure never leaves an unprovable half-deleted directory. The tombstone length is independent of the original name. A successful rename frees the name even if deletion fails; final close still reports the remaining tombstone. Resource names containing `$retired-` are therefore reserved.
   - A failed session teardown keeps the instance for a retry; a failure only in removing leftovers ends it.
   - Backups skip IN_MEMORY resources and list them.
-  - A failed initial directory scan remains pending. Resource admission retries it before opening,
-    listing, existence checks or creation; no new RAM state is admitted before the scan succeeds.
+  - A failed initial directory scan remains pending. TXN-405 recovery must also scan that directory,
+    so database opening fails before returning a handle while it is unreadable. Reopening retries
+    discovery and recovery before opening, listing, existence checks or creation can be admitted;
+    no new RAM state is admitted before the scan succeeds.
   - Source settings remain proof until the derived sibling leaves its original name, including
     removal and hidden-name creation retries. Retaining settings never retains cached source content.
   - Review regressions: `failedForcedRemovalReleasesAdmission` covers AC9/AC12's ended-instance

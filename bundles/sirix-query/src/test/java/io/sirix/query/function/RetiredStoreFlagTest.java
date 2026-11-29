@@ -9,7 +9,13 @@ import io.sirix.query.node.BasicXmlDBStore;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.time.Instant;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,6 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * message ({@code xn}).
  */
 final class RetiredStoreFlagTest {
+
+  private static final Pattern MIGRATION_FUNCTION_NAMES = Pattern.compile("(?:jn|xn):[a-z-]+");
 
   @TempDir
   private Path directory;
@@ -170,6 +178,54 @@ final class RetiredStoreFlagTest {
     });
   }
 
+  /** The flag-free XML forms preserve optional metadata for store and file-based load. */
+  @ParameterizedTest
+  @ValueSource(strings = {"store", "load"})
+  void xmlOptionalArgumentsPersistTheSpecifiedCommitMetadata(final String function) throws Exception {
+    final Path source = Files.writeString(directory.resolve("input.xml"), "<v>added</v>");
+    final String input = function.equals("store")
+        ? "<v>added</v>"
+        : "'" + source.toUri() + "'";
+    withXmlDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+        run(chain, context, "xn:" + function + "('db','message'," + input + ",'added')");
+        run(chain, context,
+            "xn:" + function + "('db','stamped'," + input + ",'stamped',xs:dateTime('2024-01-01T00:00:00Z'))");
+        final var database = store.lookup("db").getDatabase();
+        try (final var session = database.beginResourceSession("message")) {
+          assertEquals("added", session.getHistory().getFirst().getCommitMessage().orElseThrow());
+        }
+        try (final var session = database.beginResourceSession("stamped")) {
+          assertEquals("stamped", session.getHistory().getFirst().getCommitMessage().orElseThrow());
+          assertEquals(Instant.parse("2024-01-01T00:00:00Z"), session.getHistory().getFirst().getRevisionTimestamp());
+        }
+      }
+    });
+  }
+
+  /** Declaring a default namespace must neither bypass nor broaden the migration refusal. */
+  @Test
+  void aDeclaredDefaultFunctionNamespaceSelectsTheFunctionFamily() {
+    withJsonDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
+        assertEquals("1", run(chain, context, "declare default function namespace 'urn:application'; "
+            + "declare function store($a,$b,$c,$d) { $a }; store(1,2,3,fn:true())"));
+        for (final String namespace : List.of("http://jsoniq.org/functions", "https://sirix.io/xml")) {
+          final QueryException refused = assertThrows(QueryException.class, () -> new Query(chain,
+              "declare default function namespace '" + namespace + "'; store('db','added','ignored',fn:true())"));
+          assertNamesTheReplacements(refused, namespace.equals("http://jsoniq.org/functions")
+              ? "jn:replace-resource"
+              : "xn:replace-resource",
+              namespace.equals("http://jsoniq.org/functions")
+                  ? "jn:drop-resource"
+                  : "xn:drop-resource");
+        }
+      }
+    });
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"1 = 1", "1 eq 1", "<a/> is <a/>", "fn:true() and fn:false()", "fn:true() or fn:false()",
       "some $v in (1,2) satisfies $v = 1", "every $v in (1,2) satisfies $v > 0", "1 instance of xs:integer",
@@ -284,8 +340,18 @@ final class RetiredStoreFlagTest {
   private static void assertNamesTheReplacements(final QueryException refused, final String replace,
       final String drop) {
     final String message = String.valueOf(refused.getMessage()) + " " + String.valueOf(refused.getCode());
-    assertTrue(message.contains(replace), "the refusal must name " + replace + ": " + message);
-    assertTrue(message.contains(drop), "the refusal must name " + drop + ": " + message);
+    // These are the public migration diagnostic's function names, not implementation source.
+    final Set<String> namedFunctions = new HashSet<>();
+    final Matcher functions = MIGRATION_FUNCTION_NAMES.matcher(message);
+    while (functions.find()) {
+      namedFunctions.add(functions.group());
+    }
+    assertTrue(namedFunctions.contains(replace), "the refusal must name " + replace + ": " + message);
+    assertTrue(namedFunctions.contains(replace + "-from"), "the refusal must name " + replace + "-from: " + message);
+    assertTrue(namedFunctions.contains(drop), "the refusal must name " + drop + ": " + message);
+    assertTrue(message.contains(replace.startsWith("jn:")
+        ? "options object"
+        : "commit message"), "the refusal must explain the fourth argument: " + message);
     assertTrue(message.contains("$create-new"), "the refusal must name the removed argument: " + message);
   }
 

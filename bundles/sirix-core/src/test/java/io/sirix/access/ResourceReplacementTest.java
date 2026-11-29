@@ -379,10 +379,11 @@ final class ResourceReplacementTest {
     assertSurvivesReopen(expected, 1);
   }
 
-  @Test
-  void recoveryPreservesTrailingSpacesInResourceNames() {
+  @ParameterizedTest
+  @ValueSource(strings = {" orders", "orders\u2003"})
+  void recoveryPreservesWhitespaceInResourceNames(final String spaced) {
+    // Leading ASCII and trailing Unicode whitespace are valid path components on every CI OS.
     createDatabase(Model.JSON, databasePath);
-    final String spaced = TARGET + " ";
     final String staged = ReplacementNames.stagedName(spaced);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       stage(database, TARGET, OLD);
@@ -559,6 +560,53 @@ final class ResourceReplacementTest {
       assertThrows(AssertionError.class, () -> ReplacementNames.writePublishMarker(staged, TARGET));
     }
     assertSurvivesReopen(OLD, 1);
+    assertNoLeftovers();
+  }
+
+  /** TXN-405 / TXN-616: a failed decision barrier preserves the old history. */
+  @Test
+  void aFailedDecisionBarrierLeavesTheOldResourceIntact() {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          files.when(() -> DurableFiles.forceFile(any(Path.class)))
+               .thenThrow(new SirixIOException("injected decision barrier failure"));
+          assertThrows(SirixIOException.class, replacement::publish);
+        }
+        try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+          assertEquals(OLD, firstValue(session), "the decision was not durable, so publication must not begin");
+          assertEquals(1, session.getMostRecentRevisionNumber());
+        }
+      }
+    }
+    assertSurvivesReopen(OLD, 1);
+    assertNoLeftovers();
+  }
+
+  /** TXN-405: cleanup failure after publication does not roll the already published history back. */
+  @Test
+  void aFailedPublishedMarkerBarrierKeepsTheNewHistory() throws IOException {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      final Path published = resourceDirectory(TARGET).toRealPath();
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          files.when(() -> DurableFiles.syncDirectory(published))
+               .thenThrow(new SirixIOException("injected published marker barrier failure"));
+          assertThrows(SirixIOException.class, replacement::publish);
+        }
+      }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(NEW, firstValue(session), "the history was published before cleanup failed");
+        assertEquals(1, session.getMostRecentRevisionNumber());
+      }
+    }
+    assertSurvivesReopen(NEW, 1);
     assertNoLeftovers();
   }
 

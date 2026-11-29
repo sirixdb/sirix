@@ -216,9 +216,8 @@ final class ValidTimeAdmissionTest {
 
   private static void create(final SirixCompileChain chain, final SirixQueryContext context, final String resource,
       final String json) {
-    final boolean createCollection = context.getJsonItemStore().lookup("admission") == null;
     new Query(chain,
-        "jn:store('admission','" + resource + "','" + json + "'," + createCollection + "(),"
+        "jn:store('admission','" + resource + "','" + json + "',"
             + "{\"validFromPath\":\"vf\",\"validToPath\":\"vt\",\"autoCreateValidTimeIndex\":true()})").evaluate(
                 context);
   }

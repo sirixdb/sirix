@@ -130,11 +130,11 @@ tests = ["io.sirix.query.json.JsonDBDocumentTest"]
 # suites; the JSON collection's URI acquisition is specified by LoadSourceAcquisitionTest.
 [[association]]
 class = "io.sirix.query.function.jn.io.Load"
-tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest"]
+tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.function.jn.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.io.Load"
-tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest"]
+tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]
 
 [[association]]
 class = "io.sirix.query.function.FreeResourceName"
@@ -151,7 +151,7 @@ tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceO
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
 class = "io.sirix.query.node.XmlDBCollectionImpl"
-tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest"]
+tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest"]
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
@@ -351,3 +351,11 @@ tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest"]
 [[association]]
 class = "io.sirix.query.function.xml.io.ReplaceResourceFrom"
 tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.io.Store"
+tests = ["io.sirix.query.function.jn.io.StoreLoadSignatureTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.io.Store"
+tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]

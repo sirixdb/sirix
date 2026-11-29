@@ -169,6 +169,21 @@ class CreateOrReplacePreconditionTest {
         assertEquals(CreatePreconditions.NONE, CreatePreconditions.of(ctx))
     }
 
+    /** REST-217: absent headers impose no requirement; each star imposes only its own requirement. */
+    @Test
+    fun parsedHeadersExposeExactlyTheirRequestedPreconditions() {
+        for (requireAbsent in listOf(false, true)) {
+            for (requirePresent in listOf(false, true)) {
+                val parsed = CreatePreconditions.of(contextWith(
+                    if (requireAbsent) "*" else null,
+                    if (requirePresent) "*" else null
+                ))
+                assertEquals(requireAbsent, parsed.requireAbsent)
+                assertEquals(requirePresent, parsed.requirePresent)
+            }
+        }
+    }
+
     /** Both headers: `If-None-Match` decides first (RFC 9110 §13.2.2). */
     @Test
     fun createOnlyWinsOverReplaceOnly() {
