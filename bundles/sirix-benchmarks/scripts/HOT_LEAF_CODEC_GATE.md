@@ -20,6 +20,12 @@ Run `HOTLeafCodecAllocationBenchmark` with `keyBytes=1,9`: retain the original m
 cohort and add the same packed key shape. Both benchmarks check the candidate's envelope
 and body mode during setup; the nine-byte frames must use u8 lengths and shared values
 without grouped prefixes. The RAW controls retain the same logical keys and values.
+Check GC-profiler JSON with `python3 bundles/sirix-benchmarks/scripts/check-hot-leaf-allocation.py
+baseline.json encoded.json`. Each fixture is identified by benchmark, content and `keyBytes`;
+RAW and ENCODED must contain exactly matching fixture sets without duplicates.
+Full materialization and uncached selection each require ZERO and REPEATED results for
+both `keyBytes=1` and `keyBytes=9`. Output labels include the key width so an allocation
+regression identifies its cohort. Missing or mismatched widths must fail the check.
 Measure cold full and compact lookup,
 uncached selection, warm cached leaf key and value lookup, warm projection-image lookup, and
 allocation with JMH's GC profiler. Include an eight-byte key on the cache

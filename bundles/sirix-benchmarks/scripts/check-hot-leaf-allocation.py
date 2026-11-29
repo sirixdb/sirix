@@ -27,7 +27,7 @@ def metrics(path, encoding):
         forks = metric["rawData"]
         if len(forks) < args.minimum_forks or any(len(fork) < 3 for fork in forks):
             raise ValueError(f"Insufficient forks/measurements in {path}")
-        key = (row["benchmark"], row["params"]["content"])
+        key = (row["benchmark"], row["params"]["content"], row["params"]["keyBytes"])
         if key in found:
             raise ValueError(f"Duplicate fixture: {key}")
         means = [sum(fork) / len(fork) for fork in forks]
@@ -41,18 +41,18 @@ baseline = metrics(args.baseline, "RAW")
 encoded = metrics(args.encoded, "ENCODED")
 if not baseline or baseline.keys() != encoded.keys():
     raise ValueError("Baseline and encoded fixtures must match and be nonempty")
-required = {(method, content) for method in ("fullMaterialize", "uncachedSelection")
-            for content in ("ZERO", "REPEATED")}
-observed = {(key[0].rsplit(".", 1)[1], key[1]) for key in baseline}
+required = {(method, content, width) for method in ("fullMaterialize", "uncachedSelection")
+            for content in ("ZERO", "REPEATED") for width in ("1", "9")}
+observed = {(key[0].rsplit(".", 1)[1], key[1], key[2]) for key in baseline}
 if not required <= observed:
-    raise ValueError("Full materialization and uncached selection require both content patterns")
+    raise ValueError("Full materialization and uncached selection require both content patterns and both key widths")
 failed = []
 for key in sorted(baseline):
     main_max = max(baseline[key])
     encoded_max = max(encoded[key])
     delta = encoded_max - main_max
     passed = all(value <= main_max + PROFILER_NOISE_BYTES for value in encoded[key])
-    print(f"{'PASS' if passed else 'FAIL'} {key[0]} {key[1]} "
+    print(f"{'PASS' if passed else 'FAIL'} {key[0]} {key[1]} keyBytes={key[2]} "
           f"main_max={main_max:.5f} encoded_max={encoded_max:.5f} "
           f"delta={delta:+.5f} B/op encoded_forks={encoded[key]}")
     if not passed:
