@@ -131,12 +131,10 @@ def _percent(change: Mapping[str, Any]) -> str:
     return "from zero" if relative is None else f"{100 * relative:+.1f}%"
 
 
-def issue_title(change: Mapping[str, Any]) -> str:
-    series = change["series"]
-    params = ",".join(f"{name}={value}" for name, value in sorted(series["params"].items()))
-    benchmark = f"{series['benchmark']}{{{params}}}" if params else series["benchmark"]
-    what = nightly_analysis_title(series["metric"])
-    return f"Nightly benchmark regression: {benchmark} {what} {_percent(change)} ({change['night']})"
+def issue_title(change: Mapping[str, Any], label: str) -> str:
+    """The title names the series by its label (CONV-304 Labels); the body keeps the full name."""
+    what = nightly_analysis_title(change["series"]["metric"])
+    return f"Nightly benchmark regression: {label} {what} {_percent(change)} ({change['night']})"
 
 
 def nightly_analysis_title(metric: str) -> str:
@@ -160,7 +158,7 @@ def _verdict_lines(change: Mapping[str, Any], latest: Mapping[str, Any] | None) 
     return lines
 
 
-def issue_body(change: Mapping[str, Any], *, repository: str, dashboard: str) -> str:
+def issue_body(change: Mapping[str, Any], label: str, *, repository: str, dashboard: str) -> str:
     series = change["series"]
     night_entries = series.get("nights", [])
     latest = night_entries[-1] if night_entries else None
@@ -169,12 +167,13 @@ def issue_body(change: Mapping[str, Any], *, repository: str, dashboard: str) ->
     params = ", ".join(f"{name}={value}" for name, value in sorted(series["params"].items())) or "none"
     lines = [
         marker,
-        f"The nightly benchmark tier saw **{nightly_analysis_title(series['metric'])}** of `{series['benchmark']}` "
+        f"The nightly benchmark tier saw **{nightly_analysis_title(series['metric'])}** of `{label}` "
         f"rise by **{_percent(change)}** between the nights of {change['previous_night']} and {change['night']}.",
         "",
         "| | |",
         "|---|---|",
-        f"| Series | `{series['benchmark']}`, parameters {params}, metric `{series['metric']}` ({series['unit']}) |",
+        f"| Series | `{label}`, parameters {params}, metric `{series['metric']}` ({series['unit']}) |",
+        f"| Full name | `{nightly_analysis.full_name(series)}` |",
         f"| Conditions | `{series['conditions']}`, {series['binary']}, {series['runner']} runner, {series['runtime']} |",
         f"| Last good night | {change['previous_night']} at `{change['previous_commit'][:12]}` |",
         f"| First night at the new level | {change['night']} at `{change['commit'][:12]}` |",
@@ -227,9 +226,11 @@ def open_issues(
     existing = client.issues()
     # The series entry is kept whole for the body: the latest night's state and the runner images.
     by_id = {series["id"]: series for series in analysis["series"]}
+    shown = nightly_analysis.series_labels(analysis["series"])
     for change in sorted(changes, key=lambda item: (item["night"], item["series"]["id"])):
         series_id, night = change["series"]["id"], change["night"]
-        title = issue_title(change)
+        label = shown[nightly_analysis.group_key(change["series"])]
+        title = issue_title(change, label)
         if covered_by(existing, series_id, night):
             outcome.covered.append(title)
             continue
@@ -237,7 +238,7 @@ def open_issues(
             outcome.deferred.append(title)
             continue
         full = {**change, "series": by_id[series_id]}
-        body = issue_body(full, repository=repository, dashboard=dashboard)
+        body = issue_body(full, label, repository=repository, dashboard=dashboard)
         labels = ["benchmark-regression", "nightly-benchmark"]
         if nightly_analysis.CONV_304 not in change["detectors"]:
             labels.append(OTAVA_ONLY_LABEL)

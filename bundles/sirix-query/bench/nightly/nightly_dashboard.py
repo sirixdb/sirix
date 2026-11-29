@@ -11,6 +11,10 @@ carries the change points of both detectors and the releases (git tags) that fal
 
 Writes DIR/index.html and DIR/analysis.json (the data behind the page, for anyone who wants to plot
 it differently). Standard library only.
+
+A benchmark is headed by its label (CONV-304 Labels): the class and method plus only the parameters
+that differ between its series, so fixed configuration does not bury the name. The full JMH name,
+which is the series' identity in the ledger, stays in a tooltip and a detail row.
 """
 
 from __future__ import annotations
@@ -24,9 +28,11 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 
 import bench_trend  # noqa: E402
+import nightly_analysis  # noqa: E402
 
 WIDTH, HEIGHT = 640, 190
 LEFT, RIGHT, TOP, BOTTOM = 84, 14, 12, 28
@@ -70,6 +76,8 @@ svg .dot.drift{fill:var(--drift)}svg .dot.unconfirmed{fill:var(--unconfirmed)}sv
 svg .release{stroke:var(--release);stroke-width:1;stroke-dasharray:1 3}
 svg .cp-conv-304{stroke:var(--drift);stroke-width:1.6}svg .cp-otava{stroke:var(--unconfirmed);stroke-width:1.6;stroke-dasharray:5 3}
 svg .cp-down{stroke:var(--faster)}
+details.full-name{margin:2px 0 0;font-size:13px;color:var(--muted)}details.full-name summary{cursor:pointer}
+details.full-name code{overflow-wrap:anywhere}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--muted);margin:8px 0}
 .legend i{display:inline-block;width:22px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
 footer{margin-top:36px;color:var(--muted);font-size:13px}
@@ -107,11 +115,14 @@ def _nice_bounds(low: float, high: float) -> tuple[float, float]:
     return max(0.0, low - pad) if low >= 0 else low - pad, high + pad
 
 
-def chart_svg(series: Mapping[str, Any], releases: Sequence[Mapping[str, str]]) -> str:
-    """One series as an inline SVG: the nights' levels, state-coloured, with change and release markers."""
+def chart_svg(series: Mapping[str, Any], releases: Sequence[Mapping[str, str]], label: str | None = None) -> str:
+    """One series as an inline SVG: the nights' levels, state-coloured, with change and release markers.
+
+    `label` is how the series is named in the chart's description; the series' own name when absent.
+    """
     nights = series["nights"]
     info = " info" if series["informational"] else ""
-    label = f"{title_of(series['metric'])}, {series['name']}"
+    label = f"{title_of(series['metric'])}, {series['name'] if label is None else label}"
     if not nights:
         return f'<svg viewBox="0 0 {WIDTH} 40" role="img" aria-label="{html.escape(label)}"><text x="8" y="22">no recorded night</text></svg>'
     days = [_date(entry["night"]).toordinal() for entry in nights]
@@ -181,11 +192,6 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def _group_name(series: Mapping[str, Any]) -> str:
-    params = ",".join(f"{name}={value}" for name, value in sorted(series["params"].items()))
-    return f"{series['benchmark']}{{{params}}}" if params else series["benchmark"]
-
-
 def _state_pill(state: str) -> str:
     return f'<span class="pill {STATE_CLASS.get(state, state)}">{html.escape(state)}</span>'
 
@@ -203,7 +209,7 @@ def _range_link(repository: str | None, change: Mapping[str, Any]) -> str:
     return f'<a href="{html.escape(href)}">{html.escape(text)}</a>'
 
 
-def _changes_table(analysis: Mapping[str, Any], repository: str | None) -> str:
+def _changes_table(analysis: Mapping[str, Any], repository: str | None, labels: Mapping[Any, str]) -> str:
     rows = []
     for series in analysis["series"]:
         for change in series["changes"]:
@@ -214,6 +220,8 @@ def _changes_table(analysis: Mapping[str, Any], repository: str | None) -> str:
         "<table><thead><tr><th>Night</th><th>Series</th><th>Direction</th><th>Detectors</th>"
         "<th>Change</th><th>Commits</th></tr></thead><tbody>"
     ]
+    # Newest first; changes of one night are ordered by label, so the page does not depend on the series order.
+    rows.sort(key=lambda item: (labels[nightly_analysis.group_key(item[1])], item[1]["id"], item[2]["direction"]))
     for night, series, change in sorted(rows, key=lambda item: item[0], reverse=True):
         relative = change["relative_change"]
         shown = "from zero" if relative is None else f"{100 * relative:+.1f}%"
@@ -225,7 +233,8 @@ def _changes_table(analysis: Mapping[str, Any], repository: str | None) -> str:
         )
         lines.append(
             f"<tr><td class='num'>{html.escape(night)}</td>"
-            f"<td><a href='#s-{series['id']}'>{html.escape(_group_name(series))}</a> "
+            f"<td><a href='#s-{series['id']}'{_tooltip(series, labels)}>"
+            f"{html.escape(labels[nightly_analysis.group_key(series)])}</a> "
             f"<span class='muted'>{html.escape(title_of(series['metric']))}</span>{note}</td>"
             f"<td>{'slower' if change['direction'] == bench_trend.UPWARD else 'faster'}</td>"
             f"<td>{html.escape(', '.join(change['detectors']))}{agreement}</td>"
@@ -233,6 +242,12 @@ def _changes_table(analysis: Mapping[str, Any], repository: str | None) -> str:
         )
     lines.append("</tbody></table>")
     return "".join(lines)
+
+
+def _tooltip(series: Mapping[str, Any], labels: Mapping[Any, str]) -> str:
+    """A title attribute holding the full name, only where the label is shorter than it."""
+    full = nightly_analysis.full_name(series)
+    return f" title='{html.escape(full)}'" if labels[nightly_analysis.group_key(series)] != full else ""
 
 
 def _summary(analysis: Mapping[str, Any]) -> str:
@@ -265,9 +280,10 @@ def _lead(analysis: Mapping[str, Any], repository: str | None) -> str:
 
 def render(analysis: Mapping[str, Any], *, repository: str | None = None, generated: str | None = None) -> str:
     """The whole page as text."""
+    labels = nightly_analysis.series_labels(analysis["series"])
     groups: dict[str, list[Mapping[str, Any]]] = {}
     for series in analysis["series"]:
-        groups.setdefault(_group_name(series), []).append(series)
+        groups.setdefault(nightly_analysis.full_name(series), []).append(series)
     stamp = generated or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     page = [
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
@@ -286,7 +302,7 @@ def render(analysis: Mapping[str, Any], *, repository: str | None = None, genera
         "<span><i style='border-color:var(--release);border-top-style:dotted'></i>release tag</span>"
         "<span><i style='border-color:var(--info);border-top-style:dashed'></i>informational series</span></div>",
         "<h2>Detected changes</h2>",
-        _changes_table(analysis, repository),
+        _changes_table(analysis, repository, labels),
         "<h2 style='margin-top:28px'>Benchmarks</h2>",
     ]
     releases = analysis["releases"]
@@ -296,9 +312,15 @@ def render(analysis: Mapping[str, Any], *, repository: str | None = None, genera
             key=lambda item: (
                 item["conditions"],
                 JUDGED_ORDER.index(item["metric"]) if item["metric"] in JUDGED_ORDER else len(JUDGED_ORDER),
+                item["id"],
             ),
         )
-        page.append(f"<section class='card' id='b-{_slug(name)}'><h2>{html.escape(name)}</h2>")
+        label = labels[nightly_analysis.group_key(members[0])]
+        page.append(f"<section class='card' id='b-{_slug(name)}'><h2{_tooltip(members[0], labels)}>{html.escape(label)}</h2>")
+        if label != name:
+            page.append(
+                f"<details class='full-name'><summary>full JMH name</summary><code>{html.escape(name)}</code></details>"
+            )
         shown_class = None
         for series in members:
             if series["conditions"] != shown_class:
@@ -318,7 +340,7 @@ def render(analysis: Mapping[str, Any], *, repository: str | None = None, genera
             page.append(
                 f"<figure id='s-{series['id']}'><figcaption><strong>{html.escape(title)}</strong>{tag}{current}<br>"
                 f"{html.escape(series['conditions'])}, {html.escape(series['binary'])}, "
-                f"{html.escape(series['runner'])} runner</figcaption>{chart_svg(series, releases)}</figure>"
+                f"{html.escape(series['runner'])} runner</figcaption>{chart_svg(series, releases, label)}</figure>"
             )
         page.append("</div></section>")
     page.append(

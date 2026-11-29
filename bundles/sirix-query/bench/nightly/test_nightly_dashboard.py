@@ -189,6 +189,108 @@ class DashboardTest(AnalysisTestCase):
             )
 
 
+class DashboardLabelTest(AnalysisTestCase):
+    """CONV-304 Labels on the page: a short label, the full name kept beside it, the identity untouched."""
+
+    METHOD = "JsonWritePathBenchmark.insertNumberAsRightSiblingCommit"
+    FIXED = {
+        "buildPathSummary": "true", "compressionPipeline": "FFI_LZ4", "deweyIdSiblingDistance": "16",
+        "hashKind": "ROLLING", "maxRevisionsToRestore": "3", "storageType": "FILE_CHANNEL",
+        "storeChildCount": "true", "storeDiffs": "true", "storeNodeHistory": "false",
+        "stringCompressionType": "NONE", "useDeweyIDs": "false", "useTextCompression": "false",
+    }  # fmt: skip
+    LONG = (
+        METHOD + "{buildPathSummary=true,compressionPipeline=FFI_LZ4,deweyIdSiblingDistance=16,hashKind=ROLLING,"
+        "maxRevisionsToRestore=3,storageType=FILE_CHANNEL,storeChildCount=true,storeDiffs=true,storeNodeHistory=false,"
+        "stringCompressionType=NONE,useDeweyIDs=false,useTextCompression=false,versioningType=SLIDING_SNAPSHOT}"
+    )
+
+    def analysis(self, *versionings: str, levels: list[float] | None = None) -> dict:
+        """The maintainer's benchmark with one series per versioning type, each a copy of one analysed series."""
+        ledger = Ledger(self.environment)
+        ledger.history({(self.METHOD, CPU): levels or stepped(20, 4, 1000.0, 1.05)})
+        base = nightly_analysis.analyse(ledger.rows, releases=[], use_otava=False)
+        template = base["series"][0]
+        copies = []
+        for versioning in versionings:
+            copy = json.loads(json.dumps(template))
+            copy["params"] = {**self.FIXED, "versioningType": versioning}
+            copy["id"] = "id-" + versioning.lower().replace("_", "-")
+            copies.append(copy)
+        return {**base, "series": copies}
+
+    def h2s(self, text: str) -> list[str]:
+        return re.findall(r"<h2(?: [^>]*)?>(.*?)</h2>", text)
+
+    def test_the_maintainers_example_is_headed_by_class_and_method_and_the_full_name_is_a_detail_row(self) -> None:
+        text = nightly_dashboard.render(self.analysis("SLIDING_SNAPSHOT"), repository="sirixdb/sirix", generated="x")
+        self.assertIn(f"<h2 title='{self.LONG}'>{self.METHOD}</h2>", text)
+        details = re.search(r"<details class='full-name'>(.*?)</details>", text).group(1)
+        self.assertIn(f"<code>{self.LONG}</code>", details)
+        self.assertIn("full JMH name", details)
+        # the long name is nowhere else than in tooltips and the detail row: no heading, link text or chart label
+        visible = re.sub(r"<details.*?</details>", "", re.sub(r" title='[^']*'", "", text), flags=re.S)
+        self.assertNotIn("buildPathSummary", visible)
+
+    def test_the_sets_of_one_method_are_told_apart_by_the_parameter_that_differs_only(self) -> None:
+        text = nightly_dashboard.render(self.analysis("FULL", "SLIDING_SNAPSHOT"), repository=None, generated="x")
+        headings = [h for h in self.h2s(text) if h.startswith("JsonWrite")]
+        self.assertEqual([f"{self.METHOD}{{versioningType=FULL}}", f"{self.METHOD}{{versioningType=SLIDING_SNAPSHOT}}"], headings)
+        self.assertEqual(2, text.count("<section class='card'"))
+        self.assertEqual(len(headings), len(set(headings)))
+
+    def test_the_chart_is_labelled_by_the_short_label(self) -> None:
+        text = nightly_dashboard.render(self.analysis("FULL", "SLIDING_SNAPSHOT"), repository=None, generated="x")
+        self.assertIn(f'aria-label="CPU time per operation, {self.METHOD}{{versioningType=FULL}}"', text)
+        self.assertIn(f"<title>CPU time per operation, {self.METHOD}{{versioningType=FULL}}</title>", text)
+
+    def test_a_label_that_is_the_full_name_carries_no_tooltip_and_no_detail_row(self) -> None:
+        analysis = self.analysis("FULL")
+        analysis["series"][0]["params"] = {}
+        text = nightly_dashboard.render(analysis, repository=None, generated="x")
+        self.assertIn(f"<h2>{self.METHOD}</h2>", text)
+        self.assertNotIn("class='full-name'", text)
+        self.assertNotIn("<h2 title", text)
+
+    def test_the_changes_table_links_the_label_and_keeps_the_full_name_as_its_tooltip(self) -> None:
+        analysis = self.analysis("FULL", "SLIDING_SNAPSHOT")
+        text = nightly_dashboard.render(analysis, repository=None, generated="x")
+        table = text[text.index("<table>"):text.index("</table>")]
+        full = nightly_analysis.full_name(analysis["series"][1])
+        self.assertIn(f"<a href='#s-id-sliding-snapshot' title='{full}'>{self.METHOD}{{versioningType=SLIDING_SNAPSHOT}}</a>", table)
+        self.assertNotIn("buildPathSummary", re.sub(r"title='[^']*'", "", table))
+
+    def test_anchors_and_data_keep_the_identity_the_label_does_not_replace(self) -> None:
+        analysis = self.analysis("FULL", "SLIDING_SNAPSHOT")
+        text = nightly_dashboard.render(analysis, repository=None, generated="x")
+        self.assertIn("<figure id='s-id-full'>", text)
+        self.assertIn("<figure id='s-id-sliding-snapshot'>", text)
+        self.assertIn(f"id='b-{nightly_dashboard._slug(nightly_analysis.full_name(analysis['series'][0]))}'", text)
+        out = self.base / "site"
+        nightly_dashboard.write_site(analysis, out, repository=None, generated="x")
+        written = json.loads((out / "analysis.json").read_text(encoding="utf-8"))
+        self.assertEqual(analysis["series"], written["series"])  # no label has been written into the data
+        self.assertEqual("SLIDING_SNAPSHOT", written["series"][1]["params"]["versioningType"])
+
+    def test_the_same_ledger_gives_the_same_page_whatever_the_order_of_its_series(self) -> None:
+        analysis = self.analysis("FULL", "SLIDING_SNAPSHOT", "DIFFERENTIAL")
+        forward = nightly_dashboard.render(analysis, repository="sirixdb/sirix", generated="x")
+        backward = nightly_dashboard.render({**analysis, "series": list(reversed(analysis["series"]))}, repository="sirixdb/sirix", generated="x")
+        self.assertEqual(forward, backward)
+        self.assertEqual(forward, nightly_dashboard.render(analysis, repository="sirixdb/sirix", generated="x"))
+
+    def test_a_full_name_cannot_inject_markup_through_the_tooltip_or_the_detail_row(self) -> None:
+        analysis = self.analysis("FULL")
+        analysis["series"][0]["params"] = {"x": "'><script>alert(1)</script>"}
+        text = nightly_dashboard.render(analysis, repository=None, generated="x")
+        self.assertNotIn("<script>alert", text)
+        self.assertIn("&#x27;&gt;&lt;script&gt;alert(1)&lt;/script&gt;", text)
+        balance = Balance()
+        balance.feed(text)
+        self.assertEqual([], balance.problems)
+        self.assertEqual([], balance.stack)
+
+
 class DashboardDetailTest(AnalysisTestCase):
 
     def analysis_of(self, levels: dict[tuple[str, str], list[float]], **options: object) -> dict:

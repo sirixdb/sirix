@@ -8,6 +8,7 @@ import contextlib
 import datetime
 import io
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -69,7 +70,7 @@ class IssueTest(AnalysisTestCase):
         issue = self.client.created[0]
         self.assertEqual([(100, issue["title"])], outcome.opened)
         self.assertEqual(["benchmark-regression", "nightly-benchmark"], issue["labels"])
-        self.assertIn("AlphaBenchmark.encode{shape=WIDE}", issue["title"])
+        self.assertIn("Nightly benchmark regression: AlphaBenchmark.encode CPU time", issue["title"])
         self.assertIn("CPU time", issue["title"])
         self.assertIn("+5.1%", issue["title"])
         body = issue["body"]
@@ -179,6 +180,53 @@ class IssueTest(AnalysisTestCase):
         series["changes"].append(twin)
         self.open(analysis)
         self.assertEqual(1, len(self.client.created))
+
+    def with_variant(self, analysis: dict[str, Any], **params: str) -> dict[str, Any]:
+        """The analysis plus a copy of every series under other parameters: the method then has two parameter sets."""
+        copies = []
+        for series in analysis["series"]:
+            copy = json.loads(json.dumps(series))
+            copy["params"] = {**series["params"], **params}
+            copy["id"] = "variant-" + series["id"]
+            copies.append(copy)
+        return {**analysis, "series": analysis["series"] + copies}
+
+    def test_the_title_and_the_text_name_a_series_by_its_label_and_the_table_keeps_the_full_name(self) -> None:
+        analysis = self.with_variant(self.analysis(), shape="NARROW", extra="fixed")
+        self.open(analysis)
+        titles = sorted(issue["title"] for issue in self.client.created)
+        self.assertEqual(
+            [
+                "Nightly benchmark regression: AlphaBenchmark.encode{extra=fixed,shape=NARROW} CPU time +5.1% (2026-12-21)",
+                "Nightly benchmark regression: AlphaBenchmark.encode{shape=WIDE} CPU time +5.1% (2026-12-21)",
+            ],
+            [re.sub(r"\+5\.\d%", "+5.1%", title) for title in titles],
+        )
+        narrow = next(issue for issue in self.client.created if "NARROW" in issue["title"])["body"]
+        self.assertIn("of `AlphaBenchmark.encode{extra=fixed,shape=NARROW}` rise by", narrow)
+        self.assertIn("| Full name | `AlphaBenchmark.encode{extra=fixed,shape=NARROW}` |", narrow)
+        self.assertIn("| Series | `AlphaBenchmark.encode{extra=fixed,shape=NARROW}`, parameters extra=fixed, shape=NARROW, metric", narrow)
+
+    def test_a_method_with_one_parameter_set_is_titled_without_any_parameter(self) -> None:
+        self.open(self.analysis())
+        issue = self.client.created[0]
+        self.assertIn("Nightly benchmark regression: AlphaBenchmark.encode CPU time", issue["title"])
+        self.assertNotIn("shape=WIDE}", issue["title"])
+        self.assertIn("| Full name | `AlphaBenchmark.encode{shape=WIDE}` |", issue["body"])
+        self.assertIn("of `AlphaBenchmark.encode` rise by", issue["body"])
+
+    def test_the_marker_and_the_dedup_identity_stay_the_series_id_whatever_the_label(self) -> None:
+        analysis = self.analysis()
+        self.open(analysis)
+        cpu = next(series for series in analysis["series"] if series["metric"] == CPU)
+        marker = f"sirix-nightly-change: series={cpu['id']} night=2026-12-21"
+        self.assertIn(marker, self.client.created[0]["body"])
+        # an issue opened before labels existed, with the old long title, still covers the change
+        old = {"number": 7, "title": "Nightly benchmark regression: AlphaBenchmark.encode{shape=WIDE} CPU time +5.1% (2026-12-21)",
+               "body": f"<!-- {marker} -->"}  # fmt: skip
+        again = self.open(analysis, FakeGitHub([old]))
+        self.assertEqual([], self.client.created)
+        self.assertEqual(1, len(again.covered))
 
 
 class CommandLineTest(AnalysisTestCase):
@@ -319,7 +367,8 @@ class IssueDetailTest(AnalysisTestCase):
     def test_a_change_from_zero_is_titled_so(self) -> None:
         analysis = self.analysis()
         actionable = nightly_analysis.actionable(analysis)[0]
-        self.assertTrue(nightly_issues.issue_title({**actionable, "relative_change": None}).endswith("from zero (2026-12-21)"))
+        title = nightly_issues.issue_title({**actionable, "relative_change": None}, "AlphaBenchmark.encode")
+        self.assertTrue(title.endswith("from zero (2026-12-21)"))
 
     def test_an_analysis_without_a_change_does_not_even_ask_github(self) -> None:
         client = FakeGitHub()

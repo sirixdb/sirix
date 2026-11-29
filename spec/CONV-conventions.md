@@ -533,6 +533,25 @@ the commit range between the last night at the old level and the first at the ne
 state both answers. Issues MUST NOT be opened from a fork or from any run other than a scheduled or
 dispatched run of the default branch.
 
+**Labels.** A series is identified by its full name, `Class.method{name=value,…}` with every parameter
+the ledger records, sorted by name; the ledger, the series identifier, the marker an issue carries,
+the page's anchors and `analysis.json` keep that identity unchanged. Anything the nightly tier shows
+to a reader, a page or an issue title, MUST name a series by its *label* instead, so that fixed
+configuration does not bury the benchmark:
+
+- the label is the class's short name and the method, `Class.method`, followed by `{name=value,…}`
+  of the parameters whose value is not the same in every parameter set of that method in the
+  analysis, sorted by name. A parameter that only some sets record counts as differing and is shown
+  only where it is recorded. A method with a single parameter set has no braces;
+- labels MUST be unique: two parameter sets of one method differ in a shown parameter, and two
+  recorded benchmark names that share a `Class.method` ending are shown by their recorded names;
+- a label depends only on the series of the analysis, not on their order, so the same ledger renders
+  the same text; a label MAY change when a series with another parameter value is added, as the
+  identity does not;
+- wherever the label differs from the full name, the full name MUST stay available beside it (a
+  tooltip or a detail row on the page, a row of the issue's table), and the label MUST NOT replace it
+  in `analysis.json`.
+
 **Window.** Nothing public MUST be committed, pushed, deployed or opened by the nightly tier between
 04:00 and 17:30 Europe/Berlin on Monday to Friday, local time, whatever the offset from UTC. The
 schedule MUST place the whole job, with the latest start GitHub may allow, outside that window on
