@@ -5,16 +5,22 @@ Use the same paired raw and packed fixtures for
 the same key/value results and uses the same reader and configuration.
 The raw control is constructed without candidate-only production helpers,
 so it can run against the baseline with the same benchmark classes. The
-packed frame is emitted by the current kind-12 writer.
+candidate frame is emitted by the current kind-12 writer.
 
 Build `:sirix-benchmarks:jmhJar` separately against each arm's production classes, using the
 same benchmark sources. Run `encoding=RAW` only against the pre-u16 baseline and
 `encoding=ENCODED` only against the candidate, for ZERO and REPEATED slot contents.
 RAW constructs the retired i32 directory as a benchmark control; the candidate's
 1.0 reader deliberately rejects it. Do not run both encodings against one build.
-Run `HOTLeafCodecBenchmark` with `keyBytes=1,8`
+Run `HOTLeafCodecBenchmark` with `keyBytes=1,8,9`
 to cover the contiguous projection word layout (any width from 1 to 8 is accepted, e.g.
-`-p keyBytes=1,4,8`; FMT-217 keeps every one of them in mode zero). Measure cold full and compact lookup,
+`-p keyBytes=1,4,8`; FMT-217 keeps every one of them in mode zero), plus a packed
+nine-byte cohort with an eight-byte shared page prefix and one-byte suffixes.
+Run `HOTLeafCodecAllocationBenchmark` with `keyBytes=1,9`: retain the original mode-zero
+cohort and add the same packed key shape. Both benchmarks check the candidate's envelope
+and body mode during setup; the nine-byte frames must use u8 lengths and shared values
+without grouped prefixes. The RAW controls retain the same logical keys and values.
+Measure cold full and compact lookup,
 uncached selection, warm cached leaf key and value lookup, warm projection-image lookup, and
 allocation with JMH's GC profiler. Include an eight-byte key on the cache
 routing path, in addition to variable-key cases. No fork with foreign
@@ -37,11 +43,14 @@ compiled shape for key comparison, leaf value lookup and posting ordinal reads.
 `hot-leaf-fastpath-gate.sh` guards `HOTLeafBody.findValueRef`'s single-byte fast path, which only
 latency can observe: with it disabled, every result, error and probe count is unchanged. The script
 builds the working tree (candidate) and the committed `HEAD` (reference), runs
-`HOTLeafCodecBenchmark.uncachedImageLookup` (keyBytes=1, ZERO and REPEATED, packed leaves) in five
+`HOTLeafCodecBenchmark.uncachedImageLookup` (keyBytes=9, ZERO and REPEATED, packed leaves) in five
 alternating fork pairs with the fork settings above, and exits 1 when the candidate's paired mean is
 more than **10 %** slower than the reference for either content. It measures wall-clock time, so it
 never runs in CI or in a test suite (CONV-301); run it only on a quiet machine with nothing else
-running. It is the detecting command of the fast path's `killed-out-of-lane` disposition.
+running. Before timing, the script invokes the candidate benchmark's `--verify-packed`
+entry point: both content fixtures must have the packed envelope, sharing mode and eight-byte
+page prefix, and all keys must select matching values. A mode-zero candidate fails this preflight.
+It is the detecting command of the fast path's `killed-out-of-lane` disposition.
 
 Margin derivation (written before first use). A timed counterfactual on 2026-11-21 (five alternating
 pairs, these settings, every pair admitted by the foreign-load protocol) compared the code with the
@@ -56,3 +65,9 @@ The per-pair spread is at most 0.042 in log ratio (ZERO), so a five-pair mean ha
 about 0.019. A 10 % margin (0.095 in log ratio) is about five standard errors above zero, so two
 builds of the same code essentially never fail it, and about six standard errors below the smallest
 mean effect (+23.9 %, 0.214), so a build without the fast path essentially always fails it.
+
+The table above records the earlier one-byte-key cohort. FMT-217 now writes those keys in
+mode zero, so that record does not establish detection for the packed nine-byte cohort.
+Keep the **10 %** margin; re-take the counterfactual record on `keyBytes=9` in a granted timing
+slot before relying on this gate as current packed-fast-path evidence. No replacement timing
+record has been taken as part of this fixture correction.

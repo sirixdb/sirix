@@ -5,6 +5,7 @@ import com.sun.management.ThreadMXBean;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.page.HOTLeafBody;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.page.HOTProjectionImage;
 import io.sirix.io.PageHasher;
@@ -21,8 +22,10 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -40,15 +43,15 @@ final class HOTLeafCodecAllocationTest {
   private static volatile long checksum;
 
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void encodedPathsAddNoAllocation(final boolean repeated) {
+  @CsvSource({"false, 1", "true, 1", "false, 9", "true, 9"})
+  void encodedPathsAddNoAllocation(final boolean repeated, final int keyBytes) {
     final var platform = ManagementFactory.getThreadMXBean();
     assumeTrue(platform instanceof ThreadMXBean);
     final ThreadMXBean bean = (ThreadMXBean) platform;
     assumeTrue(bean.isThreadAllocatedMemorySupported());
     bean.setThreadAllocatedMemoryEnabled(true);
     Allocators.getInstance().init(1L << 30);
-    try (Fixture fixture = new Fixture(repeated)) {
+    try (Fixture fixture = new Fixture(repeated, keyBytes)) {
       final long thread = Thread.currentThread().threadId();
       final StringBuilder failures = new StringBuilder();
       for (int operation = 0; operation < 8; operation++) {
@@ -63,8 +66,8 @@ final class HOTLeafCodecAllocationTest {
             encoded = Math.min(encoded, encodedBytes);
           }
         }
-        System.out.printf("codecAllocation repeated=%s operation=%d raw=%d encoded=%d bytes/%d pages%n", repeated,
-            operation, raw, encoded, ITERATIONS);
+        System.out.printf("codecAllocation repeated=%s keyBytes=%d operation=%d raw=%d encoded=%d bytes/%d pages%n",
+            repeated, keyBytes, operation, raw, encoded, ITERATIONS);
         // The captain's allocation bar is a median allocation delta <= 0 against main. Operation 5
         // decodes a compact raw fragment, whose directory is char[count] in this change and was
         // int[count] on main. Holding the encoded arm to main's raw cost therefore adds the
@@ -128,7 +131,7 @@ final class HOTLeafCodecAllocationTest {
     private final Arena arena = Arena.ofConfined();
     private final HOTLeafPage page = new HOTLeafPage(7, 3, IndexType.PROJECTION);
     private final MemorySegmentBytesOut output = MemorySegmentBytesOut.synchronousScratch(128 * 1024);
-    private final byte[] key = {17};
+    private final byte[] key;
     private final byte[][] bytes = new byte[2][];
     private final ByteArrayBytesIn[] inputs = new ByteArrayBytesIn[2];
     private final MemorySegment[] wires = new MemorySegment[2];
@@ -140,7 +143,10 @@ final class HOTLeafCodecAllocationTest {
     private final MMFileReader reader = new MMFileReader(MemorySegment.NULL, MemorySegment.NULL,
         new ByteHandlerPipeline(), SerializationType.DATA, new PagePersister(), Caffeine.newBuilder().build(), null);
 
-    private Fixture(final boolean repeated) {
+    private Fixture(final boolean repeated, final int keyBytes) {
+      key = new byte[keyBytes];
+      Arrays.fill(key, (byte) 9);
+      key[keyBytes - 1] = 17;
       final byte[] value = new byte[128];
       if (repeated) {
         for (int i = 0; i < value.length; i++) {
@@ -148,14 +154,23 @@ final class HOTLeafCodecAllocationTest {
         }
       }
       for (int i = 0; i < ENTRIES; i++) {
-        assertTrue(page.put(new byte[] {(byte) i}, value));
+        final byte[] entryKey = key.clone();
+        entryKey[keyBytes - 1] = (byte) i;
+        assertTrue(page.put(entryKey, value));
       }
       PageKind.serializeHOTLeaf(config, output, page, false);
       bytes[0] = output.toByteArray();
       output.clear();
       PageKind.HOT_LEAF_PAGE.serializePage(config, output, page, SerializationType.DATA);
       bytes[1] = output.toByteArray();
-      assertTrue((bytes[1][2] & HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS) != 0);
+      assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, bytes[0][2]);
+      assertEquals(keyBytes == 9
+          ? HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS | HOTLeafBody.FLAG_BODY_MODE
+          : HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, bytes[1][2]);
+      if (keyBytes == 9) {
+        assertEquals(HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8 | HOTLeafBody.SHARED_VALUES, bytes[1][3]);
+        assertEquals(Long.BYTES, page.getCommonPrefixLen());
+      }
       for (int i = 0; i < 2; i++) {
         inputs[i] = new ByteArrayBytesIn(bytes[i]);
         buffers[i] = ByteBuffer.wrap(bytes[i]);
@@ -170,6 +185,13 @@ final class HOTLeafCodecAllocationTest {
         inputs[i].position(1);
         images[i] = HOTProjectionImage.copyIfFits(inputs[i]);
         images[i].prepareForCache();
+        for (int ordinal = 0; ordinal < ENTRIES; ordinal++) {
+          final byte[] entryKey = key.clone();
+          entryKey[keyBytes - 1] = (byte) ordinal;
+          assertEquals(ordinal, cached[i].findEntry(entryKey));
+          assertArrayEquals(value, cached[i].getValue(ordinal));
+          assertArrayEquals(value, images[i].select(entryKey, 0).value());
+        }
       }
 
     }

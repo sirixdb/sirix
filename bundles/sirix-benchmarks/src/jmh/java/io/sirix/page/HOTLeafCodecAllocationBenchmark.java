@@ -20,6 +20,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -48,6 +49,8 @@ public class HOTLeafCodecAllocationBenchmark {
   public String encoding;
   @Param({"ZERO", "REPEATED"})
   public String content;
+  @Param({"1", "9"})
+  public int keyBytes;
   private Fixture fixture;
   @SuppressWarnings("UnusedVariable") // Volatile publication makes measured results escape.
   private static volatile Object result;
@@ -57,7 +60,7 @@ public class HOTLeafCodecAllocationBenchmark {
   @Setup
   public void setup() {
     Allocators.getInstance().init(1L << 30);
-    fixture = new Fixture(content.equals("REPEATED"), encoding.equals("ENCODED"));
+    fixture = new Fixture(content.equals("REPEATED"), encoding.equals("ENCODED"), keyBytes);
   }
 
   @Benchmark
@@ -111,7 +114,7 @@ public class HOTLeafCodecAllocationBenchmark {
     private final Arena arena = Arena.ofConfined();
     private final HOTLeafPage page = new HOTLeafPage(7, 3, IndexType.PROJECTION);
     private final MemorySegmentBytesOut output = MemorySegmentBytesOut.synchronousScratch(128 * 1024);
-    private final byte[] key = {17};
+    private final byte[] key;
     private final ByteArrayBytesIn source;
     private final MemorySegment wire;
     private final MemorySegmentBytesIn nativeInput;
@@ -122,7 +125,13 @@ public class HOTLeafCodecAllocationBenchmark {
     private final MMFileReader reader = new MMFileReader(MemorySegment.NULL, MemorySegment.NULL,
         new ByteHandlerPipeline(), SerializationType.DATA, new PagePersister(), Caffeine.newBuilder().build(), null);
 
-    private Fixture(final boolean repeated, final boolean encoded) {
+    private Fixture(final boolean repeated, final boolean encoded, final int keyBytes) {
+      if (keyBytes != 1 && keyBytes != 9) {
+        throw new IllegalArgumentException("keyBytes must be 1 or 9");
+      }
+      key = new byte[keyBytes];
+      Arrays.fill(key, (byte) 9);
+      key[keyBytes - 1] = 17;
       final byte[] value = new byte[128];
       if (repeated) {
         for (int i = 0; i < value.length; i++) {
@@ -130,7 +139,9 @@ public class HOTLeafCodecAllocationBenchmark {
         }
       }
       for (int i = 0; i < 32; i++) {
-        if (!page.put(new byte[] {(byte) i}, value)) {
+        final byte[] entryKey = key.clone();
+        entryKey[keyBytes - 1] = (byte) i;
+        if (!page.put(entryKey, value)) {
           throw new IllegalStateException("Fixture overflow");
         }
       }
@@ -156,8 +167,11 @@ public class HOTLeafCodecAllocationBenchmark {
       }
 
       final byte[] bytes = output.toByteArray();
-      if (encoded && (bytes[2] & HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS) == 0) {
-        throw new IllegalStateException("Fixture requires a narrow directory");
+      if (encoded && (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (keyBytes == 9 ? 0x0c : 0x04))) {
+        throw new IllegalStateException("Unexpected fixture envelope");
+      }
+      if (encoded && keyBytes == 9 && (bytes[3] != 0x07 || page.getCommonPrefixLen() != Long.BYTES)) {
+        throw new IllegalStateException("Fixture requires shared packed values and one-byte suffixes");
       }
       source = new ByteArrayBytesIn(bytes);
       buffer = ByteBuffer.wrap(bytes);

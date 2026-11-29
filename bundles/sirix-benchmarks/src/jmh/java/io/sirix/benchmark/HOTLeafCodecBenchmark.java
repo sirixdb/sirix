@@ -20,6 +20,7 @@ import io.sirix.page.SerializationType;
 import io.sirix.settings.VersioningType;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -49,7 +50,7 @@ public class HOTLeafCodecBenchmark {
   public String encoding;
   @Param({"ZERO", "REPEATED"})
   public String content;
-  @Param({"1", "8"})
+  @Param({"1", "8", "9"})
   public int keyBytes;
 
   private final ResourceConfiguration config =
@@ -101,6 +102,14 @@ public class HOTLeafCodecBenchmark {
         sink.writeSegment(original.slots(), 0, original.getUsedSlotsSize());
       }
       final byte[] bytes = sink.toByteArray();
+      if (encoding.equals("ENCODED")) {
+        if (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (keyBytes == 9 ? 0x0c : 0x04)) {
+          throw new IllegalStateException("Unexpected fixture envelope");
+        }
+        if (keyBytes == 9 && (bytes[3] != 0x07 || original.getCommonPrefixLen() != Long.BYTES)) {
+          throw new IllegalStateException("Fixture requires shared packed values and one-byte suffixes");
+        }
+      }
       arena = Arena.ofConfined();
       wire = arena.allocate(bytes.length);
       wire.copyFrom(MemorySegment.ofArray(bytes));
@@ -120,19 +129,51 @@ public class HOTLeafCodecBenchmark {
   }
 
   /**
-   * One byte is the ordinal; longer keys lead with ordinal / 16 and end with it (e.g. -p keyBytes=4).
+   * Keys end with the ordinal; widths 2–8 lead with ordinal / 16, width 9 has a fixed eight-byte prefix.
    */
   private static byte[] key(final int ordinal, final int length) {
-    if (length < 1 || length > MIDDLE.length + 2) {
-      throw new IllegalArgumentException("keyBytes must be 1 to " + (MIDDLE.length + 2) + ": " + length);
+    if (length < 1 || length > Long.BYTES + 1) {
+      throw new IllegalArgumentException("keyBytes must be 1 to 9: " + length);
     }
     final byte[] key = new byte[length];
     key[length - 1] = (byte) ordinal;
-    if (length > 1) {
+    if (length == Long.BYTES + 1) {
+      Arrays.fill(key, 0, Long.BYTES, (byte) 9);
+    } else if (length > 1) {
       key[0] = (byte) (ordinal >>> 4);
       System.arraycopy(MIDDLE, 0, key, 1, length - 2);
     }
     return key;
+  }
+
+  public static void main(final String[] args) throws Exception {
+    if (args.length != 1 || !args[0].equals("--verify-packed")) {
+      throw new IllegalArgumentException("Expected --verify-packed");
+    }
+    for (final String content : new String[] {"ZERO", "REPEATED"}) {
+      final HOTLeafCodecBenchmark fixture = new HOTLeafCodecBenchmark();
+      fixture.encoding = "ENCODED";
+      fixture.content = content;
+      fixture.keyBytes = 9;
+      fixture.setup();
+      final byte[] expectedValue = new byte[128];
+      if (content.equals("REPEATED")) {
+        for (int i = 0; i < expectedValue.length; i++) {
+          expectedValue[i] = (byte) (i % 17 + 1);
+        }
+      }
+      try {
+        for (int i = 0; i < fixture.keys.length; i++) {
+          if (fixture.cached.findEntry(fixture.keys[i]) != i
+              || !Arrays.equals(expectedValue, fixture.cached.getValue(i))
+              || !Arrays.equals(expectedValue, fixture.uncachedImage.select(fixture.keys[i], 0).value())) {
+            throw new IllegalStateException("Packed fixture lookup mismatch");
+          }
+        }
+      } finally {
+        fixture.tearDown();
+      }
+    }
   }
 
   @Benchmark

@@ -32,6 +32,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -923,21 +925,35 @@ final class HOTLeafBodyEncodingTest {
     }
   }
 
-  @Test
-  void sparseAliasesReferOnlyToTheirOwnFramesAndCopiesDoNotAlias() throws Exception {
+  @ParameterizedTest
+  @ValueSource(ints = {7, 9})
+  void sparseAliasesReferOnlyToTheirOwnFramesAndCopiesDoNotAlias(final int keyBytes) throws Exception {
     final byte[] initial = {11, 22, 33, 44, 55, 66, 77};
     final byte[] change = {12, 23, 34, 45, 56, 67, 78};
     final byte[][] keys = new byte[4][];
     try (HOTLeafPage source = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
       for (int i = 0; i < keys.length; i++) {
-        keys[i] = Arrays.copyOf(key(i), Long.BYTES - 1);
+        keys[i] = keyBytes == 7
+            ? Arrays.copyOf(key(i), keyBytes)
+            : new byte[keyBytes];
+        if (keyBytes == 9) {
+          Arrays.fill(keys[i], (byte) 9);
+          keys[i][keyBytes - 1] = (byte) i;
+        }
         assertTrue(source.put(keys[i], initial));
       }
       try (HOTLeafPage old = read(write(FULL, source, true)); HOTLeafPage writer = old.copyForRevision(4)) {
         assertTrue(writer.putOrReplace(keys[1], change));
         assertTrue(writer.putOrReplace(keys[3], change));
         final byte[] encoded = write(SLIDING, writer, false);
-        assertTrue((encoded[3] & 4) != 0);
+        assertEquals(keyBytes == 9
+            ? HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS | HOTLeafBody.FLAG_BODY_MODE
+            : HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, encoded[2]);
+        if (keyBytes == 9) {
+          assertEquals(HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8 | HOTLeafBody.SHARED_VALUES, encoded[3]);
+          assertEquals(Long.BYTES, writer.getCommonPrefixLen());
+          assertEquals(0b10, encoded[32], "FMT-215: the second emitted slot aliases the first");
+        }
         try (HOTLeafPage latest = read(encoded); HOTLeafPage reconstructed = latest.copy()) {
           assertFalse(latest.isCompleteDump());
           assertEquals(2, latest.getEntryCount());

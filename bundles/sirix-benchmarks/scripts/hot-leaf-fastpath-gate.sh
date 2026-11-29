@@ -2,7 +2,7 @@
 # Benchmark gate for the packed HOT leaf's single-byte lookup fast path (HOTLeafBody.findValueRef).
 #
 # Compares the working tree (candidate) with the committed HEAD (reference) on the uncached
-# single-byte selection, HOTLeafCodecBenchmark.uncachedImageLookup with keyBytes=1 and ZERO and
+# single-byte selection, HOTLeafCodecBenchmark.uncachedImageLookup with keyBytes=9 and ZERO and
 # REPEATED slot contents: five alternating fork pairs, the leaf gate's fork settings. Exits 1 when
 # the candidate's paired mean is slower than the reference by more than 10 % for either content,
 # 0 otherwise. The margin and its derivation are in HOT_LEAF_CODEC_GATE.md.
@@ -37,9 +37,10 @@ build "$root" "$work/candidate.jar"
 
 flags=(--enable-preview --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED
   --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED)
+"$java" "${flags[@]}" -cp "$work/candidate.jar" io.sirix.benchmark.HOTLeafCodecBenchmark --verify-packed
 run() { # <arm> <pair>
   "$java" "${flags[@]}" -jar "$work/$1.jar" 'io.sirix.benchmark.HOTLeafCodecBenchmark.uncachedImageLookup$' \
-    -p keyBytes=1 -p content=ZERO,REPEATED -p encoding=ENCODED -f 1 -t 1 -wi 4 -w 350ms -i 6 -r 350ms \
+    -p keyBytes=9 -p content=ZERO,REPEATED -p encoding=ENCODED -f 1 -t 1 -wi 4 -w 350ms -i 6 -r 350ms \
     -foe true -jvmArgsAppend "${flags[*]} -Xms512m -Xmx512m -Dsirix.allocator.maxSize=1G" \
     -rf json -rff "$work/$2-$1.json" > "$work/$2-$1.log" 2>&1
 }
