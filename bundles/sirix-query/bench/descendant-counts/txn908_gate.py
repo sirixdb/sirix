@@ -64,7 +64,8 @@ MUST_IMPROVE = frozenset({timed_gate.IMPROVEMENT})
 # The original 256 MiB reference budget derives the 512-page epoch bound. The benchmark now fixes
 # that bound through its test seam independently of its larger fork allocator; see the benchmark
 # README for the memory configuration and TXN-908's eight-epoch workload.
-ALLOCATOR_BYTES = 256 * 1024 * 1024
+EPOCH_REFERENCE_ALLOCATOR_BYTES = 256 * 1024 * 1024
+FORK_ALLOCATOR_BYTES = 2 * 1024 * 1024 * 1024
 EPOCH_BUDGET_SHARE = 0.125
 RECORD_PAGE_FRAME_BYTES = 1 << 16
 EPOCH_BOUND_FLOOR_PAGES = 16
@@ -128,8 +129,8 @@ def cases() -> list[Case]:
     return result
 
 
-def epoch_bound_pages(allocator_bytes: int = ALLOCATOR_BYTES) -> int:
-    """The plain-transaction storage-epoch bound for an off-heap budget, in record pages."""
+def epoch_bound_pages(allocator_bytes: int = EPOCH_REFERENCE_ALLOCATOR_BYTES) -> int:
+    """Derive the fixed storage-epoch bound from the reference budget, in record pages."""
     return max(EPOCH_BOUND_FLOOR_PAGES, int(allocator_bytes * EPOCH_BUDGET_SHARE) // RECORD_PAGE_FRAME_BYTES)
 
 
@@ -139,7 +140,7 @@ def import_pages() -> int:
 
 
 def _allocator_flag() -> str:
-    return f"-Dsirix.allocator.maxSize={ALLOCATOR_BYTES // (1024 * 1024)}M"
+    return f"-Dsirix.allocator.maxSize={FORK_ALLOCATOR_BYTES // (1024 * 1024)}M"
 
 
 def timed_command(jar: str, arm: str) -> list[str]:
@@ -194,7 +195,9 @@ def plan() -> dict[str, Any]:
         "unstable": "not acceptance: open the benchmark issue under CONV-302 and answer it by a new run",
         "on_failure": "benchmarks 1 and 3 failing reconsiders TXN-902's per-operation design with the captain "
                       "(option Q1 B); no bound is widened",
-        "corpus": {"allocator_bytes": ALLOCATOR_BYTES, "epoch_bound_pages": epoch_bound_pages(),
+        "corpus": {"allocator_bytes": FORK_ALLOCATOR_BYTES,
+                   "epoch_reference_allocator_bytes": EPOCH_REFERENCE_ALLOCATOR_BYTES,
+                   "epoch_bound_pages": epoch_bound_pages(),
                    "import_pages": import_pages()},
         "fork_flags": [_allocator_flag()],
     }

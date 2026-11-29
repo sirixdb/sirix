@@ -74,7 +74,12 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(txn908_gate.cases()), len(document["cases"]))
 
     def test_the_import_corpus_fills_at_least_eight_epoch_bounds(self):
+        document = txn908_gate.plan()
+        self.assertEqual(2 * 1024 * 1024 * 1024, document["corpus"]["allocator_bytes"])
+        self.assertEqual(256 * 1024 * 1024, document["corpus"]["epoch_reference_allocator_bytes"])
+        self.assertEqual(["-Dsirix.allocator.maxSize=2048M"], document["fork_flags"])
         bound = txn908_gate.epoch_bound_pages()
+        self.assertEqual(bound, document["corpus"]["epoch_bound_pages"])
         self.assertEqual(512, bound, "256 MiB / 8 in 64 KiB frames")
         self.assertGreaterEqual(txn908_gate.import_pages(), 8 * bound)
         self.assertEqual(16, txn908_gate.epoch_bound_pages(1024 * 1024), "the bound has a floor of 16 pages")
