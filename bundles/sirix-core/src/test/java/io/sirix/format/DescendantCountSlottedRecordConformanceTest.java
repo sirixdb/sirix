@@ -62,14 +62,16 @@ final class DescendantCountSlottedRecordConformanceTest {
 
   private static DataRecord detached(final NodeTrx writer, final Map.Entry<NodeKind, Long> entry) {
     final DataRecord source = record(writer, entry);
-    return source instanceof FlyweightNode flyweight ? flyweight.toSnapshot() : source;
+    return source instanceof FlyweightNode flyweight
+        ? flyweight.toSnapshot()
+        : source;
   }
 
-  static void install(final KeyValueLeafPage page, final DataRecord record,
-      final ResourceConfiguration configuration) {
+  static void install(final KeyValueLeafPage page, final DataRecord record, final ResourceConfiguration configuration) {
     if (record instanceof FlyweightNode flyweight) {
       flyweight.setWriteSingleton(true);
-      page.serializeNewRecord(flyweight, record.getNodeKey(), StorageEngineReader.recordPageOffset(record.getNodeKey()));
+      page.serializeNewRecord(flyweight, record.getNodeKey(),
+          StorageEngineReader.recordPageOffset(record.getNodeKey()));
     } else {
       page.setRecord(record);
       page.materializePendingRecords(configuration);
@@ -81,14 +83,19 @@ final class DescendantCountSlottedRecordConformanceTest {
     final byte[] wire = page.getSlotAsByteArray(slot);
     assertNotNull(wire, "the record must occupy a real slotted-page slot");
     final int nativeKind = page.getSlotNodeKindId(slot);
-    assertEquals(kind == NodeKind.PATH ? 0 : kind.getId(), nativeKind);
-    return new HeapImage(wire, nativeKind == 0 ? 0 : 1 + NodeFieldLayout.fieldCountForKind(kind));
+    assertEquals(kind == NodeKind.PATH
+        ? 0
+        : kind.getId(), nativeKind);
+    return new HeapImage(wire, nativeKind == 0
+        ? 0
+        : 1 + NodeFieldLayout.fieldCountForKind(kind));
   }
 
   private static HeapImage image(final NodeTrx writer, final Map.Entry<NodeKind, Long> entry,
       final ResourceConfiguration configuration, final long count) {
     final DataRecord value = detached(writer, entry);
-    if (carriesCount(entry.getKey())) ((StructNode) value).setDescendantCount(count);
+    if (carriesCount(entry.getKey()))
+      ((StructNode) value).setDescendantCount(count);
     try (final KeyValueLeafPage page = page(configuration)) {
       install(page, value, configuration);
       final HeapImage image = image(page, entry.getValue(), entry.getKey());
@@ -108,8 +115,9 @@ final class DescendantCountSlottedRecordConformanceTest {
       assertEquals(zero.wire()[0], actual.wire()[0]);
       for (int index = 1; index < zero.header(); index++) {
         final int before = Byte.toUnsignedInt(zero.wire()[index]);
-        assertEquals(before + (before > offset ? field.length - 1 : 0), Byte.toUnsignedInt(actual.wire()[index]),
-            "field-table offset " + index);
+        assertEquals(before + (before > offset
+            ? field.length - 1
+            : 0), Byte.toUnsignedInt(actual.wire()[index]), "field-table offset " + index);
       }
     }
   }
@@ -122,9 +130,11 @@ final class DescendantCountSlottedRecordConformanceTest {
         final ResourceSession<?, ?> session = model.session(db);
         final NodeTrx writer = session.beginNodeTrx()) {
       for (final Map.Entry<NodeKind, Long> entry : recordsByKind(model, writer).entrySet()) {
-        if (!carriesCount(entry.getKey())) continue;
+        if (!carriesCount(entry.getKey()))
+          continue;
         final Map<Long, HeapImage> images = new LinkedHashMap<>();
-        for (final long count : FIELD.keySet()) images.put(count, image(writer, entry, session.getResourceConfig(), count));
+        for (final long count : FIELD.keySet())
+          images.put(count, image(writer, entry, session.getResourceConfig(), count));
         final HeapImage zero = images.get(0L);
         if (settings.counts) {
           final int offset = spliceOffset(zero.data(), images.get(128L).data(), HEX.parseHex("8001"));
@@ -133,7 +143,8 @@ final class DescendantCountSlottedRecordConformanceTest {
             assertVector(zero, images.get(vector.getKey()), HEX.parseHex(vector.getValue()), offset);
           }
         } else {
-          for (final HeapImage value : images.values()) assertArrayEquals(zero.wire(), value.wire());
+          for (final HeapImage value : images.values())
+            assertArrayEquals(zero.wire(), value.wire());
         }
       }
       writer.rollback();
@@ -144,7 +155,8 @@ final class DescendantCountSlottedRecordConformanceTest {
   @MethodSource("io.sirix.format.DescendantCountRecordLayoutConformanceTest#pairs")
   @CountPlanned(step = CountSteps.COUNTS, value = "FMT-501")
   @DisplayName("FMT-501: actual slotted records carry the handwritten unsigned vectors, or no count field")
-  void slottedRecordsCarryTheGoldenVectors(final CountModel model, final CountModel.Settings settings) throws Exception {
+  void slottedRecordsCarryTheGoldenVectors(final CountModel model, final CountModel.Settings settings)
+      throws Exception {
     assertVectors(model, settings, temporary);
   }
 
@@ -197,7 +209,8 @@ final class DescendantCountSlottedRecordConformanceTest {
   @MethodSource("io.sirix.format.DescendantCountRecordLayoutConformanceTest#malformed")
   @CountPlanned(step = CountSteps.COUNTS, value = {"FMT-501", "FMT-207"})
   @DisplayName("FMT-501: the real slotted-page decoder refuses malformed count fields")
-  void malformedSlottedFieldsAreRefused(final String name, final String field, final boolean truncate) throws Exception {
+  void malformedSlottedFieldsAreRefused(final String name, final String field, final boolean truncate)
+      throws Exception {
     for (final CountModel model : CountModel.values()) {
       for (final CountModel.Settings settings : CountModel.Settings.withCounts()) {
         final Path database = fixture(temporary, model, settings);
@@ -205,7 +218,8 @@ final class DescendantCountSlottedRecordConformanceTest {
             final ResourceSession<?, ?> session = model.session(db);
             final NodeTrx writer = session.beginNodeTrx()) {
           for (final Map.Entry<NodeKind, Long> entry : recordsByKind(model, writer).entrySet()) {
-            if (!carriesCount(entry.getKey())) continue;
+            if (!carriesCount(entry.getKey()))
+              continue;
             final HeapImage zero = image(writer, entry, session.getResourceConfig(), 0);
             final HeapImage nonzero = image(writer, entry, session.getResourceConfig(), 128);
             final int offset = spliceOffset(zero.data(), nonzero.data(), HEX.parseHex("8001"));
@@ -214,14 +228,19 @@ final class DescendantCountSlottedRecordConformanceTest {
             byte[] corrupt = replace(zero.wire(), zero.header() + offset, 1, bad);
             for (int index = 1; index < zero.header(); index++) {
               final int before = Byte.toUnsignedInt(zero.wire()[index]);
-              if (before > offset) corrupt[index] = (byte) (before + bad.length - 1);
+              if (before > offset)
+                corrupt[index] = (byte) (before + bad.length - 1);
             }
-            if (truncate) corrupt = Arrays.copyOf(corrupt, zero.header() + offset + bad.length);
+            if (truncate)
+              corrupt = Arrays.copyOf(corrupt, zero.header() + offset + bad.length);
             try (final KeyValueLeafPage page = page(session.getResourceConfig())) {
-              page.setSlotWithNodeKind(MemorySegment.ofArray(corrupt), StorageEngineReader.recordPageOffset(entry.getValue()),
-                  entry.getKey() == NodeKind.PATH ? 0 : entry.getKey().getId());
+              page.setSlotWithNodeKind(MemorySegment.ofArray(corrupt),
+                  StorageEngineReader.recordPageOffset(entry.getValue()), entry.getKey() == NodeKind.PATH
+                      ? 0
+                      : entry.getKey().getId());
               assertThrows(RuntimeException.class, () -> {
-                final StructNode decoded = (StructNode) writer.getStorageEngineWriter().getValue(page, entry.getValue());
+                final StructNode decoded =
+                    (StructNode) writer.getStorageEngineWriter().getValue(page, entry.getValue());
                 decoded.getDescendantCount();
               }, entry.getKey() + ": " + name);
             }
@@ -244,10 +263,14 @@ final class DescendantCountSlottedRecordConformanceTest {
           final NodeTrx writer = session.beginNodeTrx()) {
         final Map<NodeKind, Long> records = recordsByKind(model, writer);
         for (final Map.Entry<NodeKind, Long> entry : records.entrySet()) {
-          if (!carriesCount(entry.getKey()) || entry.getKey() == NodeKind.PATH) continue;
-          final Map.Entry<NodeKind, Long> neighbour = records.entrySet().stream()
-              .filter(other -> other.getKey() != NodeKind.PATH && !other.getValue().equals(entry.getValue()))
-              .findFirst().orElseThrow();
+          if (!carriesCount(entry.getKey()) || entry.getKey() == NodeKind.PATH)
+            continue;
+          final Map.Entry<NodeKind, Long> neighbour =
+              records.entrySet()
+                     .stream()
+                     .filter(other -> other.getKey() != NodeKind.PATH && !other.getValue().equals(entry.getValue()))
+                     .findFirst()
+                     .orElseThrow();
           for (final long boundary : List.of(127L, 16_383L)) {
             final FlyweightNode target = (FlyweightNode) detached(writer, entry);
             ((StructNode) target).setDescendantCount(0);

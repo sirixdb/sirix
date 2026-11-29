@@ -66,7 +66,7 @@ final class StoreDescendantCountOptionsConformanceTest {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(defaulted).build()) {
       store.create(DATABASE, RESOURCE, "[1]");
     }
-    assertEquals(Boolean.TRUE, persisted(defaulted, RESOURCE), "CONF-110: the default is true");
+    assertEquals(true, persisted(defaulted, RESOURCE), "CONF-110: the default is true");
 
     for (final boolean value : new boolean[] {true, false}) {
       final Path location = directory.resolve("json-" + value);
@@ -80,7 +80,7 @@ final class StoreDescendantCountOptionsConformanceTest {
         BasicJsonDBStore.newBuilder().location(rolling).hashType(HashType.ROLLING).build()) {
       store.create(DATABASE, RESOURCE, "[1]");
     }
-    assertEquals(Boolean.TRUE, persisted(rolling, RESOURCE), "CONF-110: ROLLING without the option persists true");
+    assertEquals(true, persisted(rolling, RESOURCE), "CONF-110: ROLLING without the option persists true");
   }
 
   @Test
@@ -91,7 +91,7 @@ final class StoreDescendantCountOptionsConformanceTest {
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(defaulted).build()) {
       store.create(DATABASE, new DocumentParser("<a/>"));
     }
-    assertEquals(Boolean.TRUE, persisted(defaulted, "resource1"), "CONF-110: the default is true");
+    assertEquals(true, persisted(defaulted, "resource1"), "CONF-110: the default is true");
     for (final boolean value : new boolean[] {true, false}) {
       final Path location = directory.resolve("xml-" + value);
       try (final BasicXmlDBStore store = xmlBuilder(location, HashType.NONE, value).build()) {
@@ -136,9 +136,9 @@ final class StoreDescendantCountOptionsConformanceTest {
     runJson(location, "jn:store('" + DATABASE + "','plain','[1]')");
     runJson(location, "jn:store('" + DATABASE + "','on','[1]',false(),{'descendantCounts':true()})");
     runJson(location, "jn:store('" + DATABASE + "','off','[1]',false(),{'descendantCounts':false()})");
-    assertEquals(Boolean.TRUE, persisted(location, "plain"), "CONF-110: the option defaults to true");
-    assertEquals(Boolean.TRUE, persisted(location, "on"));
-    assertEquals(Boolean.FALSE, persisted(location, "off"));
+    assertEquals(true, persisted(location, "plain"), "CONF-110: the option defaults to true");
+    assertEquals(true, persisted(location, "on"));
+    assertEquals(false, persisted(location, "off"));
   }
 
   @Test
@@ -148,7 +148,7 @@ final class StoreDescendantCountOptionsConformanceTest {
     final Path location = directory.resolve("jn-store-refused");
     runJson(location, "jn:store('" + DATABASE + "','seed','[1]')");
     for (final String value : List.of("'false'", "'true'", "0", "1", "()")) {
-      final String name = "r" + Math.abs(value.hashCode());
+      final String name = "r" + Math.abs((long) value.hashCode());
       final QueryException refused = assertThrows(QueryException.class,
           () -> runJson(location,
               "jn:store('" + DATABASE + "','" + name + "','[1]',false(),{'descendantCounts':" + value + "})"),
@@ -170,9 +170,9 @@ final class StoreDescendantCountOptionsConformanceTest {
     runXml(location, "xn:store('" + DATABASE + "','plain',<a/>)");
     runXml(location, "xn:store('" + DATABASE + "','off',<a/>,false(),{'descendantCounts':false()})");
     runXml(location, "xn:store('" + DATABASE + "','on',<a/>,false(),{'descendantCounts':true()})");
-    assertEquals(Boolean.TRUE, persisted(location, "plain"), "CONF-110: the option defaults to true");
-    assertEquals(Boolean.FALSE, persisted(location, "off"));
-    assertEquals(Boolean.TRUE, persisted(location, "on"));
+    assertEquals(true, persisted(location, "plain"), "CONF-110: the option defaults to true");
+    assertEquals(false, persisted(location, "off"));
+    assertEquals(true, persisted(location, "on"));
     final QueryException nonBoolean = assertThrows(QueryException.class,
         () -> runXml(location, "xn:store('" + DATABASE + "','text',<a/>,false(),{'descendantCounts':'false'})"));
     assertTrue(nonBoolean.getMessage().contains(CountSeam.SETTING), nonBoolean.getMessage());

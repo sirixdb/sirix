@@ -91,7 +91,9 @@ final class CountHarnessSelfTest {
   @DisplayName("Harness: streaming entry-point fixtures preserve their content and requested insertion position")
   void streamingFixturesReachEveryEntryPoint(final Input input, final Position position) throws Exception {
     final Path database = rolling(CountModel.JSON, "input-" + input + position);
-    final String document = input == Input.LDJSON ? CountCorpora.LDJSON_WRAPPED : CountCorpora.ENTRY_POINT_JSON;
+    final String document = input == Input.LDJSON
+        ? CountCorpora.LDJSON_WRAPPED
+        : CountCorpora.ENTRY_POINT_JSON;
     final String middle = switch (position) {
       case FIRST_CHILD -> "[" + document + ",\"x\"]";
       case LAST_CHILD -> "[\"x\"," + document + "]";
@@ -104,7 +106,8 @@ final class CountHarnessSelfTest {
         CountModel.JSON.importAsFirstChild(writer, CountReference.host(CountModel.JSON));
         writer.commit();
         CountReference.moveToHostAnchor(writer);
-        StreamingImportEquivalenceConformanceTest.streamInput(input, CountModel.JSON, writer, document, position, false);
+        StreamingImportEquivalenceConformanceTest.streamInput(input, CountModel.JSON, writer, document, position,
+            false);
         writer.commit();
       }
       final StringWriter serialized = new StringWriter();

@@ -25,6 +25,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -79,7 +80,7 @@ final class HashKindApiConformanceTest {
   @CountPlanned(step = CountSteps.HASH_KINDS, value = "JAPI-113")
   @DisplayName("JAPI-113: HashType.fromString returns each supported kind")
   void fromStringReturnsSupportedKinds(final String name) {
-    assertEquals(HashType.valueOf(name.toUpperCase()), HashType.fromString(name));
+    assertEquals(HashType.valueOf(name.toUpperCase(Locale.getDefault())), HashType.fromString(name));
   }
 
   @ParameterizedTest

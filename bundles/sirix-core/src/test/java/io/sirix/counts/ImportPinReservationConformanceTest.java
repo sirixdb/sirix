@@ -166,7 +166,9 @@ final class ImportPinReservationConformanceTest {
   }
 
   private static int configuredLimit(final CountModel model) {
-    return model == CountModel.JSON ? CountSeam.JSON_NESTING_LIMIT : XML_TEST_LIMIT;
+    return model == CountModel.JSON
+        ? CountSeam.JSON_NESTING_LIMIT
+        : XML_TEST_LIMIT;
   }
 
   static void withNestingLimit(final CountModel model, final int limit, final CountSeam.ThrowingRunnable operation)
@@ -191,7 +193,8 @@ final class ImportPinReservationConformanceTest {
   private static void consumeXml(final String document) throws XMLStreamException {
     final XMLEventReader reader = XmlShredder.createStringReader(document);
     try {
-      while (reader.hasNext()) reader.nextEvent();
+      while (reader.hasNext())
+        reader.nextEvent();
     } finally {
       reader.close();
     }

@@ -4,6 +4,7 @@
 package io.sirix.counts;
 
 import io.sirix.access.ResourceConfiguration;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -367,7 +368,7 @@ public final class CountSeam {
     }
   }
 
-  private static RuntimeException rethrow(final Throwable cause) {
+  private static RuntimeException rethrow(final @Nullable Throwable cause) {
     if (cause instanceof RuntimeException runtime) {
       return runtime;
     }

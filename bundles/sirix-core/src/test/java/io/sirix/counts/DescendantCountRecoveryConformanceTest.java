@@ -24,6 +24,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -198,7 +199,7 @@ final class DescendantCountRecoveryConformanceTest {
         System.setProperty(CountSeam.RESERVATION_PROPERTY, "1");
       }
       StorageEpochTestSupport.setPlainTransactionBound(StorageEpochTestSupport.IMPORT_BOUND);
-      model.create(database.getParent(), CountModel.Settings.COUNTS_ROLLING);
+      model.create(Objects.requireNonNull(database.getParent()), CountModel.Settings.COUNTS_ROLLING);
       try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
         try (final NodeTrx writer = session.beginNodeTrx()) {
           model.importAsFirstChild(writer, model == CountModel.JSON
@@ -292,8 +293,8 @@ final class DescendantCountRecoveryConformanceTest {
       }
     }
     assertTrue(writer.waitFor(120, TimeUnit.SECONDS), "the writer died");
-    assertTrue(killedAtTarget, "the writer exited before the requested crash boundary: "
-        + Files.readString(directory.resolve("writer.log")));
+    assertTrue(killedAtTarget,
+        "the writer exited before the requested crash boundary: " + Files.readString(directory.resolve("writer.log")));
     assertTrue(writer.exitValue() != 0, "the writer was forcibly terminated");
     assertTrue(lastAcknowledged >= 2, "the writer committed before reaching the crash boundary");
 

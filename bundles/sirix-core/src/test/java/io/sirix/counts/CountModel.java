@@ -24,6 +24,7 @@ import io.sirix.service.xml.shredder.XmlShredder;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 
 import java.nio.file.Path;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,7 +78,7 @@ public enum CountModel {
 
   /** Creates the database and a resource with {@code configuration}; returns the database path. */
   public Path create(final Path directory, final ResourceConfiguration configuration) {
-    final Path database = directory.resolve(name().toLowerCase() + "-db");
+    final Path database = directory.resolve(name().toLowerCase(Locale.getDefault()) + "-db");
     final DatabaseConfiguration databaseConfiguration = new DatabaseConfiguration(database);
     assertTrue(this == JSON
         ? Databases.createJsonDatabase(databaseConfiguration)

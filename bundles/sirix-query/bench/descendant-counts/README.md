@@ -6,14 +6,10 @@ judged under [CONV-302](../../../../spec/CONV-conventions.md#conv-302--timed-acc
 recorded under CONV-303. Written from the specification before the implementation exists; nothing here
 has been run against it yet.
 
-**Planned / pending baseline arm (TXN-908 benchmark 2, ROLLING, JSON and XML):** on current
-main, imports of 1,500,000 items exhaust the fixed 256 MiB `FrameSlotAllocator` during post-import
-hash reconstruction (exit 1, no measurement). JSON also fails with record-page and fragment caches
-reduced to 8 MiB and 4 MiB. This is tracked as a
-[separate baseline bug](../../../../docs/postmortems/2026-11-txn908-baseline-memory.md).
-The later 2 GiB smoke runs completed, but are not a CONV-302/303 timed comparison and do not close
-this acceptance gap. The gate remains a runnable definition; no timed run is recorded. Keep the
-eight-epoch, 1,500,000-item workload and every required case and verdict when the comparison runs.
+**Planned / pending baseline arm (TXN-908 benchmark 2, ROLLING, JSON and XML):** see the
+[baseline-memory incident and smoke evidence](../../../../docs/postmortems/2026-11-txn908-baseline-memory.md).
+The gate remains a runnable definition; no CONV-302/303 timed run is recorded. Keep the eight-epoch,
+1,500,000-item workload and every required case and verdict when the comparison runs.
 
 | File | What it is |
 |---|---|

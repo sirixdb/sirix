@@ -82,19 +82,19 @@ import java.util.concurrent.TimeUnit;
  * build is not the pre-implementation {@code main} TXN-908 names as the baseline.
  *
  * <p>
- * Benchmark 2 must import at least eight times the storage-epoch intent-log bound. Setup fixes
- * that bound at 512 pages through the existing test seam on both arms. The corpus holds
- * {@value #IMPORT_ITEMS} items of three record slots each (4,500,000 slots, more than
- * 8 x 512 pages x 1,024 slots per page = 4,194,304). The separate 2 GiB off-heap budget lets the
- * baseline finish its post-import hash repair, which retains modified pages until commit.
- * Increasing memory must not increase the epoch bound and turn this into an in-memory import.
- * Setup also checks the configured async-flush floor and refuses a corpus that is too small.
+ * Benchmark 2 must import at least eight times the storage-epoch intent-log bound. Setup fixes that
+ * bound at 512 pages through the existing test seam on both arms. The corpus holds
+ * {@value #IMPORT_ITEMS} items of three record slots each (4,500,000 slots, more than 8 x 512 pages
+ * x 1,024 slots per page = 4,194,304). The separate 2 GiB off-heap budget lets the baseline finish
+ * its post-import hash repair, which retains modified pages until commit. Increasing memory must
+ * not increase the epoch bound and turn this into an in-memory import. Setup also checks the
+ * configured async-flush floor and refuses a corpus that is too small.
  *
  * <p>
  * Every operation is timed in single-shot mode with its untimed preparation in an invocation-level
  * fixture. The allocation leg uses {@link OperationAllocationProfiler} to sample total thread
- * allocation inside each operation, excluding fixture preparation (CONV-302). No assertion here is timed; correctness of counts is the business of the
- * conformance tests (TXN-901 to TXN-907).
+ * allocation inside each operation, excluding fixture preparation (CONV-302). No assertion here is
+ * timed; correctness of counts is the business of the conformance tests (TXN-901 to TXN-907).
  */
 @BenchmarkMode(Mode.SingleShotTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
@@ -160,13 +160,9 @@ public class DescendantCountWriteBenchmark {
    * A streaming import at least eight times the storage-epoch bound, one commit at the end.
    *
    * <p>
-   * Planned (TXN-908): the ROLLING baseline arm's timed comparison is pending the separate
-   * baseline bug recorded in {@code docs/postmortems/2026-11-txn908-baseline-memory.md}. On current
-   * main, JSON and XML imports of 1,500,000 items exhaust the fixed 256 MiB FrameSlotAllocator
-   * during post-import hash reconstruction (exit 1, no measurement). JSON also fails with
-   * record-page and fragment caches reduced to 8 MiB and 4 MiB. The 2 GiB smoke runs are not
-   * CONV-302/303 acceptance evidence; this remains a runnable gate definition, with no timed run
-   * recorded.
+   * Planned (TXN-908): the ROLLING baseline arm's timed comparison is pending; baseline-memory
+   * incident status and smoke evidence are owned by
+   * {@code docs/postmortems/2026-11-txn908-baseline-memory.md}.
    */
   @Benchmark
   @Warmup(iterations = 2)
@@ -518,6 +514,8 @@ public class DescendantCountWriteBenchmark {
     }
 
     @Override
+    // Both moves are required: each call descends the stateful cursor by one level.
+    @SuppressWarnings("IdentityBinaryExpression")
     void loadDocument() {
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(jsonDocument()), JsonNodeTrx.Commit.NO);
       writer.commit();

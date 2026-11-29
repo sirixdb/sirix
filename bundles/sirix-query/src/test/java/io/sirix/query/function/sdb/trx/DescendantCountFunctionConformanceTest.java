@@ -298,18 +298,23 @@ final class DescendantCountFunctionConformanceTest {
   @Test
   void leafSelectorsDescendFromTheDocumentRoot() {
     for (final CountModel model : CountModel.values()) {
-      final Path database = model.create(directory, ResourceConfiguration.newBuilder(CountModel.RESOURCE)
-          .hashKind(HashType.ROLLING).useDeweyIDs(false).build());
+      final Path database = model.create(directory,
+          ResourceConfiguration.newBuilder(CountModel.RESOURCE).hashKind(HashType.ROLLING).useDeweyIDs(false).build());
       try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
         try (final NodeTrx writer = session.beginNodeTrx()) {
-          model.importAsFirstChild(writer, model == CountModel.JSON ? "[1]" : "<r>t</r>");
+          model.importAsFirstChild(writer, model == CountModel.JSON
+              ? "[1]"
+              : "<r>t</r>");
           writer.commit();
         }
         try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
           final long leaf = model == CountModel.JSON
-              ? firstLeafKey((JsonNodeReadOnlyTrx) reader) : firstLeafKey((XmlNodeReadOnlyTrx) reader);
+              ? firstLeafKey((JsonNodeReadOnlyTrx) reader)
+              : firstLeafKey((XmlNodeReadOnlyTrx) reader);
           assertTrue(reader.moveTo(leaf));
-          assertEquals(model == CountModel.JSON ? "1" : "t", reader.getValue());
+          assertEquals(model == CountModel.JSON
+              ? "1"
+              : "t", reader.getValue());
         }
       }
     }

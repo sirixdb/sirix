@@ -70,10 +70,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * NONE and ROLLING under the same setting.
  *
  * <p>
- * The rest of each record image is not restated here: FMT-501 changes only the count field ("the
- * 8-byte stored-hash field is not changed by this requirement"), and the frozen-corpus members of
- * FMT-208 pin whole images. {@link GoldenFormatTest#descendantCountFieldVectorsArePinned} joins the
- * field vectors to the golden-file suite.
+ * Complete expected codec and native-heap images are owned by {@link DescendantCountGoldenImages};
+ * their field ledger is {@code descendant-count-golden-layout.md} beside this class.
+ * {@link GoldenFormatTest#descendantCountFieldVectorsArePinned} joins both representations to the
+ * golden-file suite.
  *
  * <p>
  * Written from {@code spec/FMT-disk-format.md} alone, before the implementation (CONV-103); planned
@@ -151,9 +151,13 @@ final class DescendantCountRecordLayoutConformanceTest {
   }
 
   static DataRecord record(final NodeTrx writer, final Map.Entry<NodeKind, Long> entry) {
-    return writer.getStorageEngineWriter().prepareRecordForModification(entry.getValue(),
-        entry.getKey() == NodeKind.PATH ? IndexType.PATH_SUMMARY : IndexType.DOCUMENT,
-        entry.getKey() == NodeKind.PATH ? 0 : -1);
+    return writer.getStorageEngineWriter()
+                 .prepareRecordForModification(entry.getValue(), entry.getKey() == NodeKind.PATH
+                     ? IndexType.PATH_SUMMARY
+                     : IndexType.DOCUMENT,
+                     entry.getKey() == NodeKind.PATH
+                         ? 0
+                         : -1);
   }
 
   private static boolean next(final NodeCursor cursor) {
@@ -196,13 +200,16 @@ final class DescendantCountRecordLayoutConformanceTest {
       return false;
     }
     for (int i = 0; i < offset; i++) {
-      if (zero[i] != withCount[i]) return false;
+      if (zero[i] != withCount[i])
+        return false;
     }
     for (int i = 0; i < field.length; i++) {
-      if (field[i] != withCount[offset + i]) return false;
+      if (field[i] != withCount[offset + i])
+        return false;
     }
     for (int i = offset + 1; i < zero.length; i++) {
-      if (zero[i] != withCount[i - 1 + field.length]) return false;
+      if (zero[i] != withCount[i - 1 + field.length])
+        return false;
     }
     return true;
   }
@@ -218,7 +225,8 @@ final class DescendantCountRecordLayoutConformanceTest {
   }
 
   /** A fixture resource under {@code settings} with the document committed. */
-  static Path fixture(final Path directory, final CountModel model, final CountModel.Settings settings) throws Exception {
+  static Path fixture(final Path directory, final CountModel model, final CountModel.Settings settings)
+      throws Exception {
     final Path database = model.create(Files.createTempDirectory(directory, model + "-" + settings + "-"), settings);
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);
@@ -286,7 +294,8 @@ final class DescendantCountRecordLayoutConformanceTest {
       final int offset = settings.counts
           ? spliceOffset(zero, entry.getValue().get(2), HEX.parseHex(FIELD.get(128L)))
           : -1;
-      if (settings.counts) assertTrue(offset >= 0, entry.getKey() + ": the nonzero vector locates the field");
+      if (settings.counts)
+        assertTrue(offset >= 0, entry.getKey() + ": the nonzero vector locates the field");
       int index = 0;
       for (final Map.Entry<Long, String> vector : FIELD.entrySet()) {
         final byte[] withCount = entry.getValue().get(index++);
@@ -295,9 +304,8 @@ final class DescendantCountRecordLayoutConformanceTest {
               entry.getKey() + ": with descendantCounts false no byte of the image holds a count");
           continue;
         }
-        assertTrue(fieldAt(zero, withCount, HEX.parseHex(vector.getValue()), offset),
-            entry.getKey() + " count " + vector.getKey() + ": the image must carry exactly the field "
-                + vector.getValue() + " at " + offset);
+        assertTrue(fieldAt(zero, withCount, HEX.parseHex(vector.getValue()), offset), entry.getKey() + " count "
+            + vector.getKey() + ": the image must carry exactly the field " + vector.getValue() + " at " + offset);
       }
     }
   }
@@ -367,8 +375,7 @@ final class DescendantCountRecordLayoutConformanceTest {
           for (final long count : carriesCount(entry.getKey())
               ? FIELD.keySet()
               : List.of(0L)) {
-            final DataRecord record =
-                record(writer, entry);
+            final DataRecord record = record(writer, entry);
             if (carriesCount(entry.getKey())) {
               ((StructNode) record).setDescendantCount(count);
             }
@@ -406,7 +413,8 @@ final class DescendantCountRecordLayoutConformanceTest {
             final NodeTrx writer = session.beginNodeTrx()) {
           final ResourceConfiguration configuration = session.getResourceConfig();
           for (final Map.Entry<NodeKind, Long> container : recordsByKind(model, writer).entrySet()) {
-            if (!carriesCount(container.getKey())) continue;
+            if (!carriesCount(container.getKey()))
+              continue;
             final DataRecord record = record(writer, container);
             ((StructNode) record).setDescendantCount(0);
             final byte[] zero = image(record, configuration);
@@ -455,8 +463,7 @@ final class DescendantCountRecordLayoutConformanceTest {
         assertThrows(IllegalArgumentException.class, () -> ((StructNode) record).setDescendantCount(-1),
             entry.getKey() + ": a negative count is refused");
         assertArrayEquals(before, image(record, configuration), entry.getKey() + ": the record is unchanged");
-        assertArrayEquals(before,
-            image(record(writer, entry), configuration),
+        assertArrayEquals(before, image(record(writer, entry), configuration),
             entry.getKey() + ": the page is unchanged");
       }
       writer.rollback();
@@ -514,7 +521,7 @@ final class DescendantCountRecordLayoutConformanceTest {
                 : entry.getKey() == oldFirst
                     ? new RecordFields(value.kind(), value.parent(), inserted, value.right(), value.first(),
                         value.children(), value.value())
-                : value;
+                    : value;
             assertEquals(expected, after.get(entry.getKey()),
                 "record " + entry.getKey() + " is preserved, apart from counts on the grown chain");
           }

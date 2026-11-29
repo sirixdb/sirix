@@ -48,12 +48,16 @@ final class DescendantCountGoldenImages {
   private DescendantCountGoldenImages() {}
 
   private static String field(final NodeKind kind, final CountModel.Settings settings, final long count) {
-    return carriesCount(kind) && settings.counts ? FIELD.get(count) : "";
+    return carriesCount(kind) && settings.counts
+        ? FIELD.get(count)
+        : "";
   }
 
   private static String codec(final NodeKind kind, final CountModel.Settings settings, final long count) {
     final String field = field(kind, settings, count);
-    final String hash = settings.hashKind == HashType.ROLLING ? "0000000000000000" : "";
+    final String hash = settings.hashKind == HashType.ROLLING
+        ? "0000000000000000"
+        : "";
     return switch (kind) {
       case OBJECT -> "180200000000000000" + hash + field;
       case ARRAY -> "19020000000002000000" + hash + field;
@@ -139,24 +143,36 @@ final class DescendantCountGoldenImages {
         final ResourceSession<?, ?> session = model.session(db);
         final NodeTrx writer = session.beginNodeTrx()) {
       final ResourceConfiguration configuration = session.getResourceConfig();
-      for (final NodeKind kind : model == CountModel.JSON ? JSON : XML) {
-        for (final long count : carriesCount(kind) ? FIELD.keySet() : List.of(0L)) {
-          final long key = kind == NodeKind.JSON_DOCUMENT || kind == NodeKind.XML_DOCUMENT ? 0 : 1;
+      for (final NodeKind kind : model == CountModel.JSON
+          ? JSON
+          : XML) {
+        for (final long count : carriesCount(kind)
+            ? FIELD.keySet()
+            : List.of(0L)) {
+          final long key = kind == NodeKind.JSON_DOCUMENT || kind == NodeKind.XML_DOCUMENT
+              ? 0
+              : 1;
           final byte[] expected = HEX.parseHex(codec(kind, settings, count));
           final BytesIn<?> input = Bytes.wrapForRead(expected);
           final DataRecord record = configuration.recordPersister.deserialize(input, key, null, configuration);
           assertEquals(0, input.remaining(), kind + ": complete codec image consumed");
-          assertRecord(record, kind, key, settings.counts && carriesCount(kind) ? count : 0);
+          assertRecord(record, kind, key, settings.counts && carriesCount(kind)
+              ? count
+              : 0);
           if (slotted) {
             try (final KeyValueLeafPage page = DescendantCountSlottedRecordConformanceTest.page(configuration)) {
               DescendantCountSlottedRecordConformanceTest.install(page, record, configuration);
               final int slot = StorageEngineReader.recordPageOffset(key);
               assertArrayEquals(HEX.parseHex(heap(kind, settings, count)), page.getSlotAsByteArray(slot),
                   kind + " " + settings + " " + count + ": complete slotted image");
-              assertEquals(kind == NodeKind.PATH ? 0 : kind.getId(), page.getSlotNodeKindId(slot));
+              assertEquals(kind == NodeKind.PATH
+                  ? 0
+                  : kind.getId(), page.getSlotNodeKindId(slot));
               final DataRecord decoded = writer.getStorageEngineWriter().getValue(page, key);
               assertNotNull(decoded);
-              assertRecord(decoded, kind, key, settings.counts && carriesCount(kind) ? count : 0);
+              assertRecord(decoded, kind, key, settings.counts && carriesCount(kind)
+                  ? count
+                  : 0);
             }
           } else {
             final BytesOut<?> output = Bytes.elasticHeapByteBuffer();
@@ -173,7 +189,9 @@ final class DescendantCountGoldenImages {
     assertEquals(kind, record.getKind());
     assertEquals(key, record.getNodeKey());
     final Node node = (Node) record;
-    assertEquals(key == 0 ? -1 : 0, node.getParentKey());
+    assertEquals(key == 0
+        ? -1
+        : 0, node.getParentKey());
     assertEquals(0, node.getPreviousRevisionNumber());
     assertEquals(0, node.getLastModifiedRevisionNumber());
     if (record instanceof StructNode structure) {
@@ -183,7 +201,8 @@ final class DescendantCountGoldenImages {
       assertEquals(count, structure.getDescendantCount());
       assertEquals(-1, structure.getFirstChildKey());
       assertEquals(-1, structure.getLastChildKey());
-      if (carriesCount(kind) && kind != NodeKind.PATH) assertEquals(0, structure.getHash());
+      if (carriesCount(kind) && kind != NodeKind.PATH)
+        assertEquals(0, structure.getHash());
     }
     if (record instanceof NameNode name) {
       assertEquals(0, name.getLocalNameKey());
@@ -198,12 +217,18 @@ final class DescendantCountGoldenImages {
       assertEquals(0, element.getAttributeCount());
       assertEquals(0, element.getNamespaceCount());
     }
-    if (record instanceof ArrayNode array) assertEquals(0, array.getPathNodeKey());
-    if (record instanceof ValueNode value) assertEquals("x", value.getValue());
-    if (record instanceof BooleanNode value) assertEquals(true, value.getValue());
-    if (record instanceof ObjectNamedBooleanNode value) assertEquals(true, value.getValue());
-    if (record instanceof NumberNode value) assertEquals(0, value.getValue().intValue());
-    if (record instanceof ObjectNamedNumberNode value) assertEquals(0, value.getValue().intValue());
+    if (record instanceof ArrayNode array)
+      assertEquals(0, array.getPathNodeKey());
+    if (record instanceof ValueNode value)
+      assertEquals("x", value.getValue());
+    if (record instanceof BooleanNode value)
+      assertEquals(true, value.getValue());
+    if (record instanceof ObjectNamedBooleanNode value)
+      assertEquals(true, value.getValue());
+    if (record instanceof NumberNode value)
+      assertEquals(0, value.getValue().intValue());
+    if (record instanceof ObjectNamedNumberNode value)
+      assertEquals(0, value.getValue().intValue());
     if (record instanceof PathNode path) {
       assertEquals(NodeKind.ELEMENT, path.getPathKind());
       assertEquals(1, path.getReferences());

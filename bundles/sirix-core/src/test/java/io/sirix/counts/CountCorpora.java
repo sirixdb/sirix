@@ -83,10 +83,12 @@ public final class CountCorpora {
   }
 
   private static Item jsonItem(final JsonElement value) {
-    if (value.isJsonNull()) return Null.INSTANCE;
+    if (value.isJsonNull())
+      return Null.INSTANCE;
     if (value.isJsonArray()) {
       final List<Sequence> items = new ArrayList<>(value.getAsJsonArray().size());
-      for (final JsonElement child : value.getAsJsonArray()) items.add(jsonItem(child));
+      for (final JsonElement child : value.getAsJsonArray())
+        items.add(jsonItem(child));
       return new DArray(items);
     }
     if (value.isJsonObject()) {
@@ -99,11 +101,16 @@ public final class CountCorpora {
       }
       return new ArrayObject(names, values);
     }
-    if (value.getAsJsonPrimitive().isBoolean()) return value.getAsBoolean() ? Bool.TRUE : Bool.FALSE;
-    if (value.getAsJsonPrimitive().isString()) return new Str(value.getAsString());
+    if (value.getAsJsonPrimitive().isBoolean())
+      return value.getAsBoolean()
+          ? Bool.TRUE
+          : Bool.FALSE;
+    if (value.getAsJsonPrimitive().isString())
+      return new Str(value.getAsString());
     final String number = value.getAsString();
     return number.indexOf('.') >= 0 || number.indexOf('e') >= 0 || number.indexOf('E') >= 0
-        ? new Dec(value.getAsBigDecimal()) : new Int64(value.getAsLong());
+        ? new Dec(value.getAsBigDecimal())
+        : new Int64(value.getAsLong());
   }
 
   private CountCorpora() {

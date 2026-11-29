@@ -33,8 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * each container's count must equal the oracle on that revision's content and, with ROLLING, each
  * hash must equal a per-operation reference that inserted the same prefix and committed
  * ({@link CountReference#assertRevisionEqualsOneAtATime}). The record-modification counter must
- * show at most one count modification per container of the affected chain at each
- * boundary.
+ * show at most one count modification per container of the affected chain at each boundary.
  *
  * <p>
  * Cases: child mode into an existing empty container and into the depth-3 host anchor, sibling

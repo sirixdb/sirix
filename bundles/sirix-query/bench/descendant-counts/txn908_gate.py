@@ -61,9 +61,9 @@ ROLLING = "rolling"
 NO_REGRESSION = frozenset({timed_gate.UNCHANGED, timed_gate.IMPROVEMENT})
 MUST_IMPROVE = frozenset({timed_gate.IMPROVEMENT})
 
-# The fork's fixed off-heap budget and the corpus of benchmark 2 (DescendantCountWriteBenchmark): the
-# storage-epoch bound is one eighth of the budget in 64 KiB frames, floored at 16 pages, and the corpus
-# must fill at least eight of them (TXN-908 benchmark 2, TXN-907 clause 4).
+# The original 256 MiB reference budget derives the 512-page epoch bound. The benchmark now fixes
+# that bound through its test seam independently of its larger fork allocator; see the benchmark
+# README for the memory configuration and TXN-908's eight-epoch workload.
 ALLOCATOR_BYTES = 256 * 1024 * 1024
 EPOCH_BUDGET_SHARE = 0.125
 RECORD_PAGE_FRAME_BYTES = 1 << 16

@@ -13,6 +13,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 final class OperationAllocationProfilerTest {
+  // Keep sampled allocations observable so escape analysis cannot discard them.
+  @SuppressWarnings("UnusedVariable")
   private static volatile byte[] retained;
 
   @Test

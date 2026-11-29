@@ -126,8 +126,8 @@ final class DescendantCountExactnessConformanceTest {
           model.assertExact(writer, context);
           if (!what.equals("rollback") && !what.startsWith("revert") && !what.equals("streaming import")) {
             DescendantCountMaintenanceConformanceTest.assertModifiedExactlyTheChangedContainers(
-                context + ": path summary", pathsBefore,
-                CountOracle.expectedPathCounts(writer.getPathSummary()), pathsModified);
+                context + ": path summary", pathsBefore, CountOracle.expectedPathCounts(writer.getPathSummary()),
+                pathsModified);
           }
         }
         writer.commit();

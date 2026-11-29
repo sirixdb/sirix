@@ -19,6 +19,8 @@ public final class OperationAllocationProfiler implements InternalProfiler {
   private static long allocated;
   private static long operations;
 
+  // JMH creates one profiler per fork; benchmark operations share its allocation counters.
+  @SuppressWarnings("StaticAssignmentInConstructor")
   public OperationAllocationProfiler() {
     final Object platform = ManagementFactory.getThreadMXBean();
     if (!(platform instanceof ThreadMXBean allocation) || !allocation.isThreadAllocatedMemorySupported()) {
@@ -32,13 +34,16 @@ public final class OperationAllocationProfiler implements InternalProfiler {
   }
 
   static long begin() {
-    return bean == null ? -1 : bean.getTotalThreadAllocatedBytes();
+    return bean == null
+        ? -1
+        : bean.getTotalThreadAllocatedBytes();
   }
 
   static void end(final long before) {
     if (before >= 0) {
       final long bytes = bean.getTotalThreadAllocatedBytes() - before;
-      if (bytes < 0) throw new IllegalStateException("allocation accounting decreased");
+      if (bytes < 0)
+        throw new IllegalStateException("allocation accounting decreased");
       allocated += bytes;
       operations++;
     }
@@ -56,7 +61,8 @@ public final class OperationAllocationProfiler implements InternalProfiler {
   @Override
   public Collection<? extends Result> afterIteration(final BenchmarkParams benchmark, final IterationParams iteration,
       final IterationResult result) {
-    if (operations != 1) throw new IllegalStateException("expected one measured operation, got " + operations);
+    if (operations != 1)
+      throw new IllegalStateException("expected one measured operation, got " + operations);
     return List.of(new ScalarResult("gc.alloc.rate.norm", allocated, "B/op", AggregationPolicy.AVG));
   }
 

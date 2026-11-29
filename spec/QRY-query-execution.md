@@ -549,8 +549,8 @@ None of them is claimed by QRY-101.
 | QRY-503 | counter assertions in every test above | proposed |
 | QRY-504 | `RegionPredicatedAggregateDifferentialTest.composedObjectServesAdminSum`; CONV-302 timed verdict on the Lemire 5M corpus | proposed |
 | QRY-601 | `RegionPredicatedAggregateDifferentialTest` switch-off run; `RegionPredicatedAggregateStartupTest` fresh-JVM switches; default flip carries QRY-501 and QRY-504 evidence | proposed |
-| QRY-701 | `DescendantCountFunctionConformanceTest`: values with counts on, `sdb:SIRIXDBF0007` with counts off, JSON and XML, old revisions | proposed |
-| QRY-702 | `DescendantCountPlannerConformanceTest`: stored count or frontier, sampling stride, no exception, identical query results | proposed |
+| QRY-701 | See [QRY-701 verification](#qry-701--sdbdescendant-count-answers-or-refuses). | proposed |
+| QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | proposed |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

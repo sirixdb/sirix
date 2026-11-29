@@ -12,6 +12,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.counts.CountReference.Position;
 import org.junit.jupiter.api.AfterEach;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -76,7 +77,7 @@ final class ImportReservationExhaustionConformanceTest {
 
   /** Imports the chain at the host anchor; returns the database. */
   private Path importChain(final CountModel model, final CountModel.Settings settings, final int autoCommit,
-      final String reservation, final String name, final boolean exhausted) throws Exception {
+      final @Nullable String reservation, final String name, final boolean exhausted) throws Exception {
     final Path database = model.create(Files.createDirectories(temporary.resolve(name)), settings);
     StorageEpochTestSupport.setPlainTransactionBound(StorageEpochTestSupport.IMPORT_BOUND);
     final CountSeam.ThrowingRunnable body = () -> {
