@@ -1048,3 +1048,76 @@ its staging of the parts and its release of them when the response ends exactly 
 Every case of MultipartResourceUploadTest asserts that the request leaves no staged upload behind,
 on success and on each refusal."""
 
+
+# The two per-handler overrides of the same contract: the database factory and the write
+# transaction of one imported file. Their reader and stream closes are killed by the
+# descriptor witness; these are the closes and guards that no admitted request can observe.
+
+[[mutant]]
+class = "io.sirix.rest.crud.json.JsonCreate"
+method = "insertUploadedResource"
+descriptor = "(Lio/sirix/api/json/JsonResourceSession;Ljava/nio/file/Path;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [96, 81]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "d9488f97b63e1412e7dc3f09e882d295301955c3"
+justification = """REST-210 write-transaction ownership: the commit on the preceding line has already published the
+imported revision, so this close releases a transaction whose work is done. Both owners that
+outlive it close it anyway inside the same request: the resource session this importer was handed,
+and the database handle, each closed by its own enclosing use-block before the response is
+written. Removing this close therefore changes no persisted revision, no response, no later writer
+and nothing that outlives the request - the two kept close calls remain, and the handler still
+owns no handle afterwards, which
+MultipartResourceUploadTest.aCompletedUploadReleasesItsHandlesAndTheNameMayBeUploadedAgain asserts
+through the documented DatabasesInternals snapshot and by uploading the same name again."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.json.JsonCreate"
+method = "openDatabase"
+descriptor = "(Ljava/nio/file/Path;Lio/sirix/access/User;)Lio/sirix/api/Database;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [15]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
+kind = "equivalent"
+checked_at = "d9488f97b63e1412e7dc3f09e882d295301955c3"
+justification = """REST-210 / Databases.openJsonDatabase contract: the factory returns a non-null JSON database
+handle or throws, so this generated platform-type assertion on the returned handle cannot fail.
+Removing it preserves the handle the caller closes, the authorization it carries, exceptions,
+response and persistence, and changes no allocation, IO or traversal. MultipartResourceUploadTest
+imports JSON uploads through this override and asserts that the request-owned handle is released
+afterwards."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.xml.XmlCreate"
+method = "insertUploadedResource"
+descriptor = "(Lio/sirix/api/xml/XmlResourceSession;Ljava/nio/file/Path;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [114, 99]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "d9488f97b63e1412e7dc3f09e882d295301955c3"
+justification = """REST-210 write-transaction ownership: the commit on the preceding line has already published the
+imported revision, so this close releases a transaction whose work is done. Both owners that
+outlive it close it anyway inside the same request: the resource session this importer was handed,
+and the database handle, each closed by its own enclosing use-block before the response is
+written. Removing this close therefore changes no persisted revision, no response, no later writer
+and nothing that outlives the request - the two kept close calls remain, and the handler still
+owns no handle afterwards, which
+MultipartResourceUploadTest.aCompletedUploadReleasesItsHandlesAndTheNameMayBeUploadedAgain asserts
+through the documented DatabasesInternals snapshot and by uploading the same name again."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.xml.XmlCreate"
+method = "openDatabase"
+descriptor = "(Ljava/nio/file/Path;Lio/sirix/access/User;)Lio/sirix/api/Database;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [15]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
+kind = "equivalent"
+checked_at = "d9488f97b63e1412e7dc3f09e882d295301955c3"
+justification = """REST-210 / Databases.openXmlDatabase contract: the factory returns a non-null XML database handle
+or throws, so this generated platform-type assertion on the returned handle cannot fail. Removing
+it preserves the handle the caller closes, the authorization it carries, exceptions, response and
+persistence, and changes no allocation, IO or traversal. MultipartResourceUploadTest imports XML
+uploads through this override and asserts that the request-owned handle is released afterwards."""
