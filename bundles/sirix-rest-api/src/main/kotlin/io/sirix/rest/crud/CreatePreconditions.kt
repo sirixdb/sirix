@@ -4,7 +4,7 @@ import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 
 /**
- * The preconditions of PUT `/{database}/{resource}` (REST-214): `If-None-Match: *` makes the
+ * The preconditions of PUT `/{database}/{resource}` (REST-217): `If-None-Match: *` makes the
  * request create-only and `If-Match: *` makes it replace-only, each answered 412 without effect
  * when it fails. RFC 9110 §13.2.2 evaluates `If-None-Match` first, so a request carrying both is
  * refused on the existing resource whatever `If-Match` says.

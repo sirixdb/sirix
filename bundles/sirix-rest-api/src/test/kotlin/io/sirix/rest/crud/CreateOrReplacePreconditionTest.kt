@@ -23,7 +23,7 @@ import org.mockito.Mockito
 import java.nio.file.Path
 
 /**
- * REST-214 (spec/REST-api.md#rest-214--resource-create-or-replace-preconditions) and TXN-405: PUT
+ * REST-217 (spec/REST-api.md#rest-217--resource-create-or-replace-preconditions) and TXN-405: PUT
  * stays create-or-replace, `If-None-Match: *` makes it create-only and `If-Match: *` replace-only,
  * each answered 412 without effect; the replacement itself is atomic, so a failed write leaves the
  * resource it would have replaced complete.
@@ -118,7 +118,7 @@ class CreateOrReplacePreconditionTest {
     /**
      * Authorization decides before the precondition: a caller who may not replace the resource is
      * answered 403 even when `If-None-Match: *` would also have failed, so a 412 never reveals a
-     * resource the caller may not touch (REST-214).
+     * resource the caller may not touch (REST-217).
      */
     @Test
     fun authorizationIsCheckedBeforeThePrecondition() {
@@ -157,7 +157,7 @@ class CreateOrReplacePreconditionTest {
         assertThrows(IllegalArgumentException::class.java) { CreatePreconditions.of(contextWith(null, "W/\"*\"")) }
     }
 
-    /** The legacy request `ETag` header is not a precondition on this route (REST-214). */
+    /** The legacy request `ETag` header is not a precondition on this route (REST-217). */
     @Test
     fun theLegacyETagHeaderIsNotReadOnCreation() {
         val request = Mockito.mock(HttpServerRequest::class.java)

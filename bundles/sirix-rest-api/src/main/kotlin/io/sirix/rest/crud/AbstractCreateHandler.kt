@@ -40,7 +40,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          * durable resource is published over the target. A refused precondition, a failed write or
          * a crash therefore leaves the replaced resource with its revisions, content and indexes
          * intact. [preconditions] are evaluated inside the resource's hold, after authorization and
-         * before anything is read from the body, written or removed (REST-214); [onOutcome] is
+         * before anything is read from the body, written or removed (REST-217); [onOutcome] is
          * called there too, with `true` for a creation, so the caller can answer 201 or 200. A
          * replacement's MODIFY and DELETE are checked before the precondition is evaluated, so an
          * unauthorized caller is answered 403 rather than 412.
@@ -60,7 +60,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                 if (exists) {
                     // Replacing discards a history, so MODIFY and DELETE are checked before the
                     // precondition decides: an unauthorized caller is answered 403, not 412
-                    // (REST-210, REST-214).
+                    // (REST-210, REST-217).
                     Auth.checkIfAuthorized(user, databaseName, AuthRole.MODIFY)
                     Auth.checkIfAuthorized(user, databaseName, AuthRole.DELETE)
                 }

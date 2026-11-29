@@ -21,7 +21,6 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +35,7 @@ import static io.sirix.access.InMemoryLifetimeFixture.resourceNames;
 import static io.sirix.access.InMemoryLifetimeFixture.valueAt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -338,14 +338,62 @@ final class ResourceReplacementTest {
   }
 
   /**
-   * FMT-209 conformance gap: the incarnation id TXN-405 requires a replacement to draw does not
-   * exist in any engine yet, so no test can assert that a token from the replaced resource fails.
-   * Enabled with the FMT-209 implementation; recorded here so the gap cannot be forgotten.
+   * Clause 2: the published replacement is a new incarnation (FMT-209). The staged resource draws
+   * its own incarnation id while the replaced resource is still complete and still carries its own,
+   * and the published resource keeps exactly that drawn id across a cold reopen: the replacement
+   * neither inherits the replaced identity nor draws again after the publish.
+   *
+   * <p>
+   * The expected values come from the specification, not from the code: FMT-209 makes
+   * whole-resource replacement a draw site and TXN-405 requires the new id to be durably published
+   * before any part of the replaced resource is removed. A resource whose settings were copied from
+   * the replaced resource, or whose id were drawn after the publish, fails this test.
+   * </p>
    */
   @Test
-  @Disabled("FMT-209: no engine persists an incarnation id yet, so there is no token to invalidate")
   void aPublishedReplacementDrawsANewIncarnationId() {
-    throw new UnsupportedOperationException("enable with FMT-209");
+    createDatabase(Model.JSON, databasePath);
+    final long replacedIncarnation;
+    final long stagedIncarnation;
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      createResource(database, TARGET, StorageType.FILE_CHANNEL);
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        commitFirstValue(session, Model.JSON, OLD);
+      }
+      // Read the persisted identity through a session of its own, not the one that created it.
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        replacedIncarnation = session.getResourceConfig().getIncarnationId();
+      }
+
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        try (ResourceSession<?, ?> staged = database.beginResourceSession(replacement.stagedResourceName())) {
+          stagedIncarnation = staged.getResourceConfig().getIncarnationId();
+        }
+        assertNotEquals(replacedIncarnation, stagedIncarnation,
+            "the staged resource MUST draw an incarnation id of its own");
+        // Published before anything of the replaced resource goes: it is still complete here.
+        try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+          assertEquals(replacedIncarnation, session.getResourceConfig().getIncarnationId(),
+              "the replaced resource MUST keep its own identity until the publish");
+          assertEquals(OLD, firstValue(session));
+        }
+        replacement.publish();
+      }
+
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(stagedIncarnation, session.getResourceConfig().getIncarnationId(),
+            "the published resource MUST carry the incarnation id drawn for the staged content");
+      }
+    }
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(stagedIncarnation, session.getResourceConfig().getIncarnationId(),
+            "the new incarnation id MUST be durable");
+        assertNotEquals(replacedIncarnation, session.getResourceConfig().getIncarnationId(),
+            "a token from the replaced history MUST NOT match the published resource");
+      }
+    }
   }
 
   /**

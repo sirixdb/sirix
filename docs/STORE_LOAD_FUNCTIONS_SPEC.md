@@ -100,10 +100,11 @@ The result MUST be a resource with a **fresh history**: the replaced resource's
 revisions are discarded and the new content is revision 1 of a new history. The new
 resource MUST draw a new incarnation id (FMT-209), so conditional-write tokens issued
 against the replaced resource fail under REST-204 and TXN-311 rather than being
-satisfied by an unrelated revision of the same number; that clause is **planned** until
-FMT-209 lands, because no engine persists an incarnation id yet, and its conformance
-case is recorded as a disabled test
-(`ResourceReplacementTest.aPublishedReplacementDrawsANewIncarnationId`).
+satisfied by an unrelated revision of the same number. The draw itself is met by the staged
+resource's own creation (FMT-209) and verified by
+`ResourceReplacementTest.aPublishedReplacementDrawsANewIncarnationId`; the failure of an
+old token remains unverifiable until the conditional-write token of REST-204 and TXN-311
+is implemented, which no engine issues or checks yet.
 
 The replacement MUST be **atomic** as specified by TXN-405: the old resource stays
 complete and readable until the new content is fully written and durable, the publish

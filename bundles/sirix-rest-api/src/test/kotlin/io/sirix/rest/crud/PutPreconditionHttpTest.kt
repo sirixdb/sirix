@@ -23,7 +23,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 
 /**
- * REST-214 over the HTTP route (spec/REST-api.md#rest-214--resource-create-or-replace-preconditions):
+ * REST-217 over the HTTP route (spec/REST-api.md#rest-217--resource-create-or-replace-preconditions):
  * PUT creates with 201 and replaces with 200, `If-None-Match: *` makes it create-only and
  * `If-Match: *` replace-only — each answered 412 with the resource left exactly as it was — any
  * other precondition value is a client error, and the legacy request `ETag` header is not read.
@@ -31,7 +31,7 @@ import java.nio.file.Path
  * <p>
  * The `ETag` a successful response carries is still the node hash of REST-205's retired form; the
  * token form arrives with FMT-209. This suite asserts that a token-valued `If-Match` is refused
- * with 400 until then, which is the interim REST-214's Gap note documents.
+ * with 400 until then, which is the interim REST-217's Gap note documents.
  * </p>
  */
 @Tag("offline")

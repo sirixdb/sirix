@@ -55,7 +55,10 @@ class PutResourceIncarnationIdTest {
                 val response = client.put(port, "127.0.0.1", "/auth/doc")
                     .putHeader("content-type", if (xml) "application/xml" else "application/json")
                     .sendBuffer(Buffer.buffer(content)).coAwait()
-                assertEquals(200, response.statusCode(), response.bodyAsString())
+                // REST-217: a PUT that creates answers 201, one that replaces 200. The first
+                // attempt creates the resource; the two after it replace it.
+                val expected = if (attempt == 1) 201 else 200
+                assertEquals(expected, response.statusCode(), response.bodyAsString())
                 ids += persistedIncarnationId()
             }
             assertTrue(ids.all { it.matches(Regex("[0-9a-f]{16}")) }, "ids must be 16 lowercase hex digits: $ids")

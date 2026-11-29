@@ -881,7 +881,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     ReplacementNames.removePublishMarker(targetPath);
     removeSupersededResources(target);
     reservedReplacements.remove(staged);
-    ReplacementNames.syncDirectory(dataDirectory());
   }
 
   /** Discard an unpublished staging resource and its derived state. */
@@ -915,18 +914,17 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     moveDirectory(fromPath, toPath);
   }
 
+  /**
+   * Rename one resource directory to an absent sibling name, durable on return (TXN-616): after a
+   * crash the old name holds the complete resource or the new name does, never both and never half
+   * of either, which is what makes the publish of a replacement recoverable from disk alone.
+   */
   private void moveDirectory(final Path from, final Path to) {
     try {
-      Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
-    } catch (final IOException atomicFailed) {
-      try {
-        Files.move(from, to);
-      } catch (final IOException e) {
-        e.addSuppressed(atomicFailed);
-        throw new SirixIOException("Could not move resource " + from + " to " + to, e);
-      }
+      DurableFiles.rename(from, to);
+    } catch (final IOException e) {
+      throw new SirixIOException("Could not move resource " + from + " to " + to, e);
     }
-    ReplacementNames.syncDirectory(dataDirectory());
   }
 
   /** Drop every cached state and registration keyed by one resource path. */
@@ -973,8 +971,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
     closeResourceSessions(resourceFile);
     forgetResourcePath(resourceFile, name);
-    SirixFiles.recursiveRemove(resourceFile);
-    ReplacementNames.syncDirectory(dataDirectory());
+    // The same durable removal ordinary resource removal uses (TXN-616): a crash in the middle
+    // leaves a tombstone no listing shows and the next open deletes, never a half-removed resource
+    // that recovery could mistake for the only surviving copy of a replaced one.
+    removePersistentResourceDirectory(resourceFile);
   }
 
   /**

@@ -307,7 +307,9 @@ holding partial content, no content, or revisions of both histories. The replace
 refused before anything is written while any other session holds the target resource, with an
 error naming that resource and without changing state, which is the same fail-fast protection
 TXN-404 gives truncate. A staged resource MUST NOT be listed as a resource of its database, MUST
-NOT be openable as a user session, and MUST NOT be left behind.
+NOT be openable as a user session, and MUST NOT be left behind. Every rename and removal the
+publish performs MUST be durable before the step that follows it (TXN-616), so the state a crash
+leaves is always one of the states below.
 
 An interrupted publish MUST be resolved when the database is next opened, from what is on disk
 alone. Exactly these states are legal, and each MUST yield one complete resource under the target

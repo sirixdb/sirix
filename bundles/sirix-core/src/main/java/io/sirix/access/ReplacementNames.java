@@ -1,9 +1,9 @@
 package io.sirix.access;
 
 import io.sirix.exception.SirixIOException;
+import io.sirix.io.DurableFiles;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -135,7 +135,7 @@ public final class ReplacementNames {
     } catch (final IOException e) {
       throw new SirixIOException("Could not record the replacement of " + targetName, e);
     }
-    syncDirectory(stagedResource);
+    DurableFiles.syncDirectory(stagedResource);
   }
 
   /**
@@ -172,23 +172,7 @@ public final class ReplacementNames {
     } catch (final IOException e) {
       throw new SirixIOException("Could not remove the replacement record in " + resource, e);
     }
-    syncDirectory(resource);
-  }
-
-  /**
-   * Make a directory's own entries durable, so a rename survives a crash. Platforms that refuse to
-   * open a directory for reading (Windows) cannot be asked for this and are left to their own
-   * metadata ordering.
-   *
-   * @param directory the directory to sync
-   */
-  public static void syncDirectory(final Path directory) {
-    try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
-      channel.force(true);
-    } catch (final IOException | UnsupportedOperationException | SecurityException unsupported) {
-      // A directory sync is a durability hardening, not a correctness step within one process:
-      // the recovery decision is taken from what is on disk, whatever order the entries reached it.
-    }
+    DurableFiles.syncDirectory(resource);
   }
 
   private static String randomSuffix() {

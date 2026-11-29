@@ -78,7 +78,7 @@ class XmlCreate(
                         }
                     }
                 }
-                // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-214). The
+                // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-217). The
                 // status is set here because the serializer sets 200 for the body it writes.
                 ctx.response().setStatusCode(if (created) 201 else 200)
                 if (body != null) {
