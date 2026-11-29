@@ -48,7 +48,9 @@ import org.jspecify.annotations.Nullable;
 @FunctionAnnotation(
     description = "Replace one resource of a collection with the given node, atomically and with a "
         + "fresh history: the old revisions are discarded and the new content becomes revision 1. "
-        + "The replaced resource survives a failed replacement unchanged. Requires CREATE, MODIFY "
+        + "A failure before publication leaves the replaced resource unchanged. After publication "
+        + "the new content is the resource even if cleanup of the superseded copy fails. An interrupted "
+        + "publish is resolved when the database is next opened (TXN-405). Requires CREATE, MODIFY "
         + "and DELETE; an absent resource is refused with SIRIXDBF0007.",
     parameters = {"$coll", "$res", "$node", "$commit-message", "$commit-timestamp"})
 public final class ReplaceResource extends AbstractFunction {
