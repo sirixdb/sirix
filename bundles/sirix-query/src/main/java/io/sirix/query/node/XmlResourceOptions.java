@@ -1,6 +1,7 @@
 package io.sirix.query.node;
 
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.ReplacementNames;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.access.trx.node.HashType;
@@ -27,7 +28,9 @@ record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boo
   }
 
   XmlNodeTrx beginImportTrx(final XmlResourceSession resourceSession) {
-    return resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit);
+    return ReplacementNames.isStagedName(resourceSession.getResourceConfig().getName())
+        ? resourceSession.beginNodeTrx()
+        : resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit);
   }
 
   ResourceConfiguration create(final String resourceName, final @Nullable Instant commitTimestamp) {

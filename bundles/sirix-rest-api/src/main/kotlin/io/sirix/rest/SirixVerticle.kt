@@ -395,7 +395,9 @@ class SirixVerticle : CoroutineVerticle() {
         // "/:database"
         post("/:database")
             .consumes("multipart/form-data")
-            .handler(BodyHandler.create())
+            // The staged upload files are the request's only body: release them when the response
+            // ends, whether the bulk creation succeeded, failed or was refused (REST-210).
+            .handler(BodyHandler.create().setDeleteUploadedFilesOnEnd(true))
             .coroutineHandler {
                 Auth(keycloak, authz, AuthRole.CREATE).handle(it)
                 it.next()

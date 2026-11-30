@@ -2,6 +2,7 @@ package io.sirix.query.function.jn.io;
 
 import com.google.gson.stream.JsonReader;
 import io.brackit.query.QueryContext;
+import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.QNm;
@@ -16,6 +17,7 @@ import io.brackit.query.jdm.json.Object;
 import io.brackit.query.jdm.type.AnyJsonItemType;
 import io.brackit.query.jdm.type.AtomicType;
 import io.brackit.query.jdm.type.Cardinality;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.SequenceType;
 import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.module.StaticContext;
@@ -27,6 +29,7 @@ import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.function.ImportInput;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.FunUtil;
+import io.sirix.query.function.RetiredStoreFlag;
 import io.sirix.query.function.jn.JNFun;
 import io.sirix.query.function.FreeResourceName;
 import io.sirix.query.json.JsonDBCollection;
@@ -39,12 +42,18 @@ import java.util.List;
 
 /**
  * <p>
- * Function for loading a document in a collection/database. The Supported signature is:
+ * Function for loading a document in a collection/database. Signatures are specified in
+ * {@code docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory}.
  * </p>
  *
- * <pre>
- * <code>jn:load($coll as xs:string, $res as xs:string, $fragment as xs:string, $create-new as xs:boolean?) as json-item()?</code>
- * </pre>
+ * <p>
+ * The function adds a resource: a name that is already taken is refused with {@code SIRIXDBF0006}
+ * and nothing is written. Replacing one is {@code jn:replace-resource-from}; the removed
+ * {@code $create-new} argument is refused with a migration message
+ * (docs/STORE_LOAD_FUNCTIONS_SPEC.md). The fourth parameter is declared {@code item()?} rather than
+ * {@code object()?} for exactly that reason: the function must see a boolean there to answer with
+ * that message instead of a bare type error.
+ * </p>
  *
  * @author Johannes Lichtenberger
  *
@@ -52,11 +61,11 @@ import java.util.List;
 @FunctionAnnotation(
     description = "Load the given resources into a collection. "
         + "A missing collection is created. In an existing collection a new resource name is added "
-        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 "
-        + "without writes, whatever $create-new says. "
-        + "Several resources are added under new automatic names. No call drops a collection: "
-        + "use drop-database first to replace one, and import to write into an existing resource.",
-    parameters = {"$coll", "$res", "$fragments", "$create-new"})
+        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 " + "without writes. "
+        + "Several resources are added under new automatic names. No call drops a collection or "
+        + "replaces a resource: use jn:replace-resource-from to replace one, jn:drop-resource to "
+        + "remove one, and jn:import to write into an existing resource.",
+    parameters = {"$coll", "$res", "$sources", "$options"})
 public final class Load extends AbstractFunction {
 
   /** Load function name. */
@@ -64,31 +73,36 @@ public final class Load extends AbstractFunction {
 
   private final DateTimeToInstant dateTimeToInstant = new DateTimeToInstant();
 
-  /**
-   * Constructor.
-   *
-   * @param createIfNotExists whether this overload omits the explicit {@code $create-new} argument
-   */
-  public Load(final boolean createIfNotExists) {
-    this(LOAD, createIfNotExists);
+  /** Constructor for the three-argument form. */
+  public Load() {
+    this(LOAD);
   }
 
   /**
-   * Constructor.
+   * Constructor for the three-argument form.
    *
    * @param name the function name
-   * @param createIfNotExists whether this overload omits the explicit {@code $create-new} argument
    */
-  public Load(final QNm name, final boolean createIfNotExists) {
-    super(name, createIfNotExists
-        ? new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.OneOrMany))
-        : new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.OneOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One)),
-        true);
+  public Load(final QNm name) {
+    super(name, baseSignature(), true);
+  }
+
+  /** The three-argument signature: collection, resource and the sources to load. */
+  public static Signature baseSignature() {
+    return new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.OneOrMany));
+  }
+
+  /** The four-argument signature: the fourth argument is the options object, never a flag. */
+  public static Signature optionsSignature() {
+    return new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.OneOrMany),
+        // item()? rather than object()?: the removed $create-new argument sat in this position, so
+        // the function must see a boolean here and answer with the migration message instead of
+        // letting the signature's type conversion refuse it with a bare type error.
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
   /**
@@ -114,8 +128,14 @@ public final class Load extends AbstractFunction {
         throw new QueryException(new QNm("No sequence of resources specified!"));
       }
 
-      if (args.length >= 5) {
-        options = (Object) args[4];
+      if (args.length >= 4 && args[3] != null) {
+        // The fourth argument used to be $create-new (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+        RetiredStoreFlag.refuseBooleanOption(args[3], "jn:load");
+        if (!(args[3] instanceof Object object)) {
+          throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
+              "The fourth argument of jn:load is the options object", args[3]);
+        }
+        options = object;
       } else {
         options = new ArrayObject(new QNm[0], new Sequence[0]);
       }
@@ -129,7 +149,7 @@ public final class Load extends AbstractFunction {
       if (store instanceof ContentOnlyStore) {
         final Sequence[] contentArgs = args.clone();
         contentArgs[2] = ImportInput.strings(resources, false);
-        new Store(false).execute(sctx, ctx, contentArgs);
+        new Store(Store.STORE).execute(sctx, ctx, contentArgs);
         return store.lookup(collectionName);
       }
 

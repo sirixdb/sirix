@@ -5,6 +5,7 @@ import io.sirix.api.json.JsonResourceSession
 import io.vertx.core.buffer.Buffer
 import io.sirix.access.DatabasesInternals
 import io.sirix.access.Databases
+import io.sirix.access.ValidTimeConfig
 import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.query.node.BasicXmlDBStore
 import io.brackit.query.node.parser.DocumentParser
@@ -60,10 +61,12 @@ class PutResourceLifecycleTest {
         }
         withHttp { client, port ->
             for (attempt in 1..2) {
-                val response = client.put(port, "127.0.0.1", "/auth/doc?commitTimestamp=2024-01-01T00:00:00Z&useDeweyIDs=${!large}")
+                val validTime = if (xml) "" else "&validFromPath=from&validToPath=to"
+                val response = client.put(port, "127.0.0.1", "/auth/doc?commitTimestamp=2024-01-01T00:00:00Z&useDeweyIDs=${!large}$validTime")
                     .putHeader("content-type", if (xml) "application/xml" else "application/json")
                     .sendBuffer(Buffer.buffer(content)).coAwait()
-                assertEquals(200, response.statusCode(), response.bodyAsString())
+                // RFC 9110: the first PUT creates the resource (201), the second replaces it (200).
+                assertEquals(if (attempt == 1) 201 else 200, response.statusCode(), response.bodyAsString())
                 if (large) assertEquals(0, response.body()?.length() ?: 0)
                 else {
                     val body = requireNotNull(response.bodyAsString())
@@ -73,6 +76,31 @@ class PutResourceLifecycleTest {
                 }
                 assertNoRequestHandles()
                 assertPersisted(xml, content, !large)
+            }
+        }
+    }
+
+    /** OpenAPI createResource 200/201: a max node key of 5000 is still a small echoed resource. */
+    @ParameterizedTest
+    @CsvSource("true,4999", "true,5000", "true,5001", "false,4999", "false,5000", "false,5001")
+    fun putEchoesThroughTheAdvertisedNodeLimit(xml: Boolean, maxNodeKey: Int) = runBlocking {
+        val content = if (xml) "<loaded>" + "<v/>".repeat(maxNodeKey - 1) + "</loaded>"
+            else "[" + List(maxNodeKey - 1) { "1" }.joinToString(",") + "]"
+        withHttp { client, port ->
+            for (attempt in 1..2) {
+                val response = client.put(port, "127.0.0.1", "/auth/doc")
+                    .putHeader("content-type", if (xml) "application/xml" else "application/json")
+                    .sendBuffer(Buffer.buffer(content)).coAwait()
+                assertEquals(if (attempt == 1) 201 else 200, response.statusCode(), response.bodyAsString())
+                assertEquals(maxNodeKey <= 5000, (response.body()?.length() ?: 0) > 0,
+                    "OpenAPI includes max node key 5000 in the echoed response")
+                val path = directory.resolve("sirix-data/auth")
+                val database = if (xml) Databases.openXmlDatabase(path) else Databases.openJsonDatabase(path)
+                database.use {
+                    it.beginResourceSession("doc").use { session ->
+                        session.beginNodeReadOnlyTrx().use { reader -> assertEquals(maxNodeKey.toLong(), reader.maxNodeKey) }
+                    }
+                }
             }
         }
     }
@@ -139,6 +167,36 @@ class PutResourceLifecycleTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    fun replacementIgnoresCountCheckpointsAndPublishesTheWholeFirstRevision(xml: Boolean) = runBlocking {
+        val contentType = if (xml) "application/xml" else "application/json"
+        val original = if (xml) "<original/>" else "0"
+        val content = if (xml) "<root><v>1</v><v>2</v><v>3</v></root>" else "[1,2,3]"
+        withHttp { client, port ->
+            val created = client.put(port, "127.0.0.1", "/auth/doc")
+                .putHeader("content-type", contentType).sendBuffer(Buffer.buffer(original)).coAwait()
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            val replaced = client.put(port, "127.0.0.1", "/auth/doc?maxNodes=2")
+                .putHeader("content-type", contentType).sendBuffer(Buffer.buffer(content)).coAwait()
+            assertEquals(200, replaced.statusCode(), replaced.bodyAsString())
+        }
+        assertNoRequestHandles()
+        val path = directory.resolve("sirix-data/auth")
+        val database = if (xml) Databases.openXmlDatabase(path) else Databases.openJsonDatabase(path)
+        database.use {
+            assertEquals(listOf("doc"), it.listResources().map { resource -> resource.fileName.toString() })
+            it.beginResourceSession("doc").use { session ->
+                assertEquals(1, session.mostRecentRevisionNumber)
+                assertEquals(1, session.history.size)
+                val output = ByteArrayOutputStream()
+                if (session is XmlResourceSession) XmlSerializer.newBuilder(session, output, 1).build().call()
+                else JsonSerializer.newBuilder(session as JsonResourceSession, output, 1).build().call()
+                assertEquals(content, output.toString(Charsets.UTF_8))
+            }
+        }
+    }
+
     private fun assertNoRequestHandles() {
         // The documented public snapshot lists live user handles, not temporary deletion backends.
         val databasePath = directory.resolve("sirix-data/auth").toRealPath()
@@ -155,6 +213,7 @@ class PutResourceLifecycleTest {
                 assertEquals(1, session.mostRecentRevisionNumber, "replacement must restart history")
                 assertEquals(deweyIDs, session.resourceConfig.areDeweyIDsStored,
                     "explicit resource options must survive creation and replacement")
+                if (!xml) assertEquals(ValidTimeConfig.withPaths("from", "to"), session.resourceConfig.validTimeConfig)
                 val output = ByteArrayOutputStream()
                 if (session is XmlResourceSession) XmlSerializer.newBuilder(session, output).build().call()
                 else JsonSerializer.newBuilder(session as JsonResourceSession, output).build().call()
@@ -163,42 +222,7 @@ class PutResourceLifecycleTest {
         }
     }
 
-    private suspend fun withHttp(block: suspend (WebClient, Int) -> Unit) {
-        val vertx = Vertx.vertx()
-        // The server factory is the transport boundary: use a real ephemeral listener and retain
-        // its public actualPort(), without exposing or reflecting on the verticle's private state.
-        val listener = vertx.createHttpServer(HttpServerOptions().setSsl(false))
-        val server = Mockito.mock(HttpServer::class.java, AdditionalAnswers.delegatesTo<Any>(listener))
-        Mockito.`when`(server.requestHandler(Mockito.any<Handler<HttpServerRequest>>())).thenAnswer { call ->
-            val router = call.getArgument<Handler<HttpServerRequest>>(0)
-            // Keycloak authentication pauses the stream before coroutine dispatch. The offline
-            // all-permissions identity skips that step, so supply the same paused transport here.
-            listener.requestHandler { request -> request.pause(); router.handle(request) }
-            server
-        }
-        val facade = Mockito.spy(vertx)
-        Mockito.doReturn(server).`when`(facade).createHttpServer(Mockito.any(HttpServerOptions::class.java))
-        val context = Mockito.spy(vertx.orCreateContext)
-        Mockito.doReturn(JsonObject().put("auth.mode", "none").put("use.http", true).put("port", 0))
-            .`when`(context).config()
-        val previousHome = System.getProperty("user.home")
-        val verticle = try {
-            System.setProperty("user.home", directory.toString())
-            SirixVerticle()
-        } finally { System.setProperty("user.home", previousHome) }
-        verticle.init(facade, context)
-        try {
-            val started = Promise.promise<Void>()
-            verticle.start(started)
-            started.future().coAwait()
-            // Bound a missing HTTP response; this is a liveness limit, not a latency assertion.
-            val client = WebClient.create(vertx, WebClientOptions().setIdleTimeout(10))
-            try { block(client, listener.actualPort()) } finally {
-                client.close()
-                val stopped = Promise.promise<Void>()
-                verticle.stop(stopped)
-                stopped.future().coAwait()
-            }
-        } finally { vertx.close().coAwait() }
-    }
+    /** The shared offline server: the real verticle on an ephemeral port, authentication off. */
+    private suspend fun withHttp(block: suspend (WebClient, Int) -> Unit) =
+        OfflineRestServer.withHttp(directory, block)
 }

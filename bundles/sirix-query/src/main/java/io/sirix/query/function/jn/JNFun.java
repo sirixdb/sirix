@@ -31,6 +31,8 @@ import io.sirix.query.function.jn.io.DropResource;
 import io.sirix.query.function.jn.io.ExistsDatabase;
 import io.sirix.query.function.jn.io.ExistsResource;
 import io.sirix.query.function.jn.io.Load;
+import io.sirix.query.function.jn.io.ReplaceResource;
+import io.sirix.query.function.jn.io.ReplaceResourceFrom;
 import io.sirix.query.function.jn.io.Import;
 import io.sirix.query.function.jn.io.OpenRevisions;
 import io.sirix.query.function.jn.io.Store;
@@ -87,9 +89,17 @@ public final class JNFun {
 
   /**
    * {@code jn:store} or {@code jn:load} named a resource that already exists in the target database;
-   * nothing was written, whatever {@code $create-new} says.
+   * nothing was written. Replacing a resource is the separate replace-resource operation.
    */
   public static final QNm ERR_RESOURCE_EXISTS = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "SIRIXDBF0006");
+
+  /**
+   * Error code raised when a function that works on an existing resource —
+   * {@code jn:replace-resource}, its {@code -from} variant or {@code jn:drop-resource} — names one
+   * that does not exist. Adding a resource is {@code jn:store}/{@code jn:load}, which refuse a taken
+   * name with {@link #ERR_RESOURCE_EXISTS}.
+   */
+  public static final QNm ERR_RESOURCE_NOT_FOUND = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "SIRIXDBF0007");
 
   public static void register() {
     // dummy function to cause static block
@@ -143,33 +153,38 @@ public final class JNFun {
             new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One),
             new SequenceType(AtomicType.DATI, Cardinality.One))));
 
-    // store
-    Functions.predefine(new Store(false));
-    Functions.predefine(new Store(true));
-    Functions.predefine(new Store(Store.STORE, false));
-    Functions.predefine(new Store(Store.STORE, true));
-    Functions.predefine(new Store(Store.STORE,
+    // store: adds a resource; the retired $create-new argument is gone, so the fourth argument is
+    // the options object (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+    Functions.predefine(new Store(Store.STORE));
+    Functions.predefine(new Store(Store.STORE, Store.optionsSignature()));
+
+    // replace-resource: replaces one resource atomically, with a fresh history (TXN-405).
+    Functions.predefine(new ReplaceResource(ReplaceResource.REPLACE_RESOURCE,
         new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany))));
+    Functions.predefine(new ReplaceResource(ReplaceResource.REPLACE_RESOURCE,
+        new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
             new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One),
+            new SequenceType(ObjectType.OBJECT, Cardinality.ZeroOrOne))));
+    Functions.predefine(new ReplaceResourceFrom(ReplaceResourceFrom.REPLACE_RESOURCE_FROM,
+        new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.STR, Cardinality.One))));
+    Functions.predefine(new ReplaceResourceFrom(ReplaceResourceFrom.REPLACE_RESOURCE_FROM,
+        new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.STR, Cardinality.One),
             new SequenceType(ObjectType.OBJECT, Cardinality.ZeroOrOne))));
 
     // import: the third argument is serialized JSON content or a JSON item.
     Functions.predefine(new Import(Import.IMPORT,
         new Signature(SequenceType.JSON_ITEM, SequenceType.STRING, SequenceType.STRING, SequenceType.ITEM)));
 
-    // load
-    Functions.predefine(new Load(false));
-    Functions.predefine(new Load(true));
-    Functions.predefine(new Load(Load.LOAD, false));
-    Functions.predefine(new Load(Load.LOAD, true));
-    Functions.predefine(new Load(Load.LOAD,
-        new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One),
-            new SequenceType(ObjectType.OBJECT, Cardinality.ZeroOrOne))));
+    // load: as store, the fourth argument is the options object.
+    Functions.predefine(new Load(Load.LOAD));
+    Functions.predefine(new Load(Load.LOAD, Load.optionsSignature()));
 
     // doc
     Functions.predefine(new Doc(Doc.DOC,

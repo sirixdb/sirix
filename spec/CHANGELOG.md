@@ -14,6 +14,26 @@
   adoption; body-mode bits `0x04` and `0x08` stay unassigned and fail at the envelope.
 - FMT-210 requires a cached leaf to be admitted in mode zero, so packed images are expanded once.
 
+- Clarify REST-210's multipart import boundary: one complete document per file, all JSON root
+  kinds with strict JSON syntax, descriptor release even when reader construction fails, and
+  database-creation failure propagation before importing files.
+
+- Correct the test mappings of [REST-202](REST-api.md#rest-202--path-confinement),
+  [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) and
+  [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter): the multipart
+  `POST /{database}` route now has live-route evidence for upload-name confinement, bulk creation
+  and upload release, and REST-216's supported-kind cases are enabled rather than planned. No
+  requirement text changes.
+
+- Show a nightly series by a short label
+  ([CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). The dashboard
+  names a series `Class.method` plus only the parameters whose values differ between the
+  parameter sets of that method, instead of every JMH parameter, most of which are fixed
+  configuration. Labels are unique and deterministic; the full name stays available on the page and
+  remains the series' identity in the ledger, `analysis.json`, the issue marker and
+  the page's anchors, so history, trend judgement, Otava change points and issue de-duplication are
+  unchanged. Requested by the maintainer on 2026-11-29, after the dashboard showed a name of
+  thirteen parameters for a benchmark whose configuration is all fixed.
 - Add [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark),
   the rules of the nightly benchmark set and the document-read benchmark. An entry pins every
   parameter with more than one declared value, and its operation means the same work in the
@@ -150,6 +170,28 @@
   the authoritative directory-entry durability contract, including barrier placement, platform
   requirements, failure handling and lifecycle retries. Update the related marker-loss requirement
   in TXN-602 and the settings guarantees in CONF-101 and CONF-103.
+- Remove `$create-new` from the store and load functions and give replacement its own
+  operation. `jn:store`, `xn:store`, `jn:load` and `xn:load` take the
+  [function contract’s signatures](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory)
+  and only ever add a resource; a taken name stays the `SIRIXDBF0006` refusal
+  of [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries). New
+  `jn:replace-resource`/`xn:replace-resource`, with `-from` variants for file and URI sources,
+  replace one named resource with a fresh history, require CREATE, MODIFY and DELETE, and are
+  refused while another session holds the target. New
+  [TXN-405](TXN-transactions-durability.md#txn-405--atomic-resource-replacement) makes every
+  replacement atomic — staged name, one publish step, no partial or missing resource after a
+  failure or crash, cleanup of an interrupted publish at the next open, a new incarnation id
+  published before the old data goes, and no cached state of the replaced incarnation served to
+  the new one — which also replaces REST PUT's remove-then-create sequence. New
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) keeps PUT the
+  standard create-or-replace route and adds `If-None-Match: *` for create-only and `If-Match` on
+  the REST-204 token, both answered 412 without effect, with 201 for a creation and 200 for a
+  replacement. [FMT-209](FMT-disk-format.md#fmt-209--conditional-write-resource-metadata) now
+  names TXN-405 as the replacement that draws a fresh incarnation id. The function-level contract,
+  the retired call shapes and their replacements are in
+  [the store/load function specification](../docs/STORE_LOAD_FUNCTIONS_SPEC.md); the removed
+  fourth argument is refused when the query is compiled wherever it is statically a boolean, and
+  before any effect otherwise.
 
 - Record the structural validator as evidence for
   [FMT-304](FMT-disk-format.md#fmt-304--hot-mutation-leaf-lifetime). Clause 3 forbids a mutation from

@@ -84,3 +84,6 @@ __pycache__/
 
 # Downloaded CI artifacts (no-mistakes CI step); never commit them.
 .ci-evidence/
+
+# Runtime multipart uploads
+file-uploads/

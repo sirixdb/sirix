@@ -12,7 +12,7 @@ and how to run them.
 | `benchmarks.json` | The curated set: JMH benchmark methods, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
 | `nightly_run.py` | Records one night: 20 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
 | `nightly_analysis.py` | CONV-304 states and Apache Otava change points for every series, merged into `analysis.json` |
-| `nightly_dashboard.py` | The static dashboard: inline SVG, no script, no request to another site |
+| `nightly_dashboard.py` | The static dashboard: inline SVG, no script, no request to another site; a series is headed by its short label, the full JMH name beside it ([CONV-304 Labels](../../../../spec/CONV-conventions.md#conv-304--nightly-trend-tier)) |
 | `nightly_issues.py` | One issue per change point, deduplicated, labelled, linked |
 | `nightly_publish.py` | Pulls and pushes the `nightly-data` branch, replaces the `gh-pages` branch |
 | `nightly_window.py` | The reserved weekday window and the publishing context, judged in code |
@@ -50,14 +50,14 @@ recorded night of that series (CONV-304) and the job fails.
 | `nightly-data` | `ledger.jsonl`, the append-only results ledger, one commit per night | the workflow only |
 | `gh-pages` | the generated dashboard, one commit that every night replaces | the workflow only |
 
-Pages is served from `gh-pages` (repository settings: Pages, deploy from a branch) at
-<https://sirix.io/sirix/>: the organisation site `sirixdb.github.io` has the custom domain `sirix.io`, so
-this repository's project site is served below it. The address is `DASHBOARD_URL` in the workflow. The ledger on
-`nightly-data` is checked to be an append-only extension of the branch before it is pushed.
+Pages is served from `gh-pages` (repository settings: Pages, deploy from a branch). The dashboard
+address is configured by `DASHBOARD_URL` in the [workflow](../../../../.github/workflows/nightly-bench.yml).
+The ledger on `nightly-data` is checked to be an append-only extension of the branch before it is pushed.
 
 ## Running it by hand
 
-Commands run from the repository root. A dedicated machine's fingerprint must be in
+Commands run from the repository root. For the issue preview, set `DASHBOARD_URL` to the address
+configured in the workflow above. A dedicated machine's fingerprint must be in
 [`docs/bench/CONDITIONS.md`](../../../../docs/bench/CONDITIONS.md) before the recorder will measure; a hosted class starts its own baseline:
 
 ```bash
@@ -72,7 +72,7 @@ pip install --require-hashes --no-deps -r bundles/sirix-query/bench/nightly/requ
 python3 bundles/sirix-query/bench/nightly/nightly_analysis.py --ledger /tmp/ledger.jsonl --out /tmp/analysis.json
 python3 bundles/sirix-query/bench/nightly/nightly_dashboard.py --analysis /tmp/analysis.json --out /tmp/site
 python3 bundles/sirix-query/bench/nightly/nightly_issues.py --analysis /tmp/analysis.json --dry-run \
-    --repository sirixdb/sirix --dashboard https://sirix.io/sirix/
+    --repository sirixdb/sirix --dashboard "$DASHBOARD_URL"
 ```
 
 `nightly_run.py` exits 4 when a series is short of its processes and 5 when the night is already in the

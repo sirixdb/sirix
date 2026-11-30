@@ -98,7 +98,7 @@ class SirixVerticleJsonTest {
                     .putHeader(HttpHeaders.AUTHORIZATION.toString(), "Bearer $accessToken")
                     .putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/json")
                     .sendBuffer(Buffer.buffer("{\"preserved\":true}")).coAwait()
-                assertEquals(200, created.statusCode())
+                assertEquals(201, created.statusCode())
                 val before = client.getAbs("$server$serverPath")
                     .putHeader(HttpHeaders.AUTHORIZATION.toString(), "Bearer $accessToken").send().coAwait()
                 assertEquals(200, before.statusCode())
@@ -177,7 +177,7 @@ class SirixVerticleJsonTest {
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, httpResponse.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                 }
 
                 val url = "$server"
@@ -273,7 +273,7 @@ class SirixVerticleJsonTest {
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, httpResponse.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                 }
 
                 // Cat-1: post-fusion (iter#32) the value 2.33 (3rd element of foo array)
@@ -371,7 +371,7 @@ class SirixVerticleJsonTest {
                 .sendBuffer(Buffer.buffer("{}")).coAwait()
 
         testContext.verify {
-            assertEquals(200, httpPutResponseJson.statusCode())
+            assertEquals(201, httpPutResponseJson.statusCode())
         }
 
         val httpDeleteResponseJson = client.deleteAbs("$server/database/resource").putHeader(
@@ -436,7 +436,7 @@ class SirixVerticleJsonTest {
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, httpResponse.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                 }
 
                 // Cat-1: post-fusion (iter#32) the value 2.33 (3rd element of foo array)
@@ -558,7 +558,7 @@ class SirixVerticleJsonTest {
                         .sendBuffer(Buffer.buffer("{}")).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, httpPutResponseJson.statusCode())
+                    assertEquals(201, httpPutResponseJson.statusCode())
                 }
 
                 val httpDeleteResponseJson = client.deleteAbs("$server/database").putHeader(
@@ -609,7 +609,7 @@ class SirixVerticleJsonTest {
                         .sendBuffer(Buffer.buffer(json)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, httpPutResponseJson.statusCode())
+                    assertEquals(201, httpPutResponseJson.statusCode())
                 }
 
                 // First request: get first 5 elements with metadata
@@ -834,7 +834,7 @@ class SirixVerticleJsonTest {
                         .sendBuffer(Buffer.buffer("{}")).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, httpResponseJson.statusCode())
+                    assertEquals(201, httpResponseJson.statusCode())
                 }
 
                 httpResponseJson =
@@ -845,7 +845,7 @@ class SirixVerticleJsonTest {
                         .sendBuffer(Buffer.buffer("{}")).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, httpResponseJson.statusCode())
+                    assertEquals(201, httpResponseJson.statusCode())
                 }
 
                 httpResponseXml = client.putAbs("$server/database2/resource1").putHeader(
@@ -855,7 +855,7 @@ class SirixVerticleJsonTest {
                     .sendBuffer(Buffer.buffer("<root/>")).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, httpResponseXml.statusCode())
+                    assertEquals(201, httpResponseXml.statusCode())
                 }
 
                 httpResponseXml = client.putAbs("$server/database3").putHeader(
@@ -950,7 +950,7 @@ class SirixVerticleJsonTest {
                         response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, response.statusCode())
                 }
 
                 val hashCode = response.getHeader(HttpHeaders.ETAG.toString())
@@ -1333,7 +1333,7 @@ class SirixVerticleJsonTest {
                         response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, response.statusCode())
                 }
 
                 response = client.getAbs("$server$serverPath").putHeader(
@@ -1402,7 +1402,7 @@ class SirixVerticleJsonTest {
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, httpResponse.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                 }
 
                 httpResponse =
@@ -1491,7 +1491,7 @@ class SirixVerticleJsonTest {
                         response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, response.statusCode())
                 }
 
                 val hashCode = response.getHeader(HttpHeaders.ETAG.toString())
@@ -1564,7 +1564,7 @@ class SirixVerticleJsonTest {
                         response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, response.statusCode())
                 }
 
                 // Cat-1: post-fusion (iter#32) the value 2.33 (3rd element of foo array)
@@ -1860,7 +1860,7 @@ class SirixVerticleJsonTest {
                         response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, response.statusCode())
                 }
 
                 response = client.headAbs("$server$serverPath?nodeId=4").putHeader(
@@ -1935,7 +1935,7 @@ class SirixVerticleJsonTest {
                         response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, response.statusCode())
                 }
 
                 // Cat-1: post-fusion (iter#32) the value 2.33 (3rd element of foo array)
@@ -2041,7 +2041,7 @@ class SirixVerticleJsonTest {
                         response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, response.statusCode())
                 }
 
                 val expectQueryResult = """
@@ -2095,7 +2095,7 @@ class SirixVerticleJsonTest {
                     .putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/json")
                     .sendBuffer(Buffer.buffer(json)).coAwait()
 
-                testContext.verify { assertEquals(200, httpResponse.statusCode()) }
+                testContext.verify { assertEquals(201, httpResponse.statusCode()) }
 
                 // First, get the data array directly with nodeId to find structure
                 // Get root first to find data array nodeKey
@@ -2209,7 +2209,7 @@ class SirixVerticleJsonTest {
                     .putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/json")
                     .sendBuffer(Buffer.buffer(json)).coAwait()
 
-                testContext.verify { assertEquals(200, httpResponse.statusCode()) }
+                testContext.verify { assertEquals(201, httpResponse.statusCode()) }
 
                 // Get history to find revision number
                 httpResponse = client.getAbs("$server/historical-test/array-resource/history")

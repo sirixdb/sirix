@@ -97,7 +97,7 @@ final class HashDefaultOffStoreTest {
   private static HashType created(final HashType configured, final HashType option) {
     final String query = option == null
         ? "jn:store('" + DATABASE + "','" + RESOURCE + "','[1,2,3]')"
-        : "jn:store('" + DATABASE + "','" + RESOURCE + "','[1,2,3]',true(),{'hashType':'" + option.name() + "'})";
+        : "jn:store('" + DATABASE + "','" + RESOURCE + "','[1,2,3]', {'hashType':'" + option.name() + "'})";
     try (final var store = store(configured);
         final var ctx = SirixQueryContext.createWithJsonStore(store);
         final var chain = SirixCompileChain.createWithJsonStore(store)) {

@@ -39,7 +39,7 @@ final class StoreResourceNameTest {
       run(chain, context, "xn:store('created','products'," + a + ")");
       assertEquals(List.of("products"), resources(store, "created"));
       assertEquals("<a/>", run(chain, context, "xn:doc('created','products')"));
-      run(chain, context, "xn:store('missing','products'," + a + ",false())");
+      run(chain, context, "xn:store('missing','products'," + a + ")");
       assertEquals(List.of("products"), resources(store, "missing"));
       assertEquals("<a/>", run(chain, context, "xn:doc('missing','products')"));
       // Storing another name into the existing database adds it (#1384).
@@ -47,7 +47,7 @@ final class StoreResourceNameTest {
       assertEquals(List.of("orders", "products"), resources(store, "created"));
       assertEquals("<b/>", run(chain, context, "xn:doc('created','orders')"));
       // Appending to an existing collection.
-      run(chain, context, "xn:store('created','customers'," + c + ",false())");
+      run(chain, context, "xn:store('created','customers'," + c + ")");
       assertEquals(List.of("customers", "orders", "products"), resources(store, "created"));
       assertEquals("<c/>", run(chain, context, "xn:doc('created','customers')"));
     }
@@ -63,14 +63,14 @@ final class StoreResourceNameTest {
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       run(chain, context, "xn:store('unnamed',()," + one + ")");
       assertEquals(List.of("resource1"), resources(store, "unnamed"));
-      run(chain, context, "xn:store('unnamed',()," + one + ",false())");
+      run(chain, context, "xn:store('unnamed',()," + one + ")");
       assertEquals(List.of("resource", "resource1"), resources(store, "unnamed"));
-      // "resource" is now taken, and a taken name is refused whatever $create-new says (#1384).
+      // "resource" is now taken, and a taken name is refused (#1384).
       final QueryException refused =
           assertThrows(QueryException.class, () -> run(chain, context, "xn:store('unnamed',()," + one + ")"));
       assertEquals(XMLFun.ERR_RESOURCE_EXISTS, refused.getCode(), refused.getMessage());
       assertEquals(List.of("resource", "resource1"), resources(store, "unnamed"));
-      run(chain, context, "xn:store('unnamed-missing',()," + one + ",false())");
+      run(chain, context, "xn:store('unnamed-missing',()," + one + ")");
       assertEquals(List.of("resource1"), resources(store, "unnamed-missing"));
       for (final String name : List.of("'ignored'", "()")) {
         final String collection = name.equals("()")
@@ -78,18 +78,18 @@ final class StoreResourceNameTest {
             : "several-named";
         run(chain, context, "xn:store('" + collection + "'," + name + "," + several + ")");
         assertEquals(List.of("resource1", "resource2"), resources(store, collection));
-        run(chain, context, "xn:store('" + collection + "'," + name + "," + several + ",false())");
+        run(chain, context, "xn:store('" + collection + "'," + name + "," + several + ")");
         assertEquals(List.of("resource1", "resource2", "resource3", "resource4"), resources(store, collection));
         assertEquals("<a/>", run(chain, context, "xn:doc('" + collection + "','resource3')"));
         assertEquals("<b/>", run(chain, context, "xn:doc('" + collection + "','resource4')"));
       }
-      run(chain, context, "xn:store('several-missing','ignored'," + several + ",false())");
+      run(chain, context, "xn:store('several-missing','ignored'," + several + ")");
       assertEquals(List.of("resource1", "resource2"), resources(store, "several-missing"));
       final String three = representation.formatted("(<a/>,<b/>,<c/>)");
       run(chain, context, "xn:store('three','ignored'," + three + ")");
       assertEquals(List.of("resource1", "resource2", "resource3"), resources(store, "three"));
       assertEquals("<c/>", run(chain, context, "xn:doc('three','resource3')"));
-      run(chain, context, "xn:store('three','ignored'," + three + ",false())");
+      run(chain, context, "xn:store('three','ignored'," + three + ")");
       assertEquals(List.of("resource1", "resource2", "resource3", "resource4", "resource5", "resource6"),
           resources(store, "three"));
       assertEquals("<c/>", run(chain, context, "xn:doc('three','resource6')"));

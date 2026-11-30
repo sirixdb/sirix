@@ -7,12 +7,17 @@ import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import io.sirix.access.MutationGate
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.User
+import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
+import io.sirix.api.ResourceReplacement
 import io.sirix.api.ResourceSession
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
@@ -29,32 +34,60 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          * Create [resPathName], or replace it when it already exists. Creating needs only the CREATE
          * role the route checked. Replacing discards the resource's history, so it also needs MODIFY
          * and DELETE on [databaseName], both checked before anything is removed (REST-210, #1477).
+         *
+         * A replacement is atomic (TXN-405): the content is written under the staging name
+         * [ResourceReplacement.stagedResourceName] that [block] is handed, and only a complete,
+         * durable resource is published over the target. Publication failures and crash recovery
+         * follow [ResourceReplacement]. [preconditions] are evaluated inside the resource's hold, after authorization and
+         * before anything is read from the body, written or removed (REST-217); [onOutcome] is
+         * called there too, with `true` for a creation, so the caller can answer 201 or 200. A
+         * replacement's MODIFY and DELETE are checked before the precondition is evaluated, so an
+         * unauthorized caller is answered 403 rather than 412.
          */
         fun <R> createAndWriteResource(
             database: Database<*>,
-            resConfig: ResourceConfiguration,
+            resConfig: (String) -> ResourceConfiguration,
             resPathName: String,
             user: VertxUser,
             databaseName: String,
-            block: suspend CoroutineScope.() -> R
+            preconditions: CreatePreconditions = CreatePreconditions.NONE,
+            onOutcome: (Boolean) -> Unit = {},
+            block: suspend CoroutineScope.(String) -> R
         ): R {
             MutationGate.acquireResource(database.databaseConfig.databaseFile, resPathName).use {
-                if (!database.createResource(resConfig)) {
-                    check(database.existsResource(resPathName)) { "Could not create resource '$resPathName'" }
+                val exists = database.existsResource(resPathName)
+                if (exists) {
+                    // Replacing discards a history, so MODIFY and DELETE are checked before the
+                    // precondition decides: an unauthorized caller is answered 403, not 412
+                    // (REST-210, REST-217).
                     Auth.checkIfAuthorized(user, databaseName, AuthRole.MODIFY)
                     Auth.checkIfAuthorized(user, databaseName, AuthRole.DELETE)
-                    database.removeResource(resPathName)
-                    check(database.createResource(resConfig)) { "Could not create resource '$resPathName'" }
                 }
-                try {
-                    return runBlocking(block = block)
-                } catch (failure: Exception) {
-                    try {
-                        database.removeResource(resPathName)
-                    } catch (cleanup: Exception) {
-                        failure.addSuppressed(cleanup)
+                preconditions.check(resPathName, exists)
+                onOutcome(!exists)
+                if (!exists) {
+                    check(database.createResource(resConfig(resPathName))) {
+                        "Could not create resource '$resPathName'"
                     }
-                    throw failure
+                    try {
+                        return runBlocking { block(resPathName) }
+                    } catch (failure: Exception) {
+                        try {
+                            database.removeResource(resPathName)
+                        } catch (cleanup: Exception) {
+                            failure.addSuppressed(cleanup)
+                        }
+                        throw failure
+                    }
+                }
+                database.beginResourceReplacement(resPathName).use { replacement ->
+                    val staged = replacement.stagedResourceName()
+                    check(database.createResource(resConfig(staged))) {
+                        "Could not stage the replacement of resource '$resPathName'"
+                    }
+                    val result = runBlocking { block(staged) }
+                    replacement.publish()
+                    return result
                 }
             }
         }
@@ -88,6 +121,68 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
     }
 
+    /**
+     * `POST /{database}` (REST-101 `createMultipleResources`): creates the database when it is
+     * missing and imports every uploaded file of the multipart request as a resource named after
+     * that file. The route's body handler has already staged the parts, so the request stream is
+     * not read here; that handler also releases the staged files when the response ends, on
+     * success and on failure alike (REST-210).
+     *
+     * An upload name becomes a filesystem path component, so it is validated like a path parameter
+     * before accessing the database filesystem (REST-202). The operation declares `hashType`
+     * (REST-216) and `useDeweyIDs`; both are read before the database is created. A request refused
+     * for an unsupported value creates nothing, and both apply to every resource of the request. Files are
+     * imported in order under the create-or-replace policy of [createAndWriteResource], which
+     * removes a file's own half-built resource when its import fails. The route is therefore
+     * ordered rather than atomic across files: a file that replaced an existing resource has
+     * already discarded that resource's history, which no compensation can restore.
+     */
+    suspend fun handleUploads(ctx: RoutingContext): Route {
+        // The route binds `:database`, so the parameter is always present.
+        val databaseName = ctx.pathParam("database")
+        PathValidation.validatePathParam(databaseName, "database")
+
+        val uploads = ctx.fileUploads()
+        // One pass validates every resource name before accessing the database (REST-202) and keeps
+        // it for the import below. Indexed loops: no iterator or lambda per upload.
+        val resourceNames = ArrayList<String>(uploads.size)
+        for (index in uploads.indices) {
+            // A part without a file name cannot name a resource; the blank rejection names it.
+            val fileName = uploads[index].fileName() ?: ""
+            PathValidation.validatePathParam(fileName, "resource")
+            resourceNames.add(fileName)
+        }
+
+        val hashKind = HashType.valueOf((ctx.queryParam("hashType").getOrNull(0) ?: "NONE").uppercase())
+        val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+
+        val dbFile = location.resolve(databaseName)
+        createDatabaseIfNotExists(dbFile, ctx.vertx().orCreateContext)
+
+        val user = ctx.get<VertxUser>("user")!!
+        withContext(Dispatchers.IO) {
+            openDatabase(dbFile, SirixDBUser.create(ctx)).use { database ->
+                for (index in uploads.indices) {
+                    val upload = uploads[index]
+                    val resPathName = resourceNames[index]
+                    val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                        ResourceConfiguration.Builder(name)
+                            .hashKind(hashKind)
+                            .useDeweyIDs(useDeweyIDs)
+                            .build()
+                    }
+                    createAndWriteResource(database, resConfigOf, resPathName, user, databaseName) { target ->
+                        database.beginResourceSession(target).use { manager ->
+                            insertUploadedResource(manager, Path.of(upload.uploadedFileName()))
+                        }
+                    }
+                }
+            }
+        }
+        ctx.response().setStatusCode(201).end()
+        return ctx.currentRoute()!!
+    }
+
     suspend fun prepareDatabasePath(dbFile: Path, context: Context): DatabaseConfiguration? {
 
         return context.executeBlocking {
@@ -106,9 +201,17 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         ctx: RoutingContext
     ) {
         val dbFile = location.resolve(databaseName)
-        val context = ctx.vertx().orCreateContext
         ctx.request().pause()
-        createDatabaseIfNotExists(dbFile, context)
+        withContext(Dispatchers.IO) {
+            if (!Databases.existsDatabase(dbFile)) {
+                MutationGate.acquireDatabase(dbFile).use {
+                    if (!Databases.existsDatabase(dbFile)) {
+                        CreatePreconditions.of(ctx).check(resPathName, false)
+                        createDatabase(DatabaseConfiguration(dbFile))
+                    }
+                }
+            }
+        }
         // DON'T resume here - let insertResource/shredder handle resume AFTER setting up handlers
         insertResource(dbFile, resPathName, ctx)
     }
@@ -129,4 +232,10 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     abstract suspend fun insertResource(dbFile: Path?, resPathName: String, ctx: RoutingContext)
     abstract fun serializeResource(manager: T, routingContext: RoutingContext): Buffer
     abstract fun createDatabase(dbConfig: DatabaseConfiguration?)
+
+    /** Opens the database of this handler's type for [user]; the caller closes it. */
+    protected abstract fun openDatabase(dbFile: Path, user: User): Database<T>
+
+    /** Imports one file staged by the route's body handler into [manager] as its first child. */
+    protected abstract fun insertUploadedResource(manager: T, file: Path)
 }

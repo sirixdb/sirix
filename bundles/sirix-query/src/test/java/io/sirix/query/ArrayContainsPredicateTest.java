@@ -207,7 +207,7 @@ final class ArrayContainsPredicateTest {
     try (var store = BasicJsonDBStore.newBuilder().location(dbDir).build();
         var ctx = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
-      new Query(chain, "jn:store('" + DB + "','" + resource + "','" + sb + "',false())").evaluate(ctx);
+      new Query(chain, "jn:store('" + DB + "','" + resource + "','" + sb + "')").evaluate(ctx);
     }
     assertEquals(expectedDrama, count(resource, "some $g in $m.genres[] satisfies $g eq 'Drama'", true),
         "a string inside a NESTED array element must not satisfy membership in the "

@@ -473,8 +473,8 @@ machines.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [bench_trend.py](../bundles/sirix-query/bench/common/bench_trend.py) `nightly_series`, `state_of`, `is_informational`, `report`; the nightly recorder and publisher in [bench/nightly](../bundles/sirix-query/bench/nightly/README.md): `nightly_run.py` `run_night`, `nightly_analysis.py` `analyse`, `actionable`, `nightly_window.py` `verdict`, `publish_context`, `nightly_publish.py`, `nightly_issues.py` `open_issues`, `nightly_dashboard.py`; the workflow [nightly-bench.yml](../.github/workflows/nightly-bench.yml); [DEVELOPMENT.md](../docs/DEVELOPMENT.md#the-nightly-tier).
-- **Verified by:** [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py) `QuartileTest`, `StateTest`, `SeriesTest`, `ReportTest`, `ZeroLevelTest`, `HostedRunnerTest`; in [bench/nightly](../bundles/sirix-query/bench/nightly): `test_nightly_run.py`, `test_nightly_analysis.py` (`CpuClassTest`), `test_nightly_window.py` (including the workflow's cron against the window on every day of three years), `test_nightly_publish.py`, `test_nightly_issues.py`, `test_nightly_dashboard.py`.
+- **Code:** [bench_trend.py](../bundles/sirix-query/bench/common/bench_trend.py) `nightly_series`, `state_of`, `is_informational`, `report`; the nightly recorder and publisher in [bench/nightly](../bundles/sirix-query/bench/nightly/README.md): `nightly_run.py` `run_night`, `nightly_analysis.py` `analyse`, `actionable`, `series_labels`, `nightly_window.py` `verdict`, `publish_context`, `nightly_publish.py`, `nightly_issues.py` `open_issues`, `nightly_dashboard.py`; the workflow [nightly-bench.yml](../.github/workflows/nightly-bench.yml); [DEVELOPMENT.md](../docs/DEVELOPMENT.md#the-nightly-tier).
+- **Verified by:** [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py) `QuartileTest`, `StateTest`, `SeriesTest`, `ReportTest`, `ZeroLevelTest`, `HostedRunnerTest`; in [bench/nightly](../bundles/sirix-query/bench/nightly): `test_nightly_run.py`, `test_nightly_analysis.py` (`CpuClassTest`, `LabelTest`), `test_nightly_window.py` (including the workflow's cron against the window on every day of three years), `test_nightly_publish.py`, `test_nightly_issues.py`, `test_nightly_dashboard.py` (including `DashboardLabelTest` for label and anchor compatibility).
 - **Evidence class:** code+test (local execution on constructed histories, historical mutation results and pending remeasurement recorded in [MUTATION_DISPOSITIONS.md](../bundles/sirix-query/bench/common/MUTATION_DISPOSITIONS.md); the `Benchmark protocol tooling` CI job arrives with the same change and has not reported for this baseline)
 - **Gap/note:** A scheduled workflow now runs the nightly on GitHub-hosted runners (stage 1): CPU time and allocation per operation of a curated JMH set, judged here; wall-clock time recorded as information. No night had been recorded when this text was written, so the constants below have not met real nightly data; they are to be re-examined, in a change of their own, once the first window of nights exists. Wall-clock time on a dedicated benchmark machine (stage 2) is not scheduled by this requirement: it will be a second runner kind and its own conditions. Apache Otava runs beside the rule and is advisory; adopting it as the judge needs a decision recorded here and is not made. The workflow has not yet run on `main`, so the CPU-time noise of a hosted runner against the 2% bound is unmeasured. Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class (CONV-303), not by its kernel or image. Decided by the maintainer on 2026-11-28: each CPU class of the hosted pool is a series of its own (CONV-303 automatic class baseline); the dashboard draws the classes separately and never joins them.
 
@@ -532,6 +532,24 @@ existing issue, open or closed, covering a change placed within a week of it, an
 the commit range between the last night at the old level and the first at the new one and MUST
 state both answers. Issues MUST NOT be opened from a fork or from any run other than a scheduled or
 dispatched run of the default branch.
+
+**Labels.** A series is identified by its full name, `Class.method{name=value,…}` with every parameter
+the ledger records, sorted by name; the ledger, the series identifier, the marker an issue carries,
+the page's anchors and `analysis.json` keep that identity unchanged. The dashboard MUST name a series
+by its *label* instead, so that fixed configuration does not bury the benchmark. Regression issues
+keep their existing title and body format:
+
+- the label is the recorded benchmark name, `Class.method`, followed by `{name=value,…}`
+  of the parameters whose value is not the same in every parameter set of that method in the
+  analysis, sorted by name. A parameter that only some sets record counts as differing and is shown
+  only where it is recorded. A method with a single parameter set has no braces;
+- labels MUST be unique: two parameter sets of one method differ in a shown parameter;
+- a label depends only on the series of the analysis, not on their order, so the same ledger renders
+  the same text; a label MAY change when a series with another parameter value is added, as the
+  identity does not;
+- wherever the label differs from the full name, the full name MUST stay available beside it (a
+  tooltip or a detail row on the page), and the label MUST NOT replace it
+  in `analysis.json`.
 
 **Window.** Nothing public MUST be committed, pushed, deployed or opened by the nightly tier between
 04:00 and 17:30 Europe/Berlin on Monday to Friday, local time, whatever the offset from UTC. The

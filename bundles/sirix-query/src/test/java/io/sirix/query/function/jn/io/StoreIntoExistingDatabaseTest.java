@@ -36,9 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * {@code jn:store} and {@code jn:load} into an existing database (#1384): a free resource name adds
- * the resource; a name that is taken is refused with {@code SIRIXDBF0006} and nothing is written,
- * whatever {@code $create-new} says. No call drops the database or replaces a resource in place,
- * and every other resource keeps its content, revisions and indexes.
+ * the resource; a name that is taken is refused with {@code SIRIXDBF0006} and nothing is written.
+ * No call drops the database or replaces a resource in place, and every other resource keeps its
+ * content, revisions and indexes.
  */
 final class StoreIntoExistingDatabaseTest {
   private static final String OTHER = "jn:doc('db','other')";
@@ -67,14 +67,12 @@ final class StoreIntoExistingDatabaseTest {
       final String input = "(for $v in jn:doc('inputs','values')[] return $v)";
       // The singleton is one item that is not represented as one string, so it must still reach the
       // NAMED target: a taken name is refused instead of the item landing on an automatic name.
-      for (final String flag : new String[] {"", ",true()", ",false()"}) {
-        final QueryException refused = assertThrows(QueryException.class,
-            () -> run(chain, context, "jn:" + function + "('db','first'," + input + flag + ")"), flag);
-        assertEquals(JNFun.ERR_RESOURCE_EXISTS, refused.getCode(), flag);
-        assertEquals("SIRIXDBF0006", refused.getCode().getLocalName());
-        assertEquals(2, revisions(store, "first"), flag);
-        assertEquals(List.of("first", "other"), resources(store), flag);
-      }
+      final QueryException refused = assertThrows(QueryException.class,
+          () -> run(chain, context, "jn:" + function + "('db','first'," + input + ")"));
+      assertEquals(JNFun.ERR_RESOURCE_EXISTS, refused.getCode());
+      assertEquals("SIRIXDBF0006", refused.getCode().getLocalName());
+      assertEquals(2, revisions(store, "first"));
+      assertEquals(List.of("first", "other"), resources(store));
       run(chain, context, "jn:" + function + "('db','added'," + input + ")");
       assertEquals("{\"v\":\"new\"}", run(chain, context, "jn:doc('db','added')"));
       assertEquals(1, revisions(store, "added"));
@@ -87,36 +85,33 @@ final class StoreIntoExistingDatabaseTest {
   @ParameterizedTest
   @ValueSource(strings = {"store", "load"})
   void aNewResourceNameAddsTheResourceAndKeepsTheRest(final String function) {
-    for (final String flag : new String[] {"", ",true()", ",false()"}) {
-      withDatabase(function + flag, (chain, context, store) -> {
-        final Witness before = witness(chain, context, store);
-        run(chain, context, call(function, "'added'", "new", flag));
-        assertEquals(List.of("added", "first", "other"), resources(store));
-        assertEquals("{\"v\":\"new\"}", run(chain, context, "jn:doc('db','added')"));
-        assertEquals(before, witness(chain, context, store), function + flag);
-      });
-    }
+    withDatabase(function, (chain, context, store) -> {
+      final Witness before = witness(chain, context, store);
+      run(chain, context, call(function, "'added'", "new"));
+      assertEquals(List.of("added", "first", "other"), resources(store));
+      assertEquals("{\"v\":\"new\"}", run(chain, context, "jn:doc('db','added')"));
+      assertEquals(before, witness(chain, context, store), function);
+    });
   }
 
   /**
    * A name that is already taken is refused with {@code SIRIXDBF0006} and nothing is written, for
-   * every spelling of {@code $create-new}: these functions never replace a resource in place.
+   * these functions never replace a resource in place; replacing one is
+   * {@code jn:replace-resource}/{@code xn:replace-resource}.
    */
   @ParameterizedTest
   @ValueSource(strings = {"store", "load"})
-  void anExistingNameIsRefusedUnchangedWhateverCreateNewSays(final String function) {
-    for (final String flag : new String[] {"", ",true()", ",false()"}) {
-      withDatabase(function + flag, (chain, context, store) -> {
-        final Witness before = witness(chain, context, store);
-        final QueryException refused = assertThrows(QueryException.class,
-            () -> run(chain, context, call(function, "'first'", "new", flag)), function + flag);
-        assertEquals(JNFun.ERR_RESOURCE_EXISTS, refused.getCode(), refused.getMessage());
-        assertEquals(List.of("first", "other"), resources(store), function + flag);
-        assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"), function + flag);
-        assertEquals(2, revisions(store, "first"), function + flag);
-        assertEquals(before, witness(chain, context, store), function + flag);
-      });
-    }
+  void anExistingNameIsRefusedUnchanged(final String function) {
+    withDatabase(function, (chain, context, store) -> {
+      final Witness before = witness(chain, context, store);
+      final QueryException refused =
+          assertThrows(QueryException.class, () -> run(chain, context, call(function, "'first'", "new")), function);
+      assertEquals(JNFun.ERR_RESOURCE_EXISTS, refused.getCode(), refused.getMessage());
+      assertEquals(List.of("first", "other"), resources(store), function);
+      assertEquals("{\"v\":\"first-2\"}", run(chain, context, "jn:doc('db','first')"), function);
+      assertEquals(2, revisions(store, "first"), function);
+      assertEquals(before, witness(chain, context, store), function);
+    });
   }
 
   @ParameterizedTest
@@ -141,7 +136,7 @@ final class StoreIntoExistingDatabaseTest {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory.resolve("fresh")).build();
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
-      run(chain, context, call(function, "'first'", "new", ",false()").replace("'db'", "'created'"));
+      run(chain, context, call(function, "'first'", "new").replace("'db'", "'created'"));
       assertEquals("{\"v\":\"new\"}", run(chain, context, "jn:doc('created','first')"));
     }
   }
@@ -150,9 +145,9 @@ final class StoreIntoExistingDatabaseTest {
   @Test
   void loadReturnsTheCollectionItLoadedInto() {
     withDatabase("load-result", (chain, context, store) -> {
-      assertEquals("true", run(chain, context, "exists(" + call("load", "'added'", "new", "") + ")"));
+      assertEquals("true", run(chain, context, "exists(" + call("load", "'added'", "new") + ")"));
       assertEquals("true",
-          run(chain, context, "exists(" + call("load", "'first'", "new", "").replace("'db'", "'created'") + ")"));
+          run(chain, context, "exists(" + call("load", "'first'", "new").replace("'db'", "'created'") + ")"));
     });
   }
 
@@ -170,7 +165,7 @@ final class StoreIntoExistingDatabaseTest {
       final Path database = store.databaseDirectory("db");
       final Thread caller;
       try (var gate = MutationGate.acquireDatabase(database)) {
-        caller = new Thread(() -> run(chain, context, call(function, "'added'", "new", "")));
+        caller = new Thread(() -> run(chain, context, call(function, "'added'", "new")));
         caller.start();
         // Without the hold the caller would create the database now; with it, it parks.
         while (caller.getState() != Thread.State.WAITING && caller.isAlive()) {
@@ -204,8 +199,8 @@ final class StoreIntoExistingDatabaseTest {
           : source.toUri().toString();
       if ("load".equals(function)) {
         final Str uri = new Str(argument);
-        new Load(true).execute(null, context, new Sequence[] {new Str("db"), new Str("named"), uri});
-        new Load(true).execute(null, context, new Sequence[] {new Str("db"), null, new ItemSequence(uri, uri)});
+        new Load(Load.LOAD).execute(null, context, new Sequence[] {new Str("db"), new Str("named"), uri});
+        new Load(Load.LOAD).execute(null, context, new Sequence[] {new Str("db"), null, new ItemSequence(uri, uri)});
       } else {
         new Query(chain, "jn:store('db','named','" + argument + "')").evaluate(context);
         new Query(chain, "jn:store('db',(),('" + argument + "','" + argument + "'))").evaluate(context);
@@ -237,7 +232,7 @@ final class StoreIntoExistingDatabaseTest {
     withDatabase("empty-" + input.length(), (chain, context, store) -> {
       run(chain, context, "jn:store('db','source','[\"\"]')");
       final Witness before = witness(chain, context, store);
-      run(chain, context, "jn:store('db','empty',(" + input + "),true(),{\"useConventionalValidTime\":true()})");
+      run(chain, context, "jn:store('db','empty',(" + input + "), {\"useConventionalValidTime\":true()})");
       final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("empty");
       assertEquals(0, session.activeTrxCount());
       assertEquals(1, session.getMostRecentRevisionNumber());
@@ -246,11 +241,9 @@ final class StoreIntoExistingDatabaseTest {
       try (final var reader = session.beginNodeReadOnlyTrx()) {
         assertFalse(reader.moveToFirstChild());
       }
-      for (final String flag : List.of("", ",true()", ",false()")) {
-        final QueryException refusal =
-            assertThrows(QueryException.class, () -> run(chain, context, "jn:store('db','first',''" + flag + ")"));
-        assertEquals(JNFun.ERR_RESOURCE_EXISTS, refusal.getCode());
-      }
+      final QueryException refusal =
+          assertThrows(QueryException.class, () -> run(chain, context, "jn:store('db','first','')"));
+      assertEquals(JNFun.ERR_RESOURCE_EXISTS, refusal.getCode());
       assertEquals(before, witness(chain, context, store));
     });
   }
@@ -265,11 +258,11 @@ final class StoreIntoExistingDatabaseTest {
         run(chain, context, "jn:find-path-index(" + OTHER + ",'/v')"));
   }
 
-  private String call(final String function, final String resource, final String file, final String flag) {
+  private String call(final String function, final String resource, final String file) {
     final String input = "store".equals(function)
         ? "'{\"v\":\"" + file + "\"}'"
         : "'" + content.resolve(file + ".json").toUri() + "'";
-    return "jn:" + function + "('db'," + resource + "," + input + flag + ")";
+    return "jn:" + function + "('db'," + resource + "," + input + ")";
   }
 
   private interface Body {
@@ -284,7 +277,7 @@ final class StoreIntoExistingDatabaseTest {
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
       run(chain, context, "jn:store('db','first','{\"v\":\"first-1\"}')");
-      run(chain, context, "jn:store('db','other','{\"v\":\"other-1\"}',false())");
+      run(chain, context, "jn:store('db','other','{\"v\":\"other-1\"}')");
       run(chain, context, "replace json value of jn:doc('db','first').v with 'first-2'");
       run(chain, context, "replace json value of " + OTHER + ".v with 'other-2'");
       run(chain, context,

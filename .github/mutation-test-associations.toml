@@ -32,7 +32,7 @@ tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDisc
 
 [[association]]
 class = "io.sirix.access.ResourceConfiguration"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.format.FormatVersionBaselineTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.format.FormatVersionBaselineTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest"]
 
 # The release contract exercises refused and admitted grouping through every public compiler
 # factory, including cold reopen; its name spans these entry points.
@@ -59,7 +59,11 @@ tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.AbstractResourceSession"
+tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest"]
 
 # FMT-209 spans public lifecycle operations and kind-local revision-root metadata.
 [[association]]
@@ -130,11 +134,11 @@ tests = ["io.sirix.query.json.JsonDBDocumentTest"]
 # suites; the JSON collection's URI acquisition is specified by LoadSourceAcquisitionTest.
 [[association]]
 class = "io.sirix.query.function.jn.io.Load"
-tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest"]
+tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.function.jn.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.io.Load"
-tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest"]
+tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]
 
 [[association]]
 class = "io.sirix.query.function.FreeResourceName"
@@ -142,32 +146,34 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.MutationAuthorization"
-tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest"]
+tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest"]
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest"]
+tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
 class = "io.sirix.query.node.XmlDBCollectionImpl"
-tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest"]
+tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest"]
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
 tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest"]
 
+# REST-101 createMultipleResources / REST-210: the multipart bulk-creation contract of these
+# classes is specified by one suite whose name matches none of them.
 [[association]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
-tests = ["io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest"]
+tests = ["io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.XmlCreateUploadCleanupTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlCreate"
-tests = ["io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.PutResourceLifecycleTest"]
+tests = ["io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonCreate"
-tests = ["io.sirix.rest.crud.PutResourceLifecycleTest"]
+tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.AuthCheckingJsonDBCollection"
@@ -179,11 +185,11 @@ tests = ["io.sirix.rest.crud.CollectionImportAuthorizationTest"]
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.crud.PutResourceLifecycleTest"]
+tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
-tests = ["io.sirix.rest.crud.PutResourceLifecycleTest"]
+tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
 
 # Explicit REST-210 error-code evidence for both namespace definitions.
 [[association]]
@@ -346,3 +352,66 @@ tests = ["io.sirix.io.DurableFilesTest"]
 [[association]]
 class = "io.sirix.io.ChannelOpener"
 tests = ["io.sirix.io.DurableFilesTest", "io.sirix.io.PosixDirectoryBarriersTest"]
+
+# Store/replace/drop API without $create-new (docs/STORE_LOAD_FUNCTIONS_SPEC.md, TXN-405): the
+# atomic replacement and the retired flag are specified by these suites.
+[[association]]
+class = "io.sirix.access.ReplacementNames"
+tests = ["io.sirix.access.ResourceReplacementTest"]
+
+[[association]]
+class = "io.sirix.query.function.RetiredStoreFlag"
+tests = ["io.sirix.query.function.RetiredStoreFlagTest"]
+
+[[association]]
+class = "io.sirix.query.function.ResourceReplacements"
+tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.io.ReplaceResource"
+tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.io.ReplaceResourceFrom"
+tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.io.DropResource"
+tests = ["io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest", "io.sirix.query.function.xml.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.CreatePreconditions"
+tests = ["io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.PutPreconditionHttpTest"]
+
+# Authorization and the drop functions (docs/STORE_LOAD_FUNCTIONS_SPEC.md, "Authorization"/"Drop").
+[[association]]
+class = "io.sirix.query.function.jn.io.DropResource"
+tests = ["io.sirix.query.function.jn.io.DropResourceTest", "io.sirix.query.function.ReplaceAndDropAuthorizationTest", "io.sirix.query.function.jn.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.io.ReplaceResource"
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.io.ReplaceResourceFrom"
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.io.Store"
+tests = ["io.sirix.query.function.jn.io.StoreLoadSignatureTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.io.Store"
+tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]
+
+[[association]]
+class = "io.sirix.query.json.BasicJsonDBStore"
+tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest"]
+
+[[association]]
+class = "io.sirix.query.node.XmlResourceOptions"
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest"]
+
+[[association]]
+class = "io.sirix.query.function.FunUtil"
+tests = ["io.sirix.query.function.RetiredStoreFlagTest"]

@@ -25,8 +25,13 @@ import io.sirix.query.function.sdb.SDBFun;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.Bool;
+import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.IntNumeric;
 import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jdm.type.AtomicType;
+import io.brackit.query.jdm.type.Cardinality;
+import io.brackit.query.jdm.type.SequenceType;
+import io.brackit.query.sequence.FunctionConversionSequence;
 
 import java.util.Arrays;
 
@@ -36,6 +41,12 @@ import java.util.Arrays;
  * 
  */
 public final class FunUtil {
+
+  private static final SequenceType DATE_TIME_ARGUMENT = new SequenceType(AtomicType.DATI, Cardinality.One);
+
+  public static DateTime getDateTime(final Sequence argument) {
+    return (DateTime) FunctionConversionSequence.asTypedSequence(DATE_TIME_ARGUMENT, argument, true);
+  }
 
   public static int getInt(Sequence[] params, int pos, String parameterName, int defaultValue, int[] allowedValues,
       boolean required) throws QueryException {

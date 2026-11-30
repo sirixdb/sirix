@@ -48,6 +48,8 @@ import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerKind;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.FFILz4Compressor;
+import io.sirix.io.bytepipe.Encryptor;
+import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.node.NodeSerializerImpl;
 import io.sirix.node.interfaces.RecordSerializer;
 import io.sirix.settings.RegionCompressionType;
@@ -1024,7 +1026,29 @@ public final class ResourceConfiguration {
         jsonReader.beginObject();
         @SuppressWarnings("unchecked")
         final Class<ByteHandler> clazzName = (Class<ByteHandler>) Class.forName(jsonReader.nextName());
-        handlerList.add(ByteHandlerKind.getKind(clazzName).deserialize(jsonReader));
+        final ByteHandler handler = ByteHandlerKind.getKind(clazzName).deserialize(jsonReader);
+        if (handler instanceof Encryptor encryptor) {
+          final String resourceName = file.getFileName().toString();
+          final Path keyResource = DerivedIndexMaintainer.isDerivedResourceName(resourceName)
+              ? file.resolveSibling(
+                  resourceName.substring(0, resourceName.length() - DerivedIndexMaintainer.SUFFIX.length()))
+              : file;
+          final Path originalPath = encryptor.getResourcePath().toAbsolutePath().normalize();
+          final String originalName = originalPath.getFileName().toString();
+          final String currentName = keyResource.getFileName().toString();
+          if (!ReplacementNames.isReplacementName(originalName) && !ReplacementNames.isReplacementName(currentName)) {
+            handlerList.add(handler);
+          } else {
+            final boolean sameDatabase =
+                originalPath.getParent().toRealPath().equals(keyResource.toAbsolutePath().getParent().toRealPath());
+            handlerList.add(sameDatabase
+                && ReplacementNames.familyIdentity(originalName).equals(ReplacementNames.familyIdentity(currentName))
+                    ? new Encryptor(keyResource)
+                    : handler);
+          }
+        } else {
+          handlerList.add(handler);
+        }
         jsonReader.endObject();
       }
       jsonReader.endArray();
