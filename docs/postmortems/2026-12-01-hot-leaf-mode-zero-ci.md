@@ -74,3 +74,25 @@ and preserves allocation-free borrowing of owned projection bytes.
 
 Hosted Sonar analysis must be repeated by outer CI on the revised head; no remote analysis is
 published from this phase.
+
+## Follow-up: lesson fragment rejected by CI
+
+- Symptom / trigger: the Changelog fragments check in run 46535633287 rejected
+  `hot-leaf-mode-zero-ci.md` because its first line was a Markdown heading.
+- Root cause: the lesson was written as a standalone document, omitting the required
+  `kind: note` front matter. Its postmortem link also used the fragment directory rather than
+  the collected `docs/LESSONS.md` destination as its base.
+- Why verification missed it: the preceding CI fix ran Java, mutation and formatting checks but
+  did not run the fragment guard after adding the lesson.
+- Regression evidence: the workflow's exact command,
+  `python3 .github/scripts/changelog_fragments.py check --base-sha a3234a4b006205e8c2682200d30c8e9465e02e16`,
+  reproduced the missing-delimiter failure before the correction. The existing
+  `test_missing_front_matter_is_rejected` regression checks that format rule; the fragment suite
+  also exercises note collection. After the correction the guard passed, as did all 63 tests in
+  `python3 -m unittest discover -s .github/scripts/tests -p test_changelog_fragments.py`.
+- Scope: both `check` and release `collect` load all changelog and lesson fragments using the
+  same format contract. The audit found one invalid fragment among 30 changelog and 63 lesson
+  fragments; correcting its metadata preserves its note body for collection.
+- Lesson: validate new fragments with the guard and resolve links from their collected destination
+  (see [Lessons](../LESSONS.md)). Vision check: this restores the existing documentation contract
+  without changing storage behavior, writer defaults or measured paths.
