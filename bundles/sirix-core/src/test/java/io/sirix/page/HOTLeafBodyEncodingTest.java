@@ -333,6 +333,14 @@ final class HOTLeafBodyEncodingTest {
       final byte[] bad = NARROW_LENGTHS.clone();
       bad[change[0]] = (byte) change[1];
       assertThrows(IllegalStateException.class, () -> read(bad).close(), Arrays.toString(change));
+      final ByteArrayBytesIn image = new ByteArrayBytesIn(bad);
+      image.position(1);
+      assertThrows(IllegalStateException.class, () -> HOTProjectionImage.copyIfFits(image).prepareForCache(),
+          Arrays.toString(change));
+      final ByteArrayBytesIn fragment = new ByteArrayBytesIn(bad);
+      fragment.position(1);
+      assertThrows(IllegalStateException.class, () -> PageKind.deserializeHOTLeafFragment(fragment).close(),
+          Arrays.toString(change));
     }
   }
 
@@ -357,6 +365,52 @@ final class HOTLeafBodyEncodingTest {
                .validate(0, IndexType.PROJECTION);
     assertThrows(IllegalStateException.class, () -> HOTLeafBody.read(new ByteArrayBytesIn(new byte[2]), 3, 0, 2));
     assertThrows(IllegalStateException.class, () -> HOTLeafBody.read(new ByteArrayBytesIn(new byte[2]), 3, 1, 0));
+  }
+
+  /** FMT-211/212: expanded u16 slots must fit 65,536 bytes, including both length fields. */
+  @Test
+  void narrowLengthsCannotHideAnOversizedOrdinaryBody() {
+    final int count = 512;
+    for (final int valueBytes : new int[] {122, 123}) {
+      // Independent wire construction: 512 * (u16 key length + 2 key bytes + u16 value length
+      // + 122 value bytes) = 65,536 ordinary bytes. One more value byte per slot exceeds it.
+      final int slotBytes = 1 + 2 + 1 + valueBytes;
+      final ByteBuffer wire = ByteBuffer.allocate(count * (Short.BYTES + slotBytes)).order(ByteOrder.LITTLE_ENDIAN);
+      for (int i = 0; i < count; i++) {
+        wire.putShort((short) (i * slotBytes));
+      }
+      for (int i = 0; i < count; i++) {
+        wire.put((byte) 2).put((byte) (i >>> 8)).put((byte) i).put((byte) valueBytes);
+        wire.put(new byte[valueBytes]);
+      }
+      final HOTLeafBody body = HOTLeafBody.read(new ByteArrayBytesIn(wire.array()), 3, count, count * slotBytes);
+      if (valueBytes == 122) {
+        body.validate(0, IndexType.PROJECTION);
+      } else {
+        assertThrows(IllegalStateException.class, () -> body.validate(0, IndexType.PROJECTION));
+      }
+    }
+  }
+
+  /** FMT-217: selection depends on the current slots, regardless of earlier thread-local use. */
+  @Test
+  void aSmallerLeafDoesNotInheritThePreviousLeafsWideLengths() throws Exception {
+    try (HOTLeafPage wide = new HOTLeafPage(7, 3, IndexType.PATH);
+        HOTLeafPage narrow = new HOTLeafPage(8, 3, IndexType.PATH)) {
+      final byte[] first = new byte[256];
+      final byte[] second = first.clone();
+      second[0] = 1;
+      assertTrue(wide.put(first, new byte[256]));
+      assertTrue(wide.put(second, new byte[256]));
+      assertTrue(narrow.put(new byte[] {7}, new byte[] {42}));
+      assertEquals(4, write(FULL, wide, false)[2]);
+      final byte[] frame = write(FULL, narrow, false);
+      assertEquals(12, frame[2]);
+      assertEquals(3, frame[3], "both current lengths fit u8 and save more than the mode byte");
+      try (HOTLeafPage decoded = read(frame)) {
+        assertArrayEquals(new byte[] {42}, decoded.getValue(decoded.findEntry(new byte[] {7})));
+      }
+    }
   }
 
   @Test

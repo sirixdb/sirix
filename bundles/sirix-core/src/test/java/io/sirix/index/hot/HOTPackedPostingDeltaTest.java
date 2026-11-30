@@ -20,6 +20,7 @@ import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Posting deltas survive mode-zero commits (FMT-217) and reconstruction from explicitly packed
@@ -141,6 +143,34 @@ final class HOTPackedPostingDeltaTest {
                 reconstructed.getValue(reconstructed.findEntry(baseKey)));
             assertPostingDeltaResult(reconstructed, reconstructed, baseKey, addKey, removeKey);
           }
+        }
+      }
+    }
+  }
+
+  /** FMT-214: singleton frames are legal deltas; a multi-ordinal value is not a delta. */
+  @Test
+  void packedSingletonDeltasPreserveTheOrdinalAndRejectMultipleOrdinals() throws Exception {
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder(RESOURCE).build();
+    for (final IndexType index : new IndexType[] {IndexType.CAS, IndexType.VALIDTIME}) {
+      try (HOTLeafPage source = new HOTLeafPage(7, 1, index)) {
+        final NodeReferences singleton = new NodeReferences();
+        singleton.getNodeKeys().addLong(65_535);
+        final NodeReferences multiple = new NodeReferences();
+        multiple.getNodeKeys().addLong(256);
+        multiple.getNodeKeys().addLong(512);
+        assertTrue(source.put(new byte[] {1}, NodeReferencesSerializer.serialize(singleton)));
+        assertTrue(source.put(new byte[] {2}, NodeReferencesSerializer.serialize(multiple)));
+        final byte[] frame = HOTLeafPackingPolicy.serialize(config, source, HOTLeafBody.POSTING_FRAMES);
+        assertEquals(0x10, frame[3]);
+        try (HOTLeafPage packed = read(config, frame)) {
+          assertTrue(packed.isPostingFrame(packed.valueRef(0)));
+          assertTrue(packed.isPostingFrame(packed.valueRef(1)));
+          final NodeReferencesSerializer.ChunkAccumulator accumulator = new NodeReferencesSerializer.ChunkAccumulator();
+          assertTrue(accumulator.applyDelta(packed, packed.valueRef(0), 3, PostingDeltas.suffix(0, false), null));
+          assertArrayEquals(new long[] {(3L << 16) | 65_535}, accumulator.toNodeReferencesAndReset().toSortedArray());
+          assertThrows(IllegalArgumentException.class,
+              () -> accumulator.applyDelta(packed, packed.valueRef(1), 3, PostingDeltas.suffix(1, false), null));
         }
       }
     }

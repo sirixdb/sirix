@@ -68,15 +68,12 @@ public final class HOTProjectionImage {
       used = source.readInt();
       HOTLeafBody.requireDirectory(flags, count, used, source.remaining());
       offsets = (int) source.position();
+      slots = offsets + count * Short.BYTES;
       if (mode == 0) {
         packedBody = null;
-        slots = offsets + count * Short.BYTES;
-        source.position(slots + used);
+        source.position((long) slots + used);
       } else {
-        // Pass the owned bytes directly so the constructor's parsing cursor stays local.
-        packedBody = HOTLeafBody.read(bytes, offsets, mode, count, used);
-        slots = offsets + count * Short.BYTES;
-        source.position(slots + used);
+        packedBody = HOTLeafBody.read(source, mode, count, used);
       }
       references = (flags & HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS) == 0
           ? 0

@@ -153,17 +153,6 @@ public final class HOTLeafBody {
     return body;
   }
 
-  /** Borrow an owned image's array without making its temporary parsing cursor escape. */
-  static HOTLeafBody read(final byte[] source, final int start, final int mode, final int count, final int used) {
-    requireRegionSize(count, used, source.length - (long) start);
-    final HOTLeafBody body = new HOTLeafBody();
-    body.array = source;
-    body.base = start;
-    body.setLayout(count, used, mode);
-    body.requireInitialOffset();
-    return body;
-  }
-
   public static byte @Nullable [] selectBorrowed(final BytesIn<?> source, final int mode, final int count,
       final int used, final byte[] key, final int prefixLength, final boolean prefixMatches) {
     // Thread-confined and cleared below; a foreign source gets its own copied array in readRegion.

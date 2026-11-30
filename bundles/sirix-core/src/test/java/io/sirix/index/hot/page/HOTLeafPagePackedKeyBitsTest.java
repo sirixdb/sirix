@@ -11,8 +11,11 @@ import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import org.junit.jupiter.api.Test;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -88,6 +91,53 @@ final class HOTLeafPagePackedKeyBitsTest {
       }
       assertTrue(leaf.findEntry(new byte[] {21, 22, 23, 9}) < 0);
       assertTrue(leaf.findEntry(new byte[] {21, 22, 23, 0}) < 0);
+    }
+  }
+
+  /** FMT-210/212: all bound comparisons retain unsigned logical ordering in a packed leaf. */
+  @Test
+  void packedBoundsAndPrefixesMatchUnsignedByteOrder() throws Exception {
+    try (HOTLeafPage leaf = packed()) {
+      assertTrue(leaf.hasPackedBody());
+      for (int row = 0; row < 8; row++) {
+        final byte[] key = {21, 22, 23, (byte) (row + 1)};
+        for (final byte[] probe : new byte[][] {{21, 22}, key, {21, 22, 23, 0}, {21, 22, 23, 9},
+            {21, 22, 23, (byte) 255}, {21, 22, 23, (byte) (row + 1), 0}}) {
+          final int expectedBound = Integer.signum(Arrays.compareUnsigned(key, probe));
+          assertEquals(expectedBound, Integer.signum(leaf.compareKeyWithBound(row, probe)));
+          assertEquals(expectedBound, Integer.signum(leaf.compareKeyWithBound(row, probe, probe.length)));
+          assertEquals(
+              Integer.signum(
+                  Arrays.compareUnsigned(key, 0, Math.min(key.length, probe.length), probe, 0, probe.length)),
+              Integer.signum(leaf.compareKeyPrefix(row, probe, probe.length)));
+          assertEquals(Integer.signum(Arrays.compareUnsigned(key, 0, key.length - 1, probe, 0, probe.length)),
+              Integer.signum(leaf.compareKeyPrefixPart(row, 1, probe, probe.length)));
+        }
+      }
+    }
+  }
+
+  /** FMT-210/214: ordinary value copies preserve bytes for both packed and mode-zero inputs. */
+  @Test
+  void ordinaryCopiesPreserveValuesAndTheirDestinationBounds() throws Exception {
+    final byte[] expected = {0, 1, 0, 0, 0, 0, 0, 0, 1, 44}; // ordinary singleton ordinal 300
+    for (final int mode : new int[] {0, HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8, HOTLeafBody.POSTING_FRAMES}) {
+      try (HOTLeafPage source = new HOTLeafPage(9, 1, IndexType.CAS)) {
+        assertTrue(source.put(new byte[] {1}, expected));
+        final byte[] frame = HOTLeafPackingPolicy.serialize(CONFIG, source, mode);
+        try (HOTLeafPage leaf = (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(frame),
+            SerializationType.DATA)) {
+          assertEquals(mode != 0, leaf.hasPackedBody());
+          assertEquals(mode == HOTLeafBody.POSTING_FRAMES, leaf.isPostingFrame(leaf.valueRef(0)));
+          assertEquals(65_536L, leaf.slotCapacity(), "the logical ordinary capacity also bounds packed values");
+          final byte[] destination = new byte[expected.length + 2];
+          Arrays.fill(destination, (byte) 99);
+          leaf.copyOrdinaryValueInto(leaf.valueRef(0), MemorySegment.ofArray(destination), 1);
+          assertArrayEquals(expected, Arrays.copyOfRange(destination, 1, destination.length - 1));
+          assertEquals(99, destination[0]);
+          assertEquals(99, destination[destination.length - 1]);
+        }
+      }
     }
   }
 
