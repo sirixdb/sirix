@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Benchmark gate for the packed HOT leaf's single-byte lookup fast path (HOTLeafBody.findValueRef).
+# Intended gate for the packed HOT leaf's single-byte lookup fast path (HOTLeafBody.findValueRef).
+# Current fixture coverage and the prerequisites for using this gate are in HOT_LEAF_CODEC_GATE.md.
 #
 # Compares the working tree (candidate) with the committed HEAD (reference) on the uncached
 # single-byte selection, HOTLeafCodecBenchmark.uncachedImageLookup with keyBytes=9 and ZERO and

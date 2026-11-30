@@ -8,10 +8,10 @@
 - An independent read image is useful in the complete cache, but the older
   `copyForRead` API also provides writable capacity. Reusing it to preserve
   the packed body would make those copies reject mutation.
-- The complete cache now calls a read-only copy operation. The existing
-  copy API restores ordinary slots and a writable directory. Compact
-  images keep their direct directory, and the cache charges both the slots
-  and the retained wire metadata.
+- At the time of this fix, the complete cache used a separate read-only
+  copy operation. That packed-cache design was later removed; the current
+  copy and cache-admission contract is owned by
+  [HOT leaf copies](../HOT_INDEX_SPECIFICATION.md#34-leaf-copies).
 - `HOTCompactFragmentReadTest.compactImageRejectsMutationAndCopiesRestoreWritableCapacity`
   checks the compact source, its writable copies and their independent
   mutations. The adjacent cache-charge test asserts the directory's extra

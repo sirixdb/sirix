@@ -59,7 +59,7 @@
   under-reports its retained bytes satisfies both sides. The gap also only appears when the body size
   is not a size-class boundary, which the small fixtures (counts up to 512 with values under 31
   bytes) never produce.
-- Regression test:
+- Regression test at the time of the fix:
   `HOTCompactFragmentReadTest.aCachedPackedCopyIsChargedTheAllocatorFrameItRetains` builds the
   reviewer's leaf through the page writer, reads it back with `FileChannelReader.readHOTLeafFragment`,
   takes `copyForCache()`, puts it in a `ShardedPageCache` and asserts the weight. The oracle is the
@@ -74,6 +74,10 @@
   `PagePersister` a `DecompressionResult` built from the real allocator in the production shape — a
   bounded view over an `allocate()` frame, with a releaser for the frame — so the expectation is
   again the allocator's own frame size and not anything the page reports.
+- Current coverage: the packed-cache copy operation was removed under FMT-210.
+  `HOTCompactFragmentReadTest.aPackedFragmentIsExpandedForTheCacheAndChargedItsFrame`
+  now covers the expanded copy. The authoritative accounting rule and ownership-handoff
+  coverage are described in [projection slot reads](../PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 - Lesson: a memory charge must come from the allocation a component releases, not the view it reads,
   and when the code already carries a field naming that allocation the accounting must read it.
   Recorded as a fragment in [`docs/lessons.d/hot-leaf-codec.md`](../lessons.d/hot-leaf-codec.md);

@@ -63,4 +63,7 @@
   and keeps its stored-size, checksum and historical-revision checks.
   This eligibility change needs a new paired measurement.
 - **Lesson.** Count metadata work separately from key and value decoding.
-  See [direct directory references](../LESSONS.md#let-pointers-name-the-directory-entry).
+  The shared-value and grouped-prefix layouts discussed here were later
+  [retired before adoption](../../spec/RETIRED.md#retired-before-adoption);
+  the current leaf-mode contract is owned by
+  [FMT-210](../../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).

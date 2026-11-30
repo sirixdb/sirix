@@ -555,8 +555,9 @@ revision histories, total stored bytes must fall below main. Report
 bytes and percentage changes for the whole store and by page kind.
 
 Include the packed leaf modes in the HOT eviction reconstruction
-sweeps when both changes are present. Exercise grouped keys, alias
-owners and framed postings under frame replacement. Compare stable
+sweeps using explicit packing-policy inputs; the production writer policy is owned by
+[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
+Exercise one-byte length fields and framed postings under frame replacement. Compare stable
 historical reads and reconstructed keys, values and postings with
 an independent non-evicting oracle.
 

@@ -52,10 +52,11 @@ compiled shape for key comparison, leaf value lookup and posting ordinal reads.
 
 ## Single-byte lookup fast-path gate
 
-`hot-leaf-fastpath-gate.sh` guards `HOTLeafBody.findValueRef`'s single-byte fast path, which only
-latency can observe: with it disabled, every result, error and probe count is unchanged. The script
+`hot-leaf-fastpath-gate.sh` was designed to guard `HOTLeafBody.findValueRef`'s single-byte fast path,
+which only latency can observe: with it disabled, every result, error and probe count is unchanged.
+Its current fixtures do not reach that path (see below). The script
 builds the working tree (candidate) and the committed `HEAD` (reference), runs
-`HOTLeafCodecBenchmark.uncachedImageLookup` (keyBytes=9, ZERO and REPEATED, packed leaves) in five
+`HOTLeafCodecBenchmark.uncachedImageLookup` (keyBytes=9, ZERO and REPEATED) in five
 alternating fork pairs with the fork settings above, and exits 1 when the candidate's paired mean is
 more than **10 %** slower than the reference for either content. It measures wall-clock time, so it
 never runs in CI or in a test suite (CONV-301); run it only on a quiet machine with nothing else

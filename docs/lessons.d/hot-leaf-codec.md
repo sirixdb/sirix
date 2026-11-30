@@ -157,32 +157,21 @@ budget on both compilers.
 
 ### Preserve contiguous keys for fixed-word probes
 
-Select grouped prefixes only where the read path can afford two key
-ranges. Preserve the bounded native word lookup for eight-byte projection
+Preserve the bounded native word lookup for eight-byte projection
 keys, including the last slot where an otherwise safe forward word load
 can cross the slot region. Keep the suffix-work counter active on packed
 paths. See the [projection probe postmortem](postmortems/2026-11-19-hot-leaf-projection-suffix-budget.md).
 
 ### Distinguish writable copies from cache images
 
-Preserve the mutable-copy contract when a cache starts retaining encoded
-pages. Give the cache an explicit read-only copy path and charge all
-retained wire metadata. Check that independent copies can grow and
-mutate while the guarded source retains the same values. See the
-[packed copy postmortem](postmortems/2026-11-19-hot-leaf-packed-copy-contract.md).
-
-### Let pointers name the directory entry
-
-When a slot owns shared bytes, make every alias identify that slot with
-one directory load. The validator can then check earlier ownership and
-reuse proved bounds without an additional search. Prove the current
-slot's span before reading its alias. Reuse an earlier alias proof only
-when both the target and its declared length match. Measure complete
-and compact materialization, borrowed selection and retained hits
-separately. Check the compiled borrowed loop when replacing a typed
-load with narrower loads. When writer eligibility changes, keep
-ownership fixtures on eligible pages and assert the resulting wire mode.
-See the [packed read postmortem](postmortems/2026-11-20-packed-hot-leaf-read-cost.md).
+Preserve the mutable-copy contract when read images gain an encoded representation.
+Check that independent copies can grow and mutate while the guarded source retains
+the same values. Copy ownership is specified in
+[HOT leaf copies](HOT_INDEX_SPECIFICATION.md#34-leaf-copies); cache admission follows
+[FMT-210](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+The [packed copy postmortem](postmortems/2026-11-19-hot-leaf-packed-copy-contract.md)
+records the earlier packed-cache design. Grouped prefixes and shared-value aliases
+were [retired before adoption](../spec/RETIRED.md#retired-before-adoption).
 
 ### Keep the HOT leaf frame contract across read paths
 
