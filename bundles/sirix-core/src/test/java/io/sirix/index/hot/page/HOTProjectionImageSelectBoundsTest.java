@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * Oracle: a leaf stores each key as the common page prefix followed by its suffix (FMT-211,
- * FMT-213), so a key is present exactly when it was put, whatever its length relative to that
+ * FMT-212), so a key is present exactly when it was put, whatever its length relative to that
  * prefix, and the slot keys of a leaf are distinct and in key order.
  */
 final class HOTProjectionImageSelectBoundsTest {
