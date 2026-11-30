@@ -153,6 +153,17 @@ public final class HOTLeafBody {
     return body;
   }
 
+  /** Borrow an owned image's array without making its temporary parsing cursor escape. */
+  static HOTLeafBody read(final byte[] source, final int start, final int mode, final int count, final int used) {
+    requireRegionSize(count, used, source.length - (long) start);
+    final HOTLeafBody body = new HOTLeafBody();
+    body.array = source;
+    body.base = start;
+    body.setLayout(count, used, mode);
+    body.requireInitialOffset();
+    return body;
+  }
+
   public static byte @Nullable [] selectBorrowed(final BytesIn<?> source, final int mode, final int count,
       final int used, final byte[] key, final int prefixLength, final boolean prefixMatches) {
     // Thread-confined and cleared below; a foreign source gets its own copied array in readRegion.
@@ -173,13 +184,7 @@ public final class HOTLeafBody {
 
   private void readRegion(final BytesIn<?> source, final int mode, final int count, final int used) {
     uniformSuffixLength = -1;
-    if (count <= 0 || count > HOTLeafPage.MAX_ENTRIES || used <= 0 || used > HOTLeafPage.DEFAULT_SIZE) {
-      throw malformed("dimensions");
-    }
-    final int bytes = count * Short.BYTES + used;
-    if (bytes > source.remaining()) {
-      throw malformed("truncated directory or slots");
-    }
+    final int bytes = requireRegionSize(count, used, source.remaining());
     final long start = source.position();
     if (source instanceof MemorySegmentBytesIn nativeSource) {
       image = nativeSource.getSource();
@@ -195,6 +200,21 @@ public final class HOTLeafBody {
       source.read(array);
     }
     setLayout(count, used, mode);
+    requireInitialOffset();
+  }
+
+  private static int requireRegionSize(final int count, final int used, final long remaining) {
+    if (count <= 0 || count > HOTLeafPage.MAX_ENTRIES || used <= 0 || used > HOTLeafPage.DEFAULT_SIZE) {
+      throw malformed("dimensions");
+    }
+    final int bytes = count * Short.BYTES + used;
+    if (bytes > remaining) {
+      throw malformed("truncated directory or slots");
+    }
+    return bytes;
+  }
+
+  private void requireInitialOffset() {
     if (slotOffset(0) != 0) {
       throw malformed("initial slot offset");
     }

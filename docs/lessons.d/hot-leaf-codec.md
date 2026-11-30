@@ -150,6 +150,10 @@ to the destination. Count the descriptor, backing wrapper and slices in the
 clean allocation fork, including formats that save enough wire bytes to hide
 the object costs in other read paths. See the
 [packed HOT allocation postmortem](postmortems/2026-11-19-hot-leaf-packed-read-allocations.md).
+Keep an image constructor's temporary parsing cursor local: pass its owned
+array and primitive directory offset to the retained descriptor. A cursor
+eliminated by C2 can still allocate under GraalVM; run the unchanged allocation
+budget on both compilers.
 
 ### Preserve contiguous keys for fixed-word probes
 
