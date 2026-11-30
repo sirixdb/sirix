@@ -1,6 +1,6 @@
 # HOT leaf read and allocation gate
 
-Use the same paired raw and packed fixtures for
+Use the same paired raw and default-writer fixtures for
 `HOTLeafCodecBenchmark` and `HOTLeafCodecAllocationBenchmark`. Each arm owns
 the same key/value results and uses the same reader and configuration.
 The raw control is constructed without candidate-only production helpers,
@@ -14,12 +14,12 @@ RAW constructs the retired i32 directory as a benchmark control; the candidate's
 1.0 reader deliberately rejects it. Do not run both encodings against one build.
 Run `HOTLeafCodecBenchmark` with `keyBytes=1,8,9`
 to cover the contiguous projection word layout (any width from 1 to 8 is accepted, e.g.
-`-p keyBytes=1,4,8`; FMT-217 keeps every one of them in mode zero), plus a packed
+`-p keyBytes=1,4,8`; FMT-217 keeps every one of them in mode zero), plus a
 nine-byte cohort with an eight-byte shared page prefix and one-byte suffixes.
 Run `HOTLeafCodecAllocationBenchmark` with `keyBytes=1,9`: retain the original mode-zero
-cohort and add the same packed key shape. Both benchmarks check the candidate's envelope
-and body mode during setup; the nine-byte frames must use u8 lengths and shared values
-without grouped prefixes. The RAW controls retain the same logical keys and values.
+cohort and add the same nine-byte key shape. Both benchmarks check the candidate's envelope
+during setup; all default-writer cohorts use mode zero with the u16 directory and no mode
+byte (FMT-217). The RAW controls retain the same logical keys and values.
 Check GC-profiler JSON with `python3 bundles/sirix-benchmarks/scripts/check-hot-leaf-allocation.py
 baseline.json encoded.json`. Each fixture is identified by benchmark, content and `keyBytes`;
 RAW and ENCODED must contain exactly matching fixture sets without duplicates.

@@ -167,13 +167,8 @@ public class HOTLeafCodecAllocationBenchmark {
       }
 
       final byte[] bytes = output.toByteArray();
-      if (encoded && (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (keyBytes == 9
-          ? 0x0c
-          : 0x04))) {
+      if (encoded && (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != 0x04)) {
         throw new IllegalStateException("Unexpected fixture envelope");
-      }
-      if (encoded && keyBytes == 9 && (bytes[3] != 0x07 || page.getCommonPrefixLen() != Long.BYTES)) {
-        throw new IllegalStateException("Fixture requires shared packed values and one-byte suffixes");
       }
       source = new ByteArrayBytesIn(bytes);
       buffer = ByteBuffer.wrap(bytes);

@@ -6,7 +6,7 @@ package io.sirix.index.hot.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.node.MemorySegmentBytesOut;
+import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import org.junit.jupiter.api.Test;
@@ -26,13 +26,12 @@ final class HOTLeafPagePackedKeyBitsTest {
   private static final ResourceConfiguration CONFIG = ResourceConfiguration.newBuilder("packed-key-bits").build();
 
   private static HOTLeafPage packed() throws Exception {
-    try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.NAME);
-        MemorySegmentBytesOut out = new MemorySegmentBytesOut(64 * 1024)) {
+    try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.NAME)) {
       for (int row = 0; row < 8; row++) {
         assertTrue(leaf.put(new byte[] {21, 22, 23, (byte) (row + 1)}, new byte[] {(byte) 0xEE, (byte) row}));
       }
-      new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
-      return (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(out.toByteArray()),
+      final byte[] frame = HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES);
+      return (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(frame),
           SerializationType.DATA);
     }
   }
@@ -55,6 +54,7 @@ final class HOTLeafPagePackedKeyBitsTest {
   @Test
   void aProbeShorterThanTheKeyComparesAsZeroPadded() throws Exception {
     try (HOTLeafPage leaf = packed()) {
+      assertTrue(leaf.hasPackedBody());
       final byte[] probe = {21, 22};
       for (int index = 0; index < leaf.getEntryCount(); index++) {
         assertEquals(expected(leaf.getKey(index), probe), leaf.msdbWith(index, probe, probe.length), "index " + index);
@@ -65,6 +65,7 @@ final class HOTLeafPagePackedKeyBitsTest {
   @Test
   void aProbeLongerThanTheKeyComparesTheKeyAsZeroPadded() throws Exception {
     try (HOTLeafPage leaf = packed()) {
+      assertTrue(leaf.hasPackedBody());
       for (int index = 0; index < leaf.getEntryCount(); index++) {
         final byte[] key = leaf.getKey(index);
         final byte[] probe = new byte[key.length + 2];
@@ -78,6 +79,7 @@ final class HOTLeafPagePackedKeyBitsTest {
   @Test
   void everyKeyOfAPackedLeafIsFoundAndNoOtherIs() throws Exception {
     try (HOTLeafPage leaf = packed()) {
+      assertTrue(leaf.hasPackedBody());
       for (int row = 0; row < 8; row++) {
         final byte[] key = {21, 22, 23, (byte) (row + 1)};
         final int index = leaf.findEntry(key);
@@ -98,19 +100,20 @@ final class HOTLeafPagePackedKeyBitsTest {
   void ordinaryLengthsOfAFramedPostingAndAnEmptyValueInOnePackedLeaf() throws Exception {
     final ByteBuffer posting = ByteBuffer.allocate(26);
     posting.put((byte) 0).put((byte) 3).putLong(4).putLong(9).putLong(17);
-    try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.CAS);
-        MemorySegmentBytesOut out = new MemorySegmentBytesOut(64 * 1024)) {
+    try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.CAS)) {
       for (int row = 0; row < 6; row++) {
         assertTrue(leaf.put(new byte[] {31, 32, (byte) row}, row == 2
             ? new byte[0]
             : posting.array()));
       }
-      new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
+      final byte[] frame = HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES);
       try (HOTLeafPage packed = (HOTLeafPage) new PagePersister().deserializePage(CONFIG,
-          new ByteArrayBytesIn(out.toByteArray()), SerializationType.DATA)) {
+          new ByteArrayBytesIn(frame), SerializationType.DATA)) {
+        assertTrue(packed.hasPackedBody());
         for (int row = 0; row < 6; row++) {
           final int index = packed.findEntry(new byte[] {31, 32, (byte) row});
           assertTrue(index >= 0, "row " + row);
+          assertEquals(row != 2, packed.isPostingFrame(packed.valueRef(index)), "row " + row);
           assertEquals(row == 2
               ? 0
               : 26, packed.ordinaryValueLength(packed.valueRef(index)), "row " + row);
