@@ -38,6 +38,7 @@ import java.util.HashSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -828,15 +829,17 @@ final class ResourceReplacementTest {
 
   @Test
   @Timeout(30)
-  void listingsCannotObserveTheGapBetweenPublicationRenames() {
+  void listingsCannotObserveTheGapBetweenPublicationRenames() throws Exception {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       stage(database, TARGET, OLD);
       try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
         stage(database, replacement.stagedResourceName(), NEW);
         final CompletableFuture<Set<String>> listed = new CompletableFuture<>();
+        final CountDownLatch listingStarted = new CountDownLatch(1);
         final Thread listing = new Thread(() -> {
           try {
+            listingStarted.countDown();
             listed.complete(resourceNames(database));
           } catch (final Throwable failure) {
             listed.completeExceptionally(failure);
@@ -845,15 +848,17 @@ final class ResourceReplacementTest {
         try (DurableFiles.Observation ignored = DurableFiles.observeBarriers(directory -> {
           if (directory.equals(dataDirectory()) && Files.notExists(resourceDirectory(TARGET))) {
             listing.start();
-            while (!listed.isDone() && listing.getState() != Thread.State.BLOCKED) {
-              Thread.yield();
-            }
+            // Thread states vary by platform; bounded, interruptible waits let @Timeout stop the test.
+            assertThrows(TimeoutException.class, () -> {
+              assertTrue(listingStarted.await(5, TimeUnit.SECONDS), "the listing must start during the publication gap");
+              listed.get(100, TimeUnit.MILLISECONDS);
+            });
             assertFalse(listed.isDone(), "a listing must wait until publication resolves the target");
           }
         })) {
           replacement.publish();
         }
-        assertEquals(Set.of(TARGET), listed.join());
+        assertEquals(Set.of(TARGET), listed.get(10, TimeUnit.SECONDS));
       }
     }
   }
