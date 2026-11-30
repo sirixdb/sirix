@@ -315,7 +315,8 @@ require whole-image consumption under [FMT-211](../spec/FMT-disk-format.md#fmt-2
 
 The normative kind-12 envelope, u16 directory, packed body modes, slot and trailer
 bounds, and golden images are owned by
-[FMT-210 through FMT-215](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+[FMT-210 through FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes);
+the drafted FMT-213 and FMT-215 were retired before adoption ([RETIRED.md](../spec/RETIRED.md)).
 Writer selection is owned by
 [FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
 The resource byte-handler pipeline still wraps the whole page; kind 12 has no

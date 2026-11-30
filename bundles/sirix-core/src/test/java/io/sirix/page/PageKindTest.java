@@ -4,6 +4,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.index.IndexType;
 import io.sirix.settings.VersioningType;
+import io.sirix.index.hot.page.HOTLeafBody;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
@@ -35,8 +36,8 @@ final class PageKindTest {
   private static final byte[] RECORD = {1, 2, 3};
 
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void aSlotThatRunsPastTheUsedBytesIsRefusedNotWritten(final boolean allowPackedBody) {
+  @ValueSource(ints = {0, HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8 | HOTLeafBody.POSTING_FRAMES})
+  void aSlotThatRunsPastTheUsedBytesIsRefusedNotWritten(final int enabledModes) {
     Allocators.getInstance().init(1L << 30);
     final ResourceConfiguration config = ResourceConfiguration.newBuilder("corrupt-directory").build();
     try (Arena arena = Arena.ofConfined(); BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
@@ -49,7 +50,7 @@ final class PageKindTest {
       // The leaf claims twelve used bytes, exactly the sum of both slots. Writing "twelve bytes, already
       // dense" would publish a page whose second entry points two bytes past its own payload.
       try (HOTLeafPage page = new HOTLeafPage(1, 1, IndexType.PROJECTION, slots, null, offsets, 2, 12)) {
-        assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(config, sink, page, allowPackedBody));
+        assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(config, sink, page, enabledModes));
         final long position = sink.position();
         try (HOTLeafPage older = new HOTLeafPage(1, 0, IndexType.PROJECTION)) {
           page.setCompletePageRef(older);
@@ -58,9 +59,8 @@ final class PageKindTest {
               ResourceConfiguration.newBuilder("corrupt-sparse-directory")
                                    .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                    .build();
-          assertThrows(IllegalStateException.class,
-              () -> PageKind.serializeHOTLeaf(sliding, sink, page, allowPackedBody));
-          if (allowPackedBody) {
+          assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(sliding, sink, page, enabledModes));
+          if (enabledModes != 0) {
             assertEquals(0, position, "packed selection must reject the source before writing its envelope");
             assertEquals(0, sink.position());
           }
@@ -84,8 +84,8 @@ final class PageKindTest {
   }
 
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void hotWriterModesPreservePayloadAndSideReferences(final boolean allowPackedBody) {
+  @ValueSource(ints = {0, HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8 | HOTLeafBody.POSTING_FRAMES})
+  void hotWriterModesPreservePayloadAndSideReferences(final int enabledModes) {
     Allocators.getInstance().init(1L << 30);
     final ResourceConfiguration config = ResourceConfiguration.newBuilder("writer-modes").build();
     final byte[] value = new byte[256];
@@ -93,7 +93,7 @@ final class PageKindTest {
         BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
       assertTrue(page.put(new byte[] {7}, value));
       page.setPageReference(7, new PageReference().setKey(123));
-      PageKind.serializeHOTLeaf(config, sink, page, allowPackedBody);
+      PageKind.serializeHOTLeaf(config, sink, page, enabledModes);
       final byte[] wire = sink.toByteArray();
       assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, wire[2] & HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS);
       assertEquals(HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS, wire[2] & HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);

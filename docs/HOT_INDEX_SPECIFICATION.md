@@ -775,9 +775,10 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 #### 3.2.3 Serialized layout (`PageKind.HOT_LEAF_PAGE`)
 
 The authoritative wire layout and validation rules are
-[FMT-210 through FMT-215](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes);
+[FMT-210, FMT-211, FMT-212 and FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes);
 writer selection is
-[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
+[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance): the 1.0 writer
+emits every leaf in mode zero.
 `PageKind.serializeHOTLeaf` and `PageKind.deserializeHOTLeaf` implement that contract.
 
 - Full-image packing changes only the serialized offsets and payload; the source leaf's offsets,
@@ -853,8 +854,7 @@ staged in the intent log (`:1514-1521`).
 `copyForRead()` preserves the page key, revision and completeness boundary without a CoW
 dependency. It and the writable copies above allocate a 64 KiB frame: ordinary sources copy
 `[0, usedSlotMemorySize)` including dead bytes, while packed sources expand into independent ordinary
-slots. `copyForCache()` also preserves the completeness boundary without a CoW dependency, but keeps
-a packed source's body and requests only its packed size from the allocator. Cache charges follow
+slots, so the leaf page cache only ever holds mode-zero leaves (FMT-210). Cache charges follow
 the [retained-allocation rule](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 All copies deep-copy side references except those whose page write is still pending, which remain
 shared (`HOTLeafPage.copyInternal`).
@@ -939,7 +939,7 @@ The serialized result is sparse unless FULL, no `completePageRef`, or no dirty e
 Additional HOT details owned by this specification, beyond the scope of `docs/DISK_FORMAT.md`:
 
 1. The indirect-page body layout (§3.3.2); the leaf wire contract is owned by
-   [FMT-210 through FMT-215](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+   [FMT-210 through FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
 2. The side-map's in-memory representation and ownership (§3.2.2); its wire framing is owned by
    [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-directory-and-slot-framing).
 3. Sparse leaf images, the `completeDump` bit and HOT fragment chains (§3.5).
@@ -981,12 +981,13 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
    `getAndGuard`, swizzle onto the caller's reference, release the guard unless the caller keeps it
    (`:4410-4417`, `:3902-3921`).
 5. **Raw head or disk**: read-only transactions on non-shared backends first try a guarded raw head
-   and take `copyForCache()`, preserving its completeness boundary without a CoW dependency on the
+   and take `copyForRead()`, preserving its completeness boundary without a CoW dependency on the
    cached source. Otherwise use `pageReader.read(reference, resourceConfig)`. An indirect page is
    swizzled and returned without any cache. A leaf goes through `loadHOTLeafPageWithVersioning`:
    FULL adopts the image; otherwise the chain is loaded (§4.1.1) and combined (§3.5.2);
-   the result is adopted into the leaf
-   cache with `getOrLoadAndGuard`, and a losing duplicate is retired (`:3768-3894`).
+   a packed result is first expanded into ordinary slots (`expandForCache`, FMT-210) and then
+   adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired
+   (`:3768-3894`).
 6. `SirixIOException` → null, which `HOTTrieReader` turns into
    `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java:544-546`, `:860-862`).
 

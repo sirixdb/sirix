@@ -6,7 +6,7 @@ package io.sirix.index.hot.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.node.MemorySegmentBytesOut;
+import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import org.junit.jupiter.api.Test;
@@ -40,15 +40,14 @@ final class HOTLeafPageImmutableImageTest {
     return new byte[] {(byte) row, 7};
   }
 
-  /** A leaf read back from a packed frame keeps its packed body. */
+  /** A leaf read back from a frame written under a packing writer policy keeps its packed body. */
   private static HOTLeafPage packed() throws Exception {
-    try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.NAME);
-        MemorySegmentBytesOut out = new MemorySegmentBytesOut(64 * 1024)) {
+    try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.NAME)) {
       for (int row = 0; row < 8; row++) {
         assertTrue(leaf.put(key(row), value(row)));
       }
-      new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
-      return (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(out.toByteArray()),
+      return (HOTLeafPage) new PagePersister().deserializePage(CONFIG,
+          new ByteArrayBytesIn(HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES)),
           SerializationType.DATA);
     }
   }

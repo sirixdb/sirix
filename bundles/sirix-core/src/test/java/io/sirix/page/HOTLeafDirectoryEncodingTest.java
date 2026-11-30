@@ -63,7 +63,7 @@ final class HOTLeafDirectoryEncodingTest {
         MemorySegmentBytesOut sink = new MemorySegmentBytesOut()) {
       assertTrue(leaf.put(new byte[] {7}, new byte[] {42}));
       assertTrue(leaf.put(new byte[] {9}, new byte[] {51}));
-      PageKind.serializeHOTLeaf(CONFIG, sink, leaf, false);
+      PageKind.serializeHOTLeaf(CONFIG, sink, leaf, 0);
       assertArrayEquals(NARROW, sink.toByteArray());
     }
   }
@@ -82,7 +82,7 @@ final class HOTLeafDirectoryEncodingTest {
       final int usedBefore = leaf.getUsedSlotsSize();
       final int secondOffsetBefore = leaf.getSlotOffset(1);
       assertTrue(secondOffsetBefore > 6, "fixture must leave a retired range between the two slots");
-      PageKind.serializeHOTLeaf(CONFIG, sink, leaf, false);
+      PageKind.serializeHOTLeaf(CONFIG, sink, leaf, 0);
       assertArrayEquals(NARROW, sink.toByteArray());
       assertEquals(usedBefore, leaf.getUsedSlotsSize());
       assertEquals(secondOffsetBefore, leaf.getSlotOffset(1));
@@ -92,7 +92,7 @@ final class HOTLeafDirectoryEncodingTest {
       assertTrue(leaf.updateValue(1, new byte[] {51}));
       leaf.setCompleteDump(true);
       sink.clear();
-      PageKind.serializeHOTLeaf(incremental, sink, leaf, false);
+      PageKind.serializeHOTLeaf(incremental, sink, leaf, 0);
       final byte[] sparse = HexFormat.of().parseHex("0c000407030000000a000001000080060000000000010009010033");
       assertArrayEquals(sparse, sink.toByteArray());
       try (HOTLeafPage decoded = read(sparse)) {
@@ -120,7 +120,7 @@ final class HOTLeafDirectoryEncodingTest {
       assertTrue(leaf.put(new byte[] {9}, new byte[] {51}));
       leaf.setPageReference(123L, new PageReference().setKey(888L));
       sink.clear();
-      PageKind.serializeHOTLeaf(CONFIG, sink, leaf, false);
+      PageKind.serializeHOTLeaf(CONFIG, sink, leaf, 0);
       final byte[] narrow = sink.toByteArray();
       assertEquals(5, narrow[2]);
       assertLookupContract(narrow, 888L);
@@ -145,7 +145,7 @@ final class HOTLeafDirectoryEncodingTest {
           (HOTLeafPage) new PagePersister().deserializePage(CONFIG, source, SerializationType.DATA)) {
         assertArrayEquals(new byte[] {51}, leaf.getValue(leaf.findEntry(new byte[] {9})));
         sink.clear();
-        PageKind.serializeHOTLeaf(CONFIG, sink, leaf, false);
+        PageKind.serializeHOTLeaf(CONFIG, sink, leaf, 0);
         assertArrayEquals(frame, sink.toByteArray());
       }
       assertArrayEquals(new byte[] {51}, select(frame, (byte) 9).value());
@@ -233,7 +233,7 @@ final class HOTLeafDirectoryEncodingTest {
         assertEquals(key, decoded.getPageKey());
         assertTrue(leaf.put(new byte[] {7}, new byte[] {42}));
         assertTrue(leaf.put(new byte[] {9}, new byte[] {51}));
-        PageKind.serializeHOTLeaf(CONFIG, sink, leaf, false);
+        PageKind.serializeHOTLeaf(CONFIG, sink, leaf, 0);
         assertArrayEquals(frame, sink.toByteArray(), "writer encoding of page key " + key);
       }
     }

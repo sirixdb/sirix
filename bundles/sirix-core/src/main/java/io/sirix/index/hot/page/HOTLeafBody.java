@@ -20,15 +20,14 @@ public final class HOTLeafBody {
   public static final byte FLAG_BODY_MODE = 0x08;
   public static final int KEY_U8 = 1;
   public static final int VALUE_U8 = 2;
-  public static final int SHARED_VALUES = 4;
-  public static final int GROUP_PREFIXES = 8;
   public static final int POSTING_FRAMES = 16;
-  public static final int GROUP_SHIFT = 4;
-  public static final int GROUP_BYTES = 3;
   /** A leaf has at most 512 owners, each with an unsigned 16-bit sub-id namespace. */
   public static final int MAX_SIDE_REFERENCES =
       HOTLeafPage.MAX_ENTRIES * (HOTLeafPage.MAX_OVERFLOW_PAGE_REF_SUB_ID + 1);
-  private static final int KNOWN_MODES = KEY_U8 | VALUE_U8 | SHARED_VALUES | GROUP_PREFIXES | POSTING_FRAMES;
+  /**
+   * FMT-210 assigns these body-mode bits; 0x04 and 0x08 belonged to the retired FMT-215 and FMT-213.
+   */
+  public static final int KNOWN_MODES = KEY_U8 | VALUE_U8 | POSTING_FRAMES;
   private static final VarHandle ARRAY_LONG_BE =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
   private static final VarHandle ARRAY_SHORT_LE =
@@ -50,9 +49,6 @@ public final class HOTLeafBody {
   private int count;
   private int used;
   private int mode;
-  private int bitmap;
-  private int groups;
-  private int prefixes;
   private int slots;
   private int keyWidth;
   private int valueWidth;
@@ -60,15 +56,12 @@ public final class HOTLeafBody {
 
   private HOTLeafBody() {}
 
-  private void setLayout(final int count, final int used, final int mode, final int bitmap, final int groups,
-      final int prefixes, final int slots) {
+  private void setLayout(final int count, final int used, final int mode) {
     this.count = count;
     this.used = used;
     this.mode = mode;
-    this.bitmap = bitmap;
-    this.groups = groups;
-    this.prefixes = prefixes;
-    this.slots = slots;
+    // FMT-211: the slot region follows the u16 directory directly.
+    this.slots = count * Short.BYTES;
     keyWidth = (mode & KEY_U8) == 0
         ? Short.BYTES
         : 1;
@@ -183,36 +176,11 @@ public final class HOTLeafBody {
     if (count <= 0 || count > HOTLeafPage.MAX_ENTRIES || used <= 0 || used > HOTLeafPage.DEFAULT_SIZE) {
       throw malformed("dimensions");
     }
-    final int directory = count * Short.BYTES;
-    final int bitmapBytes = (mode & SHARED_VALUES) == 0
-        ? 0
-        : bitmapBytes(count);
-    final int groups = directory + bitmapBytes;
-    final int groupCount = (mode & GROUP_PREFIXES) == 0
-        ? 0
-        : groupCount(count);
-    final int prefixes = groups + GROUP_BYTES * groupCount;
-    if ((long) prefixes + used > source.remaining()) {
-      throw malformed("truncated directory or metadata");
+    final int bytes = count * Short.BYTES + used;
+    if (bytes > source.remaining()) {
+      throw malformed("truncated directory or slots");
     }
     final long start = source.position();
-    int prefixBytes = 0;
-    if (groupCount != 0) {
-      source.skip(groups);
-      for (int group = 0; group < groupCount; group++) {
-        final int length = Byte.toUnsignedInt(source.readByte());
-        if (Short.toUnsignedInt(source.readShort()) != prefixBytes) {
-          throw malformed("group prefix offset");
-        }
-        prefixBytes += length;
-      }
-      source.position(start);
-      if ((long) prefixes + prefixBytes + used > source.remaining()) {
-        throw malformed("truncated prefixes or slots");
-      }
-    }
-    final int slots = prefixes + prefixBytes;
-    final int bytes = slots + used;
     if (source instanceof MemorySegmentBytesIn nativeSource) {
       image = nativeSource.getSource();
       base = start;
@@ -226,19 +194,10 @@ public final class HOTLeafBody {
       base = 0;
       source.read(array);
     }
-    if (bitmapBytes != 0 && (count & 7) != 0 && unsignedByte(groups - 1) >>> (count & 7) != 0) {
-      throw malformed("unused sharing bits");
-    }
+    setLayout(count, used, mode);
     if (slotOffset(0) != 0) {
       throw malformed("initial slot offset");
     }
-    setLayout(count, used, mode, bitmapBytes == 0
-        ? 0
-        : directory,
-        groupCount == 0
-            ? 0
-            : groups,
-        prefixes, slots);
   }
 
   public int byteSize() {
@@ -254,30 +213,12 @@ public final class HOTLeafBody {
     return this;
   }
 
-  /** Keep a cached packed body independent of the lifetime of an existing leaf. */
-  HOTLeafBody copyTo(final MemorySegment destination) {
-    copyRange(0, destination, 0, byteSize());
-    final HOTLeafBody copy = new HOTLeafBody();
-    copy.image = destination;
-    copy.setLayout(count, used, mode, bitmap, groups, prefixes, slots);
-    copy.uniformSuffixLength = uniformSuffixLength;
-    return copy;
-  }
-
   public MemorySegment slots() {
     return image.asSlice(base + slots, used);
   }
 
   public boolean hasPostingFrames() {
     return (mode & POSTING_FRAMES) != 0;
-  }
-
-  public static int bitmapBytes(final int count) {
-    return (count + 7) >>> 3;
-  }
-
-  public static int groupCount(final int count) {
-    return (count + 15) >>> GROUP_SHIFT;
   }
 
   public int slotOffset(final int index) {
@@ -289,32 +230,15 @@ public final class HOTLeafBody {
   }
 
   public int keyTailLength(final int index) {
-    return groupLength(index) + suffixLength(index);
+    return suffixLength(index);
   }
 
   private int suffixLength(final int index) {
     return lengthAt(slots + slotOffset(index), keyWidth);
   }
 
-  private int groupEntry(final int index) {
-    return groups + (index >>> GROUP_SHIFT) * GROUP_BYTES;
-  }
-
-  private int groupLength(final int index) {
-    return groups == 0
-        ? 0
-        : unsignedByte(groupEntry(index));
-  }
-
-  private int groupStart(final int index) {
-    return prefixes + u16(groupEntry(index) + 1);
-  }
-
   public int keyTailByte(final int index, final int pos) {
-    final int groupLength = groupLength(index);
-    return unsignedByte(pos < groupLength
-        ? groupStart(index) + pos
-        : slots + suffixStart(index) + pos - groupLength);
+    return unsignedByte(slots + suffixStart(index) + pos);
   }
 
   /** Big-endian int of four key-tail bytes starting at {@code pos}; the caller checks the range. */
@@ -324,17 +248,7 @@ public final class HOTLeafBody {
 
   /** High-aligned bytes of a key tail, padding only beyond the end of the key. */
   public long keyTailWord(final int index, final int pos) {
-    final int groupLength = groupLength(index);
-    final int suffixLength = suffixLength(index);
-    final int suffixStart = slots + suffixStart(index);
-    if (pos >= groupLength) {
-      return readWord(suffixStart + pos - groupLength, suffixLength + groupLength - pos);
-    }
-    final int groupBytes = groupLength - pos;
-    final long word = readWord(groupStart(index) + pos, groupBytes);
-    return groupBytes >= Long.BYTES
-        ? word
-        : word | (readWord(suffixStart, suffixLength) >>> (groupBytes * Byte.SIZE));
+    return readWord(slots + suffixStart(index) + pos, suffixLength(index) - pos);
   }
 
   private long readWord(final int start, final int length) {
@@ -373,11 +287,7 @@ public final class HOTLeafBody {
   }
 
   public void copyKeyTail(final int index, final MemorySegment destination, final int at) {
-    final int groupLength = groupLength(index);
-    if (groupLength != 0) {
-      copyRange(groupStart(index), destination, at, groupLength);
-    }
-    copyRange(slots + suffixStart(index), destination, at + groupLength, suffixLength(index));
+    copyRange(slots + suffixStart(index), destination, at, suffixLength(index));
   }
 
   int findLongSuffix(final byte[] key, final int commonPrefixLength) {
@@ -390,9 +300,8 @@ public final class HOTLeafBody {
       final int middle = (low + high) >>> 1;
       final int offset = slots + slotOffset(middle);
       final int suffixLength = lengthAt(offset, keyWidth);
-      final int groupLength = groupLength(middle);
       final int comparison;
-      if (groupLength == 0 && suffixLength == wanted) {
+      if (suffixLength == wanted) {
         final int start = offset + keyWidth;
         final int shift = commonPrefixLength * Byte.SIZE;
         final long stored;
@@ -409,10 +318,10 @@ public final class HOTLeafBody {
         }
         comparison = Long.compareUnsigned(stored, probe);
       } else {
-        final int length = groupLength + suffixLength;
-        final int prefixComparison = compareKeyTail(middle, key, commonPrefixLength, Math.min(length, wanted));
+        final int prefixComparison =
+            compareRange(offset + keyWidth, key, commonPrefixLength, Math.min(suffixLength, wanted));
         comparison = prefixComparison == 0
-            ? length - wanted
+            ? suffixLength - wanted
             : prefixComparison;
       }
       if (comparison < 0) {
@@ -426,22 +335,9 @@ public final class HOTLeafBody {
     return -low - 1;
   }
 
-  /** Compare the requested prefix of a key's suffix without joining its separate ranges. */
+  /** Compare the requested prefix of a key's suffix. */
   public int compareKeyTail(final int index, final byte[] key, final int keyStart, final int length) {
-    final int groupLength = groupLength(index);
-    return compareKeyTail(index, groupLength, suffixStart(index), key, keyStart, length);
-  }
-
-  private int compareKeyTail(final int index, final int groupLength, final int suffixStart, final byte[] key,
-      final int keyStart, final int length) {
-    final int groupCompared = Math.min(groupLength, length);
-    if (groupCompared != 0) {
-      final int comparison = compareRange(groupStart(index), key, keyStart, groupCompared);
-      if (comparison != 0 || groupCompared == length) {
-        return comparison;
-      }
-    }
-    return compareRange(slots + suffixStart, key, keyStart + groupCompared, length - groupCompared);
+    return compareRange(slots + suffixStart(index), key, keyStart, length);
   }
 
   private int compareRange(final int sourceStart, final byte[] key, final int keyStart, final int length) {
@@ -477,98 +373,36 @@ public final class HOTLeafBody {
 
   public long valueRef(final int index) {
     final int slot = slotOffset(index);
-    return valueRef(index, slot, lengthAt(slots + slot, keyWidth));
+    return valueRef(slot, lengthAt(slots + slot, keyWidth));
   }
 
-  private long valueRef(final int index, final int slot, final int suffixLength) {
-    final int valueStart = slot + keyWidth + suffixLength + valueWidth;
-    final int length = lengthAt(slots + valueStart - valueWidth, valueWidth);
-    final int from;
-    if (isShared(index)) {
-      final int target = u16(u16(slots + valueStart));
-      final int targetLength = lengthAt(slots + target, keyWidth);
-      from = target + keyWidth + targetLength + valueWidth;
-    } else {
-      from = valueStart;
-    }
+  private long valueRef(final int slot, final int suffixLength) {
+    final int from = slot + keyWidth + suffixLength + valueWidth;
+    final int length = lengthAt(slots + from - valueWidth, valueWidth);
     return ((long) from << Integer.SIZE) | length;
   }
 
   public long checkedValueRef(final int index) {
     final int offset = slotOffset(index);
     final int end = slotEnd(index, offset);
-    return checkedValueRef(index, offset, end, checkedSuffixLength(offset, end));
+    return checkedValueRef(offset, end, checkedSuffixLength(offset, end));
   }
 
-  private long checkedValueRef(final int index, final int offset, final int end, final int suffixLength) {
+  private long checkedValueRef(final int offset, final int end, final int suffixLength) {
     final int at = offset + keyWidth + suffixLength + valueWidth;
     final int length = lengthAt(slots + at - valueWidth, valueWidth);
-    if (!isShared(index)) {
-      return checkedInlineValueRef(at, end, length);
-    }
-    final int target = checkedOwnerEntry(index, at, end, length);
-    return checkedSharedValueRef(offset, target, length);
-  }
-
-  private static long checkedInlineValueRef(final int at, final int end, final int length) {
     if (length != end - at) {
-      throw malformed("inline value length");
+      throw malformed("value length");
     }
     return ((long) at << Integer.SIZE) | length;
-  }
-
-  private int checkedOwnerEntry(final int index, final int at, final int end, final int length) {
-    if (end - at != Short.BYTES || length <= Short.BYTES) {
-      throw malformed("shared value length");
-    }
-    final int target = u16(slots + at);
-    requireEarlierOwner(index, target);
-    return target;
-  }
-
-  private static void requireEarlierOwner(final int index, final int target) {
-    if ((target & 1) != 0 || target >= index * Short.BYTES) {
-      throw malformed("shared target directory entry");
-    }
-  }
-
-  private long aliasSignature(final int at, final int end) {
-    if (end - at != Short.BYTES) {
-      throw malformed("shared value length");
-    }
-    if (valueWidth == 1 && image != null) {
-      // The last four slot bytes include one key/header byte, the length and the complete target.
-      final int lane = SegmentAccess.getIntLE(image, base + slots + at - 2);
-      return Integer.toUnsignedLong((lane & 0xffff0000) | ((lane >>> Byte.SIZE) & 255));
-    }
-    return ((long) u16(slots + at) << Short.SIZE) | lengthAt(slots + at - valueWidth, valueWidth);
-  }
-
-  private long checkedSharedValueRef(final int offset, final int targetEntry, final int length) {
-    final int owner = targetEntry / Short.BYTES;
-    final int target = u16(targetEntry);
-    final int ownerEnd = slotEnd(owner, target);
-    if (ownerEnd > offset) {
-      throw malformed("overlapping shared target");
-    }
-    if (isShared(owner)) {
-      throw malformed("nested shared value");
-    }
-    final int from = target + keyWidth + checkedSuffixLength(target, ownerEnd) + valueWidth;
-    if (length != lengthAt(slots + from - valueWidth, valueWidth) || length != ownerEnd - from) {
-      throw malformed("shared target value length");
-    }
-    return ((long) from << Integer.SIZE) | length;
   }
 
   public void validate(final int commonPrefixLength, final IndexType indexType) {
     final boolean postingIndex = supportsPostingFrames(indexType);
     int ordinaryUsed = 0;
     int offset = 0;
-    long lastAlias = -1L;
-    long lastSharedRef = HOTLeafPage.NO_VALUE_REF;
     int firstLength = -1;
-    boolean uniform = groups == 0;
+    boolean uniform = true;
     MemorySegment postingSource = image;
     for (int index = 0; index < count; index++) {
       final int end = slotEnd(index, offset);
@@ -577,32 +411,11 @@ public final class HOTLeafBody {
         firstLength = suffixLength;
       }
       uniform &= suffixLength == firstLength;
-      final int keyLength = groupLength(index) + suffixLength;
-      if (commonPrefixLength + keyLength > 0xffff) {
+      if (commonPrefixLength + suffixLength > 0xffff) {
         throw malformed("reconstructed key length");
       }
-      final int at = offset + keyWidth + suffixLength + valueWidth;
-      int valueLength;
-      final boolean shared = isShared(index);
-      final long ref;
-      if (shared) {
-        final long alias = aliasSignature(at, end);
-        valueLength = (int) alias & 0xffff;
-        if (alias != lastAlias) {
-          if (valueLength <= Short.BYTES) {
-            throw malformed("shared value length");
-          }
-          final int owner = (int) (alias >>> Short.SIZE);
-          requireEarlierOwner(index, owner);
-          lastSharedRef = checkedSharedValueRef(offset, owner, valueLength);
-          // Directory order makes the same proved target and length valid for later aliases.
-          lastAlias = alias;
-        }
-        ref = lastSharedRef;
-      } else {
-        valueLength = lengthAt(slots + at - valueWidth, valueWidth);
-        ref = checkedInlineValueRef(at, end, valueLength);
-      }
+      final long ref = checkedValueRef(offset, end, suffixLength);
+      int valueLength = (int) ref;
       if (postingIndex && valueLength != 0
           && unsignedByte(slots + (int) (ref >>> Integer.SIZE)) == HOTPostingFrame.TAG) {
         if (!hasPostingFrames()) {
@@ -612,13 +425,10 @@ public final class HOTLeafBody {
           postingSource = MemorySegment.ofArray(array);
         }
         final int start = Math.toIntExact(base + slots + (ref >>> Integer.SIZE));
-        if (!shared) {
-          // The inline owner has already been validated in directory order.
-          HOTPostingFrame.validate(postingSource, start, valueLength);
-        }
+        HOTPostingFrame.validate(postingSource, start, valueLength);
         valueLength = HOTPostingFrame.ordinaryLength(postingSource, start);
       }
-      ordinaryUsed += 2 * Short.BYTES + keyLength + valueLength;
+      ordinaryUsed += 2 * Short.BYTES + suffixLength + valueLength;
       if (ordinaryUsed > HOTLeafPage.DEFAULT_SIZE) {
         throw malformed("ordinary slot capacity");
       }
@@ -632,7 +442,7 @@ public final class HOTLeafBody {
   public long findValueRef(final byte[] key, final int commonPrefixLength) {
     final int wanted = key.length - commonPrefixLength;
     final byte[] bytes = array;
-    if (bytes != null && groups == 0 && wanted == 1) {
+    if (bytes != null && wanted == 1) {
       return findSingleByteValueRef(bytes, Byte.toUnsignedInt(key[commonPrefixLength]));
     }
     int low = 0;
@@ -642,19 +452,16 @@ public final class HOTLeafBody {
       final int offset = slotOffset(middle);
       final int end = slotEnd(middle, offset);
       final int suffixLength = checkedSuffixLength(offset, end);
-      final int sharedPrefix = groupLength(middle);
-      final int length = suffixLength + sharedPrefix;
-      int comparison =
-          compareKeyTail(middle, sharedPrefix, offset + keyWidth, key, commonPrefixLength, Math.min(wanted, length));
+      int comparison = compareRange(slots + offset + keyWidth, key, commonPrefixLength, Math.min(wanted, suffixLength));
       if (comparison == 0) {
-        comparison = length - wanted;
+        comparison = suffixLength - wanted;
       }
       if (comparison < 0) {
         low = middle + 1;
       } else if (comparison > 0) {
         high = middle - 1;
       } else {
-        return checkedValueRef(middle, offset, end, suffixLength);
+        return checkedValueRef(offset, end, suffixLength);
       }
     }
     return HOTLeafPage.NO_VALUE_REF;
@@ -695,7 +502,7 @@ public final class HOTLeafBody {
       } else if (comparison > 0) {
         high = middle - 1;
       } else {
-        return checkedValueRef(middle, offset, end, suffixLength);
+        return checkedValueRef(offset, end, suffixLength);
       }
     }
     return HOTLeafPage.NO_VALUE_REF;
@@ -714,19 +521,17 @@ public final class HOTLeafBody {
       final int middle = (low + high) >>> 1;
       final int offset = slotOffset(middle);
       final int suffixLength = lengthAt(slots + offset, keyWidth);
-      final int groupLength = groupLength(middle);
-      final int length = suffixLength + groupLength;
       final int prefix =
-          compareKeyTail(middle, groupLength, offset + keyWidth, key, commonPrefixLength, Math.min(wanted, length));
+          compareRange(slots + offset + keyWidth, key, commonPrefixLength, Math.min(wanted, suffixLength));
       final int comparison = prefix == 0
-          ? length - wanted
+          ? suffixLength - wanted
           : prefix;
       if (comparison < 0) {
         low = middle + 1;
       } else if (comparison > 0) {
         high = middle - 1;
       } else {
-        return valueRef(middle, offset, suffixLength);
+        return valueRef(offset, suffixLength);
       }
     }
     return HOTLeafPage.NO_VALUE_REF;
@@ -756,10 +561,6 @@ public final class HOTLeafBody {
     if (end > used) {
       throw malformed("slot order");
     }
-  }
-
-  private boolean isShared(final int index) {
-    return bitmap != 0 && (unsignedByte(bitmap + (index >>> 3)) & (1 << (index & 7))) != 0;
   }
 
   private int lengthAt(final int at, final int width) {

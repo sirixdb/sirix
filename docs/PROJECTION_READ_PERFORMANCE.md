@@ -128,7 +128,7 @@ Group-tree reads use selective slot resolution and the same bounded retention.
 For self-contained HOT images, the file-channel backend can select the requested projection entry
 from the verified wire bytes without constructing or adopting a native leaf or a side-reference map.
 The complete frame passes its normal checksum and byte-handler checks. Selection uses
-the owned wire image and its directory, group prefixes and value references. The immutable envelope and ordered
+the owned wire image, its directory and its value references. The immutable envelope and ordered
 side-reference trailer are validated once; each selection checks every slot header it
 visits. One read scope may own one bounded image shared by related logical reads.
 Retained-byte accounting uses the owned image's actual length. Database, resource, revision, durable offset/hash and

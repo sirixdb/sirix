@@ -6,7 +6,7 @@ package io.sirix.index.hot.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.node.MemorySegmentBytesOut;
+import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import io.sirix.settings.VersioningType;
@@ -39,14 +39,13 @@ final class HOTLeafPageRoutingIndexWorkTest {
   @Test
   void aPresentKeyOfAPackedLeafIsFoundByTheRoutingIndexWithoutABinarySearch() throws Exception {
     assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
-    try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.NAME);
-        MemorySegmentBytesOut out = new MemorySegmentBytesOut(64 * 1024)) {
+    try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.NAME)) {
       for (int row = 0; row < 16; row++) {
         assertTrue(leaf.put(key(row), new byte[] {(byte) row, 1}));
       }
-      new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
       try (HOTLeafPage packed = (HOTLeafPage) new PagePersister().deserializePage(CONFIG,
-          new ByteArrayBytesIn(out.toByteArray()), SerializationType.DATA)) {
+          new ByteArrayBytesIn(HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES)),
+          SerializationType.DATA)) {
         for (int row = 0; row < 16; row++) {
           final long before = HOTLeafPage.suffixProbeReads();
           final int index = packed.findEntry(key(row));

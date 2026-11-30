@@ -14,7 +14,6 @@ import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
-import io.sirix.node.Utils;
 import io.sirix.settings.VersioningType;
 import java.io.InputStream;
 import java.lang.foreign.Arena;
@@ -51,8 +50,17 @@ final class HOTLeafBodyEncodingTest {
 
   private static final byte[] NARROW_LENGTHS =
       HexFormat.of().parseHex("0c000c0307030000000a00000200000008000000000004000107012a01090133");
-  private static final byte[] SHARED =
+  /**
+   * The drafted FMT-215 golden frame: its body-mode bit 0x04 is unassigned since that draft was
+   * retired.
+   */
+  private static final byte[] RETIRED_SHARED =
       HexFormat.of().parseHex("0c000c0707030000000a0000020000001000000000000b000201070801020304050607080109080000");
+  /** The drafted FMT-213 golden frame (mode 0b), unassigned since that draft was retired. */
+  private static final byte[] RETIRED_GROUPED =
+      HexFormat.of().parseHex("0c000c0b07030000000a0100aa020000000800000000000400010000070101012a0102012b");
+  /** A packing writer policy (FMT-217): every body-mode bit FMT-210 assigns. */
+  private static final int PACKING = HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8 | HOTLeafBody.POSTING_FRAMES;
 
   @BeforeAll
   static void allocator() {
@@ -60,12 +68,12 @@ final class HOTLeafBodyEncodingTest {
   }
 
   /**
-   * The golden packed projection frames (u8 widths; a shared value) decode on every projection read
-   * path, although this writer now keeps their one-byte keys in mode zero (FMT-217: readers accept
-   * valid frames of any writer policy). The same leaves written today decode to the same values.
+   * The golden packed projection frame (u8 widths) decodes on every projection read path, although a
+   * packing writer keeps its one-byte keys in mode zero (FMT-217: readers accept valid frames of any
+   * writer policy). The same leaf written today decodes to the same value.
    */
   @Test
-  void goldenWidthsAndAliasDecodeOnAllProjectionReadPaths() throws Exception {
+  void goldenWidthsDecodeOnAllProjectionReadPaths() throws Exception {
     assertProjection(NARROW_LENGTHS, new byte[] {51});
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
       assertTrue(leaf.put(new byte[] {7}, new byte[] {42}));
@@ -74,14 +82,95 @@ final class HOTLeafBodyEncodingTest {
       assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, written[2]);
       assertProjectionValue(written, new byte[] {51});
     }
-    final byte[] shared = {1, 2, 3, 4, 5, 6, 7, 8};
-    assertProjection(SHARED, shared);
-    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
-      assertTrue(leaf.put(new byte[] {7}, shared));
-      assertTrue(leaf.put(new byte[] {9}, shared));
-      final byte[] written = write(FULL, leaf, false);
-      assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, written[2]);
-      assertProjectionValue(written, shared);
+  }
+
+  /**
+   * FMT-210: body-mode bits 0x04 (the retired FMT-215 value sharing) and 0x08 (the retired FMT-213
+   * group prefixes) are unassigned, so the drafts' own golden frames fail at the envelope on every
+   * reader, before any body byte is read.
+   */
+  @Test
+  void retiredSharingAndGroupFramesFailAtTheEnvelopeOnEveryReader() {
+    for (final byte[] frame : new byte[][] {RETIRED_SHARED, RETIRED_GROUPED}) {
+      final ByteArrayBytesIn whole = new ByteArrayBytesIn(frame);
+      assertThrows(IllegalStateException.class,
+          () -> new PagePersister().deserializePage(FULL, whole, SerializationType.DATA));
+      assertEquals(4, whole.position(), "refused at the mode byte");
+      final ByteArrayBytesIn selection = new ByteArrayBytesIn(frame);
+      selection.position(1);
+      assertThrows(IllegalStateException.class,
+          () -> PageKind.deserializeHOTProjectionEntry(selection, new byte[] {9}, 0));
+      final ByteArrayBytesIn image = new ByteArrayBytesIn(frame);
+      image.position(1);
+      assertThrows(IllegalStateException.class, () -> HOTProjectionImage.copyIfFits(image));
+      final ByteArrayBytesIn fragment = new ByteArrayBytesIn(frame);
+      fragment.position(1);
+      assertThrows(IllegalStateException.class, () -> PageKind.deserializeHOTLeafFragment(fragment).close());
+    }
+  }
+
+  /**
+   * FMT-217: the 1.0 writer emits mode zero for every kind-12 frame, full and sparse, even for leaves
+   * a packing policy shrinks (one-byte lengths everywhere, frame-of-reference postings in CAS and
+   * VALIDTIME). The packing policy's smaller frame is the oracle that each leaf could have packed.
+   */
+  @Test
+  void theDefaultWriterEmitsModeZeroForEveryIndexTypeFullAndSparse() throws Exception {
+    for (final IndexType index : new IndexType[] {IndexType.PATH, IndexType.NAME, IndexType.CAS, IndexType.VALIDTIME,
+        IndexType.PROJECTION}) {
+      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, index)) {
+        for (int i = 0; i < 20; i++) {
+          final byte[] key = Arrays.copyOf(key(i), 9);
+          assertTrue(leaf.put(key, posting(i, i + 300)));
+        }
+        leaf.setCompleteDump(true);
+        final byte[] packed = write(FULL, leaf, false);
+        assertTrue((packed[2] & HOTLeafBody.FLAG_BODY_MODE) != 0, index + " packs under a packing policy");
+        final byte[] written = writeDefault(FULL, leaf);
+        assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, written[2], index + ": no body-mode flag");
+        assertTrue(packed.length < written.length);
+        try (HOTLeafPage decoded = read(written); HOTLeafPage writer = decoded.copyForRevision(4)) {
+          assertFalse(decoded.hasPackedBody());
+          assertArrayEquals(posting(19, 319), decoded.getValue(decoded.findEntry(Arrays.copyOf(key(19), 9))));
+          assertTrue(writer.putOrReplace(Arrays.copyOf(key(3), 9), posting(1, 2)));
+          final byte[] sparse = writeDefault(SLIDING, writer);
+          assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, sparse[2], index + ": sparse frame in mode zero");
+          try (HOTLeafPage fragment = read(sparse)) {
+            assertEquals(1, fragment.getEntryCount());
+            assertFalse(fragment.hasPackedBody());
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * FMT-217: a packing policy uses only the bits it enables. A posting-frame-only policy keeps u16
+   * lengths although every length fits a byte; a width-only policy keeps ordinary postings; no
+   * enabled bit writes mode zero; an unassigned bit is refused before any selection.
+   */
+  @Test
+  void aPackingPolicyUsesOnlyTheBitsItEnables() throws Exception {
+    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.CAS)) {
+      for (int i = 0; i < 20; i++) {
+        assertTrue(leaf.put(Arrays.copyOf(key(i), 9), posting(i, i + 300)));
+      }
+      final byte[] postingsOnly = write(FULL, leaf, HOTLeafBody.POSTING_FRAMES);
+      assertEquals(HOTLeafBody.POSTING_FRAMES, postingsOnly[3]);
+      final byte[] widthsOnly = write(FULL, leaf, HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8);
+      assertEquals(HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8, widthsOnly[3]);
+      assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, write(FULL, leaf, 0)[2]);
+      for (final byte[] frame : new byte[][] {postingsOnly, widthsOnly}) {
+        try (HOTLeafPage decoded = read(frame)) {
+          assertEquals(frame == postingsOnly, decoded.isPostingFrame(decoded.valueRef(0)));
+          for (int i = 0; i < 20; i++) {
+            assertArrayEquals(posting(i, i + 300), decoded.getValue(decoded.findEntry(Arrays.copyOf(key(i), 9))));
+          }
+        }
+      }
+      for (final int retired : new int[] {0x04, 0x08, 0x20}) {
+        assertThrows(IllegalArgumentException.class, () -> write(FULL, leaf, PACKING | retired));
+      }
     }
   }
 
@@ -132,19 +221,14 @@ final class HOTLeafBodyEncodingTest {
 
   @Test
   void borrowedSelectionRejectsTruncationAfterTheSelectedSlot() {
-    final byte[] ungrouped = HexFormat.of().parseHex("0000070002010704010203040109040000");
-    final byte[] grouped = HexFormat.of().parseHex("00000400010000070101012a0102012b");
-    final byte[] shared = {1, 2, 3, 4};
-    assertArrayEquals(shared,
-        HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(ungrouped), 7, 2, 12, new byte[] {7}, 0, true));
-    assertArrayEquals(new byte[] {42},
-        HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(grouped), 11, 2, 8, new byte[] {7, 1}, 0, true));
+    final byte[] frame = HexFormat.of().parseHex("00000700" + "01070401020304" + "01090405060708");
+    assertArrayEquals(new byte[] {1, 2, 3, 4},
+        HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(frame), 3, 2, 14, new byte[] {7}, 0, true));
+    assertArrayEquals(new byte[] {5, 6, 7, 8},
+        HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(frame), 3, 2, 14, new byte[] {9}, 0, true));
     assertThrows(IllegalStateException.class,
-        () -> HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(Arrays.copyOf(ungrouped, ungrouped.length - 1)), 7, 2, 12,
+        () -> HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(Arrays.copyOf(frame, frame.length - 1)), 3, 2, 14,
             new byte[] {7}, 0, true));
-    assertThrows(IllegalStateException.class,
-        () -> HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(Arrays.copyOf(grouped, grouped.length - 1)), 11, 2, 8,
-            new byte[] {7, 1}, 0, true));
   }
 
   @Test
@@ -214,7 +298,7 @@ final class HOTLeafBodyEncodingTest {
   }
 
   @Test
-  void metadataMustEarnItsBytes() throws Exception {
+  void aPackedFrameMustSaveMoreThanItsModeByte() throws Exception {
     for (final int length : new int[] {255, 256}) {
       try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
         assertTrue(leaf.put(new byte[] {7}, new byte[length]));
@@ -227,95 +311,11 @@ final class HOTLeafBodyEncodingTest {
         }
       }
     }
-    for (final int length : new int[] {3, 4}) {
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
-        assertTrue(leaf.put(new byte[] {7}, new byte[length]));
-        assertTrue(leaf.put(new byte[] {9}, new byte[length]));
-        assertEquals(length == 3
-            ? 3
-            : 7, write(FULL, leaf, false)[3],
-            "the sharing bitmap must cost less than replacing inline values with pointers");
-      }
-    }
-    for (final int length : new int[] {4, 5}) {
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
-        final byte[] first = new byte[256];
-        final byte[] second = first.clone();
-        final byte[] third = first.clone();
-        second[0] = 1;
-        third[0] = 2;
-        assertTrue(leaf.put(first, new byte[length]));
-        assertTrue(leaf.put(second, new byte[length]));
-        assertTrue(leaf.put(third, new byte[256]));
-        final byte[] frame = write(FULL, leaf, false);
-        if (length == 4) {
-          assertEquals(4, frame[2], "sharing saves exactly the combined mode and bitmap cost");
-        } else {
-          assertEquals(12, frame[2]);
-          assertEquals(4, frame[3]);
-        }
-      }
-    }
-    for (final int groupSize : new int[] {7, 8}) {
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
-        for (int i = 0; i < 16; i++) {
-          assertTrue(leaf.put(new byte[] {(byte) i}, new byte[] {42}));
-        }
-        for (int i = 0; i < groupSize; i++) {
-          assertTrue(leaf.put(new byte[] {16, (byte) i}, new byte[] {42}));
-        }
-        assertEquals(groupSize == 7
-            ? 3
-            : 11, write(FULL, leaf, false)[3], "the two group records cost six bytes before prefix savings");
-      }
-    }
-  }
-
-  @Test
-  void aHashCollisionDoesNotShareUnequalValues() throws Exception {
-    // These unequal eight-byte values collide in the writer's 32-bit slot hash.
-    final byte[] first = HexFormat.of().parseHex("0000000400000000");
-    final byte[] collision = HexFormat.of().parseHex("3d73379d1ef7158b");
-    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
-      assertTrue(leaf.put(new byte[] {7}, first));
-      assertTrue(leaf.put(new byte[] {8}, collision));
-      assertTrue(leaf.put(new byte[] {9}, first));
-      final byte[] frame = write(FULL, leaf, false);
-      assertEquals(7, frame[3]);
-      assertEquals(4, frame[26], "only the third slot may alias");
-      try (HOTLeafPage decoded = read(frame)) {
-        assertArrayEquals(first, decoded.getValue(0));
-        assertArrayEquals(collision, decoded.getValue(1));
-        assertArrayEquals(first, decoded.getValue(2));
-      }
-    }
-  }
-
-  @Test
-  void sharingCrossesAProbeClusterWithoutAliasingTwoByteValues() throws Exception {
-    // The first three values occupy the same bucket in the writer's sharing table.
-    final byte[] first = HexFormat.of().parseHex("0000000070726f6265636f6c6c6973696f6e");
-    final byte[] second = HexFormat.of().parseHex("0002000070726f6265636f6c6c6973696f6e");
-    final byte[] third = HexFormat.of().parseHex("0004000070726f6265636f6c6c6973696f6e");
-    final byte[][] values = {first, second, third, first, first, {7, 7}, {7, 7}};
-    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
-      for (int i = 0; i < values.length; i++) {
-        assertTrue(leaf.put(new byte[] {(byte) (7 + i)}, values[i]));
-      }
-      final byte[] frame = write(FULL, leaf, false);
-      assertEquals(7, frame[3]);
-      assertEquals(0x18, frame[20 + values.length * Short.BYTES]);
-      try (HOTLeafPage decoded = read(frame)) {
-        for (int i = 0; i < values.length; i++) {
-          assertArrayEquals(values[i], decoded.getValue(i));
-        }
-      }
-    }
   }
 
   @Test
   void rejectsUnknownModesAndMalformedPackedRegions() {
-    for (final byte mode : new byte[] {0, 0x20, 0x41, (byte) 0x80}) {
+    for (final byte mode : new byte[] {0, 0x04, 0x08, 0x0c, 0x20, 0x41, (byte) 0x80}) {
       final byte[] frame = NARROW_LENGTHS.clone();
       frame[3] = mode;
       final ByteArrayBytesIn input = new ByteArrayBytesIn(frame);
@@ -323,12 +323,14 @@ final class HOTLeafBodyEncodingTest {
           () -> new PagePersister().deserializePage(FULL, input, SerializationType.DATA));
       assertEquals(4, input.position());
     }
-    for (int length = 4; length < SHARED.length; length++) {
-      final byte[] truncated = Arrays.copyOf(SHARED, length);
+    for (int length = 4; length < NARROW_LENGTHS.length; length++) {
+      final byte[] truncated = Arrays.copyOf(NARROW_LENGTHS, length);
       assertThrows(RuntimeException.class, () -> read(truncated).close());
     }
-    for (final int[] change : new int[][] {{20, 1}, {22, 2}, {24, 6}, {24, 3}, {38, 7}, {39, 1}, {39, 11}}) {
-      final byte[] bad = SHARED.clone();
+    // A nonzero first offset, a second slot ending the first one inside its value or starting past
+    // the region, a key length crossing its slot and a value length short of its slot.
+    for (final int[] change : new int[][] {{20, 1}, {22, 2}, {22, 9}, {24, 2}, {30, 0}}) {
+      final byte[] bad = NARROW_LENGTHS.clone();
       bad[change[0]] = (byte) change[1];
       assertThrows(IllegalStateException.class, () -> read(bad).close(), Arrays.toString(change));
     }
@@ -347,10 +349,11 @@ final class HOTLeafBodyEncodingTest {
     HOTLeafBody.read(new ByteArrayBytesIn(many.array()), 3, count, count * 4).validate(0, IndexType.PROJECTION);
 
     final int used = HOTLeafPage.DEFAULT_SIZE;
-    final ByteBuffer wide = ByteBuffer.allocate(3 + used).order(ByteOrder.LITTLE_ENDIAN);
-    wide.position(5);
+    // One slot of u16 lengths filling the whole 65,536-byte region.
+    final ByteBuffer wide = ByteBuffer.allocate(2 + used).order(ByteOrder.LITTLE_ENDIAN);
+    wide.position(4);
     wide.putShort((short) (used - 4));
-    HOTLeafBody.read(new ByteArrayBytesIn(wide.array()), HOTLeafBody.SHARED_VALUES, 1, used)
+    HOTLeafBody.read(new ByteArrayBytesIn(wide.array()), HOTLeafBody.POSTING_FRAMES, 1, used)
                .validate(0, IndexType.PROJECTION);
     assertThrows(IllegalStateException.class, () -> HOTLeafBody.read(new ByteArrayBytesIn(new byte[2]), 3, 0, 2));
     assertThrows(IllegalStateException.class, () -> HOTLeafBody.read(new ByteArrayBytesIn(new byte[2]), 3, 1, 0));
@@ -433,123 +436,6 @@ final class HOTLeafBodyEncodingTest {
   }
 
   @Test
-  void nonzeroSharedPointersSelectTheEarlierSlotExactly() {
-    final byte[] frame = HexFormat.of().parseHex("000006000c0011000c01100301020301200304050601300302000140030000");
-    final HOTLeafBody body = HOTLeafBody.read(new ByteArrayBytesIn(frame), 7, 4, 22);
-    body.validate(0, IndexType.PROJECTION);
-    assertArrayEquals(new byte[] {1, 2, 3}, body.copyValue(body.checkedValueRef(3)));
-    assertArrayEquals(new byte[] {4, 5, 6}, body.copyValue(body.checkedValueRef(2)));
-    assertEquals(body.checkedValueRef(2), body.valueRef(2));
-    for (final byte invalid : new byte[] {1, 4, 6, 8}) {
-      final byte[] corrupt = frame.clone();
-      corrupt[corrupt.length - 2] = invalid;
-      final HOTLeafBody malformed = HOTLeafBody.read(new ByteArrayBytesIn(corrupt), 7, 4, 22);
-      assertThrows(IllegalStateException.class, () -> malformed.validate(0, IndexType.PROJECTION));
-    }
-    final byte[] repeatedOwner = frame.clone();
-    repeatedOwner[repeatedOwner.length - 2] = 2;
-    HOTLeafBody.read(new ByteArrayBytesIn(repeatedOwner), 7, 4, 22).validate(0, IndexType.PROJECTION);
-    repeatedOwner[repeatedOwner.length - 3] = 4;
-    final HOTLeafBody wrongLength = HOTLeafBody.read(new ByteArrayBytesIn(repeatedOwner), 7, 4, 22);
-    assertThrows(IllegalStateException.class, () -> wrongLength.validate(0, IndexType.PROJECTION));
-
-    final byte[] noSaving = HexFormat.of().parseHex("000005000201070202040109020000");
-    final HOTLeafBody tooShort = HOTLeafBody.read(new ByteArrayBytesIn(noSaving), 7, 2, 10);
-    assertThrows(IllegalStateException.class, () -> tooShort.validate(0, IndexType.PROJECTION));
-  }
-
-  @Test
-  void nativeRepeatedAliasesMatchBothTargetAndLengthInsideExactSlotBounds() {
-    final byte[] frame =
-        HexFormat.of().parseHex("727374000006000c0011000c01100301020301200304050601300302000140030200");
-    try (Arena arena = Arena.ofConfined()) {
-      final MemorySegment valid = arena.allocateFrom(ValueLayout.JAVA_BYTE, frame);
-      final MemorySegmentBytesIn source = new MemorySegmentBytesIn(valid.asReadOnly());
-      source.position(3);
-      final HOTLeafBody body = HOTLeafBody.read(source, 7, 4, 22);
-      body.validate(0, IndexType.PROJECTION);
-      assertEquals(frame.length, source.position());
-      assertArrayEquals(new byte[] {4, 5, 6}, body.copyValue(body.valueRef(3)));
-
-      for (final int[] change : new int[][] {{2, 4}, {1, 4}, {0, 1}}) {
-        final byte[] malformed = frame.clone();
-        malformed[malformed.length - 3 + change[0]] = (byte) change[1];
-        final MemorySegment invalid = arena.allocateFrom(ValueLayout.JAVA_BYTE, malformed);
-        final MemorySegmentBytesIn input = new MemorySegmentBytesIn(invalid.asReadOnly());
-        input.position(3);
-        final HOTLeafBody bad = HOTLeafBody.read(input, 7, 4, 22);
-        assertThrows(IllegalStateException.class, () -> bad.validate(0, IndexType.PROJECTION));
-      }
-    }
-  }
-
-  @Test
-  void sharedWriterEmitsAnOffsetIntoTheDirectory() throws Exception {
-    try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PATH)) {
-      final byte[] unique = {1, 2, 3, 4};
-      final byte[] shared = {5, 6, 7, 8};
-      assertTrue(leaf.put(new byte[] {7}, unique));
-      assertTrue(leaf.put(new byte[] {8}, shared));
-      assertTrue(leaf.put(new byte[] {9}, shared));
-      final byte[] frame = write(FULL, leaf, false);
-      assertEquals(7, frame[3]);
-      assertEquals(2, Byte.toUnsignedInt(frame[frame.length - 2]));
-      assertEquals(0, frame[frame.length - 1]);
-      try (HOTLeafPage decoded = read(frame)) {
-        assertArrayEquals(shared, decoded.getValue(decoded.findEntry(new byte[] {9})));
-      }
-    }
-  }
-
-  @Test
-  void fixedWordLeafResolvesNonzeroOwnersWithEitherValueWidth() throws Exception {
-    for (final int length : new int[] {8, 257}) {
-      final int width = length <= 255
-          ? Byte.BYTES
-          : Short.BYTES;
-      final int headerBytes = Byte.BYTES + Long.BYTES + width;
-      final int inlineBytes = headerBytes + length;
-      final int used = 2 * inlineBytes + headerBytes + Short.BYTES;
-      final byte[] shared = new byte[length];
-      shared[0] = 2;
-      final ByteBuffer frame = ByteBuffer.allocate(27 + used).order(ByteOrder.LITTLE_ENDIAN);
-      frame.put(new byte[] {12, 0, 12, (byte) (width == 1
-          ? 7
-          : 5), 7});
-      frame.putInt(3).put(IndexType.PROJECTION.getID()).putShort((short) 0).putInt(3).putInt(used);
-      frame.putShort((short) 0).putShort((short) inlineBytes).putShort((short) (inlineBytes * 2)).put((byte) 4);
-      for (int i = 1; i <= 3; i++) {
-        frame.put((byte) Long.BYTES).put(key(i));
-        if (width == 1) {
-          frame.put((byte) length);
-        } else {
-          frame.putShort((short) length);
-        }
-        if (i == 3) {
-          frame.putShort((short) 2);
-        } else {
-          frame.put(i == 2
-              ? shared
-              : new byte[length]);
-        }
-      }
-      assertEquals(frame.capacity(), frame.position());
-      try (Arena arena = Arena.ofConfined()) {
-        final MemorySegment segment = arena.allocateFrom(ValueLayout.JAVA_BYTE, frame.array());
-        final MemorySegmentBytesIn source = new MemorySegmentBytesIn(segment.asReadOnly());
-        try (HOTLeafPage decoded =
-            (HOTLeafPage) new PagePersister().deserializePage(FULL, source, SerializationType.DATA)) {
-          final long owner = decoded.valueRef(decoded.findEntry(key(2)));
-          final long alias = decoded.valueRef(decoded.findEntry(key(3)));
-          assertEquals(owner, alias);
-          assertEquals(length, HOTLeafPage.refLength(alias));
-          assertArrayEquals(shared, decoded.getValue(decoded.findEntry(key(3))));
-        }
-      }
-    }
-  }
-
-  @Test
   void fixedWordProjectionWritesOrdinarySlotsAndNarrowDirectory() throws Exception {
     final byte[] repeated = {1, 2, 3, 4, 5, 6, 7, 8};
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
@@ -567,39 +453,36 @@ final class HOTLeafBodyEncodingTest {
   }
 
   /**
-   * FMT-217: a projection frame whose keys are each at most eight bytes including the common prefix
-   * stays in mode zero even when shared values would pack it (the paired leaf gate's one-byte cohort
-   * read slower packed); a nine-byte key lifts the preference.
+   * FMT-217: under a packing policy, a projection frame whose keys are each at most eight bytes
+   * including the common prefix stays in mode zero even when one-byte lengths would pack it (the
+   * paired leaf gate's one-byte cohort read slower packed); a nine-byte key lifts the preference.
    */
   @Test
-  void projectionKeysOfAtMostOneWordStayInModeZeroDespiteSharedValues() throws Exception {
-    final byte[] shared = new byte[128];
+  void projectionKeysOfAtMostOneWordStayInModeZeroUnderAPackingPolicy() throws Exception {
+    final byte[] value = new byte[128];
     for (final int keyLength : new int[] {1, 8}) {
       try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
         for (int i = 0; i < 128; i++) {
-          assertTrue(leaf.put(wordKey(i, keyLength), shared));
+          assertTrue(leaf.put(wordKey(i, keyLength), value));
         }
         final byte[] frame = write(FULL, leaf, false);
         assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, frame[2], "key length " + keyLength);
         try (HOTLeafPage decoded = read(frame)) {
           assertFalse(decoded.hasPackedBody());
-          assertTrue(decoded.valueRef(decoded.findEntry(wordKey(5, keyLength))) != decoded.valueRef(
-              decoded.findEntry(wordKey(6, keyLength))));
-          assertArrayEquals(shared, decoded.getValue(decoded.findEntry(wordKey(127, keyLength))));
+          assertArrayEquals(value, decoded.getValue(decoded.findEntry(wordKey(127, keyLength))));
         }
       }
     }
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
       for (int i = 0; i < 127; i++) {
-        assertTrue(leaf.put(wordKey(i, 1), shared));
+        assertTrue(leaf.put(wordKey(i, 1), value));
       }
       final byte[] nineBytes = {(byte) 200, 1, 2, 3, 4, 5, 6, 7, 8};
-      assertTrue(leaf.put(nineBytes, shared));
+      assertTrue(leaf.put(nineBytes, value));
       try (HOTLeafPage decoded = read(write(FULL, leaf, false))) {
         assertTrue(decoded.hasPackedBody());
-        assertEquals(decoded.valueRef(decoded.findEntry(wordKey(5, 1))),
-            decoded.valueRef(decoded.findEntry(wordKey(6, 1))));
-        assertArrayEquals(shared, decoded.getValue(decoded.findEntry(nineBytes)));
+        assertArrayEquals(value, decoded.getValue(decoded.findEntry(wordKey(6, 1))));
+        assertArrayEquals(value, decoded.getValue(decoded.findEntry(nineBytes)));
       }
     }
   }
@@ -610,14 +493,14 @@ final class HOTLeafBodyEncodingTest {
    */
   @Test
   void theCommonPrefixCountsTowardsTheOneWordProjectionKey() throws Exception {
-    final byte[] shared = new byte[64];
+    final byte[] value = new byte[64];
     for (final int suffixLength : new int[] {1, 2}) {
       try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
         for (int i = 0; i < 64; i++) {
           final byte[] key = new byte[7 + suffixLength];
           Arrays.fill(key, 0, 7, (byte) 3);
           key[key.length - 1] = (byte) i;
-          assertTrue(leaf.put(key, shared));
+          assertTrue(leaf.put(key, value));
         }
         assertEquals(7 + suffixLength - 1, leaf.getCommonPrefixLen());
         try (HOTLeafPage decoded = read(write(FULL, leaf, false))) {
@@ -675,7 +558,9 @@ final class HOTLeafBodyEncodingTest {
         assertArrayEquals(value, image.select(key, 0).value());
       }
       assertNull(image.select(new byte[] {6, 9, 12}, 0));
-      frame[frame.length - 2] = 1;
+      // The last slot's one-byte value length no longer reaches the end of its slot.
+      assertEquals(value.length, frame[frame.length - value.length - 1]);
+      frame[frame.length - value.length - 1] = 3;
       input.position(1);
       final HOTProjectionImage bad = HOTProjectionImage.copyIfFits(input);
       assertThrows(IllegalStateException.class, bad::prepareForCache);
@@ -721,45 +606,13 @@ final class HOTLeafBodyEncodingTest {
   }
 
   @Test
-  void packedAliasesCannotExpandPastTheOrdinarySlotCapacity() {
-    final int inlineLength = 255;
-    final int extraKeyBytes = 16;
-    for (final int count : new int[] {8, 252, 253}) {
-      final int directory = count * Short.BYTES;
-      final int bitmap = (count + 7) / 8;
-      final int slots = directory + bitmap;
-      final ByteBuffer frame = ByteBuffer.allocate(slots + 3 + extraKeyBytes + inlineLength + (count - 1) * 5)
-                                         .order(ByteOrder.LITTLE_ENDIAN);
-      frame.position(slots);
-      frame.put((byte) (1 + extraKeyBytes)).put(new byte[1 + extraKeyBytes]);
-      frame.put((byte) inlineLength).put(new byte[inlineLength]);
-      for (int i = 1; i < count; i++) {
-        frame.putShort(i * Short.BYTES, (short) (frame.position() - slots));
-        final int at = directory + (i >>> 3);
-        frame.put(at, (byte) (frame.get(at) | (1 << (i & 7))));
-        frame.put((byte) 1).put((byte) i).put((byte) inlineLength).putShort((short) 0);
-      }
-      final HOTLeafBody body =
-          HOTLeafBody.read(new ByteArrayBytesIn(frame.array()), 7, count, frame.position() - slots);
-      if (count <= 252) {
-        body.validate(0, IndexType.PROJECTION);
-      } else {
-        assertThrows(IllegalStateException.class, () -> body.validate(0, IndexType.PROJECTION));
-      }
-    }
-  }
-
-  @Test
-  void groupedKeysReadLikeContiguousBytesFromEveryOffset() {
+  void packedKeysReadLikeContiguousBytesFromEveryOffset() {
     final byte[] first = {1, 2, 3};
     final byte[] second = {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     final byte[][] keys = new byte[32][];
     final ByteBuffer encoded = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN);
-    final int slots = 5 + keys.length * Short.BYTES + 6 + first.length + second.length;
-    encoded.position(5 + keys.length * Short.BYTES);
-    encoded.put((byte) first.length).putShort((short) 0);
-    encoded.put((byte) second.length).putShort((short) first.length);
-    encoded.put(first).put(second);
+    final int slots = 5 + keys.length * Short.BYTES;
+    encoded.position(slots);
     for (int i = 0; i < keys.length; i++) {
       final byte[] prefix = i < 16
           ? first
@@ -768,11 +621,11 @@ final class HOTLeafBodyEncodingTest {
       keys[i] = Arrays.copyOf(prefix, prefix.length + length);
       Arrays.fill(keys[i], prefix.length, keys[i].length, (byte) (128 + i));
       encoded.putShort(5 + i * Short.BYTES, (short) (encoded.position() - slots));
-      encoded.put((byte) length).put(keys[i], prefix.length, length).put((byte) 1).put((byte) i);
+      encoded.put((byte) keys[i].length).put(keys[i]).put((byte) 1).put((byte) i);
     }
     final ByteArrayBytesIn in = new ByteArrayBytesIn(Arrays.copyOf(encoded.array(), encoded.position()));
     in.position(5);
-    final HOTLeafBody body = HOTLeafBody.read(in, 0x0b, keys.length, encoded.position() - slots);
+    final HOTLeafBody body = HOTLeafBody.read(in, 0x03, keys.length, encoded.position() - slots);
     body.validate(0, IndexType.PROJECTION);
     for (int index = 0; index < keys.length; index++) {
       final byte[] key = keys[index];
@@ -802,28 +655,14 @@ final class HOTLeafBodyEncodingTest {
   }
 
   @Test
-  void groupedPrefixAndPostingReadsMatchOrdinarySlotsAcrossGroupBoundaries() throws Exception {
+  void packedPostingReadsMatchOrdinarySlots() throws Exception {
     for (final IndexType index : new IndexType[] {IndexType.CAS, IndexType.VALIDTIME}) {
       try (HOTLeafPage leaf = new HOTLeafPage(7, 3, index)) {
         for (int i = 0; i < 35; i++) {
           assertTrue(leaf.put(key(i), posting(i, i + 256)));
         }
         final byte[] encoded = write(FULL, leaf, false);
-        assertEquals(0x1b, encoded[3]);
-        final ByteArrayBytesIn header = new ByteArrayBytesIn(encoded);
-        header.position(4);
-        Utils.getVarLong(header);
-        header.skip(Integer.BYTES + 1);
-        header.skip(Short.toUnsignedInt(header.readShort()));
-        final int count = header.readInt() & Integer.MAX_VALUE;
-        header.skip(Integer.BYTES + (long) count * Short.BYTES);
-        final byte[] groupMetadata = new byte[27];
-        header.read(groupMetadata);
-        assertArrayEquals(HexFormat.of().parseHex("060000060600060c00000507090b0d010507090b0d020507090b0d"),
-            groupMetadata);
-        final byte[] badGroup = encoded.clone();
-        badGroup[(int) header.position() - groupMetadata.length + 4] = 7;
-        assertThrows(IllegalStateException.class, () -> read(badGroup).close());
+        assertEquals(0x13, encoded[3]);
         final NodeReferencesSerializer.ChunkAccumulator accumulator = new NodeReferencesSerializer.ChunkAccumulator();
         try (HOTLeafPage packed = read(encoded); HOTLeafPage raw = read(write(FULL, leaf, true))) {
           for (int i = 0; i < 35; i++) {
@@ -882,20 +721,20 @@ final class HOTLeafBodyEncodingTest {
     }
   }
 
+  /**
+   * FMT-210: a read copy of a packed image is mode zero and owns its values after the source closes.
+   */
   @Test
-  void completeCacheCopyKeepsThePackedFrameAndWritableCopyKeepsSeparateValues() throws Exception {
-    final byte[] frame = SHARED.clone();
-    frame[28] = 77; // First byte of the inline value in the first slot.
-    final HOTLeafPage source = read(frame);
-    try (source; HOTLeafPage cached = source.copyForCache(); HOTLeafPage writable = source.copyForRead()) {
-      assertTrue(cached.hasPackedBody());
+  void aReadCopyOfAPackedImageIsModeZeroAndOwnsItsValues() throws Exception {
+    final HOTLeafPage source = read(NARROW_LENGTHS);
+    try (source; HOTLeafPage writable = source.copyForRead()) {
+      assertTrue(source.hasPackedBody());
       assertFalse(writable.hasPackedBody());
       source.close();
-      final byte[] shared = {77, 2, 3, 4, 5, 6, 7, 8};
-      assertArrayEquals(shared, cached.getValue(cached.findEntry(new byte[] {9})));
+      assertArrayEquals(new byte[] {51}, writable.getValue(writable.findEntry(new byte[] {9})));
       assertTrue(writable.putOrReplace(new byte[] {7}, new byte[] {19}));
-      assertArrayEquals(shared, writable.getValue(writable.findEntry(new byte[] {9})));
-      assertArrayEquals(shared, cached.getValue(cached.findEntry(new byte[] {7})));
+      assertArrayEquals(new byte[] {19}, writable.getValue(writable.findEntry(new byte[] {7})));
+      assertArrayEquals(new byte[] {51}, writable.getValue(writable.findEntry(new byte[] {9})));
     }
   }
 
@@ -927,7 +766,7 @@ final class HOTLeafBodyEncodingTest {
 
   @ParameterizedTest
   @ValueSource(ints = {7, 9})
-  void sparseAliasesReferOnlyToTheirOwnFramesAndCopiesDoNotAlias(final int keyBytes) throws Exception {
+  void sparsePackedFramesReconstructWithIndependentValues(final int keyBytes) throws Exception {
     final byte[] initial = {11, 22, 33, 44, 55, 66, 77};
     final byte[] change = {12, 23, 34, 45, 56, 67, 78};
     final byte[][] keys = new byte[4][];
@@ -950,9 +789,8 @@ final class HOTLeafBodyEncodingTest {
             ? HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS | HOTLeafBody.FLAG_BODY_MODE
             : HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, encoded[2]);
         if (keyBytes == 9) {
-          assertEquals(HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8 | HOTLeafBody.SHARED_VALUES, encoded[3]);
+          assertEquals(HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8, encoded[3]);
           assertEquals(Long.BYTES, writer.getCommonPrefixLen());
-          assertEquals(0b10, encoded[32], "FMT-215: the second emitted slot aliases the first");
         }
         try (HOTLeafPage latest = read(encoded); HOTLeafPage reconstructed = latest.copy()) {
           assertFalse(latest.isCompleteDump());
@@ -1029,13 +867,12 @@ final class HOTLeafBodyEncodingTest {
   }
 
   /**
-   * A key tail is the group prefix and the suffix together. In a leaf with group prefixes, a one-byte
-   * key that equals some entry's one-byte suffix is not that entry's key; selection on heap and
-   * native frames and through an uncached image must report it absent and still find every stored
-   * key.
+   * A one-byte probe takes the packed one-byte search; among nine-byte keys it is absent even when it
+   * equals some key's last byte, while every stored key is still found, on heap and native frames and
+   * through an uncached image.
    */
   @Test
-  void oneByteProbeDoesNotMatchASuffixBehindAGroupPrefix() throws Exception {
+  void oneByteProbeIsAbsentAmongNineBytePackedKeys() throws Exception {
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
       final byte[][] keys = new byte[34][];
       for (int i = 0; i < keys.length; i++) {
@@ -1043,7 +880,7 @@ final class HOTLeafBodyEncodingTest {
         assertTrue(leaf.put(keys[i], new byte[] {(byte) i, 9}));
       }
       final byte[] encoded = write(FULL, leaf, false);
-      assertTrue((encoded[3] & HOTLeafBody.GROUP_PREFIXES) != 0, "the body groups key prefixes");
+      assertTrue((encoded[2] & HOTLeafBody.FLAG_BODY_MODE) != 0, "the leaf is written with a packed body");
       try (Arena arena = Arena.ofConfined()) {
         final BytesIn<?>[] sources = {new ByteArrayBytesIn(encoded),
             new MemorySegmentBytesIn(arena.allocateFrom(ValueLayout.JAVA_BYTE, encoded))};
@@ -1055,6 +892,9 @@ final class HOTLeafBodyEncodingTest {
             source.position(1);
             assertNull(PageKind.deserializeHOTProjectionEntry(source, new byte[] {keys[i][8]}, 0),
                 "one-byte probe " + i);
+            source.position(1);
+            assertNull(PageKind.deserializeHOTProjectionEntry(source, new byte[] {keys[i][0]}, 0),
+                "one-byte probe of the first byte " + i);
           }
         }
       }
@@ -1071,35 +911,19 @@ final class HOTLeafBodyEncodingTest {
   /** Readers accept any {@link BytesIn}, not only the two built-in sources. */
   @Test
   void packedLeafReadsFromAnyBytesInImplementation() throws Exception {
-    for (final byte[] frame : new byte[][] {NARROW_LENGTHS, SHARED}) {
-      final byte[] expected = frame == SHARED
-          ? new byte[] {1, 2, 3, 4, 5, 6, 7, 8}
-          : new byte[] {51};
-      try (HOTLeafPage leaf =
-          (HOTLeafPage) new PagePersister().deserializePage(FULL, new ForeignBytesIn(frame), SerializationType.DATA)) {
-        assertArrayEquals(expected, leaf.getValue(leaf.findEntry(new byte[] {9})));
-      }
-      final ForeignBytesIn selection = new ForeignBytesIn(frame);
-      selection.position(1);
-      assertArrayEquals(expected, PageKind.deserializeHOTProjectionEntry(selection, new byte[] {9}, 0).value());
+    final byte[] expected = {51};
+    try (HOTLeafPage leaf = (HOTLeafPage) new PagePersister().deserializePage(FULL, new ForeignBytesIn(NARROW_LENGTHS),
+        SerializationType.DATA)) {
+      assertArrayEquals(expected, leaf.getValue(leaf.findEntry(new byte[] {9})));
     }
+    final ForeignBytesIn selection = new ForeignBytesIn(NARROW_LENGTHS);
+    selection.position(1);
+    assertArrayEquals(expected, PageKind.deserializeHOTProjectionEntry(selection, new byte[] {9}, 0).value());
   }
 
-  /** Selection from an unvalidated region refuses malformed shared values and slot bounds. */
+  /** Selection from an unvalidated region refuses malformed slot bounds. */
   @Test
-  void borrowedSelectionRefusesMalformedSharingAndSlotBounds() {
-    // A shared value must be longer than its two-byte pointer.
-    final byte[] twoByteShare = HexFormat.of().parseHex("000005000201070201020109020000");
-    assertThrows(IllegalStateException.class,
-        () -> HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(twoByteShare), 7, 2, 10, new byte[] {9}, 0, true));
-
-    // Entry 2 shares entry 4's value, a later entry, whose directory offset aliases slot 0.
-    final byte[] laterOwner = HexFormat.of()
-                                       .parseHex("000007000e00130000000700" + "04" + "01050401020304" + "0107040a0b0c0d"
-                                           + "0109040800" + "010b0133");
-    assertThrows(IllegalStateException.class,
-        () -> HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(laterOwner), 7, 6, 23, new byte[] {9}, 0, true));
-
+  void borrowedSelectionRefusesMalformedSlotBounds() {
     // Slot 0 ends at the next directory offset, past the slot region, inside trailing bytes.
     final byte[] pastUsed = HexFormat.of().parseHex("00000900010706010203040506");
     try (Arena arena = Arena.ofConfined()) {
@@ -1114,9 +938,9 @@ final class HOTLeafBodyEncodingTest {
         () -> HOTLeafBody.selectBorrowed(new ByteArrayBytesIn(oneByteSlot), 2, 2, 6, new byte[] {9}, 0, true));
   }
 
-  /** A cached image with group prefixes and variable key lengths selects every key. */
+  /** A cached packed image with variable key lengths selects every key. */
   @Test
-  void preparedGroupedImageSelectsEveryKey() throws Exception {
+  void preparedPackedImageWithVariableKeysSelectsEveryKey() throws Exception {
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
       final byte[][] keys = new byte[36][];
       for (int i = 0; i < 35; i++) {
@@ -1127,7 +951,7 @@ final class HOTLeafBodyEncodingTest {
         assertTrue(leaf.put(keys[i], new byte[] {(byte) i, 1}));
       }
       final byte[] encoded = write(FULL, leaf, false);
-      assertTrue((encoded[3] & HOTLeafBody.GROUP_PREFIXES) != 0, "the body groups key prefixes");
+      assertTrue((encoded[2] & HOTLeafBody.FLAG_BODY_MODE) != 0, "the leaf is written with a packed body");
       final ByteArrayBytesIn source = new ByteArrayBytesIn(encoded);
       source.position(1);
       final HOTProjectionImage image = HOTProjectionImage.copyIfFits(source);
@@ -1267,14 +1091,26 @@ final class HOTLeafBodyEncodingTest {
     return ByteBuffer.allocate(18).put((byte) 0).put((byte) 2).putLong(first).putLong(second).array();
   }
 
+  /** Write in mode zero ({@code raw}) or under the {@link #PACKING} writer policy. */
   private static byte[] write(final ResourceConfiguration config, final HOTLeafPage leaf, final boolean raw)
       throws Exception {
+    return write(config, leaf, raw
+        ? 0
+        : PACKING);
+  }
+
+  private static byte[] write(final ResourceConfiguration config, final HOTLeafPage leaf, final int enabledModes)
+      throws Exception {
     try (MemorySegmentBytesOut sink = new MemorySegmentBytesOut()) {
-      if (raw) {
-        PageKind.serializeHOTLeaf(config, sink, leaf, false);
-      } else {
-        PageKind.HOT_LEAF_PAGE.serializePage(config, sink, leaf, SerializationType.DATA);
-      }
+      PageKind.serializeHOTLeaf(config, sink, leaf, enabledModes);
+      return sink.toByteArray();
+    }
+  }
+
+  /** Write through the production page serializer and its default writer policy. */
+  private static byte[] writeDefault(final ResourceConfiguration config, final HOTLeafPage leaf) throws Exception {
+    try (MemorySegmentBytesOut sink = new MemorySegmentBytesOut()) {
+      PageKind.HOT_LEAF_PAGE.serializePage(config, sink, leaf, SerializationType.DATA);
       return sink.toByteArray();
     }
   }

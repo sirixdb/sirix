@@ -3470,13 +3470,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     return copy;
   }
 
-  /** Publish an independently owned complete read image with routing, preserving packed bodies. */
-  public HOTLeafPage copyForCache() {
-    final HOTLeafPage copy = copyInternal(recordPageKey, revision, false, true);
-    copy.completeDump = completeDump;
-    return copy;
-  }
-
   /**
    * Create the copy-on-write image that will be persisted by {@code targetRevision}.
    *
@@ -3520,17 +3513,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   private HOTLeafPage copyInternal(final long targetPageKey, final int targetRevision, final boolean cowCopy) {
-    return copyInternal(targetPageKey, targetRevision, cowCopy, false);
-  }
-
-  private HOTLeafPage copyInternal(final long targetPageKey, final int targetRevision, final boolean cowCopy,
-      final boolean preservePackedBody) {
     final MemorySegmentAllocator allocator = Allocators.getInstance();
-    final boolean keepBody = preservePackedBody && packedBody != null;
-    final int capacity = keepBody
-        ? packedBody.byteSize()
-        : DEFAULT_SIZE;
-    final MemorySegment newSlotMemory = Objects.requireNonNull(allocator.allocate(capacity));
+    final MemorySegment newSlotMemory = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));
     HOTLeafPage copy = null;
     try {
       final Runnable newReleaser = () -> allocator.release(newSlotMemory);
@@ -3539,25 +3523,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       // shadow leaf needs an independent slot heap. The dirty bitmap (cleared below) tracks
       // which entry indices the writer subsequently mutates; serialize-time logic (Phase 4)
       // can emit only those entries plus rely on completePageRef for the rest.
-      final char[] newSlotOffsets = keepBody
-          ? NO_SLOT_OFFSETS
-          : Arrays.copyOf(slotOffsets, MAX_ENTRIES);
-      final HOTLeafBody copiedBody;
+      final char[] newSlotOffsets = Arrays.copyOf(slotOffsets, MAX_ENTRIES);
       final int used;
-      final MemorySegment copiedSlots;
       if (packedBody == null) {
         MemorySegment.copy(slotMemory, 0, newSlotMemory, 0, usedSlotMemorySize);
-        copiedBody = null;
-        copiedSlots = newSlotMemory;
-        used = usedSlotMemorySize;
-      } else if (keepBody) {
-        copiedBody = packedBody.copyTo(newSlotMemory);
-        copiedSlots = copiedBody.slots();
         used = usedSlotMemorySize;
       } else {
+        // A packed image is expanded into ordinary slots: copies and cached leaves are mode zero.
         used = writeOrdinarySlots(newSlotMemory, newSlotOffsets);
-        copiedBody = null;
-        copiedSlots = newSlotMemory;
       }
 
       // Deep copy prefix
@@ -3567,11 +3540,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
       // Create new page with copied data. Until this returns, this method still owns the raw frame
       // and must release it directly if construction fails.
-      copy = new HOTLeafPage(targetPageKey, targetRevision, indexType, copiedSlots, newReleaser, newSlotOffsets,
-          entryCount, used, newPrefix, commonPrefixLen, false, copiedBody);
-      if (keepBody) {
-        copy.setStampBaseSegment(newSlotMemory);
-      }
+      copy = new HOTLeafPage(targetPageKey, targetRevision, indexType, newSlotMemory, newReleaser, newSlotOffsets,
+          entryCount, used, newPrefix, commonPrefixLen, false, null);
 
       // Deep copy resolved projection segment refs so a commit through one page copy never mutates a
       // historical page's view. The one exception is a fresh immutable ref currently owned by the

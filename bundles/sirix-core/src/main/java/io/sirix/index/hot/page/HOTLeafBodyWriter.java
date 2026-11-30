@@ -6,12 +6,19 @@ import io.sirix.node.BytesOut;
 import io.sirix.node.SegmentAccess;
 
 import java.lang.foreign.MemorySegment;
-import java.util.Arrays;
 
-/** Write-side scratch and exact size selection for one packed HOT leaf frame. */
+/**
+ * Write-side scratch and exact size selection for one packed HOT leaf frame, restricted to the
+ * body-mode bits a writer policy enables (FMT-217).
+ */
 public final class HOTLeafBodyWriter {
+  /**
+   * FMT-217: the 1.0 writer emits every kind-12 frame in mode zero. The native fresh-process gate
+   * read cold and committed slower with packed leaves; the u16 directory alone keeps leaves below the
+   * retired i32 layout at no read cost. Readers still accept every FMT-210 mode.
+   */
+  public static final int DEFAULT_MODES = 0;
   private static final int MAX_ENTRIES = HOTLeafPage.MAX_ENTRIES;
-  private static final int GROUP_SIZE = 1 << HOTLeafBody.GROUP_SHIFT;
   // Fixed-size owned primitive buffers only; retain per thread to keep serialization allocation-free.
   @SuppressWarnings("java:S5164")
   private static final ThreadLocal<HOTLeafBodyWriter> WRITER = ThreadLocal.withInitial(HOTLeafBodyWriter::new);
@@ -21,21 +28,24 @@ public final class HOTLeafBodyWriter {
   private final int[] values = new int[MAX_ENTRIES];
   private final int[] valueLengths = new int[MAX_ENTRIES];
   private final int[] offsets = new int[MAX_ENTRIES];
-  private final int[] owners = new int[MAX_ENTRIES];
-  private final int[] hashes = new int[MAX_ENTRIES];
-  private final int[] hashTable = new int[2 * MAX_ENTRIES];
   private final boolean[] packedValues = new boolean[MAX_ENTRIES];
-  private final byte[] shared = new byte[HOTLeafBody.bitmapBytes(MAX_ENTRIES)];
-  private final int[] groupLengths = new int[HOTLeafBody.groupCount(MAX_ENTRIES)];
   private final MemorySegment postings = MemorySegment.ofArray(new byte[HOTLeafPage.DEFAULT_SIZE]);
   private int used;
   private int mode;
 
   private HOTLeafBodyWriter() {}
 
-  public static HOTLeafBodyWriter prepare(final HOTLeafPage leaf, final int count, final boolean sparse) {
+  /**
+   * Select the smallest frame for the emitted slots using only {@code enabledModes}; {@link #mode()}
+   * is zero when no enabled bit saves a byte.
+   */
+  public static HOTLeafBodyWriter prepare(final HOTLeafPage leaf, final int count, final boolean sparse,
+      final int enabledModes) {
+    if ((enabledModes & ~HOTLeafBody.KNOWN_MODES) != 0) {
+      throw new IllegalArgumentException("Unassigned HOT leaf body-mode bits " + enabledModes);
+    }
     final HOTLeafBodyWriter writer = WRITER.get();
-    writer.select(leaf, count, sparse);
+    writer.select(leaf, count, sparse, enabledModes);
     return writer;
   }
 
@@ -47,13 +57,14 @@ public final class HOTLeafBodyWriter {
     return used;
   }
 
-  private void select(final HOTLeafPage leaf, final int count, final boolean sparse) {
+  private void select(final HOTLeafPage leaf, final int count, final boolean sparse, final int enabledModes) {
     final MemorySegment slots = leaf.slots();
     final int sourceUsed = leaf.getUsedSlotsSize();
     if (sourceUsed < 0 || sourceUsed > slots.byteSize()) {
       throw new IllegalStateException("Invalid used HOT slot region " + sourceUsed);
     }
-    final boolean postingIndex = HOTLeafBody.supportsPostingFrames(leaf.getIndexType());
+    final boolean postingIndex =
+        (enabledModes & HOTLeafBody.POSTING_FRAMES) != 0 && HOTLeafBody.supportsPostingFrames(leaf.getIndexType());
     int ordinaryBytes = 0;
     int postingBytes = 0;
     mode = 0;
@@ -107,49 +118,27 @@ public final class HOTLeafBodyWriter {
       used = ordinaryBytes;
       return;
     }
-    if (selectGroups(slots, count)) {
-      mode |= HOTLeafBody.GROUP_PREFIXES;
-    }
-    if (selectSharing(slots, count)) {
-      mode |= HOTLeafBody.SHARED_VALUES;
-    }
     int maxKey = 0;
     int maxValue = 0;
-    final boolean groups = (mode & HOTLeafBody.GROUP_PREFIXES) != 0;
     for (int i = 0; i < count; i++) {
-      maxKey = Math.max(maxKey, keyLengths[i] - (groups
-          ? groupLengths[i >>> HOTLeafBody.GROUP_SHIFT]
-          : 0));
+      maxKey = Math.max(maxKey, keyLengths[i]);
       maxValue = Math.max(maxValue, valueLengths[i]);
     }
     if (maxKey <= 255) {
-      mode |= HOTLeafBody.KEY_U8;
+      mode |= enabledModes & HOTLeafBody.KEY_U8;
     }
     if (maxValue <= 255) {
-      mode |= HOTLeafBody.VALUE_U8;
+      mode |= enabledModes & HOTLeafBody.VALUE_U8;
     }
 
     final int headerBytes = keyWidth() + valueWidth();
-    final boolean sharing = (mode & HOTLeafBody.SHARED_VALUES) != 0;
     used = 0;
     for (int i = 0; i < count; i++) {
       offsets[i] = used;
-      used += headerBytes + keyLengths[i] - (groups
-          ? groupLengths[i >>> HOTLeafBody.GROUP_SHIFT]
-          : 0) + (sharing && owners[i] >= 0
-              ? Short.BYTES
-              : valueLengths[i]);
+      used += headerBytes + keyLengths[i] + valueLengths[i];
     }
-    int modeOverhead = 1;
-    if (sharing) {
-      modeOverhead += HOTLeafBody.bitmapBytes(count);
-    }
-    if (groups) {
-      for (int i = 0, end = HOTLeafBody.groupCount(count); i < end; i++) {
-        modeOverhead += HOTLeafBody.GROUP_BYTES + groupLengths[i];
-      }
-    }
-    if (used + modeOverhead >= ordinaryBytes) {
+    // The mode byte is the only metadata a packed frame adds (FMT-211).
+    if (used + 1 >= ordinaryBytes) {
       mode = 0;
     }
   }
@@ -158,82 +147,10 @@ public final class HOTLeafBodyWriter {
     return new IllegalStateException("HOT source slot " + index + " extends beyond its used region");
   }
 
-  private boolean selectGroups(final MemorySegment slots, final int count) {
-    int saving = -HOTLeafBody.GROUP_BYTES * HOTLeafBody.groupCount(count);
-    for (int start = 0; start < count; start += GROUP_SIZE) {
-      final int end = Math.min(start + GROUP_SIZE, count);
-      int length = 0;
-      if (end - start > 1) {
-        final int last = end - 1;
-        final int max = Math.min(255, Math.min(keyLengths[start], keyLengths[last]));
-        final long mismatch = MemorySegment.mismatch(slots, keys[start], keys[start] + (long) max, slots, keys[last],
-            keys[last] + (long) max);
-        length = mismatch < 0
-            ? max
-            : (int) mismatch;
-      }
-      groupLengths[start >>> HOTLeafBody.GROUP_SHIFT] = length;
-      saving += (end - start - 1) * length;
-    }
-    return saving > 0;
-  }
-
-  private boolean selectSharing(final MemorySegment slots, final int count) {
-    if (count < 2) {
-      return false;
-    }
-    final int bitmapBytes = HOTLeafBody.bitmapBytes(count);
-    Arrays.fill(shared, 0, bitmapBytes, (byte) 0);
-    Arrays.fill(hashTable, 0);
-    int saving = -bitmapBytes;
-    for (int i = 0; i < count; i++) {
-      owners[i] = -1;
-      final int len = valueLengths[i];
-      if (len <= Short.BYTES) {
-        continue;
-      }
-      final MemorySegment data = valueSource(slots, i);
-      final int at = values[i];
-      final int hash = hash(data, at, len);
-      hashes[i] = hash;
-      final int mask = hashTable.length - 1;
-      int cell = hash & mask;
-      while (hashTable[cell] != 0) {
-        final int candidate = hashTable[cell] - 1;
-        final int candidateAt = values[candidate];
-        if (hashes[candidate] == hash && valueLengths[candidate] == len && MemorySegment.mismatch(data, at,
-            at + (long) len, valueSource(slots, candidate), candidateAt, candidateAt + (long) len) < 0) {
-          owners[i] = candidate;
-          shared[i >>> 3] |= (byte) (1 << (i & 7));
-          saving += len - Short.BYTES;
-          break;
-        }
-        cell = (cell + 1) & mask;
-      }
-      if (owners[i] < 0) {
-        hashTable[cell] = i + 1;
-      }
-    }
-    return saving > 0;
-  }
-
   private MemorySegment valueSource(final MemorySegment slots, final int index) {
     return packedValues[index]
         ? postings
         : slots;
-  }
-
-  private static int hash(final MemorySegment data, final int start, final int length) {
-    long hash = length;
-    int i = 0;
-    for (; i <= length - Long.BYTES; i += Long.BYTES) {
-      hash = Long.rotateLeft(hash, 23) ^ SegmentAccess.getLongLE(data, start + (long) i);
-    }
-    for (; i < length; i++) {
-      hash = Long.rotateLeft(hash, 5) ^ (SegmentAccess.getByte(data, start + (long) i) & 255L);
-    }
-    hash *= 0x9e3779b97f4a7c15L;
-    return (int) (hash ^ (hash >>> Integer.SIZE));
   }
 
   public void write(final BytesOut<?> sink, final HOTLeafPage leaf, final int count) {
@@ -241,40 +158,13 @@ public final class HOTLeafBodyWriter {
     for (int i = 0; i < count; i++) {
       sink.writeShort((short) offsets[i]);
     }
-    final boolean sharing = (mode & HOTLeafBody.SHARED_VALUES) != 0;
-    if (sharing) {
-      sink.write(shared, 0, HOTLeafBody.bitmapBytes(count));
-    }
-    final boolean groups = (mode & HOTLeafBody.GROUP_PREFIXES) != 0;
-    if (groups) {
-      writeGroups(sink, slots, count);
-    }
     final int keyWidth = keyWidth();
     final int valueWidth = valueWidth();
     for (int i = 0; i < count; i++) {
-      final int skip = groups
-          ? groupLengths[i >>> HOTLeafBody.GROUP_SHIFT]
-          : 0;
-      writeLength(sink, keyLengths[i] - skip, keyWidth);
-      sink.writeSegment(slots, keys[i] + (long) skip, keyLengths[i] - (long) skip);
+      writeLength(sink, keyLengths[i], keyWidth);
+      sink.writeSegment(slots, keys[i], keyLengths[i]);
       writeLength(sink, valueLengths[i], valueWidth);
-      if (sharing && owners[i] >= 0) {
-        sink.writeShort((short) (owners[i] * Short.BYTES));
-      } else {
-        sink.writeSegment(valueSource(slots, i), values[i], valueLengths[i]);
-      }
-    }
-  }
-
-  private void writeGroups(final BytesOut<?> sink, final MemorySegment slots, final int count) {
-    int offset = 0;
-    for (int group = 0, end = HOTLeafBody.groupCount(count); group < end; group++) {
-      sink.writeByte((byte) groupLengths[group]);
-      sink.writeShort((short) offset);
-      offset += groupLengths[group];
-    }
-    for (int group = 0, end = HOTLeafBody.groupCount(count); group < end; group++) {
-      sink.writeSegment(slots, keys[group << HOTLeafBody.GROUP_SHIFT], groupLengths[group]);
+      sink.writeSegment(valueSource(slots, i), values[i], valueLengths[i]);
     }
   }
 

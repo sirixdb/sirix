@@ -5,11 +5,14 @@
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.
 - Add FMT-212 for separate u8 key and value lengths and their slot bounds.
-- Add FMT-213 for prefixes shared by groups of up to 16 HOT keys.
 - Add FMT-214 for posting tags and byte-width frame-of-reference postings in CAS and VALIDTIME leaves.
-- Add FMT-215 for same-frame value aliases to earlier inline owners.
 - Add FMT-216 for kind-9 projection flags, codec assignments and bounded frame validation.
-- Add FMT-217 for writer conformance, with separate selection and inclusive 20% compression acceptance.
+- Add FMT-217 for writer conformance: the 1.0 writer emits every kind-12 frame in mode zero, a
+  packing policy is restricted to the bits it enables, and projection compression keeps its
+  inclusive 20% acceptance.
+- Retire the drafted FMT-213 (grouped key prefixes) and FMT-215 (same-frame value sharing) before
+  adoption; body-mode bits `0x04` and `0x08` stay unassigned and fail at the envelope.
+- FMT-210 requires a cached leaf to be admitted in mode zero, so packed images are expanded once.
 
 - Add [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark),
   the rules of the nightly benchmark set and the document-read benchmark. An entry pins every

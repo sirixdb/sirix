@@ -60,9 +60,11 @@ alternating fork pairs with the fork settings above, and exits 1 when the candid
 more than **10 %** slower than the reference for either content. It measures wall-clock time, so it
 never runs in CI or in a test suite (CONV-301); run it only on a quiet machine with nothing else
 running. Before timing, the script invokes the candidate benchmark's `--verify-packed`
-entry point: both content fixtures must have the packed envelope, sharing mode and eight-byte
-page prefix, and all keys must select matching values. A mode-zero candidate fails this preflight.
-It is the detecting command of the fast path's `killed-out-of-lane` disposition.
+entry point: all keys of both content fixtures must select matching values.
+
+Since FMT-217's 1.0 writer emits every leaf in mode zero, the `ENCODED` fixtures are mode-zero
+leaves with the u16 directory, and this gate no longer reaches the packed single-byte path. Point
+it at a fixture written under a packing writer policy before relying on it again.
 
 Margin derivation (written before first use). A timed counterfactual on 2026-11-21 (five alternating
 pairs, these settings, every pair admitted by the foreign-load protocol) compared the code with the

@@ -102,15 +102,10 @@ public class HOTLeafCodecBenchmark {
         sink.writeSegment(original.slots(), 0, original.getUsedSlotsSize());
       }
       final byte[] bytes = sink.toByteArray();
-      if (encoding.equals("ENCODED")) {
-        if (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (keyBytes == 9
-            ? 0x0c
-            : 0x04)) {
-          throw new IllegalStateException("Unexpected fixture envelope");
-        }
-        if (keyBytes == 9 && (bytes[3] != 0x07 || original.getCommonPrefixLen() != Long.BYTES)) {
-          throw new IllegalStateException("Fixture requires shared packed values and one-byte suffixes");
-        }
+      // FMT-217: the 1.0 writer emits every leaf in mode zero with the u16 directory, so the ENCODED
+      // arm measures that frame against the retired i32-directory RAW layout.
+      if (encoding.equals("ENCODED") && (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != 0x04)) {
+        throw new IllegalStateException("Unexpected fixture envelope");
       }
       arena = Arena.ofConfined();
       wire = arena.allocate(bytes.length);
@@ -170,7 +165,7 @@ public class HOTLeafCodecBenchmark {
           if (fixture.cached.findEntry(fixture.keys[i]) != i
               || !Arrays.equals(expectedValue, fixture.cached.getValue(i))
               || !Arrays.equals(expectedValue, fixture.uncachedImage.select(fixture.keys[i], 0).value())) {
-            throw new IllegalStateException("Packed fixture lookup mismatch");
+            throw new IllegalStateException("Encoded fixture lookup mismatch");
           }
         }
       } finally {

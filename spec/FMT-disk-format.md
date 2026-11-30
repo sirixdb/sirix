@@ -226,10 +226,10 @@ The incarnation id MUST be an independent uniform unsigned 64-bit value drawn fr
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`; [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java)
-- **Verified by:** [HOTLeafDirectoryEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafDirectoryEncodingTest.java); [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java) **Planned:** MixedLeafFormatConformance across backends and revision reconstruction, including standard extensions.
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`; [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`expandForCache`
+- **Verified by:** [HOTLeafDirectoryEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafDirectoryEncodingTest.java); [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java); [HOTLeafCacheAdmissionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/HOTLeafCacheAdmissionTest.java) **Planned:** MixedLeafFormatConformance across backends and revision reconstruction, including standard extensions and a packed store loaded through the page cache.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Mixed persisted stores and the complete envelope rejection matrix need default-lane evidence.
+- **Gap/note:** Mixed persisted stores and the complete envelope rejection matrix need default-lane evidence. Cache admission is tested on the admission step itself; no store with packed leaves can be written through the public API while the 1.0 writer emits mode zero.
 
 A HOT leaf image MUST start with `[kind=0x0c][V0=0x00][flags:u8]`.
 Only the following flag bits are assigned.
@@ -254,12 +254,18 @@ missing or invalid mode byte at the FMT-201 envelope.
 |---|---|
 | `0x01` | u8 key suffix lengths (FMT-212). |
 | `0x02` | u8 value lengths (FMT-212). |
-| `0x04` | A bitmap marks same-frame value aliases (FMT-215). |
-| `0x08` | Groups of up to 16 slots share key prefixes (FMT-213). |
 | `0x10` | CAS or VALIDTIME slots may use frame-of-reference postings (FMT-214). |
 
+Body-mode bits `0x04` and `0x08` are unassigned, as are `0x20`
+through `0x80`. A mode byte containing any of them MUST fail at the
+FMT-201 envelope (see the retired FMT-213 and FMT-215 in
+[RETIRED.md](RETIRED.md)).
+
 Every 1.0 reader MUST read all defined modes of kinds 12 and 9,
-independent of writer policy. Mode-zero and packed frames MUST be
+independent of writer policy. A reader that keeps a decoded leaf in
+its leaf page cache MUST admit it in mode zero: a packed image is
+expanded to ordinary slots once, when it enters that cache, and the
+cached leaf answers lookups through the mode-zero reader. Mode-zero and packed frames MUST be
 able to coexist in the same 1.0 store, index and revision history. These modes MUST use no store-feature negotiation or
 feature bit (FMT-204, FMT-205, CONF-107). Store identity and beta
 refusal still follow FMT-401. Stored-image framing and checksums
@@ -272,7 +278,9 @@ reconstruction against independently recorded keys and values. Repeat
 across both persistent backends, with identity and compression resource
 pipelines and with writer settings changed on reopen. Test the mode byte
 with and without a standard extension. Reject flag `0x02`, a missing
-mode byte, a zero mode byte and each unassigned mode bit.
+mode byte, a zero mode byte and each unassigned mode bit, including
+`0x04` and `0x08`. Load a packed leaf through the page cache and
+observe a mode-zero cached leaf with the same entries.
 
 ### FMT-211 — HOT leaf directory and slot framing
 
@@ -309,16 +317,13 @@ The empty leaf has no directory bytes. In mode zero the slot region
 immediately follows the directory. Mode-zero slot starts MAY leave
 physical gaps or be out of physical order. Readers MUST accept both
 when the slots are otherwise valid. A nonzero mode MUST lay out the
-directory, optional sharing bitmap, optional group table and its prefix bytes,
-then the slot region, in that order. Packed slot starts MUST begin at
+directory, then the slot region. Packed slot starts MUST begin at
 zero and strictly increase. Each packed slot MUST consume exactly the
 span up to the next offset or, for the last slot, the physical
-slot-region length. The sum of `2 + ordinarySuffixLength + 2 +
+slot-region length. The sum of `2 + suffixLength + 2 +
 expandedValueLength` across the packed slots MUST be at most 65,536.
-The ordinary suffix includes the slot's restored group prefix and
-stored suffix. The total excludes the common page prefix and
-directory. It counts each aliased value in full and expands each
-frame-of-reference posting to its ordinary stored value length.
+The total excludes the common page prefix and directory. It expands
+each frame-of-reference posting to its ordinary stored value length.
 
 When flag `0x01` is set, the complete map MUST follow the slot region.
 Its stop-bit u32 count MUST be at most `512 × 65536` and is followed
@@ -333,8 +338,7 @@ against the frame before allocating for it. Bytes after the last
 defined section MUST be rejected.
 Complete materialization MUST validate the packed slots and expanded
 capacity. Selective readers MUST validate the frame regions and the
-spans they visit, including any selected alias owner, before returning
-a value.
+spans they visit before returning a value.
 
 **Acceptance criteria.** These page images omit only the FMT-202
 outer framing. Both use page key 7, revision 3, PROJECTION
@@ -367,15 +371,13 @@ truncated, oversized or unterminated stop-bit fields.
 - **Gap/note:** The width boundary and malformed-frame matrix requires a default-lane record.
 
 A slot MUST store its key suffix length, key suffix bytes, then
-value length followed by either its inline bytes or an alias
-pointer. Lengths default to u16 LE. Body-mode bit `0x01` changes
+value length followed by its value bytes. Lengths default to u16 LE. Body-mode bit `0x01` changes
 only the key suffix length to u8. Bit `0x02` changes only the
 value length to u8. These choices apply to every slot in the frame.
 The key length counts just the bytes stored in that slot. The value
-length counts the value in its selected posting encoding, if any,
-even when an alias occupies two physical bytes. A length MUST fit
-the available bytes of the corresponding slot under FMT-211 and
-FMT-215.
+length counts the value in its selected posting encoding, if any.
+A length MUST fit the available bytes of the corresponding slot
+under FMT-211.
 
 **Acceptance criteria.** The following kind-12 image represents the
 same entries as FMT-211 with both length fields narrowed.
@@ -388,46 +390,6 @@ Hold one field at 256 and vary the other at 255 and 256 to pin the
 independent choices. Decode values and keys containing high-bit
 bytes, empty suffixes and empty values. Reject truncated length
 fields and suffixes or inline values that cross a slot boundary.
-
-### FMT-213 — Grouped HOT key prefixes
-
-- **Level:** MUST
-- **Status:** partial
-- **Since:** 1.0
-- **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
-- **Verified by:** [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java); [HOTLeafKeyContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafKeyContractTest.java) **Planned:** GroupPrefixConformance with independent complete frames at group boundaries and malformed metadata.
-- **Evidence class:** code+test (source inspection)
-- **Gap/note:** The complete golden boundary and malformed metadata matrix is pending.
-
-With body-mode bit `0x08` set, the group table MUST consist of
-`ceil(entryCount / 16)` consecutive `[length:u8][offset:u16 LE]`
-pairs, followed by the prefix bytes in group order. Slot `i`
-belongs to group `floor(i / 16)`. The final group MAY hold fewer than
-16 slots.
-Offsets MUST be relative to the start of the prefix bytes. The
-first offset MUST be zero and every later offset MUST be the
-previous offset plus its length. Empty prefixes are valid. The last
-offset plus its length gives the prefix region size. At most 32
-groups of at most 255 bytes imply a maximum of 8,160 prefix bytes. The full key MUST be the common page prefix,
-then the group prefix, then the stored slot suffix. Its length MUST
-fit in u16. Exact, range and prefix lookup MUST compare the
-resulting unsigned byte sequences, including their length when one
-is a prefix of the other.
-
-**Acceptance criteria.** With mode `0b`, common page prefix `aa`, two
-slots and eight physical slot bytes, pin this directory, group
-table, prefix region and slot region in order. The logical pairs
-are `(aa 07 01, 2a)` and `(aa 07 02, 2b)`.
-
-```text
-00 00 04 00 | 01 00 00 | 07 | 01 01 01 2a 01 02 01 2b
-```
-
-Compare indexed exact and range results with the sorted logical
-keys for lengths and counts crossing 15, 16 and 17 and for a final
-partial group. Reject missing metadata, noncontiguous offsets,
-prefix bytes crossing their region and an overlong reconstructed
-key.
 
 ### FMT-214 — HOT posting frames of reference
 
@@ -486,57 +448,6 @@ unassigned posting tag. **Planned:** `HOTPostingReadAllocationTest`
 uses the CONV-301 allocation budget for warmed packed ordinal search
 and sorted intersection with preallocated input and result storage.
 The measured operations allocate zero bytes.
-
-### FMT-215 — Same-frame HOT value sharing
-
-- **Level:** MUST
-- **Status:** partial
-- **Since:** 1.0
-- **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java); [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java)
-- **Verified by:** [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java) **Planned:** SameFrameAliasConformance on materialized, cached, selective and reconstructed reads.
-- **Evidence class:** code+test (source inspection)
-- **Gap/note:** Alias and fragment cases are mapped. Complete cross-path default-lane evidence is pending.
-
-When body-mode bit `0x04` is set, the bitmap MUST occupy
-`ceil(entryCount / 8)` bytes. Bit `i % 8` of byte `floor(i / 8)`
-selects alias form for slot `i`. Unused high bits MUST be zero.
-An alias MUST write the encoded value length and exactly two
-pointer bytes in place of inline value bytes. The pointer MUST
-be a u16 LE offset relative to the start of the slot directory,
-and MUST name an earlier inline owner's two-byte directory entry.
-It MUST be even and strictly less than `2 × i`. The encoded
-value length MUST exceed two bytes and match the owner's value
-length exactly. The owner's value span MUST fit within its own
-slot and end at or before the start of the alias slot.
-The owner MUST be in the same emitted frame, including for a
-sparse fragment. Writers MUST compare complete encoded value byte
-ranges after choosing the posting representation before sharing.
-
-A reader MAY use a view of owner bytes while it holds the frame
-live or under a protocol that keeps the memory safe to read and
-validates frame identity and integrity before exposing the result.
-On failed validation the reader MUST discard the tentative result.
-A mutable page and a mutable reconstruction MUST own independent
-slot values. Releasing or replacing one fragment MUST preserve
-values in every other fragment.
-
-**Acceptance criteria.** With mode `07` and two one-byte keys
-`07` and `09`, pin the image below. The second slot reuses the
-eight bytes `01 02 03 04 05 06 07 08` from the inline first slot.
-
-```text
-0c 00 0c 07 07 03 00 00 00 0a 00 00 02 00 00 00 10 00 00 00 00 00 0b 00 02 01 07 08 01 02 03 04 05 06 07 08 01 09 08 00 00
-```
-
-Use a second fixture with a nonzero owner entry offset to distinguish
-it from a slot-region offset. Reject unused bitmap bits, pointers
-that are odd, self-referential, forward or target another alias,
-short or mismatched values, and overlapping or truncated owner
-spans. Compare exact value bytes across mixed revision reconstruction
-and verify that edits to a mutable copy preserve its former owner's
-value and other immutable fragments. Evict and replace a frame
-during a read. A valid result corresponds to the held or successfully
-validated frame. A failed validation exposes no tentative value.
 
 ### FMT-216 — Projection overflow envelope and codecs
 
@@ -641,23 +552,30 @@ rejected without reserving a destination of the declared size.
 - **Code:** [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java):`select`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`serializeHOTLeaf`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`keepsProjectionOverflowCodec`
 - **Verified by:** [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java); [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java); [ProjectionSortedFullImagePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSortedFullImagePackingTest.java) **Planned:** FrameSelectionConformance and paired latency, allocation and equivalent-workload size gates.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Projection outer compression inherits the existing default-on overflow setting. Its reads-first evidence is pending, including the scored leaf run, native-image allocation checks and comparison store measurements. Default eligibility for this change is therefore unverified.
+- **Gap/note:** The kind-12 mode-zero default follows the 2026-11-30 native+PGO gate, where the packed writer read cold and committed slower in both builds, and a byte census of the same workload (posting frames carry most of the packed saving). A writer policy enabling only frame-of-reference postings awaits its own paired native measurement. Projection outer compression inherits the existing default-on overflow setting. Its reads-first evidence is pending, including the scored leaf run, native-image allocation checks and comparison store measurements. Default eligibility for this change is therefore unverified.
 
 A writer MUST emit only frames valid under FMT-210 through FMT-216.
 An empty leaf MUST use mode zero.
 
-**Writer policy for this change.** Evaluate candidates independently
-for each full or sparse frame and check selected source slots and
-live bytes against the used region. Prefer one-byte lengths where
-all corresponding lengths fit. Use grouping or sharing only if each
-saves bytes after its own metadata, and use a frame-of-reference
-posting only if smaller than the ordinary posting. Prefer mode zero
-for a projection frame whose selected keys are each at most eight
-bytes including the common prefix, or when the packed candidate fails
-to save bytes after the mode byte and metadata compared with the same
-slots in mode zero. Reads come first: for word-sized projection keys
-a cached mode-zero leaf answers lookups faster than a packed one, and
-its size is already below the retired i32 layout.
+**Writer policy for 1.0.** The writer MUST emit every kind-12 frame
+in mode zero, full and sparse alike, with the u16 slot directory of
+FMT-211. It writes no packed body and no setting selects one. Reads
+come first: the native fresh-process gate measured cold reads and
+commits slower with packed leaves, while the u16 directory alone
+keeps the leaves below the retired i32 layout at no read cost. The
+packed modes stay defined for readers (FMT-210), so a later writer
+policy can emit them without a format change.
+
+A writer policy that emits packed frames MUST follow these rules.
+Evaluate candidates independently for each full or sparse frame,
+restricted to the body-mode bits the policy enables, and check
+selected source slots and live bytes against the used region. Use
+one-byte lengths only where all corresponding lengths fit. Use a
+frame-of-reference posting only if smaller than the ordinary
+posting. Use mode zero for a projection frame whose selected keys
+are each at most eight bytes including the common prefix, or when the
+packed candidate fails to save bytes after the mode byte compared
+with the same slots in mode zero.
 
 For projection kind 9, consider outer compression after producing
 the typed payload. This change's eligibility rule is an inclusive
@@ -668,11 +586,15 @@ with the reads-first evidence below. Ordinary overflow keeps its
 own selection policy. Readers accept valid frames regardless of
 writer policy.
 
-**Acceptance criteria.** Compare writer output against independent
-mode-zero and packed fixtures. Include an eight-byte projection key
-with a shared page prefix, one-byte and nine-byte projection keys with
-shared values (the first stays in mode zero, the second may pack), and
-a packed candidate whose savings equal its metadata costs. Exercise one-byte boundaries, fragment selection
+**Acceptance criteria.** Persist leaves of every index type through
+the default writer, full and sparse, including leaves a packing
+policy would shrink (CAS and VALIDTIME postings, one-byte lengths),
+and observe mode zero. Under a packing policy, compare writer output
+against independent mode-zero and packed fixtures. Include an
+eight-byte projection key with a shared page prefix, one-byte and
+nine-byte projection keys (the first stays in mode zero, the second
+may pack), a policy that enables only some bits, and a packed
+candidate whose savings equal the mode byte. Exercise one-byte boundaries, fragment selection
 and an invalid source slot beyond the used region. With encoded
 length 100, stored lengths 74 and 75 pass the policy's size
 comparison and 76 fails. Verify that readers accept valid frames
@@ -1037,9 +959,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-210 | HOTLeafDirectoryEncodingTest and HOTLeafBodyEncodingTest. **Planned:** MixedLeafFormatConformance across backends, revisions, extensions and rejection cases. | partial |
 | FMT-211 | HOTLeafDirectoryEncodingTest and HOTLeafBodyEncodingTest. **Planned:** LeafSlotFrameConformance for u16-only directories, complete-dump reconstruction, strict trailers, stop-bit bounds and exact consumption. | partial |
 | FMT-212 | HOTLeafBodyEncodingTest. **Planned:** SlotLengthWidthConformance for mixed widths, byte boundaries and malformed slots. | partial |
-| FMT-213 | HOTLeafBodyEncodingTest. **Planned:** GroupPrefixConformance for group boundaries, logical key order and malformed offsets. | partial |
 | FMT-214 | HOTPostingFrameTest and HOTLeafBodyEncodingTest. **Planned:** HOTPostingConformance for tag and width rejection, intersections and reconstruction, plus HOTPostingReadAllocationTest. | partial |
-| FMT-215 | HOTLeafBodyEncodingTest. **Planned:** SameFrameAliasConformance across read paths, eviction and fragment reconstruction. | partial |
 | FMT-216 | ProjectionOverflowEncodingTest. **Planned:** ProjectionOverflowFormatConformance for every codec, bounded decoding, allocation guards and corrupt frames. | partial |
 | FMT-217 | HOTLeafBodyEncodingTest, ProjectionOverflowEncodingTest and ProjectionSortedFullImagePackingTest. **Planned:** FrameSelectionConformance and paired latency, allocation and size gates. | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |

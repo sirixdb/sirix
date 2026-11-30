@@ -39,6 +39,8 @@ final class HOTLeafCodecAllocationTest {
   private static final int COMPACT_FRAGMENT = 5;
   /** Entries in the fixture leaf, and so in each decoded slot directory. */
   private static final int ENTRIES = 32;
+  /** The encoded arm writes under a packing policy (FMT-217); the default writer emits mode zero. */
+  private static final int PACKING = HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8 | HOTLeafBody.POSTING_FRAMES;
   private static volatile Object result;
   private static volatile long checksum;
 
@@ -158,17 +160,17 @@ final class HOTLeafCodecAllocationTest {
         entryKey[keyBytes - 1] = (byte) i;
         assertTrue(page.put(entryKey, value));
       }
-      PageKind.serializeHOTLeaf(config, output, page, false);
+      PageKind.serializeHOTLeaf(config, output, page, 0);
       bytes[0] = output.toByteArray();
       output.clear();
-      PageKind.HOT_LEAF_PAGE.serializePage(config, output, page, SerializationType.DATA);
+      PageKind.serializeHOTLeaf(config, output, page, PACKING);
       bytes[1] = output.toByteArray();
       assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, bytes[0][2]);
       assertEquals(keyBytes == 9
           ? HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS | HOTLeafBody.FLAG_BODY_MODE
           : HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, bytes[1][2]);
       if (keyBytes == 9) {
-        assertEquals(HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8 | HOTLeafBody.SHARED_VALUES, bytes[1][3]);
+        assertEquals(HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8, bytes[1][3]);
         assertEquals(Long.BYTES, page.getCommonPrefixLen());
       }
       for (int i = 0; i < 2; i++) {
@@ -214,11 +216,9 @@ final class HOTLeafCodecAllocationTest {
         case 4 -> result = images[arm].select(key, 0);
         case 3 -> {
           output.clear();
-          if (encoded) {
-            PageKind.HOT_LEAF_PAGE.serializePage(config, output, page, SerializationType.DATA);
-          } else {
-            PageKind.serializeHOTLeaf(config, output, page, false);
-          }
+          PageKind.serializeHOTLeaf(config, output, page, encoded
+              ? PACKING
+              : 0);
           checksum = output.position();
         }
         case 5 -> {

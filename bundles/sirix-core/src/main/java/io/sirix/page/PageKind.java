@@ -5884,7 +5884,7 @@ public enum PageKind {
     @Override
     public void serializePage(ResourceConfiguration resourceConfig, BytesOut<?> sink, Page page,
         SerializationType type) {
-      serializeHOTLeaf(resourceConfig, sink, (HOTLeafPage) page, true);
+      serializeHOTLeaf(resourceConfig, sink, (HOTLeafPage) page, HOTLeafBodyWriter.DEFAULT_MODES);
     }
   },
 
@@ -6492,13 +6492,16 @@ public enum PageKind {
   /** Tiny introsort partitions are faster as a branch-light in-place insertion pass. */
   private static final int HOT_LEAF_SIDE_REFERENCE_INSERTION_SORT_THRESHOLD = 24;
 
-  /** Raw-width control for differential conformance tests. */
+  /**
+   * Write a kind-12 frame whose body may use only {@code enabledModes} (FMT-217); production passes
+   * {@link HOTLeafBodyWriter#DEFAULT_MODES}, conformance tests pass the policy they exercise.
+   */
   static void serializeHOTLeaf(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
-      final HOTLeafPage hotLeaf, final boolean allowPackedBody) {
+      final HOTLeafPage hotLeaf, final int enabledModes) {
     if (hotLeaf.hasPackedBody()) {
       try (HOTLeafPage mutable = hotLeaf.copy()) {
         mutable.setCompleteDump(hotLeaf.isCompleteDump());
-        serializeHOTLeaf(resourceConfig, sink, mutable, allowPackedBody);
+        serializeHOTLeaf(resourceConfig, sink, mutable, enabledModes);
       }
       return;
     }
@@ -6525,8 +6528,8 @@ public enum PageKind {
         || hotLeaf.getUsedSlotsSize() > HOTLeafPage.DEFAULT_SIZE) {
       throw new IllegalStateException("Invalid HOT leaf dimensions for serialization");
     }
-    final HOTLeafBodyWriter packed = emittedEntryCount != 0 && allowPackedBody
-        ? HOTLeafBodyWriter.prepare(hotLeaf, emittedEntryCount, sparseEmit)
+    final HOTLeafBodyWriter packed = emittedEntryCount != 0 && enabledModes != 0
+        ? HOTLeafBodyWriter.prepare(hotLeaf, emittedEntryCount, sparseEmit, enabledModes)
         : null;
     final int mode = packed == null
         ? 0

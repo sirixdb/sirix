@@ -3,6 +3,7 @@
  */
 package io.sirix.index.hot.page;
 
+import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import io.sirix.access.ResourceConfiguration;
@@ -33,20 +34,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /** Packed leaf images; the work-counter tests read process-wide counters, hence isolated. */
 @Isolated
 final class HOTLeafFullImagePackingTest {
-  @Test
-  void packedCopyOwnsTheDirectoryAndPayload() {
-    final byte[] frame = {0, 0, 4, 0, 1, 7, 1, 42, 1, 9, 1, 51};
-    final HOTLeafBody original = HOTLeafBody.read(new ByteArrayBytesIn(frame), 3, 2, 8);
-    final byte[] destination = new byte[frame.length + 1];
-    Arrays.fill(destination, (byte) -1);
-    final HOTLeafBody copy = original.copyTo(MemorySegment.ofArray(destination));
-    assertArrayEquals(frame, Arrays.copyOf(destination, frame.length));
-    assertEquals(-1, destination[frame.length]);
-    frame[11] = 99;
-    assertArrayEquals(new byte[] {51}, copy.copyValue(copy.valueRef(1)));
-    assertArrayEquals(new byte[] {99}, original.copyValue(original.valueRef(1)));
-  }
-
   @Test
   void finalPackedWordCanUseABoundedShortReadOrAnAlignedBackRead() {
     for (int prefix = 0; prefix < Long.BYTES; prefix++) {
@@ -79,17 +66,12 @@ final class HOTLeafFullImagePackingTest {
   }
 
   @Test
-  void packedWordLookupHonorsLengthAndGroupPrefix() {
+  void packedWordLookupHonorsLength() {
     final byte[] mixed = {0, 0, 9, 0, 7, 1, 2, 3, 4, 5, 6, 7, 0, 8, 1, 2, 3, 4, 5, 6, 7, 1, 0};
     final HOTLeafBody widths = HOTLeafBody.read(new ByteArrayBytesIn(mixed), 3, 2, 19);
     widths.validate(0, IndexType.PROJECTION);
     assertEquals(-2, widths.findLongSuffix(new byte[] {1, 2, 3, 4, 5, 6, 7, 0}, 0));
     assertTrue(widths.compareKeyTail(1, new byte[] {1, 2, 3, 4, 5, 6, 7, 2}, 0, Long.BYTES) < 0);
-
-    final byte[] grouped = {0, 0, 1, 0, 0, 1, 8, 2, 3, 4, 5, 6, 7, 8, 9, 0};
-    final HOTLeafBody prefixed = HOTLeafBody.read(new ByteArrayBytesIn(grouped), 11, 1, 10);
-    prefixed.validate(0, IndexType.PROJECTION);
-    assertEquals(-2, prefixed.findLongSuffix(new byte[] {2, 3, 4, 5, 6, 7, 8, 9}, 0));
 
     final byte[] equalUntilEnd = {0, 0, 3, 0, 1, 7, 0, 2, 7, 0, 0};
     final HOTLeafBody prefixes = HOTLeafBody.read(new ByteArrayBytesIn(equalUntilEnd), 3, 2, 7);
@@ -105,7 +87,8 @@ final class HOTLeafFullImagePackingTest {
                                                                 .versioningApproach(type)
                                                                 .maxNumberOfRevisionsToRestore(window)
                                                                 .build();
-      // A PATH leaf: FMT-217 keeps one-byte projection keys in mode zero, and this asserts packed widths.
+      // A PATH leaf under a packing writer policy: FMT-217 keeps one-byte projection keys in mode zero,
+      // and this asserts packed widths.
       try (HOTLeafPage leaf = new HOTLeafPage(7, 1, IndexType.PATH)) {
         for (int i = 0; i < 4; i++) {
           assertTrue(leaf.put(new byte[] {(byte) i}, new byte[16]));
@@ -123,8 +106,7 @@ final class HOTLeafFullImagePackingTest {
         }
         assertTrue(before.length > liveSize, "fixture must leave retired growth/shrink/delete records");
         try (MemorySegmentBytesOut sink = new MemorySegmentBytesOut(1 << 16)) {
-          new PagePersister().serializePage(config, sink, leaf, SerializationType.DATA);
-          final byte[] wire = sink.toByteArray();
+          final byte[] wire = HOTLeafPackingPolicy.serialize(config, leaf, HOTLeafPackingPolicy.ALL_MODES);
           // kind/version/flags + varlong page key + revision + index kind + prefix length + counts
           assertEquals(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, wire[2] & HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS);
           assertEquals(19 + 1 + leaf.getCommonPrefixLen() + 2 * offsets.length + liveSize - 2 * offsets.length,

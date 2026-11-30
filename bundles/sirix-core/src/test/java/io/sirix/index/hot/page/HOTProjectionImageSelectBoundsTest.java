@@ -6,10 +6,8 @@ package io.sirix.index.hot.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.io.PageHasher;
-import io.sirix.node.MemorySegmentBytesOut;
-import io.sirix.page.PagePersister;
+import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PageReference;
-import io.sirix.page.SerializationType;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
@@ -48,14 +46,13 @@ final class HOTProjectionImageSelectBoundsTest {
   }
 
   private static byte[] image(final byte[][] keys, final IndexType indexType, final byte[][] values) throws Exception {
-    try (HOTLeafPage leaf = new HOTLeafPage(123, 1, indexType);
-        MemorySegmentBytesOut out = new MemorySegmentBytesOut(64 * 1024)) {
+    try (HOTLeafPage leaf = new HOTLeafPage(123, 1, indexType)) {
       for (int row = 0; row < keys.length; row++) {
         assertTrue(leaf.put(keys[row], values[row]));
       }
       leaf.setCompleteDump(true);
-      new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
-      return out.toByteArray();
+      // A packing writer policy (FMT-217); mode-zero images are written the same way with mode zero.
+      return HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES);
     }
   }
 

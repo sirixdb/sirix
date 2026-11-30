@@ -38,7 +38,7 @@ final class HOTLeafKeyContractTest {
           }
           assertTrue(source.put(keys[i], new byte[] {(byte) (42 + i)}));
         }
-        PageKind.HOT_LEAF_PAGE.serializePage(CONFIG, output, source, SerializationType.DATA);
+        PageKind.serializeHOTLeaf(CONFIG, output, source, HOTLeafPackingPolicy.ALL_MODES);
         final byte[] frame = output.toByteArray();
         final ByteArrayBytesIn fragmentInput = new ByteArrayBytesIn(frame);
         fragmentInput.position(1);
