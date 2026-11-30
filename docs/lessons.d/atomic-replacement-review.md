@@ -7,3 +7,7 @@ kind: row
   Preserve exact user identity in a durable record and test creation, publication, recovery and
   companion/encryption ownership at that limit. Compiled-query diagnostics must assert the intended
   message through argument checking, including every metadata arity.
+
+- Replacement staging must choose a single-commit import independently of creation's checkpoint
+  policy. Use a tiny synchronous threshold as a control and assert complete revision-1 content
+  and history cardinality through both query and HTTP entry points. Ignore generated uploads.

@@ -98,7 +98,11 @@ variants take a file or URI source, matching the input kinds of `load`. Both rep
 named resource of an existing database.
 
 The result MUST be a resource with a **fresh history**: the replaced resource's
-revisions are discarded and the new content is revision 1 of a new history. The new
+revisions are discarded and the new content is revision 1 of a new history. Staging MUST commit
+exactly once after the entire input and its configured indexes are written. Count-based import
+checkpoints are ignored for replacement, including synchronous import settings and REST maxNodes.
+A very large replacement can therefore hold more uncommitted data in memory than a checkpointed
+create; input remains streamed and no parser-progress revision is published. The new
 resource MUST draw a new incarnation id (FMT-209), so conditional-write tokens issued
 against the replaced resource fail under REST-204 and TXN-311 rather than being
 satisfied by an unrelated revision of the same number. The draw itself is met by the staged

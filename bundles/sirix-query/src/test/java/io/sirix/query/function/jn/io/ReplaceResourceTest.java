@@ -276,6 +276,26 @@ final class ReplaceResourceTest {
     });
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void synchronousImportCheckpointsDoNotSplitReplacementHistory(final boolean fromSource) throws IOException {
+    final Path source = Files.writeString(sources.resolve("whole.json"), "[1,2,3]");
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory.resolve("checkpointed"))
+        .numberOfNodesBeforeAutoCommit(2).useAsyncFlushForImports(false).build();
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
+      run(chain, context, "jn:store('db','r','[0,0,0]')");
+      assertTrue(revisions(store, "r") > 1, "the configured create checkpoints must be active");
+      final String query = fromSource
+          ? "jn:replace-resource-from('db','r','" + source.toUri() + "')"
+          : "jn:replace-resource('db','r','[1,2,3]')";
+      run(chain, context, query);
+      assertEquals(1, revisions(store, "r"));
+      assertEquals("[1,2,3]", run(chain, context, "jn:doc('db','r',1)"));
+      assertEquals(List.of("r"), resources(store));
+    }
+  }
+
   private interface Body {
     void run(SirixCompileChain chain, SirixQueryContext context, BasicJsonDBStore store);
   }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
+import io.sirix.access.ReplacementNames
 import io.sirix.access.ValidTimeConfig
 import io.sirix.access.User
 import io.sirix.access.trx.node.HashType
@@ -209,7 +210,11 @@ class JsonCreate(
         // Smaller values cause frequent commits which trigger cache eviction blocking
         val maxNodes = ctx.queryParam("maxNodes").getOrNull(0)?.toIntOrNull() ?: ((262_144 shl 4) + 262_144)
 
-        val wtx = manager.beginNodeTrx(maxNodes)
+        val wtx = if (ReplacementNames.isStagedName(manager.resourceConfig.name)) {
+            manager.beginNodeTrx()
+        } else {
+            manager.beginNodeTrx(maxNodes)
+        }
         return wtx.use {
             // #region debug trace
             debugLog("insertJsonSubtreeAsFirstChild_entry") { mapOf("maxNodes" to maxNodes) }

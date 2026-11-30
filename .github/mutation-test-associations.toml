@@ -363,3 +363,11 @@ tests = ["io.sirix.query.function.jn.io.StoreLoadSignatureTest"]
 [[association]]
 class = "io.sirix.query.function.xml.io.Store"
 tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]
+
+[[association]]
+class = "io.sirix.query.json.BasicJsonDBStore"
+tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest"]
+
+[[association]]
+class = "io.sirix.query.node.XmlResourceOptions"
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest"]

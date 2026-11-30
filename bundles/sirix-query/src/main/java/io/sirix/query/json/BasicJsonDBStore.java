@@ -13,6 +13,7 @@ import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.ReplacementNames;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
@@ -478,6 +479,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
    */
   @Override
   public JsonNodeTrx beginImportTrx(final JsonResourceSession resourceSession) {
+    if (ReplacementNames.isStagedName(resourceSession.getResourceConfig().getName())) {
+      return resourceSession.beginNodeTrx();
+    }
     final StorageType resourceStorageType = resourceSession.getResourceConfig().getStorageType();
     if (useAsyncFlushForImports
         && (resourceStorageType == StorageType.FILE_CHANNEL || resourceStorageType == StorageType.MEMORY_MAPPED)) {

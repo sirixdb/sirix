@@ -590,9 +590,10 @@ paths:
         the resource already exists; `If-Match: *` makes it replace-only and
         answers 412 when it does not. A refused precondition changes nothing.
 
-        JSON bodies are shredded streamingly, so resources larger than memory
-        can be imported; `maxNodes` (EXPERIMENTAL) bounds the per-auto-commit
-        node count during the import.
+        JSON bodies are shredded streamingly. For creation, `maxNodes`
+        (EXPERIMENTAL) bounds the per-auto-commit node count. Replacement ignores
+        this threshold and commits the whole document once as revision 1, so a
+        large replacement can hold more uncommitted data in memory.
       operationId: createResource
       parameters:
         - $ref: '#/components/parameters/hashType'
@@ -601,7 +602,7 @@ paths:
         - $ref: '#/components/parameters/commitTimestamp'
         - name: maxNodes
           in: query
-          description: 'EXPERIMENTAL (JSON only): auto-commit after this many nodes during the initial shred (default ~4.5M).'
+          description: 'EXPERIMENTAL (JSON only, creation only): auto-commit after this many nodes during the initial shred (default ~4.5M). Ignored for replacement, which commits the complete document once as revision 1.'
           schema: { type: integer, format: int32 }
         - name: validFromPath
           in: query

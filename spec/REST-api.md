@@ -174,6 +174,10 @@ Unhandled request failures MUST terminate with a JSON error response containing 
 
 PUT resource creation MUST follow the schema’s replace behavior: replacing an existing resource creates a new resource history, rather than appending an update to old history. Because the new history restarts revision numbering, replacement MUST generate a new resource incarnation id (FMT-209), so conditional-write tokens issued against the replaced resource fail under REST-204 instead of being satisfied by an unrelated revision of the same number, subject to the 2^-64 reproduction bound of FMT-209. REST import/load content MUST be treated as supplied content and MUST NOT read arbitrary server paths/URLs from query input. Creation and import MUST check target authorization before side effects. Creating a resource that does not exist MUST require CREATE on its database. Replacing an existing resource through PUT discards its history, so it MUST additionally require MODIFY and DELETE on the database, checked before the resource is removed; a refused replacement MUST answer 403 and leave the resource's revisions and content unchanged. A PUT that replaces MUST be atomic under TXN-405: the replaced resource MUST stay complete and readable until the new content is durable, and no refused, failed or interrupted PUT may leave the name holding partial content, no content or a mixture of the two histories. The query functions `jn:store`, `jn:load`, `xn:store` and `xn:load` MUST NOT replace a resource at all: a target name that is already taken MUST be refused with `SIRIXDBF0006` before anything is written, and a free name MUST be added without dropping the database or touching any other resource. The four functions MUST NOT accept the removed `$create-new` argument; a call that still supplies it MUST be refused as the [store/load function contract](../docs/STORE_LOAD_FUNCTIONS_SPEC.md) specifies, before any part of the query is evaluated where the argument is statically a boolean and before any effect otherwise. Replacing a resource from a query is the separate operation `jn:replace-resource`/`xn:replace-resource`, with `jn:replace-resource-from`/`xn:replace-resource-from` for file and URI sources: it requires CREATE, MODIFY and DELETE on the database, discards the old history, and follows TXN-405.
 
+A replacement MUST ignore count-based import checkpoints, including `?maxNodes=`, and commit
+its complete input once as revision 1 of the fresh history. Input remains streamed; a very large
+replacement may hold more uncommitted data in memory than a checkpointed create.
+
 The authorization/existence decision MUST remain valid through the complete resource write and
 failure cleanup, including concurrent replacements. Temporary upload files MUST be released on
 success and failure, including authorization refusal.
@@ -328,7 +332,10 @@ failed precondition MUST leave the database, the existing resource and its revis
 indexes unchanged. Authorization decides first in both directions: a caller who may not replace the
 resource MUST be answered 403 even when the precondition would also have failed, so a client cannot
 learn from a 412 that a resource exists which it may not touch. A successful create MUST answer 201 and a successful replace 200, each carrying
-the published head's token as `ETag` under REST-205. Failure responses follow REST-211, including
+the published head's token as `ETag` under REST-205. A replacement's staged import
+MUST commit exactly once, ignoring `maxNodes` checkpoints, so revision 1 contains the entire
+new document (REST-210). Large replacements may hold more uncommitted data in memory than
+checkpointed creations. Failure responses follow REST-211, including
 the current token when the request identifies one surviving resource head.
 
 ## Machine contract and route coverage (REST-101)

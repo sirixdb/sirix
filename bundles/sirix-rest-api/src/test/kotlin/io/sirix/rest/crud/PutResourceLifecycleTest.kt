@@ -167,6 +167,36 @@ class PutResourceLifecycleTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    fun replacementIgnoresCountCheckpointsAndPublishesTheWholeFirstRevision(xml: Boolean) = runBlocking {
+        val contentType = if (xml) "application/xml" else "application/json"
+        val original = if (xml) "<original/>" else "0"
+        val content = if (xml) "<root><v>1</v><v>2</v><v>3</v></root>" else "[1,2,3]"
+        withHttp { client, port ->
+            val created = client.put(port, "127.0.0.1", "/auth/doc")
+                .putHeader("content-type", contentType).sendBuffer(Buffer.buffer(original)).coAwait()
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            val replaced = client.put(port, "127.0.0.1", "/auth/doc?maxNodes=2")
+                .putHeader("content-type", contentType).sendBuffer(Buffer.buffer(content)).coAwait()
+            assertEquals(200, replaced.statusCode(), replaced.bodyAsString())
+        }
+        assertNoRequestHandles()
+        val path = directory.resolve("sirix-data/auth")
+        val database = if (xml) Databases.openXmlDatabase(path) else Databases.openJsonDatabase(path)
+        database.use {
+            assertEquals(listOf("doc"), it.listResources().map { resource -> resource.fileName.toString() })
+            it.beginResourceSession("doc").use { session ->
+                assertEquals(1, session.mostRecentRevisionNumber)
+                assertEquals(1, session.history.size)
+                val output = ByteArrayOutputStream()
+                if (session is XmlResourceSession) XmlSerializer.newBuilder(session, output, 1).build().call()
+                else JsonSerializer.newBuilder(session as JsonResourceSession, output, 1).build().call()
+                assertEquals(content, output.toString(Charsets.UTF_8))
+            }
+        }
+    }
+
     private fun assertNoRequestHandles() {
         // The documented public snapshot lists live user handles, not temporary deletion backends.
         val databasePath = directory.resolve("sirix-data/auth").toRealPath()

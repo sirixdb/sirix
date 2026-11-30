@@ -271,6 +271,31 @@ final class ReplaceResourceTest {
     });
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void synchronousImportCheckpointsDoNotSplitReplacementHistory(final boolean fromSource) throws IOException {
+    final String document = "<root><v>1</v><v>2</v><v>3</v></root>";
+    final Path source = Files.writeString(sources.resolve("whole.xml"), document);
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory.resolve("checkpointed"))
+        .numberOfNodesBeforeAutoCommit(2).build();
+        final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+        final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+      run(chain, context, "xn:store('db','r'," + document + ")");
+      assertTrue(revisions(store, "r") > 1, "the configured create checkpoints must be active");
+      final String query = fromSource
+          ? "xn:replace-resource-from('db','r','" + source.toUri() + "')"
+          : "xn:replace-resource('db','r'," + document + ")";
+      run(chain, context, query);
+      assertEquals(1, revisions(store, "r"));
+      assertEquals("3", run(chain, context, "count(xn:doc('db','r',1)/root/v)"));
+      final String stored = run(chain, context, "xn:doc('db','r',1)");
+      for (final String element : List.of("<v>1</v>", "<v>2</v>", "<v>3</v>")) {
+        assertTrue(stored.contains(element), stored);
+      }
+      assertEquals(List.of("r"), resources(store));
+    }
+  }
+
   private interface Body {
     void run(SirixCompileChain chain, SirixQueryContext context, BasicXmlDBStore store);
   }

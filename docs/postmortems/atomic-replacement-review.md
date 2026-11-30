@@ -146,3 +146,29 @@ budget was widened.
 
 Focused verification passed 195 cases with no failures or skips: io.sirix.access.ResourceReplacementTest (86), io.sirix.access.ResourceConfigurationTest (15), io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest (16), io.sirix.query.function.RetiredStoreFlagTest (62), io.sirix.query.function.xml.io.StoreLoadSignatureTest (1), io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest (15).
 The filtered core/query test tasks used a temporary worktree-local init script to omit unrelated lifecycle dependencies; the script and run log were removed after verification. Full test, lint, mutation and CI gates remain with the outer executor.
+
+
+## Follow-up: one complete replacement revision and generated uploads
+
+- Symptom: a successful replacement using synchronous import checkpoints exposed parser-progress
+  revisions before the complete document; REST JSON PUT accepted maxNodes=2 and inherited this mode.
+- Root cause: staging reused creation's checkpointing transaction policy. The invariant belongs to
+  transaction selection, shared by inline/source replacement functions and content-only query stores.
+  JSON and XML import transaction setup now opens staging without count-based auto-commits; the
+  streaming JSON PUT writer makes the same choice. XML PUT already uses a non-checkpointing writer.
+  Input streaming and the existing final commit/index construction stay in place.
+- Regression: query replacement suites configure a two-node synchronous threshold, prove creation
+  checkpoints are active, then require the full replacement at revision 1 with no other history.
+  The HTTP lifecycle suite PUTs a replacement with maxNodes=2 and verifies cold persisted content
+  and a one-entry history, for JSON and XML. Oracles are the approved revision-1 contract, TXN-405,
+  REST-210 and REST-217, independent of writer implementation. Large replacements can retain more
+  uncommitted data; that consequence is documented in the function and REST contracts.
+- Repository hygiene: 62 runtime multipart payload files were committed during earlier CI work.
+  They are removed, and file-uploads directories are ignored through Git's actual ignore rules.
+- Vision check: publication exposes one complete document/history, preserving atomic replacement;
+  checkpointed creation retains its existing behavior. Full lint/mutation/CI belong to outer phases.
+- Lesson: creation checkpoint policies are not replacement history policies; assert both history
+  cardinality and full revision-1 content under the smallest configurable threshold.
+
+Focused verification through the specified heavy.sh wrapper passed 121 cases with no failures or skips: io.sirix.query.function.jn.io.ReplaceResourceTest (20), io.sirix.query.function.xml.io.ReplaceResourceTest (31), io.sirix.query.json.JsonCollectionResourceConfigurationTest (15), io.sirix.query.node.XmlCollectionResourceConfigurationTest (13), io.sirix.rest.crud.PutResourceLifecycleTest (18), io.sirix.rest.crud.ContentImportAuthorizationTest (24).
+The REST suites used offlineTest to exercise the handlers without Docker. The query task used a temporary worktree-local init script to omit unrelated lifecycle dependencies. Git check-ignore confirmed the runtime upload path is ignored. The temporary script and log were removed after verification.
