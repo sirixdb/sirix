@@ -1,6 +1,9 @@
 package io.sirix.access;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.sirix.exception.SirixIOException;
+import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.io.DurableFiles;
 
 import java.io.IOException;
@@ -13,6 +16,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * The internal resource names an atomic replacement uses, and the durable decision record that
@@ -126,7 +130,13 @@ public final class ReplacementNames {
     final Path marker = stagedResource.resolve(PUBLISH_MARKER_FILE);
     final Path temporary = stagedResource.resolve(PUBLISH_MARKER_FILE + ".tmp");
     try {
-      Files.writeString(temporary, targetName, StandardCharsets.UTF_8, StandardOpenOption.CREATE,
+      final Path companion = stagedResource.resolveSibling(stagedResource.getFileName() + DerivedIndexMaintainer.SUFFIX);
+      final JsonObject record = new JsonObject();
+      record.addProperty("target", targetName);
+      record.addProperty("companion", Files.exists(companion)
+          ? ResourceConfiguration.deserialize(companion).resourceUuid.toString()
+          : null);
+      Files.writeString(temporary, record.toString(), StandardCharsets.UTF_8, StandardOpenOption.CREATE,
           StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
       DurableFiles.forceFile(temporary);
       DurableFiles.replace(temporary, marker);
@@ -142,12 +152,25 @@ public final class ReplacementNames {
    * @return the recorded target name, or {@code null} when the resource carries no marker
    */
   public static String readPublishMarker(final Path resource) {
+    final PublishRecord record = readPublishRecord(resource);
+    return record == null ? null : record.target();
+  }
+
+  record PublishRecord(String target, UUID companion) {}
+
+  static PublishRecord readPublishRecord(final Path resource) {
     final Path marker = resource.resolve(PUBLISH_MARKER_FILE);
     if (Files.notExists(marker)) {
       return null;
     }
     try {
-      final String recorded = Files.readString(marker, StandardCharsets.UTF_8);
+      final JsonObject record = JsonParser.parseString(Files.readString(marker, StandardCharsets.UTF_8)).getAsJsonObject();
+      if (record.size() != 2) {
+        throw new SirixIOException("Invalid replacement record in " + marker);
+      }
+      final String recorded = record.get("target").getAsString();
+      final UUID companion = record.get("companion").isJsonNull() ? null
+          : UUID.fromString(record.get("companion").getAsString());
       final String name = resource.getFileName().toString();
       final Path target = Path.of(recorded);
       if (recorded.isEmpty() || target.isAbsolute() || target.getNameCount() != 1
@@ -156,8 +179,8 @@ public final class ReplacementNames {
           || !(isReplacementName(name) ? digest(recorded).equals(familyIdentity(name)) : recorded.equals(name))) {
         throw new SirixIOException("Invalid replacement target in " + marker);
       }
-      return recorded;
-    } catch (final IOException e) {
+      return new PublishRecord(recorded, companion);
+    } catch (final IOException | RuntimeException e) {
       throw new SirixIOException("Could not read the replacement record in " + resource, e);
     }
   }

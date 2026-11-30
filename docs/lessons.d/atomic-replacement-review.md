@@ -15,3 +15,7 @@ kind: row
 - A migration guard must precede conversion of trailing arguments too. Exercise complete legacy
   argument lists through compilation and execution, while keeping standard conversion behavior
   for valid new calls and asserting failed metadata validation writes nothing.
+
+- Location and absence are not ownership. Record a companion's identity before moving either
+  member, retain that snapshot through replay, and test old/new presence independently at each
+  forward and restoration cut. A rebuild must not hide deletion of durable derived history.

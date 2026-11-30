@@ -876,6 +876,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         closeResourceFamily(stagedPath);
         requirePersistentStaging(stagedPath);
         closeResourceFamily(resourceDirectory(target));
+        ReplacementNames.writePublishMarker(resourceDirectory(target), target);
         ReplacementNames.writePublishMarker(stagedPath, target);
         completeResourceReplacement(staged, target);
       }
@@ -889,13 +890,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   private void completeResourceReplacement(final String staged, final String target) {
     final Path stagedPath = resourceDirectory(staged);
     final Path targetPath = resourceDirectory(target);
-    reconcileSupersededCompanion(target);
+    reconcileReplacementCompanions(stagedPath, target);
     final String superseded = Files.exists(targetPath)
         ? ReplacementNames.supersededName(target)
         : null;
     try {
       if (superseded != null) {
-        ReplacementNames.writePublishMarker(targetPath, target);
+        if (ReplacementNames.readPublishMarker(targetPath) == null) {
+          ReplacementNames.writePublishMarker(targetPath, target);
+        }
         moveResource(target, superseded);
       }
       moveResource(staged, target);
@@ -921,20 +924,56 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     reservedReplacements.remove(staged);
   }
 
-  private void reconcileSupersededCompanion(final String target) {
+  private void reconcileReplacementCompanions(final Path staged, final String target) {
+    reconcileResourceCompanion(staged);
     final Path targetPath = resourceDirectory(target);
-    final Path companion = derivedCompanion(targetPath);
-    if (Files.exists(targetPath) || !Files.exists(companion)) {
+    if (Files.exists(targetPath)) {
+      reconcileResourceCompanion(targetPath);
       return;
     }
+    final Path companion = derivedCompanion(targetPath);
+    if (!Files.exists(companion)) {
+      return;
+    }
+    final UUID identity = ResourceConfiguration.deserialize(companion).resourceUuid;
     for (final Path resource : resourceDirectoryEntries()) {
       final String name = resource.getFileName().toString();
-      if (ReplacementNames.isSupersededName(name) && !DerivedIndexMaintainer.isDerivedResourceName(name)
-          && target.equals(ReplacementNames.readPublishMarker(resource)) && Files.notExists(derivedCompanion(resource))) {
-        moveDirectory(companion, derivedCompanion(resource));
+      if (ReplacementNames.isSupersededName(name) && !DerivedIndexMaintainer.isDerivedResourceName(name)) {
+        final var record = ReplacementNames.readPublishRecord(resource);
+        if (record != null && target.equals(record.target()) && identity.equals(record.companion())) {
+          reconcileResourceCompanion(resource);
+          return;
+        }
+      }
+    }
+    throw new SirixIOException("Replacement companion has no recorded owner: " + companion);
+  }
+
+  private void reconcileResourceCompanion(final Path source) {
+    final var record = ReplacementNames.readPublishRecord(source);
+    if (record == null) {
+      return;
+    }
+    final Path companion = derivedCompanion(source);
+    if (Files.exists(companion)) {
+      if (ResourceConfiguration.deserialize(companion).resourceUuid.equals(record.companion())) {
+        return;
+      }
+      throw new SirixIOException("Replacement companion has another owner: " + companion);
+    }
+    if (record.companion() == null) {
+      return;
+    }
+    for (final Path candidate : resourceDirectoryEntries()) {
+      if (DerivedIndexMaintainer.isDerivedResourceName(candidate.getFileName().toString())
+          && record.companion().equals(ResourceConfiguration.deserialize(candidate).resourceUuid)) {
+        forgetResourcePath(candidate, candidate.getFileName().toString());
+        forgetResourcePath(companion, companion.getFileName().toString());
+        moveDirectory(candidate, companion);
         return;
       }
     }
+    throw new SirixIOException("Missing replacement companion for " + source);
   }
 
   private void requirePersistentStaging(final Path stagedPath) {
@@ -1103,6 +1142,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         removeResourceDirectory(resource);
       } else {
         // The replaced resource was moved aside and no replacement was published: it comes back.
+        reconcileResourceCompanion(resource);
         moveResource(name, target);
       }
     }

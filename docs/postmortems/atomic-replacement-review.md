@@ -199,3 +199,56 @@ The REST suites used offlineTest to exercise the handlers without Docker. The qu
 
 Focused verification through the specified heavy.sh wrapper passed 117 cases with no failures or skips: io.sirix.query.function.RetiredStoreFlagTest (70), io.sirix.query.function.xml.io.StoreLoadSignatureTest (1), io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest (15), io.sirix.query.function.xml.io.StoreAuthorizationTest (2), io.sirix.query.LoadSourceOwnershipTest (5), io.sirix.rest.crud.ContentImportAuthorizationTest (24).
 REST used the existing offlineTest task; a temporary worktree-local init script limited the query test task to the selected classes. The script and run log were removed after verification. Git confirmed no tracked upload paths and that the reported upload filename is ignored. Full test, lint, mutation and CI phases remain with the outer executor.
+
+
+## Follow-up: explicit companion ownership during recovery
+
+- Trigger: old source without a companion, staged source with one, and a crash after the staged
+  companion moved to the target but before its source did. Reconciliation inferred old ownership
+  from the superseded companion's absence, moved the new companion beside the old source, and
+  deleted the new durable derived history during cleanup.
+- Root cause/invariant: directory absence describes location, not ownership. A source must keep its
+  own complete companion across publication, rollback, restoration and cleanup, independently of
+  whether the other source has a companion. Recovery's prior tests assumed both were present.
+- Correction: the existing atomically installed record now holds the target and companion UUID or
+  explicit absence. Before replay, recorded pairs are reattached by UUID, starting with staging;
+  superseded-only restoration uses the same boundary. Existing records retain their ownership
+  snapshot during replay. Missing or conflicting ownership fails closed before source publication instead
+  of guessing or rebuilding. No permanent new subsystem or compatibility reader is introduced.
+- Regression: all eight interrupted states cross old/new companion presence independently (32
+  cases), using real maintained companions and checking their original UUID and revision frontier
+  across two reopens. Twelve split-move cases cover old-companion-first, new-companion-first and
+  interrupted restoration; their persisted companion content must belong to the new source. A
+  missing-recorded-companion case refuses open without changing the old data bytes, then resolves
+  after the companion returns. The oracles are TXN-405's pair integrity and seeded durable identity,
+  history and contents, rather than a rebuild or an implementation-text assertion.
+- Vision check: retained derived history stays paired with its source incarnation; configuration
+  changes cannot silently discard it. Full lint/mutation/CI phases remain with the outer executor.
+- Lesson: persist the ownership identity before a multi-directory move; never infer it from another
+  component's absence. Cross presence/configuration choices independently in recovery tests.
+
+The first focused run showed that the new history oracle must run before opening the source:
+normal derived maintenance may rewind its frontier after source admission. The matrix now
+inspects the companion immediately after database recovery, across two opens with no source
+admission, and verifies source content afterwards. Persisted-state fixtures clear both members'
+path caches when simulating an already-published rename, matching a dead process.
+
+The final retrace also covers live publication after a previous cleanup left a public marker:
+a source may have acquired a companion since that earlier snapshot. Live publication captures
+both current owners after quiescence; replay preserves existing records because a pair may be
+partly moved. A regression seeds the earlier no-companion record, enables a companion through
+the engine, then successfully replaces the resource.
+
+Current old-owner capture precedes the staged decision, so a crash cannot expose a new decision
+with the prior publication's stale ownership record. The existing injected old-record failure
+checks that no staged decision appears before this boundary. The retry fixture explicitly
+configures derived support while initially keeping its companion absent.
+
+Reconciliation is limited to active source pairs and a displaced target companion's explicit
+owner. A superseded source being deleted can legitimately have no companion left after partial
+cleanup; it must not be normalized as though it were going to be restored. A cleanup-failure
+regression deletes the old companion, refuses removal of its superseded source, then completes
+a later replacement and verifies all superseded history is removed.
+
+Focused verification through the specified heavy.sh wrapper passed 161 cases with no failures or skips: io.sirix.access.ResourceReplacementTest (130), io.sirix.access.ResourceConfigurationTest (15), io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest (16).
+The selected core test task used a temporary worktree-local init script to omit unrelated lifecycle dependencies. The script and run log were removed afterwards. Full test, lint, mutation and CI gates remain with the outer executor.

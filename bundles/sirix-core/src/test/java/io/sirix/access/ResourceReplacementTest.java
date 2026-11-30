@@ -58,6 +58,7 @@ import static io.sirix.access.InMemoryLifetimeFixture.open;
 import static io.sirix.access.InMemoryLifetimeFixture.resourceNames;
 import static io.sirix.access.InMemoryLifetimeFixture.valueAt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -510,6 +511,7 @@ final class ResourceReplacementTest {
     renameResource("pending", staged);
     renameResource("new-companion", staged + DerivedIndexMaintainer.SUFFIX);
     ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+    ReplacementNames.writePublishMarker(resourceDirectory(TARGET), TARGET);
     renameResource(TARGET + DerivedIndexMaintainer.SUFFIX, superseded + DerivedIndexMaintainer.SUFFIX);
     renameResource(TARGET, superseded);
     try (Database<JsonResourceSession> database = openInternalDatabase()) {
@@ -1035,35 +1037,174 @@ final class ResourceReplacementTest {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {0, 1, 2})
-  void splitCompanionMovesAreResolvedBeforePublication(final int cut) {
+  @MethodSource("splitCompanionCases")
+  void splitCompanionMovesAreResolvedBeforePublication(final int cut, final boolean oldCompanion,
+      final boolean newCompanion) {
     createDatabase(Model.JSON, databasePath);
     final String staged = ReplacementNames.stagedName(TARGET);
     final String superseded = ReplacementNames.supersededName(TARGET);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       stage(database, TARGET, OLD);
       stage(database, "pending", NEW);
-      stage(database, "old-companion", "old-derived");
-      stage(database, "new-companion", "new-derived");
+      if (oldCompanion) {
+        stage(database, "old-companion", "old-derived");
+      }
+      if (newCompanion) {
+        stage(database, "new-companion", "new-derived");
+      }
+    }
+    if (oldCompanion) {
+      renameResource("old-companion", TARGET + DerivedIndexMaintainer.SUFFIX);
+    }
+    if (newCompanion) {
+      renameResource("new-companion", "pending" + DerivedIndexMaintainer.SUFFIX);
     }
     renameResource("pending", staged);
     ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
-    if (cut != 0) {
+    ReplacementNames.writePublishMarker(resourceDirectory(TARGET), TARGET);
+    if (cut == 0) {
+      if (oldCompanion) {
+        renameResource(TARGET + DerivedIndexMaintainer.SUFFIX, superseded + DerivedIndexMaintainer.SUFFIX);
+      }
+    } else {
       renameResource(TARGET, superseded);
+      if (cut == 1 && newCompanion) {
+        renameResource(staged + DerivedIndexMaintainer.SUFFIX, TARGET + DerivedIndexMaintainer.SUFFIX);
+      } else if (cut == 2 && oldCompanion) {
+        renameResource(superseded + DerivedIndexMaintainer.SUFFIX, TARGET + DerivedIndexMaintainer.SUFFIX);
+      }
     }
-    renameResource("old-companion", (cut == 2
-        ? TARGET
-        : superseded) + "$derived");
-    renameResource("new-companion", (cut == 1
-        ? TARGET
-        : staged) + "$derived");
     assertSurvivesReopen(NEW, 1);
     assertNoLeftovers();
-    renameResource(TARGET + "$derived", "observed");
-    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
-        ResourceSession<?, ?> session = database.beginResourceSession("observed")) {
-      assertEquals("new-derived", firstValue(session));
+    assertEquals(newCompanion, Files.exists(resourceDirectory(TARGET + DerivedIndexMaintainer.SUFFIX)));
+    if (newCompanion) {
+      renameResource(TARGET + DerivedIndexMaintainer.SUFFIX, "observed");
+      try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
+          ResourceSession<?, ?> session = database.beginResourceSession("observed")) {
+        assertEquals("new-derived", firstValue(session));
+      }
     }
+  }
+
+  private static Stream<Arguments> splitCompanionCases() {
+    return Stream.of(0, 1, 2).flatMap(cut -> Stream.of(Arguments.of(cut, false, false),
+        Arguments.of(cut, false, true), Arguments.of(cut, true, false), Arguments.of(cut, true, true)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("companionPublishStates")
+  void interruptedPublicationPreservesTheConfiguredCompanion(final InterruptedPublish state,
+      final boolean oldCompanion, final boolean newCompanion) {
+    final BuiltPublish expected = buildInterruptedPublish(state, false, TARGET, oldCompanion, newCompanion);
+    for (int reopen = 0; reopen < 2; reopen++) {
+      try (Database<? extends ResourceSession<?, ?>> recovered = open(Model.JSON, databasePath)) {
+        assertEquals(Set.of(TARGET), resourceNames(recovered));
+        final Path companion = resourceDirectory(TARGET + DerivedIndexMaintainer.SUFFIX);
+        assertEquals(expected.companion() != null, Files.exists(companion));
+        if (expected.companion() != null) {
+          assertEquals(expected.companion(), ResourceConfiguration.deserialize(companion).resourceUuid,
+              "recovery must retain the original durable companion, without rebuilding it");
+          try (Database<JsonResourceSession> database = openInternalDatabase();
+              ResourceSession<?, ?> session = database.beginResourceSession(TARGET + DerivedIndexMaintainer.SUFFIX)) {
+            assertEquals(expected.companionRevisions(), session.getMostRecentRevisionNumber());
+          }
+        }
+      }
+      assertNoLeftovers();
+    }
+    assertSurvivesReopen(expected.value(), 1);
+  }
+
+  @Test
+  void aLivePublicationCapturesCurrentOwnershipAfterEarlierCleanupFailure() {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(TARGET).validTimePaths("lo", "hi")
+          .storageType(StorageType.FILE_CHANNEL).build()));
+      try (ResourceSession<?, ?> source = database.beginResourceSession(TARGET)) {
+        commitFirstValue(source, Model.JSON, OLD);
+      }
+      assertFalse(Files.exists(resourceDirectory(TARGET + DerivedIndexMaintainer.SUFFIX)));
+      ReplacementNames.writePublishMarker(resourceDirectory(TARGET), TARGET);
+      try (ResourceSession<?, ?> source = database.beginResourceSession(TARGET)) {
+        ((AbstractResourceSession<?, ?>) source).enableDerivedIndexes();
+      }
+      assertTrue(Files.exists(resourceDirectory(TARGET + DerivedIndexMaintainer.SUFFIX)));
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        replacement.publish();
+      }
+      try (ResourceSession<?, ?> source = database.beginResourceSession(TARGET)) {
+        assertEquals(NEW, firstValue(source));
+        assertEquals(1, source.getMostRecentRevisionNumber());
+      }
+    }
+    assertSurvivesReopen(NEW, 1);
+    assertNoLeftovers();
+  }
+
+  @Test
+  void aLaterReplacementCanFinishPartlyRemovedSupersededHistory() {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stageWithDerivedOwner(database, TARGET, OLD);
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          files.when(() -> DurableFiles.rename(any(Path.class), any(Path.class))).thenAnswer(invocation -> {
+            final Path from = invocation.getArgument(0);
+            final String name = from.getFileName().toString();
+            if (ReplacementNames.isSupersededName(name) && !DerivedIndexMaintainer.isDerivedResourceName(name)) {
+              throw new IOException("injected superseded-source cleanup failure");
+            }
+            return invocation.callRealMethod();
+          });
+          assertThrows(SirixIOException.class, replacement::publish);
+        }
+      }
+      try (ResourceSession<?, ?> source = database.beginResourceSession(TARGET)) {
+        assertEquals(NEW, firstValue(source));
+      }
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), "last");
+        replacement.publish();
+      }
+      try (ResourceSession<?, ?> source = database.beginResourceSession(TARGET)) {
+        assertEquals("last", firstValue(source));
+        assertEquals(1, source.getMostRecentRevisionNumber());
+      }
+    }
+    assertSurvivesReopen("last", 1);
+    assertNoLeftovers();
+  }
+
+  @Test
+  void aMissingRecordedCompanionRefusesRecoveryWithoutPublishing() throws IOException {
+    buildInterruptedPublish(InterruptedPublish.RECORDED_BEFORE_THE_MOVE, false, TARGET, false, true);
+    final Path staged = resourceDirectories().stream()
+        .filter(path -> ReplacementNames.isStagedName(path.getFileName().toString())
+            && !DerivedIndexMaintainer.isDerivedResourceName(path.getFileName().toString()))
+        .findFirst().orElseThrow();
+    final Path companion = staged.resolveSibling(staged.getFileName() + DerivedIndexMaintainer.SUFFIX);
+    final Path saved = databasePath.resolve("saved-companion");
+    final Path oldData = resourceDirectory(TARGET).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+        .resolve(IOStorage.FILENAME);
+    final byte[] before = Files.readAllBytes(oldData);
+    Files.move(companion, saved, StandardCopyOption.ATOMIC_MOVE);
+    assertThrows(SirixIOException.class, () -> {
+      try (Database<? extends ResourceSession<?, ?>> ignored = open(Model.JSON, databasePath)) {
+        throw new AssertionError("recovery must refuse a missing recorded companion");
+      }
+    });
+    assertArrayEquals(before, Files.readAllBytes(oldData));
+    Files.move(saved, companion, StandardCopyOption.ATOMIC_MOVE);
+    assertSurvivesReopen(NEW, 1);
+    assertNoLeftovers();
+  }
+
+  private static Stream<Arguments> companionPublishStates() {
+    return Stream.of(InterruptedPublish.values()).flatMap(state -> Stream.of(Arguments.of(state, false, false),
+        Arguments.of(state, false, true), Arguments.of(state, true, false), Arguments.of(state, true, true)));
   }
 
   @ParameterizedTest
@@ -1126,6 +1267,9 @@ final class ResourceReplacementTest {
             throw new IOException("injected superseded record failure");
           });
           assertThrows(SirixIOException.class, replacement::publish);
+          assertFalse(Files.exists(resourceDirectory(replacement.stagedResourceName())
+              .resolve(ReplacementNames.PUBLISH_MARKER_FILE)),
+              "a staged decision must follow durable capture of the current old owner");
         }
       }
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
@@ -1351,25 +1495,44 @@ final class ResourceReplacementTest {
 
   private String buildInterruptedPublish(final InterruptedPublish state, final boolean encrypted, final String target,
       final boolean derived) {
+    return buildInterruptedPublish(state, encrypted, target, derived, derived).value();
+  }
+
+  private record BuiltPublish(String value, UUID companion, int companionRevisions) {}
+
+  private BuiltPublish buildInterruptedPublish(final InterruptedPublish state, final boolean encrypted, final String target,
+      final boolean oldDerived, final boolean newDerived) {
     createDatabase(Model.JSON, databasePath);
     final String staged = ReplacementNames.stagedName(target);
+    UUID expectedCompanion = null;
+    int expectedCompanionRevisions = 0;
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       if (encrypted) {
         createEncryptedResource(database, target, OLD);
         createEncryptedResource(database, "pending", NEW);
-      } else if (derived) {
-        stageWithDerivedOwner(database, target, OLD);
-        stageWithDerivedOwner(database, "pending", NEW);
       } else {
-        createResource(database, target, StorageType.FILE_CHANNEL);
-        createResource(database, "pending", StorageType.FILE_CHANNEL);
-      }
-      if (!encrypted && !derived) {
-        try (ResourceSession<?, ?> session = database.beginResourceSession(target)) {
-          commitFirstValue(session, Model.JSON, OLD);
+        final DerivedIndexMaintainer.Resource oldOwner;
+        if (oldDerived) {
+          oldOwner = stageWithDerivedOwner(database, target, OLD);
+        } else {
+          oldOwner = null;
+          stage(database, target, OLD);
         }
-        try (ResourceSession<?, ?> session = database.beginResourceSession("pending")) {
-          commitFirstValue(session, Model.JSON, NEW);
+        final DerivedIndexMaintainer.Resource newOwner;
+        if (newDerived) {
+          newOwner = stageWithDerivedOwner(database, "pending", NEW);
+        } else {
+          newOwner = null;
+          stage(database, "pending", NEW);
+        }
+        final DerivedIndexMaintainer.Resource expectedOwner = state.expected.equals(OLD) ? oldOwner : newOwner;
+        if (expectedOwner != null) {
+          final String expectedName = state.expected.equals(OLD) ? target : "pending";
+          expectedCompanion = ResourceConfiguration.deserialize(
+              resourceDirectory(expectedName + DerivedIndexMaintainer.SUFFIX)).resourceUuid;
+          try (StorageEngineReader reader = expectedOwner.openSummaryReader()) {
+            expectedCompanionRevisions = reader.getRevisionNumber();
+          }
         }
       }
     }
@@ -1403,11 +1566,12 @@ final class ResourceReplacementTest {
         renameResource(target, ReplacementNames.supersededName(target));
         renameResource(staged, target);
         forgetProcessCachesFor(target);
+        forgetProcessCachesFor(target + DerivedIndexMaintainer.SUFFIX);
       }
       case SUPERSEDED_ALONE -> {
         renameResource(target, ReplacementNames.supersededName(target));
         SirixFiles.recursiveRemove(resourceDirectory(staged));
-        if (derived) {
+        if (newDerived) {
           SirixFiles.recursiveRemove(resourceDirectory(staged + DerivedIndexMaintainer.SUFFIX));
         }
       }
@@ -1416,17 +1580,18 @@ final class ResourceReplacementTest {
         renameResource(target, ReplacementNames.supersededName(target));
         renameResource(staged, target);
         forgetProcessCachesFor(target);
+        forgetProcessCachesFor(target + DerivedIndexMaintainer.SUFFIX);
       }
       case TARGET_WITH_RECORD -> {
         ReplacementNames.writePublishMarker(resourceDirectory(target), target);
         SirixFiles.recursiveRemove(resourceDirectory(staged));
-        if (derived) {
+        if (newDerived) {
           SirixFiles.recursiveRemove(resourceDirectory(staged + DerivedIndexMaintainer.SUFFIX));
         }
       }
       case TORN_STAGED_WRITE -> truncateDataFile(staged);
     }
-    return state.expected;
+    return new BuiltPublish(state.expected, expectedCompanion, expectedCompanionRevisions);
   }
 
   private CompletableFuture<String> replaceConcurrently(final Database<? extends ResourceSession<?, ?>> database,
@@ -1544,7 +1709,8 @@ final class ResourceReplacementTest {
 
   private void renameResource(final String from, final String to) {
     try {
-      if (ReplacementNames.isSupersededName(to) && !DerivedIndexMaintainer.isDerivedResourceName(to)) {
+      if (ReplacementNames.isSupersededName(to) && !DerivedIndexMaintainer.isDerivedResourceName(to)
+          && ReplacementNames.readPublishMarker(resourceDirectory(from)) == null) {
         ReplacementNames.writePublishMarker(resourceDirectory(from), from);
       }
       if (!DerivedIndexMaintainer.isDerivedResourceName(from)) {

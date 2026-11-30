@@ -336,8 +336,19 @@ name with no staged resource, no superseded resource and no publish record left:
 | a publish or superseded-target record inside the target | preserve the complete target and remove the record |
 
 A publish decision MUST appear atomically as a complete record; an interrupted temporary record
-MUST be treated as no decision. Recovery MUST reconcile a companion stranded by a forward move,
-rollback or restoration before publishing its source. Every recovery directory scan MUST succeed
+MUST be treated as no decision. Each complete replacement record MUST be a UTF-8 JSON object
+with `target` (the exact target string) and `companion` (that source's companion resource UUID
+string, or JSON null for explicit absence). The companion identity is
+captured before either member moves and MUST NOT be re-inferred from an absent directory during
+replay. A new live publication captures current ownership after quiescence, replacing any completed
+publication's leftover target record before installing the staged publish decision; replay retains
+its existing snapshot. Recovery MUST reattach displaced companions by that recorded UUID before publishing or
+restoring a source, including when old and new configurations differ in companion presence. A
+recorded companion required for publication or restoration that cannot be located MUST fail
+recovery rather than be rebuilt or attributed to another source. Superseded history being discarded
+may already have lost its companion through completed cleanup; it MUST NOT be restored for deletion. Record removal follows complete source/companion relocation. A partially moved
+pair is the same table state as its source's location, with the companion at either rename endpoint;
+its recorded identity determines the owner, including during rollback and restoration. Every recovery directory scan MUST succeed
 before a database handle is admitted. Notification callbacks MUST quiesce before publication or
 discard acquires the database monitor, so supported callback metadata reads can finish.
 
