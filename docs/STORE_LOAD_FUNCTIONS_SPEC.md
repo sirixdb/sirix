@@ -212,7 +212,12 @@ function MUST NOT read a server-side URI or file.
 The XML fourth parameter is declared as item()? so its runtime kind reaches the function.
 A string remains the commit message, an empty value omits it, a boolean receives the migration
 diagnostic, and every other kind is a type error before database or source access, for both
-four- and five-argument store/load forms.
+four- and five-argument store/load forms. The fifth parameter is also declared as
+item()? to defer timestamp conversion until after this guard. A legacy fifth commit-message
+string MUST NOT hide the migration diagnostic. For a flag-free call with five arguments, the
+fifth value MUST satisfy the existing required xs:dateTime function conversion, including
+atomization and conversion of untyped atomic values; invalid or empty timestamps are type errors
+before database or source access.
 
 A retired call MUST NOT be silently reinterpreted: it MUST NOT behave as an add, a
 replace or a no-op.

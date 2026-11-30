@@ -371,3 +371,7 @@ tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.js
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
 tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest"]
+
+[[association]]
+class = "io.sirix.query.function.FunUtil"
+tests = ["io.sirix.query.function.RetiredStoreFlagTest"]

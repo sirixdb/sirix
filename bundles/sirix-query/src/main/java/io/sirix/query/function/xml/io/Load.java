@@ -4,7 +4,6 @@ import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
-import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.function.AbstractFunction;
@@ -98,7 +97,7 @@ public final class Load extends AbstractFunction {
     return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne),
-        new SequenceType(AtomicType.DATI, Cardinality.One));
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
   /**
@@ -133,7 +132,7 @@ public final class Load extends AbstractFunction {
           ? FunUtil.getString(args, 3, "commitMessage", null, null, false)
           : null;
       final Instant commitTimestamp = args.length >= 5
-          ? dateTimeToInstant.convert((DateTime) args[4])
+          ? dateTimeToInstant.convert(FunUtil.getDateTime(args[4]))
           : null;
       final XmlDBStore store = (XmlDBStore) ctx.getNodeStore();
       MutationAuthorization.requireCreate(ctx, collName, resName);

@@ -112,19 +112,27 @@ final class RetiredStoreFlagTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"store,false", "store,true", "load,false", "load,true"})
+  @CsvSource({"store,none", "store,legacy", "store,timestamp", "load,none", "load,legacy", "load,timestamp"})
   void aDynamicallyBooleanFourthXmlArgumentReportsMigrationBeforeAnyEffect(final String name,
-      final boolean timestamp) {
+      final String metadataKind) {
     withXmlDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
         final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
-        final String metadata = timestamp ? ",xs:dateTime('2026-11-24T00:00:00Z')" : "";
-        final Query query = new Query(chain,
-            "let $flag := (1 = 1) return xn:" + name + "('db','added'," + input + ",$flag" + metadata + ")");
-        final QueryException refused = assertThrows(QueryException.class, () -> query.serialize(context, new PrintWriter(new StringWriter())));
-        assertNamesTheReplacements(refused, "xn:replace-resource", "xn:drop-resource");
-        assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
+        final String metadata = switch (metadataKind) {
+          case "none" -> "";
+          case "legacy" -> ",'message'";
+          case "timestamp" -> ",xs:dateTime('2026-11-24T00:00:00Z')";
+          default -> throw new AssertionError(metadataKind);
+        };
+        for (final String flag : List.of("1 = 1", "1 = 2")) {
+          final Query query = new Query(chain,
+              "let $flag := (" + flag + ") return xn:" + name + "('db','added'," + input + ",$flag" + metadata + ")");
+          final QueryException refused = assertThrows(QueryException.class,
+              () -> query.serialize(context, new PrintWriter(new StringWriter())));
+          assertNamesTheReplacements(refused, "xn:replace-resource", "xn:drop-resource");
+          assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
+        }
       }
     });
   }
@@ -143,6 +151,38 @@ final class RetiredStoreFlagTest {
             assertTrue(refused.toString().contains("XPTY0004"));
             assertEquals(List.of("first"), xmlResources(store));
           }
+        }
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @CsvSource({"store,true", "store,false", "load,true", "load,false"})
+  void legacyXmlMessageArgumentsAreRefusedDuringCompilation(final String name, final boolean flag) {
+    withXmlDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
+        final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
+        final QueryException refused = assertThrows(QueryException.class,
+            () -> new Query(chain, "xn:" + name + "('db','added'," + input + ",fn:" + flag + "(),'message')"));
+        assertNamesTheReplacements(refused, "xn:replace-resource", "xn:drop-resource");
+        assertEquals(List.of("first"), xmlResources(store));
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"store", "load"})
+  void invalidXmlTimestampsAreRefusedBeforeAnyEffect(final String name) {
+    withXmlDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+        final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
+        for (final String timestamp : List.of("'message'", "()", "42",
+            "(xs:dateTime('2024-01-01T00:00:00Z'), xs:dateTime('2024-01-02T00:00:00Z'))")) {
+          final QueryException refused = assertThrows(QueryException.class,
+              () -> run(chain, context, "xn:" + name + "('db','added'," + input + ",'message'," + timestamp + ")"));
+          assertTrue(refused.toString().contains("XPTY0004"), refused.toString());
+          assertEquals(List.of("first"), xmlResources(store));
         }
       }
     });
@@ -244,7 +284,13 @@ final class RetiredStoreFlagTest {
         run(chain, context, "xn:" + function + "('db','message'," + input + ",'added')");
         run(chain, context,
             "xn:" + function + "('db','stamped'," + input + ",'stamped',xs:dateTime('2024-01-01T00:00:00Z'))");
+        run(chain, context, "xn:" + function
+            + "('db','untyped'," + input + ",'untyped',<timestamp>2024-01-01T00:00:00Z</timestamp>)");
         final var database = store.lookup("db").getDatabase();
+        try (final var session = database.beginResourceSession("untyped")) {
+          assertEquals("untyped", session.getHistory().getFirst().getCommitMessage().orElseThrow());
+          assertEquals(Instant.parse("2024-01-01T00:00:00Z"), session.getHistory().getFirst().getRevisionTimestamp());
+        }
         try (final var session = database.beginResourceSession("message")) {
           assertEquals("added", session.getHistory().getFirst().getCommitMessage().orElseThrow());
         }

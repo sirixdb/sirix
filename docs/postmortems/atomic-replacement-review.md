@@ -172,3 +172,30 @@ The filtered core/query test tasks used a temporary worktree-local init script t
 
 Focused verification through the specified heavy.sh wrapper passed 121 cases with no failures or skips: io.sirix.query.function.jn.io.ReplaceResourceTest (20), io.sirix.query.function.xml.io.ReplaceResourceTest (31), io.sirix.query.json.JsonCollectionResourceConfigurationTest (15), io.sirix.query.node.XmlCollectionResourceConfigurationTest (13), io.sirix.rest.crud.PutResourceLifecycleTest (18), io.sirix.rest.crud.ContentImportAuthorizationTest (24).
 The REST suites used offlineTest to exercise the handlers without Docker. The query task used a temporary worktree-local init script to omit unrelated lifecycle dependencies. Git check-ignore confirmed the runtime upload path is ignored. The temporary script and log were removed after verification.
+
+
+## Follow-up: legacy XML trailing metadata precedence
+
+- Trigger: a compiled five-argument store/load supplied a runtime boolean fourth value and a
+  legacy commit-message string fifth value. Fifth-argument timestamp conversion ran before the
+  function's migration guard, yielding XPTY0004 instead of the required migration diagnostic.
+- Root cause: the fourth-argument boundary was deferred, but its trailing metadata conversion
+  still ran outside the function. The missing test used the new timestamp shape rather than the
+  legacy message shape. Both shared XML signature factories now defer fifth-argument typing;
+  after boolean refusal, the functions invoke Brackit's existing required-dateTime conversion
+  through FunUtil. This preserves atomization/untyped conversion and required cardinality.
+- Regression oracle: the approved migration diagnostic must name replace, replace-from and drop
+  before source/database effects, for static and dynamic flags in both functions. Tests use real
+  legacy fifth strings, both boolean values and compiled queries. Successful timestamp constructors
+  and untyped XML timestamp nodes must persist the same commit metadata; invalid/empty timestamp
+  values must fail without writing. No general inference or alternate timestamp parser is added.
+- Upload recheck: the current tree already contains no tracked file-uploads paths and ignores those
+  directories. The previous removal is retained; no duplicate ignore entry or replacement snapshot
+  is introduced. Git's actual tracked-file inventory and ignore consumer provide the evidence.
+- Vision check: failure ordering preserves existing history and actionable migration guidance;
+  valid commit metadata retains its existing semantics. Full validation remains with outer phases.
+- Lesson: error precedence must cover the whole argument list, and legacy regression inputs must
+  retain their old trailing metadata shapes instead of substituting the new API's valid shape.
+
+Focused verification through the specified heavy.sh wrapper passed 117 cases with no failures or skips: io.sirix.query.function.RetiredStoreFlagTest (70), io.sirix.query.function.xml.io.StoreLoadSignatureTest (1), io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest (15), io.sirix.query.function.xml.io.StoreAuthorizationTest (2), io.sirix.query.LoadSourceOwnershipTest (5), io.sirix.rest.crud.ContentImportAuthorizationTest (24).
+REST used the existing offlineTest task; a temporary worktree-local init script limited the query test task to the selected classes. The script and run log were removed after verification. Git confirmed no tracked upload paths and that the reported upload filename is ignored. Full test, lint, mutation and CI phases remain with the outer executor.

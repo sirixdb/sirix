@@ -11,3 +11,7 @@ kind: row
 - Replacement staging must choose a single-commit import independently of creation's checkpoint
   policy. Use a tiny synchronous threshold as a control and assert complete revision-1 content
   and history cardinality through both query and HTTP entry points. Ignore generated uploads.
+
+- A migration guard must precede conversion of trailing arguments too. Exercise complete legacy
+  argument lists through compilation and execution, while keeping standard conversion behavior
+  for valid new calls and asserting failed metadata validation writes nothing.
