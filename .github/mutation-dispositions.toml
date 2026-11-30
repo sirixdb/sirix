@@ -617,34 +617,16 @@ class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
 method = "invokeSuspend"
 descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [12]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 / Kotlin suspend-block invocation contract: this private block is created and first
-invoked by the withContext call that dispatches it to the IO dispatcher, with Unit as its initial
-result. It is not externally callable and has no inherited cancelled scope at entry, so this
-identity is the initial check rather than a resumed-failure check. Failures of the import itself
-still propagate through the enclosing withContext, which
-MultipartResourceUploadTest.aMalformedUploadLeavesNoResourceBehind asserts: the request fails and
-the failing file leaves no resource behind."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [21]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
 kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 / Databases.open{Json,Xml}Database ownership contract: a successful open returns a non-
-null database handle and a failure throws before this site, so this generated guard checks a value
-that cannot be null before the handle enters the use-block that closes it. Removing it preserves
-authorization, handle ownership, exceptions, response and persistence, and changes no allocation,
-IO or traversal.
-MultipartResourceUploadTest.aCompletedUploadReleasesItsHandlesAndTheNameMayBeUploadedAgain asserts
-through the documented DatabasesInternals snapshot that the request-owned handle is released."""
+checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
+justification = """REST-202 / REST-210: this assertion checks the captured dbFile Path before openDatabase,
+not the returned database handle. The path was resolved from the validated route name and
+successfully passed through createDatabaseIfNotExists before this IO block was dispatched.
+A null path would fail that earlier call and cannot reach this assertion in an admitted request.
+Removing the guard changes no database handle, authorization, error, response, persisted state,
+allocation, IO or traversal. MultipartResourceUploadTest covers existing and absent databases."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
@@ -654,7 +636,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [89]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
+checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
 justification = """REST-202 upload-name invariant: the resource names are read back from the ArrayList the handler
 filled one element per uploaded part, before the database was touched; java.util.ArrayList.get is
 a platform-typed call, so Kotlin asserts its non-null result. Every element was added from the
@@ -662,58 +644,6 @@ same loop and the list is never resized or nulled afterwards, so the assertion c
 Removing it changes no resource name, creation, replacement, refusal, response, allocation or IO.
 MultipartResourceUploadTest asserts the created resource names for single and multi-file requests,
 and the refusal of unsafe names."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [117]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 creation-argument invariant: this generated assertion guards one of the already-
-dereferenced arguments of createAndWriteResource - the open database handle, the built resource
-configuration, the validated resource name, the request user or the validated database name. None
-can be null for an admitted request: the handle and the configuration come from calls that throw
-instead of returning null, the names were validated before any filesystem access, and Auth
-populated the user before dispatch. Removing the assertion changes no creation, replacement,
-authorization, failure cleanup, response, allocation or IO. MultipartResourceUploadTest covers
-creation, replacement and a failing import."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [122]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 creation-argument invariant: this is the second generated assertion on the already-
-dereferenced arguments of the same createAndWriteResource call - the open database handle, the
-built resource configuration, the validated resource name, the request user or the validated
-database name. The same contract applies: none of them can be null for an admitted request,
-because each comes from a call that throws rather than returning null or from a value validated
-earlier in this handler. Removing the assertion changes no creation, replacement, authorization,
-failure cleanup, response, allocation or IO. MultipartResourceUploadTest covers creation,
-replacement and a failing import."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [173]
-description = "replaced return value with null for io/sirix/rest/crud/AbstractCreateHandler$handleUploads$2::invokeSuspend"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 import-block result: the withContext block's value is Unit and the enclosing handler
-discards it; the response is written after it returns. This mutant changes only the generated
-return reference, so every import, commit, replacement and failure cleanup inside the block still
-executes, with the same allocations, IO and storage work. The caller only observes coroutine
-failure, which is unchanged. MultipartResourceUploadTest asserts the persisted content, the
-revision and the status of requests that return through this block."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
@@ -886,70 +816,6 @@ call - currentRoute still executes. Every case of MultipartResourceUploadTest as
 and the storage effect of a request that returns through this line."""
 
 [[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [12]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 / Kotlin suspend-block invocation contract: this private write callback is created and
-initially invoked by the fresh runBlocking scope inside createAndWriteResource, with Unit as its
-initial result. It is not externally callable, has no inherited cancelled parent scope, and
-exposes its CoroutineScope only after entry, so this identity is the initial check and not a
-resumed-failure check. Import failures still propagate and still trigger the shared removal of the
-half-built resource, which MultipartResourceUploadTest.aMalformedUploadLeavesNoResourceBehind
-asserts."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [42]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 / Database.beginResourceSession contract: the resource was just created or replaced under
-its own hold, so the call returns a non-null session or throws before this generated guard; the
-scoped local is unchanged before the importer reads it. A null session is not an admitted database
-result. Removing the guard changes no writes, errors, resource ownership, allocations or IO.
-MultipartResourceUploadTest asserts the imported content of successful requests and the absence of
-a resource after a failed import."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [51]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 / Vert.x FileUpload.uploadedFileName and Path.of contract: the body handler stages every
-part before the handler runs and reports the staged name, and Path.of returns a non-null Path or
-throws. This generated assertion checks that already dereferenced value on its way into the
-importer. Removing it changes no file read, import, failure, upload release, allocation or IO.
-MultipartResourceUploadTest asserts the imported content of each staged part and, on Linux, that
-no descriptor of the staged file is still held."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [86]
-description = "replaced return value with null for io/sirix/rest/crud/AbstractCreateHandler$handleUploads$2$1$1::invokeSuspend"
-kind = "equivalent"
-checked_at = "662ef4c70367af4c968c3d718362094a4eada589"
-justification = """REST-210 write-callback result: the callback's value is Unit and createAndWriteResource returns it
-to the import loop, which discards it. This mutant changes only the generated return reference, so
-the session, the import and the commit still execute with the same allocations, IO and storage
-work, and a failure still propagates to the shared cleanup. MultipartResourceUploadTest asserts
-the persisted content and revision of every imported file."""
-
-[[mutant]]
 class = "io.sirix.rest.SirixVerticle"
 method = "createRouter"
 descriptor = "(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
@@ -972,26 +838,6 @@ on success and on each refusal."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.json.JsonCreate"
-method = "insertUploadedResource"
-descriptor = "(Lio/sirix/api/json/JsonResourceSession;Ljava/nio/file/Path;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [192, 207]
-description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
-kind = "equivalent"
-checked_at = "46c8f822341dc427e7d0bdd688ed978dafc5ee66"
-justification = """REST-210 write-transaction ownership: on success the preceding commit has published the
-imported revision; on failure the enclosing resource-session close aborts the unfinished writer
-before createAndWriteResource removes the failed resource. Both owners that
-outlive it close it anyway inside the same request: the resource session this importer was handed,
-and the database handle, each closed by its own enclosing use-block before the response is
-written. Removing this close therefore changes no persisted revision, no response, no later writer
-and nothing that outlives the request - the two kept close calls remain, and the handler still
-owns no handle afterwards, which
-MultipartResourceUploadTest.aCompletedUploadReleasesItsHandlesAndTheNameMayBeUploadedAgain asserts
-through the documented DatabasesInternals snapshot and by uploading the same name again."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.json.JsonCreate"
 method = "openDatabase"
 descriptor = "(Ljava/nio/file/Path;Lio/sirix/access/User;)Lio/sirix/api/Database;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
@@ -1005,26 +851,6 @@ Removing it preserves the handle the caller closes, the authorization it carries
 response and persistence, and changes no allocation, IO or traversal. MultipartResourceUploadTest
 imports JSON uploads through this override and asserts that the request-owned handle is released
 afterwards."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlCreate"
-method = "insertUploadedResource"
-descriptor = "(Lio/sirix/api/xml/XmlResourceSession;Ljava/nio/file/Path;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [137, 122]
-description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
-kind = "equivalent"
-checked_at = "46c8f822341dc427e7d0bdd688ed978dafc5ee66"
-justification = """REST-210 write-transaction ownership: on success the preceding commit has published the
-imported revision; on failure the enclosing resource-session close aborts the unfinished writer
-before createAndWriteResource removes the failed resource. Both owners that
-outlive it close it anyway inside the same request: the resource session this importer was handed,
-and the database handle, each closed by its own enclosing use-block before the response is
-written. Removing this close therefore changes no persisted revision, no response, no later writer
-and nothing that outlives the request - the two kept close calls remain, and the handler still
-owns no handle afterwards, which
-MultipartResourceUploadTest.aCompletedUploadReleasesItsHandlesAndTheNameMayBeUploadedAgain asserts
-through the documented DatabasesInternals snapshot and by uploading the same name again."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.xml.XmlCreate"
@@ -1185,3 +1011,51 @@ description = "removed call to kotlin/ResultKt::throwOnFailure"
 kind = "equivalent"
 checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
 justification = "REST-217 / TXN-405 generic writer result and Kotlin Result protocol: this exact resumed-state check is immediately followed by returning the same resume value from a private runBlocking adapter, with no intervening mutation, publication, cleanup or cast. A successful resume value is returned unchanged. At the sole differing protocol boundary input, Result.Failure, the original throws its existing exception and BaseContinuationImpl catches it and reboxes the same failure; the mutant forwards that same boxed failure to the blocking continuation, which unwraps and throws the identical exception before createAndWriteResource can publish or return. Creation cleanup and replacement use/close remain outside runBlocking and therefore execute on the same exception. This is CONV-201's constant boundary-step exception: only that failure input can differ in cost, by at most one constant-time reboxing step; success costs and storage/cache/IO work are unchanged. This is not a waiver for resumed checks that discard or consume their result. The deterministic suspended writer tests observe original exception identity, old history, creation cleanup and returned values for both branches. The complete 99-mutant REST report measured this exact identity."
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [106]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
+justification = """REST-202 / REST-210: this assertion checks the captured databaseName argument of
+createAndWriteResource. The multipart route binds that segment, validates it and resolves the
+database path from the same immutable name before database preparation or IO dispatch. A null
+name fails earlier and is not an admitted request at this site. Removing this generated check
+changes no authorization, name, response, failure cleanup, persisted state, allocation, IO or
+traversal. MultipartResourceUploadTest covers creation, replacement and unsafe-name refusal."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
+method = "invokeSuspend$lambda$0$0"
+descriptor = "(Lio/sirix/access/trx/node/HashType;ZLjava/lang/String;)Lio/sirix/access/ResourceConfiguration;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [20]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
+kind = "equivalent"
+checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
+justification = """REST-210 / ResourceConfiguration.Builder.build contract: this private configuration
+factory returns a newly constructed ResourceConfiguration or throws; build cannot return null.
+The generated assertion checks that Java result, after construction. Removing it changes no
+name or options supplied to createAndWriteResource, authorization, failure, response, persisted
+configuration, allocation, IO or traversal. MultipartResourceUploadTest independently asserts
+persisted hash/Dewey options and the created and replaced resource histories."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [16]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
+justification = """REST-210 / Kotlin initial suspend invocation: this private writer callback is invoked
+only by createAndWriteResource's fresh runBlocking scope. Its invoke method passes Unit.INSTANCE
+to state zero; it exposes no scope before entry and inherits no cancelled caller Job. The body
+calls only non-suspending import and close operations and has no resumed label. Removing this
+initial check changes no result, import failure, cleanup, response, persisted state, allocation,
+IO or traversal. Import and close exceptions still propagate through the callback normally.
+This argument does not apply to the enclosing withContext block, whose caller Job is inherited."""

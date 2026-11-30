@@ -767,6 +767,8 @@ final class ResourceReplacementTest {
         assertEquals(OLD, firstValue(session));
       }
       assertEquals(Set.of(TARGET), resourceNames(database));
+      assertFalse(Files.exists(resourceDirectory(TARGET).resolve(ReplacementNames.PUBLISH_MARKER_FILE)),
+          "TXN-405: a completed restoration must remove its publication record before returning");
     }
     assertSurvivesReopen(OLD, 1);
     renameResource(TARGET + "$derived", "observed");
@@ -1090,6 +1092,108 @@ final class ResourceReplacementTest {
     return Stream.of(0, 1, 2)
                  .flatMap(cut -> Stream.of(Arguments.of(cut, false, false), Arguments.of(cut, false, true),
                      Arguments.of(cut, true, false), Arguments.of(cut, true, true)));
+  }
+
+  /** TXN-405: restoring the only surviving source must first recover its displaced companion. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void restorationReattachesTheRecordedCompanion(final boolean displaced) {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      stage(database, "old-companion", "old-derived");
+    }
+    // As in the split-publication cases, plain persisted content isolates relocation from maintenance.
+    renameResource("old-companion", TARGET + DerivedIndexMaintainer.SUFFIX);
+    final UUID companionId =
+        ResourceConfiguration.deserialize(resourceDirectory(TARGET + DerivedIndexMaintainer.SUFFIX)).resourceUuid;
+    final String superseded = ReplacementNames.supersededName(TARGET);
+    renameResource(TARGET, superseded);
+    if (displaced) {
+      renameResource(superseded + DerivedIndexMaintainer.SUFFIX, TARGET + DerivedIndexMaintainer.SUFFIX);
+    }
+    assertSurvivesReopen(OLD, 1);
+    try (Database<JsonResourceSession> database = openInternalDatabase();
+        ResourceSession<?, ?> companion = database.beginResourceSession(TARGET + DerivedIndexMaintainer.SUFFIX)) {
+      assertEquals(companionId, companion.getResourceConfig().resourceUuid);
+      assertEquals(1, companion.getMostRecentRevisionNumber(),
+          "the recorded durable companion history must survive restoration");
+      assertEquals("old-derived", firstValue(companion));
+    }
+    assertNoLeftovers();
+  }
+
+  /**
+   * TXN-405 refuses a missing recorded companion instead of publishing or rebuilding a partial
+   * family.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void recoveryRefusesAMissingRecordedCompanion(final boolean restoring) {
+    buildInterruptedPublish(restoring
+        ? InterruptedPublish.SUPERSEDED_ALONE
+        : InterruptedPublish.RECORDED_AFTER_THE_MOVE, false, TARGET, true, true);
+    final Path source = resourceDirectories().stream()
+                                             .filter(path -> restoring
+                                                 ? ReplacementNames.isSupersededName(path.getFileName().toString())
+                                                 : ReplacementNames.isStagedName(path.getFileName().toString()))
+                                             .filter(path -> !DerivedIndexMaintainer.isDerivedResourceName(
+                                                 path.getFileName().toString()))
+                                             .findFirst()
+                                             .orElseThrow();
+    SirixFiles.recursiveRemove(source.resolveSibling(source.getFileName() + DerivedIndexMaintainer.SUFFIX));
+    assertThrows(SirixIOException.class, () -> {
+      try (Database<? extends ResourceSession<?, ?>> ignored = open(Model.JSON, databasePath)) {
+        throw new AssertionError("recovery must refuse a source whose recorded companion is missing");
+      }
+    });
+    assertTrue(Files.exists(source), "refused recovery must preserve the surviving source history");
+    assertFalse(Files.exists(resourceDirectory(TARGET)), "refused recovery must not admit a partial family");
+  }
+
+  /**
+   * TXN-405's zero-retention contract applies to paths displaced during replay as well as publish.
+   */
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void replayReleasesTheDisplacedCompanionsCachedMetadata(final StorageType storageType) {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      for (final String name : List.of(TARGET, "pending", "old-companion")) {
+        createResource(database, name, storageType);
+        try (ResourceSession<?, ?> session = database.beginResourceSession(name)) {
+          commitFirstValue(session, Model.JSON, name);
+        }
+      }
+    }
+    renameResource("old-companion", TARGET + DerivedIndexMaintainer.SUFFIX);
+    final String staged = ReplacementNames.stagedName(TARGET);
+    final String superseded = ReplacementNames.supersededName(TARGET);
+    renameResource("pending", staged);
+    ReplacementNames.writePublishMarker(resourceDirectory(TARGET), TARGET);
+    ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+    renameResource(TARGET + DerivedIndexMaintainer.SUFFIX, superseded + DerivedIndexMaintainer.SUFFIX);
+    final Path displacedMetadata = resourceDirectory(superseded + DerivedIndexMaintainer.SUFFIX).resolve(
+        ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(IOStorage.FILENAME);
+    try (Database<JsonResourceSession> database = openInternalDatabase()) {
+      final ResourceConfiguration config =
+          ResourceConfiguration.deserialize(resourceDirectory(superseded + DerivedIndexMaintainer.SUFFIX));
+      final IOStorage storage = StorageType.getStorage(config);
+      try {
+        assertEquals(1, storage.getOpeningUberPage().getRevisionNumber());
+      } finally {
+        storage.close();
+      }
+      assertTrue(StorageType.REVISION_INDEX_REPOSITORY.containsKey(displacedMetadata),
+          "positive control: replay starts with one metadata owner under the displaced path");
+      ((LocalDatabase<?, ?>) database).recoverInterruptedReplacements();
+      assertFalse(StorageType.REVISION_INDEX_REPOSITORY.containsKey(displacedMetadata),
+          "zero metadata owners may remain under a retired replacement path");
+      try (ResourceSession<?, ?> target = database.beginResourceSession(TARGET)) {
+        assertEquals("pending", firstValue(target));
+      }
+    }
+    assertNoLeftovers();
   }
 
   @ParameterizedTest

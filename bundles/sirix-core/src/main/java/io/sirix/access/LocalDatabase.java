@@ -968,7 +968,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       if (DerivedIndexMaintainer.isDerivedResourceName(candidate.getFileName().toString())
           && record.companion().equals(ResourceConfiguration.deserialize(candidate).resourceUuid)) {
         forgetResourcePath(candidate, candidate.getFileName().toString());
-        forgetResourcePath(companion, companion.getFileName().toString());
+        // moveResource retires the destination path before admitting the relocated source.
         moveDirectory(candidate, companion);
         return;
       }
@@ -1148,11 +1148,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
     for (final Path resource : resourceDirectoryEntries()) {
       final String name = resource.getFileName().toString();
-      if (ReplacementNames.isSupersededName(name) && DerivedIndexMaintainer.isDerivedResourceName(name)
-          && Files.notExists(
-              resource.resolveSibling(name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())))) {
-        removeResourceDirectory(resource);
-      } else if (!ReplacementNames.isReplacementName(name)
+      if (!ReplacementNames.isReplacementName(name)
           && Files.exists(resource.resolve(ReplacementNames.PUBLISH_MARKER_FILE))) {
         ReplacementNames.removePublishMarker(resource);
       }

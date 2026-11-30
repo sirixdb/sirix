@@ -5,12 +5,25 @@ import io.sirix.access.DatabasesInternals
 import io.sirix.access.trx.node.HashType
 import io.sirix.exception.SirixIOException
 import io.sirix.io.DurableFiles
+import io.sirix.rest.crud.json.JsonCreate
+import io.sirix.rest.crud.xml.XmlCreate
+import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.json.JsonObject
+import io.vertx.ext.auth.User
+import io.vertx.ext.auth.authorization.RoleBasedAuthorization
+import io.vertx.ext.web.FileUpload
+import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.ext.web.client.WebClient
 import io.vertx.ext.web.multipart.MultipartForm
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ThreadContextElement
+import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -24,10 +37,15 @@ import org.junit.jupiter.api.parallel.Isolated
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import org.mockito.Mockito
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.stream.Collectors
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
 
 /**
  * `POST /{database}` — bulk resource creation from a multipart upload (REST-101
@@ -78,6 +96,69 @@ class MultipartResourceUploadTest {
     private fun part(xml: Boolean, name: String) =
         Part(name, content(xml, name), DescendantCountRestSupport.contentType(xml))
 
+    /**
+     * REST-210's import boundary also obeys withContext's cancellation-before-entry contract:
+     * https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-context.html
+     * A shutdown before the IO worker enters must not import either format. Continuing to write
+     * after the caller received cancellation is the independently observable wrong behavior.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun cancellationBeforeTheImportWorkerEntersWritesNoResource(xml: Boolean) = runBlocking {
+        val vertx = Vertx.vertx()
+        try {
+            val input = directory.resolve("upload")
+            Files.writeString(input, content(xml, "doc"))
+            val upload = Mockito.mock(FileUpload::class.java)
+            Mockito.`when`(upload.fileName()).thenReturn("doc")
+            Mockito.`when`(upload.uploadedFileName()).thenReturn(input.toString())
+            val user = User.fromName("upload")
+            user.authorizations().put("test", setOf(RoleBasedAuthorization.create("create")))
+            user.attributes().put("accessToken", JsonObject()
+                .put("sub", "00000000-0000-0000-0000-000000000001")
+                .put("preferred_username", "upload"))
+            val ctx = Mockito.mock(RoutingContext::class.java)
+            Mockito.`when`(ctx.pathParam("database")).thenReturn(DB)
+            Mockito.`when`(ctx.fileUploads()).thenReturn(listOf(upload))
+            Mockito.`when`(ctx.queryParam(Mockito.anyString())).thenReturn(emptyList())
+            Mockito.`when`(ctx.vertx()).thenReturn(vertx)
+            Mockito.`when`(ctx.get<User>("user")).thenReturn(user)
+            val cancellation = CancelAtImportEntry()
+            val failure = AtomicReference<Throwable>()
+            val location = DescendantCountRestSupport.database(directory, DB).parent
+            launch(cancellation) {
+                try {
+                    if (xml) XmlCreate(location).handleUploads(ctx) else JsonCreate(location).handleUploads(ctx)
+                } catch (caught: Throwable) {
+                    failure.set(caught)
+                }
+            }.join()
+            assertTrue(cancellation.entered.get(), "positive control: cancellation occurred on entry to the IO context")
+            assertTrue(failure.get() is CancellationException, "the caller must observe cancellation: ${failure.get()}")
+            assertTrue(Files.exists(DescendantCountRestSupport.database(directory, DB)),
+                "positive control: database preparation completed before the import boundary")
+            assertEquals(emptySet<String>(), resources(xml), "a cancelled import must write no resource")
+        } finally {
+            vertx.close().coAwait()
+        }
+    }
+
+    /** Public coroutine context hook: cancel deterministically before dispatched user code starts. */
+    private class CancelAtImportEntry : ThreadContextElement<Unit>, AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<CancelAtImportEntry>
+
+        val entered = AtomicBoolean()
+
+        override fun updateThreadContext(context: CoroutineContext) {
+            if (context[ContinuationInterceptor] === Dispatchers.IO) {
+                entered.set(true)
+                context[Job]!!.cancel(CancellationException("cancelled before import entry"))
+            }
+        }
+
+        override fun restoreThreadContext(context: CoroutineContext, oldState: Unit) = Unit
+    }
+
     @ParameterizedTest
     @CsvSource("true", "false")
     @DisplayName("REST-101 createMultipleResources: every uploaded file becomes its own resource")
@@ -108,7 +189,7 @@ class MultipartResourceUploadTest {
             for (name in listOf("doc", "keep")) {
                 val created = DescendantCountRestSupport.create(client, port, directory,
                     DescendantCountRestSupport.Route.PUT_RESOURCE, xml, DB, name, "", existing(xml))
-                assertEquals(200, created.statusCode(), created.bodyAsString())
+                assertEquals(201, created.statusCode(), created.bodyAsString())
             }
             response = client.post(port, "127.0.0.1", "/$DB").sendMultipartForm(form(part(xml, "doc"))).coAwait()
         }

@@ -182,6 +182,11 @@ The authorization/existence decision MUST remain valid through the complete reso
 failure cleanup, including concurrent replacements. Temporary upload files MUST be released on
 success and failure, including authorization refusal.
 
+The 201-on-create / 200-on-replace split of REST-217 applies only to single-resource
+`PUT /{database}/{resource}`. Multipart `POST /{database}` (`createMultipleResources`)
+MUST answer 201 after all files have been imported successfully, including when an uploaded name
+replaces an existing resource, as its REST-101 response schema specifies.
+
 For multipart `POST /{database}`, each file MUST contain exactly one complete document and MUST
 be consumed through its end before commit. JSON objects, arrays and scalar roots (strings, numbers,
 booleans and null) MUST be accepted using strict JSON syntax, including lowercase literal names
