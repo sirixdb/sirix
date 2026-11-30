@@ -311,6 +311,17 @@ NOT be openable as a user session, and MUST NOT be left behind. Every rename and
 publish performs MUST be durable before the step that follows it (TXN-616), so the state a crash
 leaves is always one of the states below.
 
+Internal staged and superseded names MUST have bounded length independent of the target name:
+`$replace-<sha256-target>-<random>` and `$replaced-<sha256-target>-<random>`, respectively,
+using the 64 lowercase hexadecimal digits of SHA-256 over the exact UTF-8 target and 16 random
+hexadecimal digits. Appending `$derived` MUST also fit within the supported component limit.
+Every resource name accepted for creation MUST remain replaceable. The exact target MUST come
+from a durable record inside the staged or superseded source, never by decoding its directory
+name; the digest MUST agree with the recorded name. Before moving the old target aside, its
+record MUST be installed atomically and durably too. A record left in an unmoved target is
+cleanup only and does not decide a replacement. There is one naming format, with no pre-1.0
+compatibility reader.
+
 An interrupted publish MUST be resolved when the database is next opened, from what is on disk
 alone. Exactly these states are legal, and each MUST yield one complete resource under the target
 name with no staged resource, no superseded resource and no publish record left:
@@ -319,10 +330,10 @@ name with no staged resource, no superseded resource and no publish record left:
 |---|---|
 | a staged resource, no publish record | the publish was never decided: discard the staged resource, keep the target |
 | a staged resource with a publish record, target present | complete the publish: the target becomes the staged content |
-| a staged resource with a publish record, target absent, superseded resource present | complete the publish and remove the superseded resource |
-| no staged resource, target present, superseded resource present | the publish got through: remove the superseded resource |
-| no staged resource, target absent, superseded resource present | nothing was published: restore the superseded resource under the target name |
-| a publish record inside the target | the publish got through: remove the record |
+| a staged resource with a publish record, target absent, superseded resource with its target record present | complete the publish and remove the superseded resource |
+| no staged resource, target present, superseded resource with its target record present | the publish got through: remove the superseded resource |
+| no staged resource, target absent, superseded resource with its target record present | nothing was published: restore the superseded resource under the target name |
+| a publish or superseded-target record inside the target | preserve the complete target and remove the record |
 
 A publish decision MUST appear atomically as a complete record; an interrupted temporary record
 MUST be treated as no decision. Recovery MUST reconcile a companion stranded by a forward move,
@@ -333,7 +344,7 @@ discard acquires the database monitor, so supported callback metadata reads can 
 Staging MUST use persistent storage. Resource-owned encryption key resolution MUST follow a
 resource and its derived companion through publication and recovery. Only keys owned by the same
 resource family in the same database may be rebound; explicit external key paths MUST be preserved.
-Decision records MUST preserve the exact target name and agree with the staged name before any relocation. Resource listings and name/id lookups
+Decision records MUST preserve the exact target name and agree with the digest in each internal source name before any relocation. Resource listings and name/id lookups
 MUST observe a complete publication. A live relocation failure MUST restore the old resource before
 admitting more operations; if restoration fails, the database MUST refuse further access until reopen.
 

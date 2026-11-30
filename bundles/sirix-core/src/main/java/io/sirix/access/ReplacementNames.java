@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 
@@ -17,9 +19,8 @@ import java.util.Objects;
  * makes its publish recoverable (TXN-405).
  *
  * <p>
- * A replacement writes its content under a <em>staged</em> name {@code <target>$replace-<hex>} and
- * moves the resource it replaces aside under a <em>superseded</em> name
- * {@code <target>$replaced-<hex>}. Both carry the {@code $} of the other internal names
+ * A replacement uses bounded staged and superseded names as specified in TXN-405.
+ * Both carry the {@code $} of the other internal names
  * ({@code $derived}), are hidden from resource listings, cannot be opened as user resources and
  * cannot be created by a caller.
  * </p>
@@ -59,7 +60,7 @@ public final class ReplacementNames {
    * @return the staged resource's name
    */
   public static String stagedName(final String targetName) {
-    return Objects.requireNonNull(targetName) + STAGED_MARKER + randomSuffix();
+    return STAGED_MARKER + digest(Objects.requireNonNull(targetName)) + "-" + randomSuffix();
   }
 
   /**
@@ -69,7 +70,7 @@ public final class ReplacementNames {
    * @return the superseded resource's name
    */
   public static String supersededName(final String targetName) {
-    return Objects.requireNonNull(targetName) + SUPERSEDED_MARKER + randomSuffix();
+    return SUPERSEDED_MARKER + digest(Objects.requireNonNull(targetName)) + "-" + randomSuffix();
   }
 
   /**
@@ -80,7 +81,7 @@ public final class ReplacementNames {
    */
   public static boolean isReplacementName(final String name) {
     Objects.requireNonNull(name);
-    return name.contains(STAGED_MARKER) || name.contains(SUPERSEDED_MARKER);
+    return isStagedName(name) || isSupersededName(name);
   }
 
   /**
@@ -90,7 +91,7 @@ public final class ReplacementNames {
    * @return {@code true} if the name carries the staged marker
    */
   public static boolean isStagedName(final String name) {
-    return Objects.requireNonNull(name).contains(STAGED_MARKER);
+    return Objects.requireNonNull(name).startsWith(STAGED_MARKER);
   }
 
   /**
@@ -100,25 +101,18 @@ public final class ReplacementNames {
    * @return {@code true} if the name carries the superseded marker
    */
   public static boolean isSupersededName(final String name) {
-    return Objects.requireNonNull(name).contains(SUPERSEDED_MARKER);
+    return Objects.requireNonNull(name).startsWith(SUPERSEDED_MARKER);
   }
 
-  /**
-   * The target a staged or superseded name belongs to: the part before its marker.
-   *
-   * @param name a staged or superseded resource name
-   * @return the target resource's name, or {@code null} if {@code name} carries no marker
-   */
-  public static String targetOf(final String name) {
-    Objects.requireNonNull(name);
-    final int staged = name.lastIndexOf(STAGED_MARKER);
-    if (staged > 0) {
-      return name.substring(0, staged);
+  static String familyIdentity(final String name) {
+    if (!isReplacementName(name)) {
+      return digest(name);
     }
-    final int superseded = name.lastIndexOf(SUPERSEDED_MARKER);
-    return superseded > 0
-        ? name.substring(0, superseded)
-        : null;
+    final int offset = isStagedName(name) ? STAGED_MARKER.length() : SUPERSEDED_MARKER.length();
+    if (name.length() != offset + 64 + 1 + 16 || name.charAt(offset + 64) != '-') {
+      throw new SirixIOException("Invalid replacement name " + name);
+    }
+    return name.substring(offset, offset + 64);
   }
 
   /**
@@ -154,7 +148,12 @@ public final class ReplacementNames {
     }
     try {
       final String recorded = Files.readString(marker, StandardCharsets.UTF_8);
-      if (recorded.isEmpty() || !recorded.equals(targetOf(resource.getFileName().toString()))) {
+      final String name = resource.getFileName().toString();
+      final Path target = Path.of(recorded);
+      if (recorded.isEmpty() || target.isAbsolute() || target.getNameCount() != 1
+          || !target.normalize().toString().equals(recorded) || recorded.equals(".") || recorded.equals("..")
+          || isReplacementName(recorded) || recorded.endsWith("$derived")
+          || !(isReplacementName(name) ? digest(recorded).equals(familyIdentity(name)) : recorded.equals(name))) {
         throw new SirixIOException("Invalid replacement target in " + marker);
       }
       return recorded;
@@ -177,6 +176,14 @@ public final class ReplacementNames {
       throw new SirixIOException("Could not remove the replacement record in " + resource, e);
     }
     DurableFiles.syncDirectory(resource);
+  }
+
+  private static String digest(final String target) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(target.getBytes(StandardCharsets.UTF_8)));
+    } catch (final NoSuchAlgorithmException e) {
+      throw new AssertionError(e);
+    }
   }
 
   private static String randomSuffix() {

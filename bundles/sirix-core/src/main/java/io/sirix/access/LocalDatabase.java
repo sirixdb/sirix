@@ -895,6 +895,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         : null;
     try {
       if (superseded != null) {
+        ReplacementNames.writePublishMarker(targetPath, target);
         moveResource(target, superseded);
       }
       moveResource(staged, target);
@@ -906,6 +907,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
           }
           if (Files.exists(targetPath)) {
             ReplacementNames.removePublishMarker(stagedPath);
+            ReplacementNames.removePublishMarker(targetPath);
           }
         } catch (final RuntimeException restorationFailure) {
           failure.addSuppressed(restorationFailure);
@@ -922,13 +924,13 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   private void reconcileSupersededCompanion(final String target) {
     final Path targetPath = resourceDirectory(target);
     final Path companion = derivedCompanion(targetPath);
-    if (Files.exists(targetPath) || Files.notExists(companion)) {
+    if (Files.exists(targetPath) || !Files.exists(companion)) {
       return;
     }
     for (final Path resource : resourceDirectoryEntries()) {
       final String name = resource.getFileName().toString();
       if (ReplacementNames.isSupersededName(name) && !DerivedIndexMaintainer.isDerivedResourceName(name)
-          && target.equals(ReplacementNames.targetOf(name)) && Files.notExists(derivedCompanion(resource))) {
+          && target.equals(ReplacementNames.readPublishMarker(resource)) && Files.notExists(derivedCompanion(resource))) {
         moveDirectory(companion, derivedCompanion(resource));
         return;
       }
@@ -1047,8 +1049,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   private void removeSupersededResources(final String target) {
     for (final Path resource : resourceDirectoryEntries()) {
       final String name = resource.getFileName().toString();
-      if (ReplacementNames.isSupersededName(name) && target.equals(ReplacementNames.targetOf(name))
-          && !Files.notExists(resource)) {
+      if (ReplacementNames.isSupersededName(name) && !DerivedIndexMaintainer.isDerivedResourceName(name)
+          && !Files.notExists(resource) && target.equals(ReplacementNames.readPublishMarker(resource))) {
         removeResourceDirectory(resource);
       }
     }
@@ -1092,9 +1094,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       if (!ReplacementNames.isSupersededName(name) || DerivedIndexMaintainer.isDerivedResourceName(name)) {
         continue;
       }
-      final String target = ReplacementNames.targetOf(name);
+      final String target = ReplacementNames.readPublishMarker(resource);
       if (target == null) {
-        continue;
+        throw new SirixIOException("Missing replacement target record in " + resource);
       }
       if (Files.exists(resourceDirectory(target))) {
         // The publish got through: what it moved aside is the history it replaced.
@@ -1104,10 +1106,13 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         moveResource(name, target);
       }
     }
-    // A publish that crashed after its rename left its decision record inside the resource it
-    // published. The record has done its work by then, so it goes.
     for (final Path resource : resourceDirectoryEntries()) {
-      if (!ReplacementNames.isReplacementName(resource.getFileName().toString())
+      final String name = resource.getFileName().toString();
+      if (ReplacementNames.isSupersededName(name) && DerivedIndexMaintainer.isDerivedResourceName(name)
+          && Files.notExists(resource.resolveSibling(
+              name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())))) {
+        removeResourceDirectory(resource);
+      } else if (!ReplacementNames.isReplacementName(name)
           && Files.exists(resource.resolve(ReplacementNames.PUBLISH_MARKER_FILE))) {
         ReplacementNames.removePublishMarker(resource);
       }

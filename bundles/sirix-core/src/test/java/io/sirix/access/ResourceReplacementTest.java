@@ -46,6 +46,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.Arguments;
+import java.util.stream.Stream;
 
 import static io.sirix.access.InMemoryLifetimeFixture.commitFirstValue;
 import static io.sirix.access.InMemoryLifetimeFixture.commitNextValue;
@@ -1105,6 +1108,91 @@ final class ResourceReplacementTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aFailedSupersededRecordLeavesTheOldHistoryReadable(final boolean installed) {
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        final Path marker = resourceDirectory(TARGET).resolve(ReplacementNames.PUBLISH_MARKER_FILE);
+        final Path temporary = resourceDirectory(TARGET).resolve(ReplacementNames.PUBLISH_MARKER_FILE + ".tmp");
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          files.when(() -> DurableFiles.replace(temporary, marker)).thenAnswer(invocation -> {
+            if (installed) {
+              invocation.callRealMethod();
+            }
+            throw new IOException("injected superseded record failure");
+          });
+          assertThrows(SirixIOException.class, replacement::publish);
+        }
+      }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(OLD, firstValue(session));
+        assertEquals(1, session.getMostRecentRevisionNumber());
+      }
+    }
+    assertSurvivesReopen(OLD, 1);
+    assertNoLeftovers();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {240, 247, 255})
+  void everyAcceptedMaximumLengthNameCanBeReplaced(final int length) {
+    final String target = "r".repeat(length);
+    createDatabase(Model.JSON, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      if (length == 247) {
+        stageWithDerivedOwner(database, target, OLD);
+      } else {
+        stage(database, target, OLD);
+      }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(target)) {
+        assertEquals(OLD, firstValue(session));
+      }
+      try (ResourceReplacement replacement = database.beginResourceReplacement(target)) {
+        if (length == 247) {
+          stageWithDerivedOwner(database, replacement.stagedResourceName(), NEW);
+        } else {
+          stage(database, replacement.stagedResourceName(), NEW);
+        }
+        replacement.publish();
+      }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(target)) {
+        assertEquals(NEW, firstValue(session));
+        assertEquals(1, session.getMostRecentRevisionNumber());
+      }
+    }
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
+        ResourceSession<?, ?> session = database.beginResourceSession(target)) {
+      assertEquals(Set.of(target), resourceNames(database));
+      assertEquals(NEW, firstValue(session));
+    }
+    assertNoLeftovers();
+  }
+
+  @ParameterizedTest
+  @MethodSource("maximumLengthPublishStates")
+  void interruptedReplacementSupportsTheMaximumAcceptedName(final InterruptedPublish state, final boolean derived) {
+    final String target = "r".repeat(derived ? 247 : 255);
+    final String expected = buildInterruptedPublish(state, false, target, derived);
+    for (int reopen = 0; reopen < 2; reopen++) {
+      try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
+          ResourceSession<?, ?> session = database.beginResourceSession(target)) {
+        assertEquals(Set.of(target), resourceNames(database));
+        assertEquals(expected, firstValue(session));
+        assertEquals(1, session.getMostRecentRevisionNumber());
+      }
+    }
+    assertNoLeftovers();
+  }
+
+  private static Stream<Arguments> maximumLengthPublishStates() {
+    return Stream.of(InterruptedPublish.values())
+        .flatMap(state -> Stream.of(Arguments.of(state, false), Arguments.of(state, true)));
+  }
+
   /** The states TXN-405's recovery table enumerates, each with the content it must resolve to. */
   enum InterruptedPublish {
     /** A staged resource, no publish record: the publish was never decided. */
@@ -1117,6 +1205,7 @@ final class ResourceReplacementTest {
     PUBLISHED_WITH_SUPERSEDED_LEFT(NEW),
     /** The superseded resource alone: nothing was published. */
     SUPERSEDED_ALONE(OLD),
+    TARGET_WITH_RECORD(OLD),
     /** The published resource still carrying the record. */
     PUBLISHED_WITH_RECORD_LEFT(NEW),
     /** A staged resource whose own write was torn off mid-revision, with no record. */
@@ -1149,12 +1238,10 @@ final class ResourceReplacementTest {
         assertFalse(ReplacementNames.isSupersededName(TARGET));
         final String superseded = ReplacementNames.supersededName(TARGET);
         assertTrue(ReplacementNames.isSupersededName(superseded));
-        assertEquals(TARGET, ReplacementNames.targetOf(superseded));
-        assertNull(ReplacementNames.targetOf(ReplacementNames.STAGED_MARKER + "orphan"));
-        assertNull(ReplacementNames.targetOf(ReplacementNames.SUPERSEDED_MARKER + "orphan"));
+        assertEquals(ReplacementNames.familyIdentity(TARGET), ReplacementNames.familyIdentity(superseded));
         assertNotEquals(staged, ReplacementNames.stagedName(TARGET), "each attempt owns a fresh staging name");
         assertNotEquals(superseded, ReplacementNames.supersededName(TARGET));
-        assertEquals(TARGET, ReplacementNames.targetOf(staged));
+        assertEquals(ReplacementNames.familyIdentity(TARGET), ReplacementNames.familyIdentity(staged));
         stage(database, staged, NEW);
         ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
         assertEquals(TARGET, ReplacementNames.readPublishMarker(resourceDirectory(staged)));
@@ -1255,18 +1342,30 @@ final class ResourceReplacementTest {
   }
 
   private String buildInterruptedPublish(final InterruptedPublish state, final boolean encrypted) {
+    return buildInterruptedPublish(state, encrypted, TARGET);
+  }
+
+  private String buildInterruptedPublish(final InterruptedPublish state, final boolean encrypted, final String target) {
+    return buildInterruptedPublish(state, encrypted, target, false);
+  }
+
+  private String buildInterruptedPublish(final InterruptedPublish state, final boolean encrypted, final String target,
+      final boolean derived) {
     createDatabase(Model.JSON, databasePath);
-    final String staged = ReplacementNames.stagedName(TARGET);
+    final String staged = ReplacementNames.stagedName(target);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       if (encrypted) {
-        createEncryptedResource(database, TARGET, OLD);
+        createEncryptedResource(database, target, OLD);
         createEncryptedResource(database, "pending", NEW);
+      } else if (derived) {
+        stageWithDerivedOwner(database, target, OLD);
+        stageWithDerivedOwner(database, "pending", NEW);
       } else {
-        createResource(database, TARGET, StorageType.FILE_CHANNEL);
+        createResource(database, target, StorageType.FILE_CHANNEL);
         createResource(database, "pending", StorageType.FILE_CHANNEL);
       }
-      if (!encrypted) {
-        try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+      if (!encrypted && !derived) {
+        try (ResourceSession<?, ?> session = database.beginResourceSession(target)) {
           commitFirstValue(session, Model.JSON, OLD);
         }
         try (ResourceSession<?, ?> session = database.beginResourceSession("pending")) {
@@ -1295,25 +1394,35 @@ final class ResourceReplacementTest {
       case STAGED_WITHOUT_RECORD -> {
         // nothing further: the record was never written
       }
-      case RECORDED_BEFORE_THE_MOVE -> ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
+      case RECORDED_BEFORE_THE_MOVE -> ReplacementNames.writePublishMarker(resourceDirectory(staged), target);
       case RECORDED_AFTER_THE_MOVE -> {
-        ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
-        renameResource(TARGET, ReplacementNames.supersededName(TARGET));
+        ReplacementNames.writePublishMarker(resourceDirectory(staged), target);
+        renameResource(target, ReplacementNames.supersededName(target));
       }
       case PUBLISHED_WITH_SUPERSEDED_LEFT -> {
-        renameResource(TARGET, ReplacementNames.supersededName(TARGET));
-        renameResource(staged, TARGET);
-        forgetProcessCachesFor(TARGET);
+        renameResource(target, ReplacementNames.supersededName(target));
+        renameResource(staged, target);
+        forgetProcessCachesFor(target);
       }
       case SUPERSEDED_ALONE -> {
-        renameResource(TARGET, ReplacementNames.supersededName(TARGET));
+        renameResource(target, ReplacementNames.supersededName(target));
         SirixFiles.recursiveRemove(resourceDirectory(staged));
+        if (derived) {
+          SirixFiles.recursiveRemove(resourceDirectory(staged + DerivedIndexMaintainer.SUFFIX));
+        }
       }
       case PUBLISHED_WITH_RECORD_LEFT -> {
-        ReplacementNames.writePublishMarker(resourceDirectory(staged), TARGET);
-        renameResource(TARGET, ReplacementNames.supersededName(TARGET));
-        renameResource(staged, TARGET);
-        forgetProcessCachesFor(TARGET);
+        ReplacementNames.writePublishMarker(resourceDirectory(staged), target);
+        renameResource(target, ReplacementNames.supersededName(target));
+        renameResource(staged, target);
+        forgetProcessCachesFor(target);
+      }
+      case TARGET_WITH_RECORD -> {
+        ReplacementNames.writePublishMarker(resourceDirectory(target), target);
+        SirixFiles.recursiveRemove(resourceDirectory(staged));
+        if (derived) {
+          SirixFiles.recursiveRemove(resourceDirectory(staged + DerivedIndexMaintainer.SUFFIX));
+        }
       }
       case TORN_STAGED_WRITE -> truncateDataFile(staged);
     }
@@ -1435,6 +1544,15 @@ final class ResourceReplacementTest {
 
   private void renameResource(final String from, final String to) {
     try {
+      if (ReplacementNames.isSupersededName(to) && !DerivedIndexMaintainer.isDerivedResourceName(to)) {
+        ReplacementNames.writePublishMarker(resourceDirectory(from), from);
+      }
+      if (!DerivedIndexMaintainer.isDerivedResourceName(from)) {
+        final Path companion = resourceDirectory(from + DerivedIndexMaintainer.SUFFIX);
+        if (Files.exists(companion)) {
+          Files.move(companion, resourceDirectory(to + DerivedIndexMaintainer.SUFFIX), StandardCopyOption.ATOMIC_MOVE);
+        }
+      }
       Files.move(resourceDirectory(from), resourceDirectory(to), StandardCopyOption.ATOMIC_MOVE);
     } catch (final IOException e) {
       throw new AssertionError(e);

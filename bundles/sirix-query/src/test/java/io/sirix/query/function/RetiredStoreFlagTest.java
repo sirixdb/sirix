@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -110,18 +111,39 @@ final class RetiredStoreFlagTest {
     });
   }
 
-  /**
-   * The XML functions carry the commit message in that position, so a boolean that is only known at
-   * run time is refused as a type error — before any effect, which is what the clause requires.
-   */
-  @Test
-  void aDynamicallyBooleanFourthXmlArgumentIsRefusedBeforeAnyEffect() {
+  @ParameterizedTest
+  @CsvSource({"store,false", "store,true", "load,false", "load,true"})
+  void aDynamicallyBooleanFourthXmlArgumentReportsMigrationBeforeAnyEffect(final String name,
+      final boolean timestamp) {
     withXmlDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
-        assertThrows(QueryException.class,
-            () -> run(chain, context, "let $flag := (1 = 1) return xn:store('db','added',<a/>,$flag)"));
+        final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
+        final String metadata = timestamp ? ",xs:dateTime('2026-11-24T00:00:00Z')" : "";
+        final Query query = new Query(chain,
+            "let $flag := (1 = 1) return xn:" + name + "('db','added'," + input + ",$flag" + metadata + ")");
+        final QueryException refused = assertThrows(QueryException.class, () -> query.serialize(context, new PrintWriter(new StringWriter())));
+        assertNamesTheReplacements(refused, "xn:replace-resource", "xn:drop-resource");
         assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"42", "<message/>"})
+  void xmlCommitMessagesRejectOtherKindsBeforeAnyEffect(final String message) {
+    withXmlDatabase(store -> {
+      try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+          final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+        for (final String name : List.of("store", "load")) {
+          for (final String timestamp : List.of("", ",xs:dateTime('2026-11-24T00:00:00Z')")) {
+            final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
+            final QueryException refused = assertThrows(QueryException.class,
+                () -> run(chain, context, "xn:" + name + "('db','added'," + input + "," + message + timestamp + ")"));
+            assertTrue(refused.toString().contains("XPTY0004"));
+            assertEquals(List.of("first"), xmlResources(store));
+          }
+        }
       }
     });
   }

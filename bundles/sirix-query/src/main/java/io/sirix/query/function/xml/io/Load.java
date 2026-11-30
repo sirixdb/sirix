@@ -6,6 +6,7 @@ import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
 import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Item;
@@ -14,6 +15,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.type.AtomicType;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.ElementType;
 import io.brackit.query.jdm.type.SequenceType;
@@ -88,14 +90,14 @@ public final class Load extends AbstractFunction {
   public static Signature commitMessageSignature() {
     return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AtomicType.STR, Cardinality.One));
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
   /** The five-argument signature: commit message and commit timestamp. */
   public static Signature commitTimestampSignature() {
     return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AtomicType.STR, Cardinality.One),
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.DATI, Cardinality.One));
   }
 
@@ -122,6 +124,10 @@ public final class Load extends AbstractFunction {
       if (args.length >= 4 && args[3] != null) {
         // The fourth argument used to be $create-new (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
         RetiredStoreFlag.refuseBooleanOption(args[3], "xn:load");
+        if (!(args[3] instanceof Str)) {
+          throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
+              "The fourth argument is the string commit message");
+        }
       }
       final String commitMessage = args.length >= 4
           ? FunUtil.getString(args, 3, "commitMessage", null, null, false)

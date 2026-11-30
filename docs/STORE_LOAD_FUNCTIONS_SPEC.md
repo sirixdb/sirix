@@ -58,7 +58,7 @@ jn:drop-resource($coll as xs:string, $res as xs:string) as empty-sequence()
 nodes, while `load` and `replace-resource-from` take URI strings (inline content over REST).
 The XML drop returns `empty-sequence()`; the other XML functions return `node()?`
 and carry the commit metadata the JSON options object carries: their fourth argument is
-`$commit-message as xs:string` and their fifth `$commit-timestamp as xs:dateTime`. The removed
+`$commit-message` (a string, declared `item()?` for the migration diagnostic) and their fifth `$commit-timestamp as xs:dateTime`. The removed
 `$create-new as xs:boolean` argument MUST NOT appear in any signature; the fourth argument of `jn:store`, `jn:load` and the
 JSON replace functions is `$options`.
 
@@ -204,6 +204,11 @@ such as first and ./first MUST share this lifecycle behavior.
 The node argument of xn:replace-resource remains a node in every store. Content-only REST stores
 interpret only xn:replace-resource-from's source string as a validated inline XML document; that
 function MUST NOT read a server-side URI or file.
+
+The XML fourth parameter is declared as item()? so its runtime kind reaches the function.
+A string remains the commit message, an empty value omits it, a boolean receives the migration
+diagnostic, and every other kind is a type error before database or source access, for both
+four- and five-argument store/load forms.
 
 A retired call MUST NOT be silently reinterpreted: it MUST NOT behave as an add, a
 replace or a no-op.

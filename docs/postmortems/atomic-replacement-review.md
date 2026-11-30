@@ -111,3 +111,38 @@ The engine/query classes ran through filtered test tasks with unrelated lifecycl
 
 Focused verification passed 115 cases with no failures or skips: io.sirix.query.function.RetiredStoreFlagTest (45), io.sirix.query.function.xml.io.ReplaceResourceTest (26), io.sirix.query.node.XmlCollectionQueryRegressionTest (11), io.sirix.query.function.ReplaceAndDropAuthorizationTest (9), io.sirix.rest.crud.ContentImportAuthorizationTest (24).
 The four query classes ran through the filtered test task with unrelated lifecycle dependencies omitted by a temporary worktree-local init script; the REST-store class ran through the existing filtered offlineTest task. The temporary script and parser source archive were removed after verification. Broader validation remains with the outer executor.
+
+
+## Follow-up: XML runtime diagnostics and bounded recovery names
+
+- Symptom and trigger: a compiled XML store/load with a boolean variable in the commit-message
+  position failed argument checking before its migration diagnostic; a successfully created
+  240–255-byte resource could not be replaced because internal names appended to the user name.
+- Root causes: the XML signature bypassed the shared runtime guard; the recovery protocol used
+  directory spelling as both an internal locator and an exact target record. These are boundary
+  defects, shared by both metadata arities, all replacement callers, companion moves and encryption.
+- Correction: XML metadata signatures accept an optional item, reject booleans with the approved
+  diagnostic and validate string kind before store or source access. Bounded replacement names carry
+  a SHA-256 target identity and random suffix. The exact name resides in durable records in staging
+  and the old source before it moves aside. Recovery validates identity, restores/removes recorded
+  superseded sources, removes orphan superseded companions and clears records left in public targets.
+  Encryption compares the full database parent and family digest, preserving external key ownership.
+- Why tests missed it: the XML query test accepted any exception; name tests used short targets.
+  Regression oracles are the approved migration diagnostic and TXN-405's complete readable history
+  with no internal leftovers. Compiled store/load calls exercise both metadata arities; maximum
+  filename and companion lengths exercise successful creation/publication and every interrupted
+  recovery state, with a second reopen. Existing failure injection, whitespace and encryption tests
+  retain coverage of ordinary and failing paths. The outer executor owns full validation and mutation.
+- Vision check: accepted resource identities retain their supported lifecycle, and refused legacy
+  calls preserve existing history with actionable diagnostics; no new default or history behavior.
+- Lesson: validate migration arguments at the executable boundary and keep internal filesystem
+  identities bounded independently of user identities; see the atomic replacement lesson fragment.
+
+The first focused run exposed a sibling maximum-name case: Files.notExists cannot confirm
+absence for an over-limit companion path, so recovery treated that path as present and attempted
+a rename. Companion reconciliation now requires confirmed existence before moving anything.
+The maximum-name interrupted-state case supplies the regression; no filesystem limit or work
+budget was widened.
+
+Focused verification passed 195 cases with no failures or skips: io.sirix.access.ResourceReplacementTest (86), io.sirix.access.ResourceConfigurationTest (15), io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest (16), io.sirix.query.function.RetiredStoreFlagTest (62), io.sirix.query.function.xml.io.StoreLoadSignatureTest (1), io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest (15).
+The filtered core/query test tasks used a temporary worktree-local init script to omit unrelated lifecycle dependencies; the script and run log were removed after verification. Full test, lint, mutation and CI gates remain with the outer executor.

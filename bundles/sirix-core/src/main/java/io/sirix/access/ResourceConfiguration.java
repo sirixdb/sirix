@@ -1034,25 +1034,17 @@ public final class ResourceConfiguration {
                   resourceName.substring(0, resourceName.length() - DerivedIndexMaintainer.SUFFIX.length()))
               : file;
           final Path originalPath = encryptor.getResourcePath().toAbsolutePath().normalize();
-          final String originalTarget = ReplacementNames.targetOf(originalPath.getFileName().toString());
-          final String currentTarget = ReplacementNames.targetOf(keyResource.getFileName().toString());
-          if (originalTarget == null && currentTarget == null) {
+          final String originalName = originalPath.getFileName().toString();
+          final String currentName = keyResource.getFileName().toString();
+          if (!ReplacementNames.isReplacementName(originalName) && !ReplacementNames.isReplacementName(currentName)) {
             handlerList.add(handler);
           } else {
-            final Path originalFamily = originalPath.getParent()
-                                                    .toRealPath()
-                                                    .resolve(originalTarget == null
-                                                        ? originalPath.getFileName().toString()
-                                                        : originalTarget);
-            final Path currentFamily = keyResource.toAbsolutePath()
-                                                  .getParent()
-                                                  .toRealPath()
-                                                  .resolve(currentTarget == null
-                                                      ? keyResource.getFileName().toString()
-                                                      : currentTarget);
-            handlerList.add(originalFamily.equals(currentFamily)
-                ? new Encryptor(keyResource)
-                : handler);
+            final boolean sameDatabase = originalPath.getParent().toRealPath()
+                .equals(keyResource.toAbsolutePath().getParent().toRealPath());
+            handlerList.add(sameDatabase
+                && ReplacementNames.familyIdentity(originalName).equals(ReplacementNames.familyIdentity(currentName))
+                    ? new Encryptor(keyResource)
+                    : handler);
           }
         } else {
           handlerList.add(handler);
