@@ -42,13 +42,9 @@ import java.util.List;
 
 /**
  * <p>
- * Function for loading a document in a collection/database. The Supported signature is:
+ * Function for loading a document in a collection/database. Signatures are specified in
+ * {@code docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory}.
  * </p>
- *
- * <pre>
- * <code>jn:load($coll as xs:string, $res as xs:string?, $sources as xs:string*) as json-item()?</code>
- * <code>jn:load($coll as xs:string, $res as xs:string?, $sources as xs:string*, $options as object()?) as json-item()?</code>
- * </pre>
  *
  * <p>
  * The function adds a resource: a name that is already taken is refused with {@code SIRIXDBF0006}

@@ -276,8 +276,11 @@ final class ReplaceResourceTest {
   void synchronousImportCheckpointsDoNotSplitReplacementHistory(final boolean fromSource) throws IOException {
     final String document = "<root><v>1</v><v>2</v><v>3</v></root>";
     final Path source = Files.writeString(sources.resolve("whole.xml"), document);
-    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory.resolve("checkpointed"))
-        .numberOfNodesBeforeAutoCommit(2).build();
+    try (
+        final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
+                                                     .location(directory.resolve("checkpointed"))
+                                                     .numberOfNodesBeforeAutoCommit(2)
+                                                     .build();
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       run(chain, context, "xn:store('db','r'," + document + ")");

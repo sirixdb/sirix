@@ -23,10 +23,9 @@ import java.util.UUID;
  * makes its publish recoverable (TXN-405).
  *
  * <p>
- * A replacement uses bounded staged and superseded names as specified in TXN-405.
- * Both carry the {@code $} of the other internal names
- * ({@code $derived}), are hidden from resource listings, cannot be opened as user resources and
- * cannot be created by a caller.
+ * A replacement uses bounded staged and superseded names as specified in TXN-405. Both carry the
+ * {@code $} of the other internal names ({@code $derived}), are hidden from resource listings,
+ * cannot be opened as user resources and cannot be created by a caller.
  * </p>
  *
  * <p>
@@ -112,7 +111,9 @@ public final class ReplacementNames {
     if (!isReplacementName(name)) {
       return digest(name);
     }
-    final int offset = isStagedName(name) ? STAGED_MARKER.length() : SUPERSEDED_MARKER.length();
+    final int offset = isStagedName(name)
+        ? STAGED_MARKER.length()
+        : SUPERSEDED_MARKER.length();
     if (name.length() != offset + 64 + 1 + 16 || name.charAt(offset + 64) != '-') {
       throw new SirixIOException("Invalid replacement name " + name);
     }
@@ -130,7 +131,8 @@ public final class ReplacementNames {
     final Path marker = stagedResource.resolve(PUBLISH_MARKER_FILE);
     final Path temporary = stagedResource.resolve(PUBLISH_MARKER_FILE + ".tmp");
     try {
-      final Path companion = stagedResource.resolveSibling(stagedResource.getFileName() + DerivedIndexMaintainer.SUFFIX);
+      final Path companion =
+          stagedResource.resolveSibling(stagedResource.getFileName() + DerivedIndexMaintainer.SUFFIX);
       final JsonObject record = new JsonObject();
       record.addProperty("target", targetName);
       record.addProperty("companion", Files.exists(companion)
@@ -153,10 +155,13 @@ public final class ReplacementNames {
    */
   public static String readPublishMarker(final Path resource) {
     final PublishRecord record = readPublishRecord(resource);
-    return record == null ? null : record.target();
+    return record == null
+        ? null
+        : record.target();
   }
 
-  record PublishRecord(String target, UUID companion) {}
+  record PublishRecord(String target, UUID companion) {
+  }
 
   static PublishRecord readPublishRecord(final Path resource) {
     final Path marker = resource.resolve(PUBLISH_MARKER_FILE);
@@ -164,19 +169,22 @@ public final class ReplacementNames {
       return null;
     }
     try {
-      final JsonObject record = JsonParser.parseString(Files.readString(marker, StandardCharsets.UTF_8)).getAsJsonObject();
+      final JsonObject record =
+          JsonParser.parseString(Files.readString(marker, StandardCharsets.UTF_8)).getAsJsonObject();
       if (record.size() != 2) {
         throw new SirixIOException("Invalid replacement record in " + marker);
       }
       final String recorded = record.get("target").getAsString();
-      final UUID companion = record.get("companion").isJsonNull() ? null
+      final UUID companion = record.get("companion").isJsonNull()
+          ? null
           : UUID.fromString(record.get("companion").getAsString());
       final String name = resource.getFileName().toString();
       final Path target = Path.of(recorded);
       if (recorded.isEmpty() || target.isAbsolute() || target.getNameCount() != 1
           || !target.normalize().toString().equals(recorded) || recorded.equals(".") || recorded.equals("..")
-          || isReplacementName(recorded) || recorded.endsWith("$derived")
-          || !(isReplacementName(name) ? digest(recorded).equals(familyIdentity(name)) : recorded.equals(name))) {
+          || isReplacementName(recorded) || recorded.endsWith("$derived") || !(isReplacementName(name)
+              ? digest(recorded).equals(familyIdentity(name))
+              : recorded.equals(name))) {
         throw new SirixIOException("Invalid replacement target in " + marker);
       }
       return new PublishRecord(recorded, companion);
@@ -203,7 +211,8 @@ public final class ReplacementNames {
 
   private static String digest(final String target) {
     try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(target.getBytes(StandardCharsets.UTF_8)));
+      return HexFormat.of()
+                      .formatHex(MessageDigest.getInstance("SHA-256").digest(target.getBytes(StandardCharsets.UTF_8)));
     } catch (final NoSuchAlgorithmException e) {
       throw new AssertionError(e);
     }

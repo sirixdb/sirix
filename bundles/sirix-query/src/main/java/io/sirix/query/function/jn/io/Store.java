@@ -41,13 +41,9 @@ import java.util.List;
 
 /**
  * <p>
- * Function for storing a document in a collection/database. The Supported signature is:
+ * Function for storing a document in a collection/database. Signatures are specified in
+ * {@code docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory}.
  * </p>
- *
- * <pre>
- * <code>jn:store($coll as xs:string, $res as xs:string?, $fragments as xs:string*) as json-item()?</code>
- * <code>jn:store($coll as xs:string, $res as xs:string?, $fragments as xs:string*, $options as object()?) as json-item()?</code>
- * </pre>
  *
  * <p>
  * The function adds a resource: a name that is already taken is refused with {@code SIRIXDBF0006}

@@ -1087,14 +1087,15 @@ final class ResourceReplacementTest {
   }
 
   private static Stream<Arguments> splitCompanionCases() {
-    return Stream.of(0, 1, 2).flatMap(cut -> Stream.of(Arguments.of(cut, false, false),
-        Arguments.of(cut, false, true), Arguments.of(cut, true, false), Arguments.of(cut, true, true)));
+    return Stream.of(0, 1, 2)
+                 .flatMap(cut -> Stream.of(Arguments.of(cut, false, false), Arguments.of(cut, false, true),
+                     Arguments.of(cut, true, false), Arguments.of(cut, true, true)));
   }
 
   @ParameterizedTest
   @MethodSource("companionPublishStates")
-  void interruptedPublicationPreservesTheConfiguredCompanion(final InterruptedPublish state,
-      final boolean oldCompanion, final boolean newCompanion) {
+  void interruptedPublicationPreservesTheConfiguredCompanion(final InterruptedPublish state, final boolean oldCompanion,
+      final boolean newCompanion) {
     final BuiltPublish expected = buildInterruptedPublish(state, false, TARGET, oldCompanion, newCompanion);
     for (int reopen = 0; reopen < 2; reopen++) {
       try (Database<? extends ResourceSession<?, ?>> recovered = open(Model.JSON, databasePath)) {
@@ -1119,8 +1120,10 @@ final class ResourceReplacementTest {
   void aLivePublicationCapturesCurrentOwnershipAfterEarlierCleanupFailure() {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
-      assertTrue(database.createResource(ResourceConfiguration.newBuilder(TARGET).validTimePaths("lo", "hi")
-          .storageType(StorageType.FILE_CHANNEL).build()));
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(TARGET)
+                                                              .validTimePaths("lo", "hi")
+                                                              .storageType(StorageType.FILE_CHANNEL)
+                                                              .build()));
       try (ResourceSession<?, ?> source = database.beginResourceSession(TARGET)) {
         commitFirstValue(source, Model.JSON, OLD);
       }
@@ -1181,14 +1184,16 @@ final class ResourceReplacementTest {
   @Test
   void aMissingRecordedCompanionRefusesRecoveryWithoutPublishing() throws IOException {
     buildInterruptedPublish(InterruptedPublish.RECORDED_BEFORE_THE_MOVE, false, TARGET, false, true);
-    final Path staged = resourceDirectories().stream()
-        .filter(path -> ReplacementNames.isStagedName(path.getFileName().toString())
-            && !DerivedIndexMaintainer.isDerivedResourceName(path.getFileName().toString()))
-        .findFirst().orElseThrow();
+    final Path staged =
+        resourceDirectories().stream()
+                             .filter(path -> ReplacementNames.isStagedName(path.getFileName().toString())
+                                 && !DerivedIndexMaintainer.isDerivedResourceName(path.getFileName().toString()))
+                             .findFirst()
+                             .orElseThrow();
     final Path companion = staged.resolveSibling(staged.getFileName() + DerivedIndexMaintainer.SUFFIX);
     final Path saved = databasePath.resolve("saved-companion");
     final Path oldData = resourceDirectory(TARGET).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-        .resolve(IOStorage.FILENAME);
+                                                  .resolve(IOStorage.FILENAME);
     final byte[] before = Files.readAllBytes(oldData);
     Files.move(companion, saved, StandardCopyOption.ATOMIC_MOVE);
     assertThrows(SirixIOException.class, () -> {
@@ -1203,8 +1208,9 @@ final class ResourceReplacementTest {
   }
 
   private static Stream<Arguments> companionPublishStates() {
-    return Stream.of(InterruptedPublish.values()).flatMap(state -> Stream.of(Arguments.of(state, false, false),
-        Arguments.of(state, false, true), Arguments.of(state, true, false), Arguments.of(state, true, true)));
+    return Stream.of(InterruptedPublish.values())
+                 .flatMap(state -> Stream.of(Arguments.of(state, false, false), Arguments.of(state, false, true),
+                     Arguments.of(state, true, false), Arguments.of(state, true, true)));
   }
 
   @ParameterizedTest
@@ -1267,8 +1273,9 @@ final class ResourceReplacementTest {
             throw new IOException("injected superseded record failure");
           });
           assertThrows(SirixIOException.class, replacement::publish);
-          assertFalse(Files.exists(resourceDirectory(replacement.stagedResourceName())
-              .resolve(ReplacementNames.PUBLISH_MARKER_FILE)),
+          assertFalse(
+              Files.exists(
+                  resourceDirectory(replacement.stagedResourceName()).resolve(ReplacementNames.PUBLISH_MARKER_FILE)),
               "a staged decision must follow durable capture of the current old owner");
         }
       }
@@ -1319,7 +1326,9 @@ final class ResourceReplacementTest {
   @ParameterizedTest
   @MethodSource("maximumLengthPublishStates")
   void interruptedReplacementSupportsTheMaximumAcceptedName(final InterruptedPublish state, final boolean derived) {
-    final String target = "r".repeat(derived ? 247 : 255);
+    final String target = "r".repeat(derived
+        ? 247
+        : 255);
     final String expected = buildInterruptedPublish(state, false, target, derived);
     for (int reopen = 0; reopen < 2; reopen++) {
       try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
@@ -1334,7 +1343,7 @@ final class ResourceReplacementTest {
 
   private static Stream<Arguments> maximumLengthPublishStates() {
     return Stream.of(InterruptedPublish.values())
-        .flatMap(state -> Stream.of(Arguments.of(state, false), Arguments.of(state, true)));
+                 .flatMap(state -> Stream.of(Arguments.of(state, false), Arguments.of(state, true)));
   }
 
   /** The states TXN-405's recovery table enumerates, each with the content it must resolve to. */
@@ -1348,8 +1357,7 @@ final class ResourceReplacementTest {
     /** The published resource plus the resource it superseded. */
     PUBLISHED_WITH_SUPERSEDED_LEFT(NEW),
     /** The superseded resource alone: nothing was published. */
-    SUPERSEDED_ALONE(OLD),
-    TARGET_WITH_RECORD(OLD),
+    SUPERSEDED_ALONE(OLD), TARGET_WITH_RECORD(OLD),
     /** The published resource still carrying the record. */
     PUBLISHED_WITH_RECORD_LEFT(NEW),
     /** A staged resource whose own write was torn off mid-revision, with no record. */
@@ -1498,10 +1506,11 @@ final class ResourceReplacementTest {
     return buildInterruptedPublish(state, encrypted, target, derived, derived).value();
   }
 
-  private record BuiltPublish(String value, UUID companion, int companionRevisions) {}
+  private record BuiltPublish(String value, UUID companion, int companionRevisions) {
+  }
 
-  private BuiltPublish buildInterruptedPublish(final InterruptedPublish state, final boolean encrypted, final String target,
-      final boolean oldDerived, final boolean newDerived) {
+  private BuiltPublish buildInterruptedPublish(final InterruptedPublish state, final boolean encrypted,
+      final String target, final boolean oldDerived, final boolean newDerived) {
     createDatabase(Model.JSON, databasePath);
     final String staged = ReplacementNames.stagedName(target);
     UUID expectedCompanion = null;
@@ -1525,9 +1534,13 @@ final class ResourceReplacementTest {
           newOwner = null;
           stage(database, "pending", NEW);
         }
-        final DerivedIndexMaintainer.Resource expectedOwner = state.expected.equals(OLD) ? oldOwner : newOwner;
+        final DerivedIndexMaintainer.Resource expectedOwner = state.expected.equals(OLD)
+            ? oldOwner
+            : newOwner;
         if (expectedOwner != null) {
-          final String expectedName = state.expected.equals(OLD) ? target : "pending";
+          final String expectedName = state.expected.equals(OLD)
+              ? target
+              : "pending";
           expectedCompanion = ResourceConfiguration.deserialize(
               resourceDirectory(expectedName + DerivedIndexMaintainer.SUFFIX)).resourceUuid;
           try (StorageEngineReader reader = expectedOwner.openSummaryReader()) {

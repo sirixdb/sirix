@@ -1039,8 +1039,8 @@ public final class ResourceConfiguration {
           if (!ReplacementNames.isReplacementName(originalName) && !ReplacementNames.isReplacementName(currentName)) {
             handlerList.add(handler);
           } else {
-            final boolean sameDatabase = originalPath.getParent().toRealPath()
-                .equals(keyResource.toAbsolutePath().getParent().toRealPath());
+            final boolean sameDatabase =
+                originalPath.getParent().toRealPath().equals(keyResource.toAbsolutePath().getParent().toRealPath());
             handlerList.add(sameDatabase
                 && ReplacementNames.familyIdentity(originalName).equals(ReplacementNames.familyIdentity(currentName))
                     ? new Encryptor(keyResource)

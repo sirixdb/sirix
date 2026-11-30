@@ -567,10 +567,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
   }
 
-  /**
-   * Refuse reserved resource names: derived-index names for a user store, and the retirement marker
-   * of retirement tombstones (TXN-615, TXN-616).
-   */
   private boolean isReservedReplacement(final String name) {
     final String source = DerivedIndexMaintainer.isDerivedResourceName(name)
         ? name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())
@@ -578,6 +574,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     return reservedReplacements.containsKey(source);
   }
 
+  /**
+   * Refuse reserved resource names: derived-index names for a user store, retirement tombstones
+   * (TXN-615, TXN-616), and replacement names not reserved by this database (TXN-405).
+   */
   private void requireCreatableResourceName(final ResourceConfiguration resourceConfig, final boolean hasUserStore) {
     if (hasUserStore && DerivedIndexMaintainer.isDerivedResourceName(canonicalResourceName(resourceConfig.getName()))) {
       throw new SirixUsageException("Derived resource names are reserved");
@@ -1149,8 +1149,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     for (final Path resource : resourceDirectoryEntries()) {
       final String name = resource.getFileName().toString();
       if (ReplacementNames.isSupersededName(name) && DerivedIndexMaintainer.isDerivedResourceName(name)
-          && Files.notExists(resource.resolveSibling(
-              name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())))) {
+          && Files.notExists(
+              resource.resolveSibling(name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())))) {
         removeResourceDirectory(resource);
       } else if (!ReplacementNames.isReplacementName(name)
           && Files.exists(resource.resolve(ReplacementNames.PUBLISH_MARKER_FILE))) {

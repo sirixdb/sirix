@@ -58,9 +58,14 @@ jn:drop-resource($coll as xs:string, $res as xs:string) as empty-sequence()
 nodes, while `load` and `replace-resource-from` take URI strings (inline content over REST).
 The XML drop returns `empty-sequence()`; the other XML functions return `node()?`
 and carry the commit metadata the JSON options object carries: their fourth argument is
-`$commit-message` (a string, declared `item()?` for the migration diagnostic) and their fifth `$commit-timestamp as xs:dateTime`. The removed
-`$create-new as xs:boolean` argument MUST NOT appear in any signature; the fourth argument of `jn:store`, `jn:load` and the
-JSON replace functions is `$options`.
+`$commit-message` and their fifth is `$commit-timestamp`. For `xn:store` and `xn:load`,
+both parameters are declared `item()?` for the migration diagnostic; their accepted values
+and timestamp conversion are specified in
+[Removed `$create-new` and migration](#removed-create-new-and-migration).
+The XML replace functions declare these parameters as required `xs:string` and `xs:dateTime`,
+respectively, when supplied. The removed `$create-new as xs:boolean` argument MUST NOT appear
+in any signature; the fourth argument of `jn:store`, `jn:load` and the JSON replace functions
+is `$options`.
 
 `jn:store` and `jn:load` MUST declare that fourth parameter as `item()?` rather than
 `object()?`, so the function itself sees a boolean there and answers with the migration

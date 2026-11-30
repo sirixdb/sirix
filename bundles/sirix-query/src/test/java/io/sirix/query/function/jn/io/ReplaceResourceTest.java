@@ -280,8 +280,12 @@ final class ReplaceResourceTest {
   @ValueSource(booleans = {false, true})
   void synchronousImportCheckpointsDoNotSplitReplacementHistory(final boolean fromSource) throws IOException {
     final Path source = Files.writeString(sources.resolve("whole.json"), "[1,2,3]");
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory.resolve("checkpointed"))
-        .numberOfNodesBeforeAutoCommit(2).useAsyncFlushForImports(false).build();
+    try (
+        final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                       .location(directory.resolve("checkpointed"))
+                                                       .numberOfNodesBeforeAutoCommit(2)
+                                                       .useAsyncFlushForImports(false)
+                                                       .build();
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
       run(chain, context, "jn:store('db','r','[0,0,0]')");

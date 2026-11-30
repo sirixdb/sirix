@@ -118,7 +118,9 @@ final class RetiredStoreFlagTest {
     withXmlDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
-        final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
+        final String input = name.equals("store")
+            ? "<a/>"
+            : "'file:///absent.xml'";
         final String metadata = switch (metadataKind) {
           case "none" -> "";
           case "legacy" -> ",'message'";
@@ -128,8 +130,8 @@ final class RetiredStoreFlagTest {
         for (final String flag : List.of("1 = 1", "1 = 2")) {
           final Query query = new Query(chain,
               "let $flag := (" + flag + ") return xn:" + name + "('db','added'," + input + ",$flag" + metadata + ")");
-          final QueryException refused = assertThrows(QueryException.class,
-              () -> query.serialize(context, new PrintWriter(new StringWriter())));
+          final QueryException refused =
+              assertThrows(QueryException.class, () -> query.serialize(context, new PrintWriter(new StringWriter())));
           assertNamesTheReplacements(refused, "xn:replace-resource", "xn:drop-resource");
           assertEquals(List.of("first"), xmlResources(store), "a refused call writes nothing");
         }
@@ -145,7 +147,9 @@ final class RetiredStoreFlagTest {
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
         for (final String name : List.of("store", "load")) {
           for (final String timestamp : List.of("", ",xs:dateTime('2026-11-24T00:00:00Z')")) {
-            final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
+            final String input = name.equals("store")
+                ? "<a/>"
+                : "'file:///absent.xml'";
             final QueryException refused = assertThrows(QueryException.class,
                 () -> run(chain, context, "xn:" + name + "('db','added'," + input + "," + message + timestamp + ")"));
             assertTrue(refused.toString().contains("XPTY0004"));
@@ -161,7 +165,9 @@ final class RetiredStoreFlagTest {
   void legacyXmlMessageArgumentsAreRefusedDuringCompilation(final String name, final boolean flag) {
     withXmlDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
-        final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
+        final String input = name.equals("store")
+            ? "<a/>"
+            : "'file:///absent.xml'";
         final QueryException refused = assertThrows(QueryException.class,
             () -> new Query(chain, "xn:" + name + "('db','added'," + input + ",fn:" + flag + "(),'message')"));
         assertNamesTheReplacements(refused, "xn:replace-resource", "xn:drop-resource");
@@ -176,7 +182,9 @@ final class RetiredStoreFlagTest {
     withXmlDatabase(store -> {
       try (final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
           final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
-        final String input = name.equals("store") ? "<a/>" : "'file:///absent.xml'";
+        final String input = name.equals("store")
+            ? "<a/>"
+            : "'file:///absent.xml'";
         for (final String timestamp : List.of("'message'", "()", "42",
             "(xs:dateTime('2024-01-01T00:00:00Z'), xs:dateTime('2024-01-02T00:00:00Z'))")) {
           final QueryException refused = assertThrows(QueryException.class,
@@ -284,8 +292,8 @@ final class RetiredStoreFlagTest {
         run(chain, context, "xn:" + function + "('db','message'," + input + ",'added')");
         run(chain, context,
             "xn:" + function + "('db','stamped'," + input + ",'stamped',xs:dateTime('2024-01-01T00:00:00Z'))");
-        run(chain, context, "xn:" + function
-            + "('db','untyped'," + input + ",'untyped',<timestamp>2024-01-01T00:00:00Z</timestamp>)");
+        run(chain, context,
+            "xn:" + function + "('db','untyped'," + input + ",'untyped',<timestamp>2024-01-01T00:00:00Z</timestamp>)");
         final var database = store.lookup("db").getDatabase();
         try (final var session = database.beginResourceSession("untyped")) {
           assertEquals("untyped", session.getHistory().getFirst().getCommitMessage().orElseThrow());

@@ -89,14 +89,16 @@ public final class Load extends AbstractFunction {
   public static Signature commitMessageSignature() {
     return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
   /** The five-argument signature: commit message and commit timestamp. */
   public static Signature commitTimestampSignature() {
     return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
         new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany), new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne),
         new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
