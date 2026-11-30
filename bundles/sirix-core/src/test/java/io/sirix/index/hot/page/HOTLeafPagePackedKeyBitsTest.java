@@ -107,8 +107,8 @@ final class HOTLeafPagePackedKeyBitsTest {
             : posting.array()));
       }
       final byte[] frame = HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES);
-      try (HOTLeafPage packed = (HOTLeafPage) new PagePersister().deserializePage(CONFIG,
-          new ByteArrayBytesIn(frame), SerializationType.DATA)) {
+      try (HOTLeafPage packed = (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(frame),
+          SerializationType.DATA)) {
         assertTrue(packed.hasPackedBody());
         for (int row = 0; row < 6; row++) {
           final int index = packed.findEntry(new byte[] {31, 32, (byte) row});

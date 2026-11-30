@@ -37,7 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Posting deltas survive mode-zero commits (FMT-217) and reconstruction from explicitly packed
- * posting inputs (FMT-214). Packing preserves ordinary chunk length and chronological delta results.
+ * posting inputs (FMT-214). Packing preserves ordinary chunk length and chronological delta
+ * results.
  */
 final class HOTPackedPostingDeltaTest {
 
@@ -161,7 +162,8 @@ final class HOTPackedPostingDeltaTest {
   }
 
   private static HOTLeafPage read(final ResourceConfiguration config, final byte[] frame) throws Exception {
-    return (HOTLeafPage) new PagePersister().deserializePage(config, new ByteArrayBytesIn(frame), SerializationType.DATA);
+    return (HOTLeafPage) new PagePersister().deserializePage(config, new ByteArrayBytesIn(frame),
+        SerializationType.DATA);
   }
 
   private static HOTIndexWriter<ValidTimeKey> writer(final JsonNodeTrx wtx) {
