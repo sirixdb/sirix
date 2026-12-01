@@ -850,7 +850,8 @@ final class ResourceReplacementTest {
             listing.start();
             // Thread states vary by platform; bounded, interruptible waits let @Timeout stop the test.
             assertThrows(TimeoutException.class, () -> {
-              assertTrue(listingStarted.await(5, TimeUnit.SECONDS), "the listing must start during the publication gap");
+              assertTrue(listingStarted.await(5, TimeUnit.SECONDS),
+                  "the listing must start during the publication gap");
               listed.get(100, TimeUnit.MILLISECONDS);
             });
             assertFalse(listed.isDone(), "a listing must wait until publication resolves the target");
