@@ -72,7 +72,9 @@ refused; the re-charge check of MEM-105 runs only where a fresh slot is minted t
 - **Evidence class:** doc-only
 - **Gap/note:** Batch and source order decided 2026-11-26 (2 MiB, most recycled bytes first).
   `FrameSlotAllocatorSearchProgressTest` bounds cumulative scan work and checks wraparound;
-  `HOTLeafPageFrameClassTest` checks backing-frame classification through promotion and close.
+  `HOTLeafPageFrameClassTest` checks backing-frame classification through promotion, eviction and close.
+  `KeyValueLeafPageSecondaryFrameReliefTest` checks actual eviction for sidecar chunks and column
+  allocations, including final-owner, retained-replacement and deferred-materialization transitions.
 
 When a reservation has a byte shortfall, the allocator MUST, before firing the pressure listener,
 claim recycled slots up to the shortfall and give them back (MEM-104). A frame request claims slots
@@ -94,8 +96,12 @@ amount to the pressure listener. For a slot shortfall, the listener MUST evict u
 holding frames of that class until one slot is recycled, preserving the existing tier order
 restricted to that class. It MUST NOT evict frames of other classes or transfer their budget for
 slot relief. A zero-copy page holding a payload slice MUST classify the backing frame, including
-its serialized header, rather than the payload weight. This applies in step 1 as well as under MEM-202 in step 2; each retry MUST distinguish
-byte pressure from slot pressure anew.
+its serialized header, rather than the payload weight. Record-page classification MUST include all
+owned sidecar chunks and allocator-backed column allocations, including replaced allocations retained
+until table close. Shared column allocations qualify only when the page is their final owner;
+heap weight, external payloads and unmaterialized deferred wire bytes do not imply frame ownership.
+This applies in step 1 as well as under MEM-202 in step 2; each retry MUST distinguish byte pressure
+from slot pressure anew.
 
 ### MEM-104 — Release protocol and reader safety
 

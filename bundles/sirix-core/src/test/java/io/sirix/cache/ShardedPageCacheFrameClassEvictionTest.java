@@ -3,6 +3,8 @@
  */
 package io.sirix.cache;
 
+import io.sirix.index.hot.page.HOTMiniPage;
+import io.sirix.page.PageReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -31,6 +33,23 @@ final class ShardedPageCacheFrameClassEvictionTest {
 
   private static ShardedPageCache<CacheablePage> cache() {
     return new ShardedPageCache<>(64L << 20);
+  }
+
+  @Test
+  void mem103HeapBackedHotMiniPagesNeverRelieveFrameSlots() {
+    final ShardedPageCache<CacheablePage> cache = cache();
+    final HOTMiniPage page = HOTMiniPage.append(null, 1L, 1, new byte[] {1}, 0L, null);
+    try {
+      assertTrue(page.getActualMemorySize() > 0L);
+      cache.put(new PageReference().setKey(1L).revisionCacheKey(1), page);
+      for (int classIdx = 0; classIdx < FrameSlotAllocator.SIZE_CLASSES.length; classIdx++) {
+        assertFalse(cache.evictOneFrameOfClass(classIdx));
+      }
+      assertFalse(page.isClosed());
+      assertEquals(1L, cache.size());
+    } finally {
+      cache.close();
+    }
   }
 
   @Test

@@ -290,7 +290,7 @@ tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cach
 
 [[association]]
 class = "io.sirix.cache.CacheablePage"
-tests = ["io.sirix.cache.CacheablePageTest", "io.sirix.cache.FrameStarvationTest"]
+tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest"]
 
 [[association]]
 class = "io.sirix.cache.VirtualMemory"
@@ -298,7 +298,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 
 [[association]]
 class = "io.sirix.page.KeyValueLeafPage"
-tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest"]
+tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"
@@ -445,3 +445,11 @@ tests = ["io.sirix.query.function.RetiredStoreFlagTest"]
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
 tests = ["io.sirix.index.hot.page.HOTLeafPageFrameClassTest"]
+
+[[association]]
+class = "io.sirix.page.OverflowSlotSidecar"
+tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
+
+[[association]]
+class = "io.sirix.page.pax.RegionTable"
+tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]

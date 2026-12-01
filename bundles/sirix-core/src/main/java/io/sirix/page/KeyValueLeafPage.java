@@ -5925,10 +5925,16 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public boolean holdsFrameOfClass(final int classIdx) {
-    // The slotted page is the one allocator frame this page owns; its weight also counts encoded
-    // chunks and side tables, which are not frames.
     final MemorySegment frame = slottedPage;
-    return frame != null && FrameSlotAllocator.indexForSize(frame.byteSize()) == classIdx;
+    if (frame != null && FrameSlotAllocator.indexForSize(frame.byteSize()) == classIdx) {
+      return true;
+    }
+    final OverflowSlotSidecar sidecar = overflowSlotSidecar;
+    if (sidecar != null && sidecar.releasesFrameOfClass(classIdx)) {
+      return true;
+    }
+    final RegionTable regions = regionTable;
+    return regions != null && regions.releasesFrameOfClass(classIdx);
   }
 
   /**

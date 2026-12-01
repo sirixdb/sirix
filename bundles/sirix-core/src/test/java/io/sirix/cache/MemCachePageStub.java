@@ -70,6 +70,11 @@ final class MemCachePageStub implements CacheablePage {
   }
 
   @Override
+  public synchronized boolean holdsFrameOfClass(final int classIdx) {
+    return !closed && frame != null && FrameSlotAllocator.indexForSize(frame.byteSize()) == classIdx;
+  }
+
+  @Override
   public void markAccessed() {
     // Never hot: see the class documentation.
   }

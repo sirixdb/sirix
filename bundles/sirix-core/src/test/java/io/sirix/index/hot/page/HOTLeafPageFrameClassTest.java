@@ -5,7 +5,9 @@ package io.sirix.index.hot.page;
 
 import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
+import io.sirix.cache.ShardedPageCache;
 import io.sirix.index.IndexType;
+import io.sirix.page.PageReference;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -47,6 +49,27 @@ final class HOTLeafPageFrameClassTest {
     try {
       assertTrue(leaf.holdsFrameOfClass(FrameSlotAllocator.indexForSize(HOTLeafPage.DEFAULT_SIZE)));
     } finally {
+      leaf.close();
+    }
+  }
+
+  @Test
+  void mem103SlotReliefEvictsTheBackingFramesClass() {
+    final MemorySegment backing = allocator.allocate(8192L);
+    final HOTLeafPage leaf = new HOTLeafPage(4L, 1, IndexType.PATH, backing.asSlice(64L, 4096L),
+        () -> allocator.release(backing), new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
+    leaf.setStampBaseSegment(backing);
+    final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(16L << 20);
+    try {
+      cache.put(new PageReference().setKey(4L).revisionCacheKey(1), leaf);
+      final long released = allocator.releaseCount(1);
+      assertFalse(cache.evictOneFrameOfClass(0));
+      assertFalse(leaf.isClosed());
+      assertTrue(cache.evictOneFrameOfClass(1));
+      assertTrue(leaf.isClosed());
+      assertEquals(released + 1L, allocator.releaseCount(1));
+    } finally {
+      cache.close();
       leaf.close();
     }
   }

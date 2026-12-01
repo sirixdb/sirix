@@ -9,8 +9,7 @@ import io.sirix.page.PageReference;
 /**
  * A cacheable page that weighs one frame of a given size, for slot-relief tests (MEM-103): it can
  * be made hot, guarded, or fail when it is closed, and records whether it was torn down. Being
- * cached does not make it hot. Its frame class is the default of
- * {@link CacheablePage#holdsFrameOfClass}: the class of its weight.
+ * cached does not make it hot.
  */
 final class FramePageStub implements CacheablePage {
 
@@ -55,6 +54,11 @@ final class FramePageStub implements CacheablePage {
   @Override
   public long getActualMemorySize() {
     return frameBytes;
+  }
+
+  @Override
+  public boolean holdsFrameOfClass(final int classIdx) {
+    return FrameSlotAllocator.indexForSize(frameBytes) == classIdx;
   }
 
   @Override

@@ -21,9 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * MEM-103 slot relief asks a cached page whether evicting it recycles a frame of the requesting
- * size class. For a {@link KeyValueLeafPage} that frame is its slotted page, whatever else its
- * weight counts: exactly the slotted page's class answers yes, and a page without a slotted page
- * holds no frame.
+ * size class.
  */
 final class KeyValueLeafPageFrameClassTest {
 
