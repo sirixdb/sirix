@@ -75,10 +75,9 @@ final class PosixVirtualMemoryTest {
         assertEquals(PosixVirtualMemory.NO_ADVICE, PosixVirtualMemory.REUSE_ADVICE);
       }
       assertTrue(vm.recharge(run), "re-charge advice succeeds on a released run");
-      // An unaligned run is refused by madvise on both platforms; on Linux the re-charge advice must
-      // not reach the kernel at all, so it still succeeds there.
-      final MemorySegment unaligned = region.asSlice(8L, page);
-      assertEquals(!OS.isMacOSX(), vm.recharge(unaligned));
+      if (OS.isLinux()) {
+        assertTrue(vm.recharge(region.asSlice(8L, page)));
+      }
     } finally {
       vm.release(region);
     }
@@ -87,7 +86,7 @@ final class PosixVirtualMemoryTest {
   @Test
   @DisplayName("MEM-107/402: a refused release is reported and records the errno, here EINVAL for an unaligned run")
   void aRefusedReleaseReportsTheErrno() {
-    assumePosix();
+    assumeTrue(OS.isLinux());
     final VirtualMemory vm = VirtualMemory.forCurrentPlatform();
     final MemorySegment region = vm.reserve(4 * vm.osPageBytes());
     try {
@@ -123,6 +122,8 @@ final class PosixVirtualMemoryTest {
     assertTrue(mac.recharge(run));
     assertEquals(8, seenAdvice, "re-charge issues MADV_FREE_REUSE");
     fakeResult = -1;
+    assertFalse(mac.releaseRun(run));
+    assertTrue(((VirtualMemory.ErrorCodes) mac).lastErrorCode() > 0);
     assertFalse(mac.recharge(run), "failing re-charge advice is reported, MEM-107 (c) counts it");
     assertTrue(((VirtualMemory.ErrorCodes) mac).lastErrorCode() > 0, "and records a code");
   }

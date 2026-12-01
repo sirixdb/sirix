@@ -71,6 +71,8 @@ refused; the re-charge check of MEM-105 runs only where a fresh slot is minted t
 - **Verified by:** `CrossClassTransferTest` (independent allocators, *B* = 256 MiB, default reserves, 4 KiB OS-page fake): (a) fill the 64 KiB class to *L_f* = 208 MiB, release every slot, allocate one 4 KiB frame — throws `OutOfMemoryError` on the baseline and succeeds on the change without firing the pressure listener (counting listener) and without parking; (b) scratch: hold 208 MiB of frames plus 16 MiB of live scratch, exhausting its 224 MiB ceiling; slabs: independently hold 208 MiB of frames plus 12 MiB of live slabs, exhausting their 220 MiB ceiling. In each case the next 4 KiB reservation is refused while the frames are owned; release the frames, retain the live non-frame charges, then retry: mandatory scratch throws and slab allocation is refused on the baseline, while both succeed on the change without pressure or parking. (c) Batch bounds: with byte shortfalls of 1 byte, one granule, and one batch + 1, the refunded bytes are ≥ the shortfall and ≤ shortfall + one batch; (d) no recycled slot of the requesting frame's own class is returned while that class's recycled set is non-empty; (e) with recycled bytes in three other classes, slots are taken from the class holding the most recycled bytes first, re-ranked after each batch. `ClassSlotReliefTest`: exhaust class *c* with budget left through a bounded-capacity fake, leave unguarded class-*c* frames cached alongside other classes, and assert that a request for *c* succeeds by recycling one class-*c* slot without evicting other classes, transferring bytes or parking.
 - **Evidence class:** doc-only
 - **Gap/note:** Batch and source order decided 2026-11-26 (2 MiB, most recycled bytes first).
+  `FrameSlotAllocatorSearchProgressTest` bounds cumulative scan work and checks wraparound;
+  `HOTLeafPageFrameClassTest` checks backing-frame classification through promotion and close.
 
 When a reservation has a byte shortfall, the allocator MUST, before firing the pressure listener,
 claim recycled slots up to the shortfall and give them back (MEM-104). A frame request claims slots
@@ -80,7 +82,10 @@ shortfall when that many granule-releasable recycled bytes exist, and MUST NOT e
 by more than one batch. Claiming MUST use the same compare-and-set on the recycled bit set and the
 same `recycledCount` credit as allocators, so a slot is never both claimed and allocated. After the
 pressure listener runs, and on every round of the existing wait loop, the transfer MUST be retried
-before parking. Transfers MAY be serialized among themselves (for example by a try-acquire flag);
+before parking. In a quiescent class, draining and re-charging N slots MUST take O(N + W)
+bit-set word probes in total, where W is the number of minted words; repeated requests MUST NOT
+rescan cleared prefixes. Searches MUST wrap to discover slots returned or recycled behind their
+previous position. Transfers MAY be serialized among themselves (for example by a try-acquire flag);
 a request that finds a transfer in progress MUST fall through to the existing wait loop and MUST
 NOT block an allocate or release fast path.
 
@@ -88,7 +93,8 @@ When pressure is needed, `acquireSlotOrWait` MUST pass the requesting class, sho
 amount to the pressure listener. For a slot shortfall, the listener MUST evict unguarded entries
 holding frames of that class until one slot is recycled, preserving the existing tier order
 restricted to that class. It MUST NOT evict frames of other classes or transfer their budget for
-slot relief. This applies in step 1 as well as under MEM-202 in step 2; each retry MUST distinguish
+slot relief. A zero-copy page holding a payload slice MUST classify the backing frame, including
+its serialized header, rather than the payload weight. This applies in step 1 as well as under MEM-202 in step 2; each retry MUST distinguish
 byte pressure from slot pressure anew.
 
 ### MEM-104 — Release protocol and reader safety
@@ -171,7 +177,8 @@ shortfall, it MUST NOT fail while an unguarded cached frame of its own class can
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `FrameSlotAllocator.reserveSizeClasses`, per-class version and scope metadata
-- **Verified by:** `ClassCapacityTest` (recording `VirtualMemory` fake): for *B* = 256 MiB, 16 GiB and 64 GiB, every class reserves at least *L_f*, rounded up to whole slots; never-minted capacity has no materialized per-slot version or scope metadata. A refusing fake fails initialization with the class and requested bytes in the error and releases every earlier region. Existing allocator startup tests MUST pass on all four CI lanes with these reservations; filling real 64 KiB frames past 32 GiB is not required, since the fake verifies address-space arithmetic.
+- **Verified by:** `ClassCapacityTest` (recording `VirtualMemory` fake): for *B* = 256 MiB, 16 GiB and 64 GiB, every class reserves at least *L_f*, rounded up to whole slots; never-minted capacity has no materialized per-slot version or scope metadata. A refusing fake fails initialization with the class and requested bytes in the error and releases every earlier region. `FrameSlotAllocatorFailureRollbackTest` injects version-materialization and transfer-preparation
+  failures and checks admission/mapping rollback. Existing allocator startup tests MUST pass on all four CI lanes with these reservations; filling real 64 KiB frames past 32 GiB is not required, since the fake verifies address-space arithmetic.
 - **Evidence class:** doc-only
 - **Gap/note:** Today `reserveSizeClasses` uses `VIRTUAL_PER_CLASS / slotSize`, capped at `1 << 20` slots: 4 KiB holds only 4 GiB and 64 KiB only 32 GiB.
 
@@ -186,7 +193,9 @@ Linux `mmap(MAP_NORESERVE)` is not charged under overcommit modes 0/1; mode
 is lazy. Windows `VirtualAlloc(MEM_RESERVE)` charges no commit, only user address space (128 TiB
 on x64). A refused reservation MUST fail allocator initialization with an error naming the class
 and requested bytes and MUST release all regions already reserved; silently reducing capacity is
-forbidden.
+forbidden. A failure preparing transfer metadata after reservation MUST release all seven regions.
+A failure materializing version metadata MUST leave the fresh index unpublished and refund the
+admitted bytes, preserving MEM-101.
 
 ## Requirements — step 2: one frame budget in the buffer manager
 

@@ -278,7 +278,7 @@ tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarva
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
 [[association]]
 class = "io.sirix.cache.FrameSlotAllocator"
-tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.cache.OptimisticReaderReleaseStressTest"]
+tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.cache.OptimisticReaderReleaseStressTest", "io.sirix.cache.FrameSlotAllocatorSearchProgressTest", "io.sirix.cache.FrameSlotAllocatorFailureRollbackTest"]
 
 [[association]]
 class = "io.sirix.cache.PosixVirtualMemory"
@@ -441,3 +441,7 @@ tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.n
 [[association]]
 class = "io.sirix.query.function.FunUtil"
 tests = ["io.sirix.query.function.RetiredStoreFlagTest"]
+
+[[association]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+tests = ["io.sirix.index.hot.page.HOTLeafPageFrameClassTest"]
