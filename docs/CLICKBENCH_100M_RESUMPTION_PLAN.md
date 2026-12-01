@@ -124,7 +124,8 @@ HOT storage uses it. KVL overflow carriers do not.
    `HFT_MEASURE_START` on this tree. Campaign runs go without HFT telemetry.
 3. Envelope: `clickBenchLoad` defaults 24 GiB arena + `-Xmx12g`; the `clickBench` (query) task is
    `-Xmx12g` and `ClickBenchRunMain` defaults to a 24 GiB arena too — 36 GiB per JVM on a 31 GB host,
-   in BOTH phases. The arena RSS is a never-decommitted high-water mark.
+   in BOTH phases. For current frame-residency behavior, see
+   [MEM step 1](../spec/MEM-memory-pool.md#requirements--step-1-frames-return-budget-across-classes).
 4. Disk: 141 GB available; a 100M DB is ≥ 137 GB (the pre-fix figure is a floor: more carriers
    now); the DuckDB reference needs ~20.5 GiB table + temp; no 100M DuckDB reference exists on the
    box (only 1M). The two cannot coexist → sequencing in §6.

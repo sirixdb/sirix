@@ -280,7 +280,7 @@ public final class BufferManagerImpl implements BufferManager {
 
   /**
    * Slot relief (MEM-103): one unguarded frame of {@code classIdx}, in tier order (combined record
-   * pages, then HOT leaves, then fragments); frames of other classes stay cached.
+   * pages, then HOT leaves, then fragments); only entries that can recycle that class qualify.
    */
   private void relieveSlotShortfall(final int classIdx) {
     if (recordPageCache.evictOneFrameOfClass(classIdx) || hotLeafPageCache.evictOneFrameOfClass(classIdx)

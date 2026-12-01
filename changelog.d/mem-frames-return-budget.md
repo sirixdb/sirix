@@ -8,5 +8,5 @@ section: Changed
   it asks the caches to evict; same-class reuse and optimistic reads are unchanged. Each size class
   now reserves address space for the whole frame budget. `FrameSlotAllocator.PressureListener`
   receives the requesting class, the shortfall kind (bytes or slot) and its amount, and a slot
-  shortfall evicts frames of that class only
+  shortfall evicts only pages that can recycle a frame of that class
   ([MEM step 1](spec/MEM-memory-pool.md#requirements--step-1-frames-return-budget-across-classes)).

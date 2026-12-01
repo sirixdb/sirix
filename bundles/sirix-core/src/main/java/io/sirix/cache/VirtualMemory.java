@@ -10,8 +10,9 @@ import java.lang.foreign.MemorySegment;
 /**
  * The platform-specific virtual-memory plumbing behind {@link FrameSlotAllocator} — everything else
  * in the allocator (size classes, fixed-position slots, optimistic version counters, the free-slot
- * stacks) is portable Java. Reservations, first commitments, scratch reclamation and shutdown are
- * cold paths. Warm frame-slot and scratch-buffer reuse never enters this interface.
+ * stacks) is portable Java. Reservations, first commitments, cross-class transfers, returned-slot
+ * recharge, scratch reclamation and shutdown are cold paths. Warm recycled-frame and scratch-buffer
+ * reuse never enters this interface.
  *
  * <p>
  * Semantics the allocator relies on:
@@ -25,10 +26,10 @@ import java.lang.foreign.MemorySegment;
  * reserved pages must be committed explicitly or the first touch faults.</li>
  * <li>Once committed, a slot STAYS committed across recycle cycles — nothing here decommits, so
  * recycled slots are always touch-safe on every platform.</li>
- * <li>{@link #discard} gives the physical memory of whole OS pages back without unmapping or
+ * <li>{@link #releaseRun} gives the physical memory of whole OS pages back without unmapping or
  * decommitting them (MEM-106): the address range stays readable and writable, and a read returns
  * zeros or the old contents. The allocator calls it only on the refusal path of a reservation
- * (MEM-103), never on allocate, release or an optimistic read.</li>
+ * (MEM-103), never on recycled-slot reuse, owner release or an optimistic read.</li>
  * </ul>
  */
 public interface VirtualMemory {
@@ -44,7 +45,8 @@ public interface VirtualMemory {
   boolean commitFresh(MemorySegment slot);
 
   /**
-   * Release a whole region reserved by {@link #reserve} (shutdown only).
+   * Release a whole region reserved by {@link #reserve}. Frame regions stay reserved until shutdown;
+   * idle scratch and slab regions may be reclaimed earlier.
    *
    * @return {@code true} when this call performed a successful native release
    */
@@ -65,8 +67,8 @@ public interface VirtualMemory {
 
   /**
    * The OS page size in bytes, read from the platform (never assumed: macOS arm64 uses 16 KiB, some
-   * Linux arm64 kernels 64 KiB). A run passed to {@link #discard} or {@link #reuse} starts and ends
-   * on a multiple of it.
+   * Linux arm64 kernels 64 KiB). A run passed to {@link #releaseRun} starts and ends on a multiple of
+   * it; {@link #recharge} receives an individual returned slot.
    */
   long osPageBytes();
 

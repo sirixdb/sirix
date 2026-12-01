@@ -1395,13 +1395,15 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   /**
    * Slot relief (MEM-103): evict one unguarded page holding a frame of size class {@code classIdx},
    * in this cache's clock order with its second-chance reprieve, so that one slot of that class is
-   * recycled. Pages holding frames of other classes are never touched. A first pass may only clear
-   * the hot bits of recently used candidates; the second then evicts one of them. Eviction holds the
-   * eviction lock and evicts with one atomic {@code map.compute}, as {@link #evictUnderPressure()}
-   * does.
+   * recycled. Pages without a recyclable frame of the requested class are skipped; an eligible page
+   * may also release secondary frames of other classes. A first pass may only clear the hot bits of
+   * recently used candidates; the second then evicts one of them. Eviction holds the eviction lock
+   * and evicts with one atomic {@code map.compute}, as {@link #evictUnderPressure()} does.
    *
    * @return whether a page was evicted
    */
+  // The first pass clears hot bits, so the second call can evict after the first returns false.
+  @SuppressWarnings("IdentityBinaryExpression")
   public boolean evictOneFrameOfClass(final int classIdx) {
     final RetirementFailures failures = new RetirementFailures();
     final boolean evicted;

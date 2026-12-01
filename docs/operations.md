@@ -154,6 +154,11 @@ its allowance (subject to physical headroom); later persisted database requests 
 and a mismatching request is logged with the effective allowance. Cache properties are read at
 manager construction, so set them before any database or global cache access.
 
+Recycled page frames can fund allocations in other size classes when the allocator would
+otherwise refuse a reservation. Same-class reuse stays resident without an OS round trip. The
+[memory-pool specification](../spec/MEM-memory-pool.md#requirements--step-1-frames-return-budget-across-classes)
+owns transfer, platform-release and class-specific slot-relief semantics.
+
 Explicit cache byte caps use the same checked binary-unit parser; malformed, nonpositive and
 overflowing values fail instead of falling back. Entry counts must be positive decimal integers.
 

@@ -41,7 +41,7 @@ shortfall** of one slot of class *c* when the budget admits the bytes but *c* ha
 - **Code:** [FrameSlotAllocator.java](../bundles/sirix-core/src/main/java/io/sirix/cache/FrameSlotAllocator.java) `commitFreshSlot`, `releaseSlot`, `shutdown`
 - **Verified by:** `FrameBudgetAccountingTest` (deterministic, recording `VirtualMemory` fake): after every operation of a seeded sequence of allocate/release/transfer/re-charge/shutdown over all seven classes, assert both identities and the limit; jqwik property `FrameBudgetAccountingProperty` with the same oracle.
 - **Evidence class:** doc-only
-- **Gap/note:** Today a slot's charge is permanent until shutdown (`FrameSlotAllocator.java:66-70`). The recording fake needs an injectable `VirtualMemory`; the allocator holds it in a static field today.
+- **Gap/note:** —
 
 For every class *c*: `minted(c) = owned(c) + recycled(c) + inTransfer(c) + returned(c)` and
 `chargedFrames(c) = slotSize(c) · (owned(c) + recycled(c) + inTransfer(c))`. Process-wide,
@@ -94,8 +94,9 @@ NOT block an allocate or release fast path.
 When pressure is needed, `acquireSlotOrWait` MUST pass the requesting class, shortfall kind and
 amount to the pressure listener. For a slot shortfall, the listener MUST evict unguarded entries
 holding frames of that class until one slot is recycled, preserving the existing tier order
-restricted to that class. It MUST NOT evict frames of other classes or transfer their budget for
-slot relief. A zero-copy page holding a payload slice MUST classify the backing frame, including
+restricted to that class. It MUST NOT evict entries that cannot recycle a frame of that class or
+transfer other classes' budget for slot relief. An eligible entry MAY also release secondary frames
+of other classes. A zero-copy page holding a payload slice MUST classify the backing frame, including
 its serialized header, rather than the payload weight. Record-page classification MUST include all
 owned sidecar chunks and allocator-backed column allocations, including replaced allocations retained
 until table close. Shared column allocations qualify only when the page is their final owner;
@@ -186,7 +187,7 @@ shortfall, it MUST NOT fail while an unguarded cached frame of its own class can
 - **Verified by:** `ClassCapacityTest` (recording `VirtualMemory` fake): for *B* = 256 MiB, 16 GiB and 64 GiB, every class reserves at least *L_f*, rounded up to whole slots; never-minted capacity has no materialized per-slot version or scope metadata. A refusing fake fails initialization with the class and requested bytes in the error and releases every earlier region. `FrameSlotAllocatorFailureRollbackTest` injects version-materialization and transfer-preparation
   failures and checks admission/mapping rollback. Existing allocator startup tests MUST pass on all four CI lanes with these reservations; filling real 64 KiB frames past 32 GiB is not required, since the fake verifies address-space arithmetic.
 - **Evidence class:** doc-only
-- **Gap/note:** Today `reserveSizeClasses` uses `VIRTUAL_PER_CLASS / slotSize`, capped at `1 << 20` slots: 4 KiB holds only 4 GiB and 64 KiB only 32 GiB.
+- **Gap/note:** —
 
 On supported 64-bit platforms, each class *c* MUST reserve at least `ceil(L_f / slotSize(c))`
 slots, replacing the current capacity cap. The seven regions reserve a total of 7 × *L_f*, rounded

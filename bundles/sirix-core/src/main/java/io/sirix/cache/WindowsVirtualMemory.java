@@ -25,8 +25,7 @@ import java.lang.invoke.MethodHandle;
  * commit charge — the analogue of {@code mmap(MAP_NORESERVE)}.</li>
  * <li>{@code VirtualAlloc(addr, size, MEM_COMMIT)} commits a fresh slot before first use. Windows
  * has NO overcommit: touching reserved-but-uncommitted pages faults, so unlike POSIX this step is
- * mandatory. Commit charge is bounded by the allocator's physical budget, never the 32
- * GiB-per-class reservation.</li>
+ * mandatory.</li>
  * <li>{@code VirtualFree(MEM_RELEASE)} drops a whole region at shutdown.</li>
  * <li>{@code VirtualAlloc(addr, size, MEM_RESET)} gives a run's RAM back on demand (decision Q2 of
  * MEM-106): the pages stay committed and accessible, a read returns zeros or the old contents, and

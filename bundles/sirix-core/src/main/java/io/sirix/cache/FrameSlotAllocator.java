@@ -248,10 +248,10 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
    * payload), safely below even the 512 KiB humongous threshold of G1's smallest 1 MiB region size.
    * Each class addresses the whole frame limit (tens of millions of slots for a large budget), so a
    * chunk is created only when the first slot in its range is minted ({@link #ensureChunk}, on the
-   * cold mint path): never-minted capacity costs one null reference per 32,768 slots. Allocation,
-   * release and optimistic reads stay allocation-free and execute the same loads as before: they only
-   * ever address minted slots, whose chunk exists and was published to them through the slot's own
-   * hand-off.
+   * cold mint path): never-minted capacity costs one null reference per 32,768 slots. Recycled-slot
+   * reuse, release and optimistic reads stay allocation-free and execute the same loads as before:
+   * they only ever address minted slots, whose chunk exists and was published to them through the
+   * slot's own hand-off.
    *
    * <p>
    * The VarHandle access modes exactly mirror the former {@link AtomicLongArray}: {@link #get(int)}
@@ -491,8 +491,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
 
   /**
    * Pressure listener — invoked on allocate-failure before the park-and-retry window. Production
-   * implementation: {@code BufferManagerImpl} registers {@code cache::evictUnderPressure} here so
-   * eviction fires directly rather than waiting for the background {@link ClockSweeper} to catch up.
+   * implementation: {@link BufferManagerImpl} routes byte and slot shortfalls to eligible cache
+   * entries directly rather than waiting for the background {@link ClockSweeper} to catch up.
    *
    * <p>
    * Volatile write, atomic reference — zero-allocation on the hot path when no listener is
@@ -503,8 +503,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     /**
      * Relieve a refused request (MEM-103). For {@link ShortfallKind#BYTES}, evict unguarded frames of
      * any class; their budget moves to the requester by transfer. For {@link ShortfallKind#SLOTS},
-     * evict unguarded frames of {@code requestingClass} only, until one slot of it is recycled; never
-     * frames of other classes.
+     * evict unguarded entries that can recycle a frame of {@code requestingClass}, until one slot of it
+     * is recycled. Such an entry may also release secondary frames of other classes.
      *
      * @param kind what the request is short of; told apart anew on every retry
      * @param amount the shortfall in bytes ({@link ShortfallKind#BYTES}) or slots
@@ -1675,9 +1675,13 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       final SizeClass c = current[classIdx];
       final int granule = c.granuleSlots;
       final int minted = c.nextFreshIndex.getAcquire();
-      final int completeSlots = granule == 0 ? 0 : minted - minted % granule;
+      final int completeSlots = granule == 0
+          ? 0
+          : minted - minted % granule;
       transferLimit[classIdx] = completeSlots;
-      transferRemaining[classIdx] = classIdx == excludedClass ? 0 : completeSlots;
+      transferRemaining[classIdx] = classIdx == excludedClass
+          ? 0
+          : completeSlots;
       if (transferCursor[classIdx] >= completeSlots) {
         transferCursor[classIdx] = 0;
       }
@@ -1901,7 +1905,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     for (int pass = 0; pass != MAX_RETURNED_SCAN_PASSES; pass++) {
       final int words = (c.nextFreshIndex.getAcquire() + Long.SIZE - 1) >>> 6;
       final int firstWord = c.returnedScanCursor.getAcquire();
-      int wordIndex = firstWord < words ? firstWord : 0;
+      int wordIndex = firstWord < words
+          ? firstWord
+          : 0;
       for (int offset = 0; offset != words; offset++) {
         searched++;
         long bits = c.returnedSlots.get(wordIndex);
@@ -1909,7 +1915,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
           final long lowest = Long.lowestOneBit(bits);
           final long after = bits ^ lowest;
           if (c.returnedSlots.compareAndSet(wordIndex, bits, after)) {
-            c.returnedScanCursor.setRelease(after == 0L ? (wordIndex + 1) % words : wordIndex);
+            c.returnedScanCursor.setRelease(after == 0L
+                ? (wordIndex + 1) % words
+                : wordIndex);
             c.searchWords.addAndGet(searched);
             return (wordIndex << 6) | Long.numberOfTrailingZeros(lowest);
           }
