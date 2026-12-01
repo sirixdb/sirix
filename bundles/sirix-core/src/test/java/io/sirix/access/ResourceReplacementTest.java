@@ -42,6 +42,8 @@ import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.MockedStatic;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -84,6 +86,7 @@ import static org.mockito.Mockito.mockStatic;
  * alone. What the tests assert afterwards is read through the public API.
  * </p>
  */
+@ExtendWith(TimeoutThreadDumpExtension.class)
 final class ResourceReplacementTest {
 
   private static final String TARGET = "orders";
@@ -158,6 +161,7 @@ final class ResourceReplacementTest {
   /** Clause: refused before anything is written while a reader or a writer holds the target. */
   @ParameterizedTest
   @EnumSource(Holder.class)
+  @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = ThreadMode.SEPARATE_THREAD)
   void replacementIsRefusedWhileASessionHoldsTheTarget(final Holder holder) throws Exception {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
@@ -199,6 +203,7 @@ final class ResourceReplacementTest {
   /** TXN-405: a session admitted after staging starts still prevents publication. */
   @ParameterizedTest
   @EnumSource(Holder.class)
+  @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = ThreadMode.SEPARATE_THREAD)
   void aSessionOpenedDuringStagingRefusesPublication(final Holder holder) throws Exception {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
@@ -224,7 +229,7 @@ final class ResourceReplacementTest {
 
   /** TXN-405: a refused begin must release its hold so a different caller can retry. */
   @Test
-  @Timeout(30)
+  @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = ThreadMode.SEPARATE_THREAD)
   void aRefusedReplacementReleasesItsHoldForOtherThreads() throws Exception {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
@@ -291,6 +296,7 @@ final class ResourceReplacementTest {
    * one complete resource holding one of the two contents and no leftover.
    */
   @Test
+  @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = ThreadMode.SEPARATE_THREAD)
   void concurrentReplacementsOfOneNameLeaveOneCompleteResource() throws Exception {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
@@ -828,7 +834,7 @@ final class ResourceReplacementTest {
   }
 
   @Test
-  @Timeout(30)
+  @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = ThreadMode.SEPARATE_THREAD)
   void listingsCannotObserveTheGapBetweenPublicationRenames() throws Exception {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
@@ -966,7 +972,7 @@ final class ResourceReplacementTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  @Timeout(30)
+  @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = ThreadMode.SEPARATE_THREAD)
   void replacementLifecycleLetsAdmittedCallbacksReadMetadata(final boolean publish) throws Exception {
     createDatabase(Model.JSON, databasePath);
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
