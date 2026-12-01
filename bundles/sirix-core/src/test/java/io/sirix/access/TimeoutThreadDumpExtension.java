@@ -3,12 +3,10 @@
  */
 package io.sirix.access;
 
-import java.io.PrintStream;
 import java.lang.management.LockInfo;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MonitorInfo;
 import java.lang.management.ThreadInfo;
-import java.util.Objects;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.PreInterruptCallback;
 import org.junit.jupiter.api.extension.PreInterruptContext;
@@ -16,21 +14,11 @@ import org.junit.jupiter.api.extension.PreInterruptContext;
 /**
  * Prints the live stall before JUnit interrupts a timed-out test. Same-thread timeouts cannot
  * report an interrupt-ignoring engine stall until the method returns; use SEPARATE_THREAD and
- * collect evidence before interruption, rather than waiting for test completion. The executable
+ * collect evidence and halt the process rather than waiting for test completion. The executable
  * regression in {@link TimeoutThreadDumpExtensionTest} holds both kinds of lock while ignoring
  * interruption.
  */
 final class TimeoutThreadDumpExtension implements PreInterruptCallback {
-  private final PrintStream output;
-
-  TimeoutThreadDumpExtension() {
-    this(System.err);
-  }
-
-  TimeoutThreadDumpExtension(final PrintStream output) {
-    this.output = Objects.requireNonNull(output);
-  }
-
   @Override
   public void beforeThreadInterrupt(final PreInterruptContext interruptContext, final ExtensionContext context) {
     final StringBuilder dump = new StringBuilder();
@@ -81,8 +69,11 @@ final class TimeoutThreadDumpExtension implements PreInterruptCallback {
         appendLock(dump, synchronizer);
       }
     }
-    output.print(dump);
-    output.flush();
+    System.err.print(dump);
+    System.out.flush();
+    System.err.flush();
+    // Interrupts and shutdown hooks can park on the same product locks as the timed-out test.
+    Runtime.getRuntime().halt(1);
   }
 
   private static void appendLock(final StringBuilder dump, final LockInfo lock) {

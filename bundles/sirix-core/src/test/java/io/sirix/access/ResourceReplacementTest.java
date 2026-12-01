@@ -37,6 +37,8 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Tag;
@@ -299,14 +301,15 @@ final class ResourceReplacementTest {
   @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = ThreadMode.SEPARATE_THREAD)
   void concurrentReplacementsOfOneNameLeaveOneCompleteResource() throws Exception {
     createDatabase(Model.JSON, databasePath);
-    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+    try (var executor = Executors.newFixedThreadPool(2);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       createResource(database, TARGET, StorageType.FILE_CHANNEL);
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
         commitFirstValue(session, Model.JSON, OLD);
       }
       final CountDownLatch ready = new CountDownLatch(2);
-      final CompletableFuture<String> first = replaceConcurrently(database, "first-writer", ready);
-      final CompletableFuture<String> second = replaceConcurrently(database, "second-writer", ready);
+      final CompletableFuture<String> first = replaceConcurrently(database, "first-writer", ready, executor);
+      final CompletableFuture<String> second = replaceConcurrently(database, "second-writer", ready, executor);
       assertTrue(ready.await(30, TimeUnit.SECONDS), "both replacements must start");
       final String firstOutcome = first.get(120, TimeUnit.SECONDS);
       final String secondOutcome = second.get(120, TimeUnit.SECONDS);
@@ -1724,7 +1727,7 @@ final class ResourceReplacementTest {
   }
 
   private CompletableFuture<String> replaceConcurrently(final Database<? extends ResourceSession<?, ?>> database,
-      final String content, final CountDownLatch ready) {
+      final String content, final CountDownLatch ready, final Executor executor) {
     return CompletableFuture.supplyAsync(() -> {
       ready.countDown();
       try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
@@ -1734,7 +1737,7 @@ final class ResourceReplacementTest {
       } catch (final RuntimeException refused) {
         return "refused " + content + ": " + refused.getMessage();
       }
-    });
+    }, executor);
   }
 
   /** Reopen the database and assert the resource reads back with the expected content. */
