@@ -26,3 +26,32 @@
   separate platform rules, and complete fallible preparation before publishing resource ownership.
   See [the lesson fragment](../lessons.d/frame-transfer-lifecycle.md), collected into
   [LESSONS.md](../LESSONS.md).
+
+## CI follow-up: boundary ownership and search evidence
+
+- Symptom: [PIT run 46711017475](https://github.com/sirixdb/sirix/actions/runs/46711017475)
+  completed with eight unresolved changed-line survivors. The separate native smoke run failed
+  during GraalVM setup with HTTP 500 responses, before executing project code.
+- Root cause: HOT ownership tests omitted the valid packed coordinate zero. Search tests filled
+  whole bit-set words and OS granules, leaving sparse suffixes and partially minted final words
+  unchecked; the refill bound also admitted repeated cleared-prefix work at the fixture's size.
+  Redundant cursor normalization and a second cursor-advance path obscured the invariant that
+  published cursors are in range and minted ranges only grow.
+- Fix: retain the returned cursor at the claimed word and let the existing scan loop advance and
+  wrap; remove unreachable range resets. Keep the existing granule alignment and transfer policy.
+- Regression contracts: MEM-103/104/105 supply the oracle. A fresh independent allocator's first
+  4 KiB frame must be eligible for real HOT cache eviction. Sparse transfers must reach a free
+  slot after an empty suffix and wrap across a partially minted final word. An incomplete OS
+  granule stays charged and contributes no candidate probes; dense refill work is bounded by
+  one probe per frame plus two boundary probes per minted word. The cache and allocator execute
+  normally; only allocator selection and the OS boundary are substituted.
+- Verification: `FrameSlotAllocatorFrameTransferTest.mem103HotSlotReliefIncludesClassZeroSlotZero`
+  and `FrameSlotAllocatorSearchProgressTest`, plus changed-line PIT. The original CI artifact is
+  the failing-before mutation evidence; the ordinary implementation already satisfies the added
+  behavior cases, so no failing-before ordinary-test run is claimed.
+  Local verification completed with 39 selected tests (38 passed; the existing macOS recharge
+  case skipped on Linux), and all 305 changed-line mutants resolved: 292 killed, 12 timed out,
+  one existing reviewed equivalent. `pr_mutation.py dispositions --check` passed against the
+  complete report and census after compiling REST and CLI classes for the historical inventory.
+- Vision check: preserves frame ownership, returned-slot reuse and linear search cost without
+  changing defaults or adding a fallback. See the existing lesson fragment.

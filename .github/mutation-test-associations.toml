@@ -444,7 +444,7 @@ tests = ["io.sirix.query.function.RetiredStoreFlagTest"]
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.page.HOTLeafPageFrameClassTest"]
+tests = ["io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest"]
 
 [[association]]
 class = "io.sirix.page.OverflowSlotSidecar"

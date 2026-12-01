@@ -72,7 +72,9 @@ refused; the re-charge check of MEM-105 runs only where a fresh slot is minted t
 - **Evidence class:** doc-only
 - **Gap/note:** Batch and source order decided 2026-11-26 (2 MiB, most recycled bytes first).
   `FrameSlotAllocatorSearchProgressTest` bounds cumulative scan work and checks wraparound;
+  it also covers sparse words, partially minted granules and wraparound in a partial final word.
   `HOTLeafPageFrameClassTest` checks backing-frame classification through promotion, eviction and close.
+  `FrameSlotAllocatorFrameTransferTest` checks actual HOT slot relief for class 0, slot 0.
   `KeyValueLeafPageSecondaryFrameReliefTest` checks actual eviction for sidecar chunks and column
   allocations, including final-owner, retained-replacement and deferred-materialization transitions.
 

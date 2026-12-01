@@ -1682,9 +1682,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       transferRemaining[classIdx] = classIdx == excludedClass
           ? 0
           : completeSlots;
-      if (transferCursor[classIdx] >= completeSlots) {
-        transferCursor[classIdx] = 0;
-      }
+      // Minted capacity only grows; releaseBatch wraps the cursor within the completed granules.
       transferReturned[classIdx] = false;
     }
     long refunded = 0L;
@@ -1903,11 +1901,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     } while (!c.returnedCount.compareAndSet(available, available - 1));
     long searched = 0L;
     for (int pass = 0; pass != MAX_RETURNED_SCAN_PASSES; pass++) {
+      // Read the cursor first: a concurrent claimant may publish a newly minted word.
+      int wordIndex = c.returnedScanCursor.getAcquire();
       final int words = (c.nextFreshIndex.getAcquire() + Long.SIZE - 1) >>> 6;
-      final int firstWord = c.returnedScanCursor.getAcquire();
-      int wordIndex = firstWord < words
-          ? firstWord
-          : 0;
       for (int offset = 0; offset != words; offset++) {
         searched++;
         long bits = c.returnedSlots.get(wordIndex);
@@ -1915,9 +1911,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
           final long lowest = Long.lowestOneBit(bits);
           final long after = bits ^ lowest;
           if (c.returnedSlots.compareAndSet(wordIndex, bits, after)) {
-            c.returnedScanCursor.setRelease(after == 0L
-                ? (wordIndex + 1) % words
-                : wordIndex);
+            // Resume here; the scan loop alone advances and wraps an exhausted word.
+            c.returnedScanCursor.setRelease(wordIndex);
             c.searchWords.addAndGet(searched);
             return (wordIndex << 6) | Long.numberOfTrailingZeros(lowest);
           }

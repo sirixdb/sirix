@@ -8,9 +8,13 @@ import io.sirix.cache.MemPoolSeam.PressureRequest;
 import io.sirix.cache.RecordingVirtualMemory.Call;
 import io.sirix.cache.RecordingVirtualMemory.Failure;
 import io.sirix.cache.RecordingVirtualMemory.Kind;
+import io.sirix.index.IndexType;
+import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.page.PageReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.mockito.MockedStatic;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -29,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 /**
  * MEM step 1 behaviour of the frame transfer that the chapter's planned tests leave open, derived
@@ -41,6 +46,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @ResourceLock("FrameSlotAllocator.pressureListener")
 final class FrameSlotAllocatorFrameTransferTest {
+
+  @Test
+  void mem103HotSlotReliefIncludesClassZeroSlotZero() {
+    try (MemPoolFixture fixture = MemPoolFixture.create(4096L);
+        MockedStatic<Allocators> allocators = mockStatic(Allocators.class)) {
+      allocators.when(Allocators::getInstance).thenReturn(fixture.allocator);
+      final MemorySegment backing = fixture.allocator.allocate(4096L);
+      // slotCoordinates documents (class << 32) | slot: zero is a valid owned frame.
+      assertEquals(0L, fixture.allocator.slotCoordinates(backing));
+      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.PATH, backing, () -> fixture.allocator.release(backing),
+          new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
+      final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(16L << 20);
+      try {
+        cache.put(new PageReference().setKey(1L).revisionCacheKey(1), leaf);
+        assertTrue(cache.evictOneFrameOfClass(0));
+        assertTrue(leaf.isClosed());
+        assertEquals(1L, fixture.allocator.releaseCount(0));
+      } finally {
+        cache.close();
+        leaf.close();
+      }
+    }
+  }
 
   private static final long KIB = MemPoolFixture.KIB;
   private static final long MIB = MemPoolFixture.MIB;
