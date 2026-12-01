@@ -31,8 +31,8 @@ final class HOTLeafPageFrameClassTest {
   @Test
   void mem103UnbackedImagesCannotRelieveAFrameSlot() {
     try (Arena arena = Arena.ofConfined()) {
-      final HOTLeafPage leaf = new HOTLeafPage(2L, 1, IndexType.PATH, arena.allocate(8192L), null,
-          new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
+      final HOTLeafPage leaf =
+          new HOTLeafPage(2L, 1, IndexType.PATH, arena.allocate(8192L), null, new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
       try {
         for (int classIdx = 0; classIdx < FrameSlotAllocator.SIZE_CLASSES.length; classIdx++) {
           assertFalse(leaf.holdsFrameOfClass(classIdx));

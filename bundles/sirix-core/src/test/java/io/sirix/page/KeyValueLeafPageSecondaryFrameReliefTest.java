@@ -187,7 +187,9 @@ final class KeyValueLeafPageSecondaryFrameReliefTest {
     try (Arena arena = Arena.ofConfined()) {
       for (final boolean writer : new boolean[] {false, true}) {
         final KeyValueLeafPage page = page();
-        final RegionTable table = writer ? RegionTable.newConfinedWriterTable() : new RegionTable();
+        final RegionTable table = writer
+            ? RegionTable.newConfinedWriterTable()
+            : new RegionTable();
         page.setRegionTable(table);
         try {
           if (writer) {

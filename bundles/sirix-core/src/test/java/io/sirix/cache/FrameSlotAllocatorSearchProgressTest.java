@@ -38,8 +38,7 @@ final class FrameSlotAllocatorSearchProgressTest {
       }
       final long refillWork = fixture.allocator.frameSearchWordCount(0) - refillBefore;
       assertTrue(refillWork >= frames.size(), "each returned claim inspects a word");
-      assertTrue(refillWork <= 2L * frames.size(),
-          "MEM-105: refill must not rescan cleared prefixes");
+      assertTrue(refillWork <= 2L * frames.size(), "MEM-105: refill must not rescan cleared prefixes");
       assertEquals(frames.size(), MemPoolSeam.minted(fixture.allocator, 0));
       fixture.assertAccounting("drained and refilled");
     }
