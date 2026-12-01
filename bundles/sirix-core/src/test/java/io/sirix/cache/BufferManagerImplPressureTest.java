@@ -65,8 +65,8 @@ final class BufferManagerImplPressureTest {
     }
   }
 
-  private static void fire(final int requestingClass, final FrameSlotAllocator.Shortfall shortfall, final long amount) {
-    FrameSlotAllocator.pressureListener().onPressure(requestingClass, shortfall, amount);
+  private static void fire(final int requestingClass, final FrameSlotAllocator.ShortfallKind kind, final long amount) {
+    FrameSlotAllocator.pressureListener().onPressure(kind, amount, requestingClass);
   }
 
   private PageReference cachedHeapPage() {
@@ -85,7 +85,7 @@ final class BufferManagerImplPressureTest {
     final FramePageStub hotLeaf = FramePageStub.ofFrame(3, SIXTY_FOUR_KIB).cachedIn(hotLeaves);
     final PageReference heapPage = cachedHeapPage();
 
-    fire(SIXTY_FOUR, FrameSlotAllocator.Shortfall.SLOT, 1L);
+    fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.SLOTS, 1L);
 
     assertTrue(record.isClosed(), "the first tier holding a frame of the class gives it up");
     assertFalse(hotLeaf.isClosed(), "one slot is enough: later tiers keep theirs");
@@ -101,15 +101,15 @@ final class BufferManagerImplPressureTest {
     final FramePageStub hotFragment = FramePageStub.ofFrame(3, SIXTY_FOUR_KIB).cachedIn(hotFragments);
     FramePageStub.ofFrame(4, FOUR_KIB).cachedIn(recordPages);
 
-    fire(SIXTY_FOUR, FrameSlotAllocator.Shortfall.SLOT, 1L);
+    fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.SLOTS, 1L);
     assertTrue(hotLeaf.isClosed(), "HOT leaves come second");
     assertFalse(fragment.isClosed());
 
-    fire(SIXTY_FOUR, FrameSlotAllocator.Shortfall.SLOT, 1L);
+    fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.SLOTS, 1L);
     assertTrue(fragment.isClosed(), "record fragments come third");
     assertFalse(hotFragment.isClosed());
 
-    fire(SIXTY_FOUR, FrameSlotAllocator.Shortfall.SLOT, 1L);
+    fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.SLOTS, 1L);
     assertTrue(hotFragment.isClosed(), "native HOT fragments come last");
   }
 
@@ -119,7 +119,7 @@ final class BufferManagerImplPressureTest {
     final FramePageStub small = FramePageStub.ofFrame(1, FOUR_KIB).cachedIn(recordPages);
     final FramePageStub large = FramePageStub.ofFrame(2, SIXTY_FOUR_KIB).cachedIn(recordPages);
 
-    fire(0, FrameSlotAllocator.Shortfall.SLOT, 1L);
+    fire(0, FrameSlotAllocator.ShortfallKind.SLOTS, 1L);
 
     assertTrue(small.isClosed());
     assertFalse(large.isClosed());
@@ -131,7 +131,7 @@ final class BufferManagerImplPressureTest {
     final FramePageStub record = FramePageStub.ofFrame(1, SIXTY_FOUR_KIB).cachedIn(recordPages);
     final PageReference heapPage = cachedHeapPage();
 
-    fire(SIXTY_FOUR, FrameSlotAllocator.Shortfall.BYTES, SIXTY_FOUR_KIB);
+    fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.BYTES, SIXTY_FOUR_KIB);
 
     assertTrue(record.isClosed());
     assertNull(manager.getPageCache().get(heapPage));
@@ -154,8 +154,8 @@ final class BufferManagerImplPressureTest {
     logger.addAppender(log);
     logger.setLevel(Level.DEBUG);
     try {
-      fire(SIXTY_FOUR, FrameSlotAllocator.Shortfall.SLOT, 1L);
-      fire(SIXTY_FOUR, FrameSlotAllocator.Shortfall.BYTES, 3L * SIXTY_FOUR_KIB);
+      fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.SLOTS, 1L);
+      fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.BYTES, 3L * SIXTY_FOUR_KIB);
     } finally {
       logger.setLevel(previous);
       logger.detachAppender(log);
@@ -166,7 +166,7 @@ final class BufferManagerImplPressureTest {
                                           .filter(message -> message.startsWith("Allocator pressure relieved"))
                                           .toList();
     assertEquals(2, relieved.size(), String.valueOf(relieved));
-    assertEquals("Allocator pressure relieved: SLOT shortfall of 1 for frame class 4; freed recordPage 65536 B, "
+    assertEquals("Allocator pressure relieved: SLOTS shortfall of 1 for frame class 4; freed recordPage 65536 B, "
         + "fragment 0 B, hotLeaf 0 B, hotFragment 0 B", relieved.get(0));
     assertEquals(
         "Allocator pressure relieved: BYTES shortfall of 196608 for frame class 4; freed recordPage 65536 B, "

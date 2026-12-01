@@ -300,14 +300,14 @@ public final class BufferManagerImpl implements BufferManager {
    * The pressure log of MEM-402: the shortfall kind, its amount, the requesting frame class and the
    * bytes each frame tier freed since {@code before}.
    */
-  private void logPressure(final int requestingClass, final FrameSlotAllocator.Shortfall shortfall, final long amount,
+  private void logPressure(final FrameSlotAllocator.ShortfallKind kind, final long amount, final int requestingClass,
       final long[] before) {
     if (LOGGER.isDebugEnabled()) {
       final long[] after = frameTierWeights();
       LOGGER.debug(
           "Allocator pressure relieved: {} shortfall of {} for frame class {}; freed recordPage {} B, "
               + "fragment {} B, hotLeaf {} B, hotFragment {} B",
-          shortfall, amount, requestingClass, before[0] - after[0], before[1] - after[1], before[2] - after[2],
+          kind, amount, requestingClass, before[0] - after[0], before[1] - after[1], before[2] - after[2],
           before[3] - after[3]);
     }
   }
@@ -385,11 +385,11 @@ public final class BufferManagerImpl implements BufferManager {
     // A byte shortfall sheds every frame-holding cache; the allocator then moves the freed frames'
     // budget to the requesting class (MEM-103). A slot shortfall evicts one frame of the requesting
     // class only.
-    final FrameSlotAllocator.PressureListener pressureListener = (requestingClass, shortfall, amount) -> {
+    final FrameSlotAllocator.PressureListener pressureListener = (kind, amount, requestingClass) -> {
       final long[] before = frameTierWeights();
-      if (shortfall == FrameSlotAllocator.Shortfall.SLOT && requestingClass >= 0) {
+      if (kind == FrameSlotAllocator.ShortfallKind.SLOTS && requestingClass >= 0) {
         relieveSlotShortfall(requestingClass);
-        logPressure(requestingClass, shortfall, amount, before);
+        logPressure(kind, amount, requestingClass, before);
         return;
       }
       // Held-vs-budget for every cache backed by the exhausted arena. Without it, an arena OOM is
@@ -410,7 +410,7 @@ public final class BufferManagerImpl implements BufferManager {
       hotMiniPageCache.evictUnderPressure();
       projectionBlobCache.clear();
       pageCache.clear();
-      logPressure(requestingClass, shortfall, amount, before);
+      logPressure(kind, amount, requestingClass, before);
     };
     if (registerPressureListener) {
       FrameSlotAllocator.setPressureListener(pressureListener);

@@ -14,14 +14,15 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * MEM-106 (Windows row) and MEM-107/MEM-402 for the Windows backend, on any OS: the kernel32 calls
  * are replaced by handles of the same types, so the release path's contract is checked where CI
  * runs. A release is {@code VirtualAlloc(MEM_RESET)} on exactly the run, never a decommit; success
- * is a non-null address; a failure reports the negated {@code GetLastError} code, or {@code -1}
- * when none is available, and never throws; re-charge needs no OS call.
+ * is a non-null address; a failure is reported, never thrown, and records the {@code GetLastError}
+ * code, or {@code 1} when none is available; re-charge needs no OS call.
  */
 final class WindowsVirtualMemoryTest {
 
@@ -73,6 +74,12 @@ final class WindowsVirtualMemoryTest {
     return handle("fakeGetLastError", MethodType.methodType(int.class));
   }
 
+  /** Release {@code run} through {@code vm}, which must refuse it, and return the code it records. */
+  private static long failureCode(final WindowsVirtualMemory vm, final MemorySegment run) {
+    assertFalse(vm.releaseRun(run), "the release is refused");
+    return vm.lastErrorCode();
+  }
+
   @AfterEach
   void reset() {
     allocSucceeds = false;
@@ -90,7 +97,7 @@ final class WindowsVirtualMemoryTest {
       final MemorySegment run = arena.allocate(64 * 1024L, 4096L);
       allocSucceeds = true;
 
-      assertEquals(0, vm.discard(run));
+      assertTrue(vm.releaseRun(run));
 
       assertEquals(1, allocCalls);
       assertEquals(run.address(), seenAddress, "the run's own address");
@@ -102,38 +109,39 @@ final class WindowsVirtualMemoryTest {
   }
 
   @Test
-  @DisplayName("MEM-107/402: a refused release reports the negated GetLastError code")
+  @DisplayName("MEM-107/402: a refused release is reported and records the GetLastError code")
   void aRefusedReleaseReportsTheLastError() throws ReflectiveOperationException {
     final VirtualMemory vm = new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L);
     try (Arena arena = Arena.ofConfined()) {
       lastError = 87;
-      assertEquals(-87, vm.discard(arena.allocate(4096L, 4096L)));
+      assertFalse(vm.releaseRun(arena.allocate(4096L, 4096L)));
+      assertEquals(87L, ((VirtualMemory.ErrorCodes) vm).lastErrorCode());
     }
   }
 
   @Test
-  @DisplayName("MEM-107/402: a refused release without an error code reports -1")
+  @DisplayName("MEM-107/402: a refused release without an error code records 1")
   void aRefusedReleaseWithoutACodeReportsMinusOne() throws ReflectiveOperationException {
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment run = arena.allocate(4096L, 4096L);
       lastError = 0;
-      assertEquals(-1, new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L).discard(run));
-      assertEquals(-1, new WindowsVirtualMemory(virtualAlloc(), null, 4096L).discard(run),
+      assertEquals(1L, failureCode(new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L), run));
+      assertEquals(1L, failureCode(new WindowsVirtualMemory(virtualAlloc(), null, 4096L), run),
           "no GetLastError binding: the code is unknown");
       lastErrorThrows = true;
-      assertEquals(-1, new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L).discard(run),
+      assertEquals(1L, failureCode(new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L), run),
           "a failing GetLastError: the code is unknown");
     }
   }
 
   @Test
-  @DisplayName("MEM-107: a throwing or unavailable release call reports -1 and never throws")
+  @DisplayName("MEM-107: a throwing or unavailable release call is reported as a failure and never throws")
   void aThrowingOrMissingReleaseCallReportsMinusOne() throws ReflectiveOperationException {
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment run = arena.allocate(4096L, 4096L);
       allocThrows = true;
-      assertEquals(-1, new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L).discard(run));
-      assertEquals(-1, new WindowsVirtualMemory(null, getLastError(), 4096L).discard(run),
+      assertEquals(1L, failureCode(new WindowsVirtualMemory(virtualAlloc(), getLastError(), 4096L), run));
+      assertEquals(1L, failureCode(new WindowsVirtualMemory(null, getLastError(), 4096L), run),
           "off Windows nothing is bound");
     }
   }
@@ -143,7 +151,7 @@ final class WindowsVirtualMemoryTest {
   void reChargeIsFreeAndThePageSizeIsReported() throws ReflectiveOperationException {
     final VirtualMemory vm = new WindowsVirtualMemory(virtualAlloc(), getLastError(), 65536L);
     try (Arena arena = Arena.ofConfined()) {
-      assertEquals(0, vm.reuse(arena.allocate(4096L, 4096L)));
+      assertTrue(vm.recharge(arena.allocate(4096L, 4096L)));
     }
     assertEquals(0, allocCalls, "re-charge issues no call");
     assertEquals(65536L, vm.osPageBytes());

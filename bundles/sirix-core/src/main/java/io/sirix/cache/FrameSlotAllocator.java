@@ -70,10 +70,11 @@ import java.util.function.BiFunction;
  * charged. When a reservation is refused, before the pressure listener fires, a transfer claims
  * whole free granules (the larger of slot and OS page) of recycled slots from the classes holding
  * the most recycled bytes, in 2 MiB batches: every claimed version goes odd, one release call per
- * contiguous run gives the pages back ({@link VirtualMemory#discard}), the versions go to the next
- * even value, and only then is the batch refunded. Such a slot is <em>returned</em>: uncharged,
- * still mapped. Its class re-charges it before minting a fresh index (MEM-105). A frame request
- * never claims its own class's recycled slots; it would have taken one of them instead.</li>
+ * contiguous run gives the pages back ({@link VirtualMemory#releaseRun}), the versions go to the
+ * next even value, and only then is the batch refunded. Such a slot is <em>returned</em>:
+ * uncharged, still mapped. Its class re-charges it before minting a fresh index (MEM-105). A frame
+ * request never claims its own class's recycled slots; it would have taken one of them
+ * instead.</li>
  * <li><b>Recycled memory is dirty.</b> Nothing zeroes a slot between owners; a returned slot reads
  * zeros or its old contents.</li>
  * </ul>
@@ -219,12 +220,15 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   private static final long MIN_OS_PAGE_BYTES = 4096L;
 
   /** What a refused request is short of, as passed to {@link PressureListener} (MEM-103). */
-  public enum Shortfall {
+  public enum ShortfallKind {
     /** The budget refused the bytes; the amount is in bytes and every class may relieve it. */
     BYTES,
     /** The budget admits the bytes but the class has no slot left; the amount is in slots. */
-    SLOT
+    SLOTS
   }
+
+  /** {@link #lastReleaseErrorCode} of a failure whose backend reports no OS error code. */
+  private static final long UNKNOWN_FAILURE_CODE = 1L;
 
   /** Requesting class passed to {@link PressureListener} for a request that is not a page frame. */
   public static final int NO_FRAME_CLASS = -1;
@@ -432,7 +436,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   private boolean[] transferReturned;
   private int[] runStart;
   private int[] runLength;
-  private int[] runResult;
+  private boolean[] runReleased;
 
   /**
    * Budget share fresh page-frame slots may not commit — see {@link #initInternal}. Oversized
@@ -494,17 +498,18 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   @FunctionalInterface
   public interface PressureListener {
     /**
-     * Relieve a refused request (MEM-103). For {@link Shortfall#BYTES}, evict unguarded frames of any
-     * class; their budget moves to the requester by transfer. For {@link Shortfall#SLOT}, evict
-     * unguarded frames of {@code requestingClass} only, until one slot of it is recycled; never frames
-     * of other classes.
+     * Relieve a refused request (MEM-103). For {@link ShortfallKind#BYTES}, evict unguarded frames of
+     * any class; their budget moves to the requester by transfer. For {@link ShortfallKind#SLOTS},
+     * evict unguarded frames of {@code requestingClass} only, until one slot of it is recycled; never
+     * frames of other classes.
      *
+     * @param kind what the request is short of; told apart anew on every retry
+     * @param amount the shortfall in bytes ({@link ShortfallKind#BYTES}) or slots
+     *        ({@link ShortfallKind#SLOTS})
      * @param requestingClass the requesting frame class, or {@link FrameSlotAllocator#NO_FRAME_CLASS}
      *        for scratch, slabs and oversized allocations
-     * @param shortfall what the request is short of; told apart anew on every retry
-     * @param amount the shortfall in bytes ({@link Shortfall#BYTES}) or slots ({@link Shortfall#SLOT})
      */
-    void onPressure(int requestingClass, Shortfall shortfall, long amount);
+    void onPressure(ShortfallKind kind, long amount, int requestingClass);
   }
 
   private static volatile PressureListener pressureListener;
@@ -1090,7 +1095,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     this.transferReturned = new boolean[reserved.length];
     this.runStart = new int[maxBatchSlots];
     this.runLength = new int[maxBatchSlots];
-    this.runResult = new int[maxBatchSlots];
+    this.runReleased = new boolean[maxBatchSlots];
   }
 
   /**
@@ -1557,11 +1562,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
    */
   private void fireFramePressure(final SizeClass c, final int refusal) {
     if (refusal == REFUSED_SLOT) {
-      firePressure(c.classIndex, Shortfall.SLOT, 1L);
+      firePressure(ShortfallKind.SLOTS, 1L, c.classIndex);
       return;
     }
     final long shortBy = nonExecutionCommittedBytes.getAcquire() - (frameCommitLimit() - c.slotSize);
-    firePressure(c.classIndex, Shortfall.BYTES, Math.max(shortBy, 1L));
+    firePressure(ShortfallKind.BYTES, Math.max(shortBy, 1L), c.classIndex);
   }
 
   /** Returned and failed counts for an out-of-memory message (MEM-107 a). */
@@ -1748,14 +1753,14 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     for (int run = 0; run < runs; run++) {
       final MemorySegment memory =
           c.region.asSlice((long) runStart[run] * c.slotSize, (long) runLength[run] * c.slotSize);
-      int result;
+      boolean released;
       try {
-        result = frameMemory.discard(memory);
+        released = frameMemory.releaseRun(memory);
       } catch (final RuntimeException | Error failure) {
         LOGGER.debug("release of {} bytes in class {} threw: {}", memory.byteSize(), classIdx, failure.toString());
-        result = -1;
+        released = false;
       }
-      runResult[run] = result;
+      runReleased[run] = released;
     }
     for (int run = 0; run < runs; run++) {
       final int end = runStart[run] + runLength[run];
@@ -1769,7 +1774,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     for (int run = 0; run < runs; run++) {
       final int start = runStart[run];
       final int length = runLength[run];
-      if (runResult[run] >= 0) {
+      if (runReleased[run]) {
         setBits(c.returnedSlots, start, length);
         c.returnedCount.addAndGet(length);
         returnedSlots += length;
@@ -1778,7 +1783,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
         setBits(c.recycledSlots, start, length);
         c.recycledCount.addAndGet(length);
         c.failedReleaseCalls.incrementAndGet();
-        c.lastReleaseError = -runResult[run];
+        c.lastReleaseError = failureCode();
       }
       c.inTransferCount.addAndGet(-length);
     }
@@ -1808,6 +1813,16 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       bits = c.recycledSlots.get(wordIndex);
     }
     return false;
+  }
+
+  /**
+   * The OS error code of the frame backend's last failed call (MEM-402), or
+   * {@link #UNKNOWN_FAILURE_CODE} when the backend reports none.
+   */
+  private long failureCode() {
+    return frameMemory instanceof VirtualMemory.ErrorCodes codes
+        ? codes.lastErrorCode()
+        : UNKNOWN_FAILURE_CODE;
   }
 
   /** Set the {@code length} bits from {@code start}, word by word; each bit must be clear. */
@@ -1877,16 +1892,16 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   // Sonar S1181: failing advice must not fail the allocation (MEM-107 c).
   @SuppressWarnings("java:S1181")
   private void rechargeReturnedSlot(final SizeClass c, final int slotIdx) {
-    int result;
+    boolean advised;
     try {
-      result = frameMemory.reuse(c.region.asSlice((long) slotIdx * c.slotSize, c.slotSize));
+      advised = frameMemory.recharge(c.region.asSlice((long) slotIdx * c.slotSize, c.slotSize));
     } catch (final RuntimeException | Error failure) {
-      LOGGER.debug("re-use advice for class {} slot {} threw: {}", c.classIndex, slotIdx, failure.toString());
-      result = -1;
+      LOGGER.debug("re-charge advice for class {} slot {} threw: {}", c.classIndex, slotIdx, failure.toString());
+      advised = false;
     }
-    if (result < 0) {
+    if (!advised) {
       c.failedReleaseCalls.incrementAndGet();
-      c.lastReleaseError = -result;
+      c.lastReleaseError = failureCode();
     }
     c.committedBytes.addAndGet(c.slotSize);
     c.bytesRecharged.addAndGet(c.slotSize);
@@ -2167,11 +2182,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     System.err.flush();
   }
 
-  private static void firePressure(final int requestingClass, final Shortfall shortfall, final long amount) {
+  private static void firePressure(final ShortfallKind kind, final long amount, final int requestingClass) {
     final PressureListener l = pressureListener;
     if (l != null) {
       try {
-        l.onPressure(requestingClass, shortfall, amount);
+        l.onPressure(kind, amount, requestingClass);
       } catch (final Throwable t) {
         LOGGER.debug("PressureListener threw: {}", t.getMessage());
       }
@@ -2181,7 +2196,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   /** Pressure for a refused request that is not a page frame, short of the bytes above its limit. */
   private void fireNonFramePressure(final long bytes, final long limit) {
     final long shortBy = nonExecutionCommittedBytes.getAcquire() - (limit - bytes);
-    firePressure(NO_FRAME_CLASS, Shortfall.BYTES, Math.max(shortBy, 1L));
+    firePressure(ShortfallKind.BYTES, Math.max(shortBy, 1L), NO_FRAME_CLASS);
   }
 
   /** Atomically carve a never-used index from the virtual region. */

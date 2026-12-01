@@ -71,26 +71,36 @@ public interface VirtualMemory {
   long osPageBytes();
 
   /**
-   * Give the physical memory of {@code run} back to the OS while keeping its addresses reserved,
-   * committed, readable and writable (MEM-104, MEM-106): Linux {@code madvise(MADV_DONTNEED)}, macOS
-   * {@code madvise(MADV_FREE_REUSABLE)}, Windows {@code VirtualAlloc(MEM_RESET)}. Never
-   * {@code munmap}, {@code MEM_DECOMMIT} or {@code OfferVirtualMemory}: a stale optimistic reader may
-   * still touch the run.
+   * Release run: give the physical memory of {@code run} back to the OS while keeping its addresses
+   * reserved, committed, readable and writable (MEM-104, MEM-106): Linux
+   * {@code madvise(MADV_DONTNEED)}, macOS {@code madvise(MADV_FREE_REUSABLE)}, Windows
+   * {@code VirtualAlloc(MEM_RESET)}. Never {@code munmap}, {@code MEM_DECOMMIT} or
+   * {@code OfferVirtualMemory}: a stale optimistic reader may still touch the run.
    *
    * @param run whole OS pages inside one reserved region, page-aligned at both ends
-   * @return {@code 0} on success, otherwise a negative value: the negated OS error code, or
-   *         {@code -1} when the platform reports none
+   * @return whether the OS accepted the call; a failure leaves the run's contents and accounting
+   *         alone
    */
-  int discard(MemorySegment run);
+  boolean releaseRun(MemorySegment run);
 
   /**
-   * Re-charge advice: {@code run}, given back by {@link #discard}, is about to be handed out again.
+   * Re-charge advice: {@code run}, released by {@link #releaseRun}, is about to be handed out again.
    * macOS issues {@code MADV_FREE_REUSE}, which re-enters the pages into the process footprint; Linux
-   * and Windows need nothing and return {@code 0} without an OS call (MEM-106).
+   * and Windows need nothing and succeed without an OS call (MEM-106).
    *
-   * @return {@code 0} on success, otherwise a negative value as for {@link #discard}
+   * @return whether the advice was accepted
    */
-  int reuse(MemorySegment run);
+  boolean recharge(MemorySegment run);
+
+  /**
+   * A backend that remembers the OS error code of its last failed {@link #releaseRun} or
+   * {@link #recharge} (MEM-402). Kept apart from {@link VirtualMemory}: the code is diagnostics, not
+   * part of the release contract.
+   */
+  interface ErrorCodes {
+    /** The OS error code of the last failed call, or {@code 0} when none has failed. */
+    long lastErrorCode();
+  }
 
   /** The backend for the OS this JVM runs on. */
   static VirtualMemory forCurrentPlatform() {

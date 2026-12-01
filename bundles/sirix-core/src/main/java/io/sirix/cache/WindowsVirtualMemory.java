@@ -38,7 +38,7 @@ import java.lang.invoke.MethodHandle;
  * <p>
  * Bindings are attempted only on Windows, so class-loading is side-effect free elsewhere.
  */
-final class WindowsVirtualMemory implements VirtualMemory {
+final class WindowsVirtualMemory implements VirtualMemory, VirtualMemory.ErrorCodes {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(WindowsVirtualMemory.class);
 
@@ -99,6 +99,11 @@ final class WindowsVirtualMemory implements VirtualMemory {
 
   /** {@code dwPageSize} of {@code SYSTEM_INFO}, read once at class initialization. */
   private final long pageBytes;
+
+  /**
+   * The error code of the last failed reset, {@code 1} when none was readable, {@code 0} before any.
+   */
+  private volatile long lastErrorCode;
 
   /**
    * The backend over the given kernel32 handles; the platform instance is {@link #INSTANCE}, a test
@@ -168,7 +173,20 @@ final class WindowsVirtualMemory implements VirtualMemory {
   }
 
   @Override
-  public int discard(final MemorySegment run) {
+  public boolean releaseRun(final MemorySegment run) {
+    final int result = reset(run);
+    if (result == 0) {
+      return true;
+    }
+    lastErrorCode = -result;
+    return false;
+  }
+
+  /**
+   * {@code VirtualAlloc(run, MEM_RESET)}: {@code 0}, or the negated error code ({@code -1} if
+   * unknown).
+   */
+  private int reset(final MemorySegment run) {
     if (resetCall == null) {
       return -1;
     }
@@ -187,8 +205,13 @@ final class WindowsVirtualMemory implements VirtualMemory {
 
   /** Windows re-charges nothing: a reset page stays committed and is reused by writing it. */
   @Override
-  public int reuse(final MemorySegment run) {
-    return 0;
+  public boolean recharge(final MemorySegment run) {
+    return true;
+  }
+
+  @Override
+  public long lastErrorCode() {
+    return lastErrorCode;
   }
 
   private int lastErrorOrUnknown() {

@@ -34,7 +34,7 @@ final class FrameAllocationAdmissionTest {
     final FrameSlotAllocator allocator = new FrameSlotAllocator(budget);
     final AtomicInteger pressure = new AtomicInteger();
     final FrameSlotAllocator.PressureListener previous = FrameSlotAllocator.pressureListener();
-    FrameSlotAllocator.setPressureListener((requestingClass, shortfall, amount) -> pressure.incrementAndGet());
+    FrameSlotAllocator.setPressureListener((kind, amount, requestingClass) -> pressure.incrementAndGet());
     try (ScratchLease lease = new ScratchLease(allocator)) {
       assertFalse(lease.tryAcquire(requested, ScratchUse.READ));
       final OutOfMemoryError failure =
@@ -54,7 +54,7 @@ final class FrameAllocationAdmissionTest {
     final FrameSlotAllocator allocator = new FrameSlotAllocator(256 * KIB);
     final AtomicInteger pressure = new AtomicInteger();
     final FrameSlotAllocator.PressureListener previous = FrameSlotAllocator.pressureListener();
-    FrameSlotAllocator.setPressureListener((requestingClass, shortfall, amount) -> pressure.incrementAndGet());
+    FrameSlotAllocator.setPressureListener((kind, amount, requestingClass) -> pressure.incrementAndGet());
     try {
       assertNull(allocator.allocateSlot(200 * KIB));
       final OutOfMemoryError failure = assertThrows(OutOfMemoryError.class, () -> allocator.allocate(200 * KIB));
@@ -73,7 +73,7 @@ final class FrameAllocationAdmissionTest {
     final FrameSlotAllocator allocator = new FrameSlotAllocator(16 * MIB);
     final AtomicInteger pressure = new AtomicInteger();
     final FrameSlotAllocator.PressureListener previous = FrameSlotAllocator.pressureListener();
-    FrameSlotAllocator.setPressureListener((requestingClass, shortfall, amount) -> pressure.incrementAndGet());
+    FrameSlotAllocator.setPressureListener((kind, amount, requestingClass) -> pressure.incrementAndGet());
     try {
       assertNull(allocator.allocateSlab(14 * MIB + 1L));
       final OutOfMemoryError failure = assertThrows(OutOfMemoryError.class, () -> allocator.allocate(15 * MIB));
@@ -95,7 +95,7 @@ final class FrameAllocationAdmissionTest {
     assertNotNull(held);
     final AtomicInteger pressure = new AtomicInteger();
     final FrameSlotAllocator.PressureListener previous = FrameSlotAllocator.pressureListener();
-    FrameSlotAllocator.setPressureListener((requestingClass, shortfall, amount) -> {
+    FrameSlotAllocator.setPressureListener((shortfall, amount, requestingClass) -> {
       pressure.incrementAndGet();
       allocator.releaseSlab(held);
     });

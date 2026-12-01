@@ -24,7 +24,7 @@ import java.lang.invoke.MethodHandle;
  * class-loads this via {@link VirtualMemory#forCurrentPlatform} resolution paths); actually using
  * an unbound operation fails fast with an actionable message.
  */
-final class PosixVirtualMemory implements VirtualMemory {
+final class PosixVirtualMemory implements VirtualMemory, VirtualMemory.ErrorCodes {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PosixVirtualMemory.class);
 
@@ -130,6 +130,9 @@ final class PosixVirtualMemory implements VirtualMemory {
   /** The re-charge advice, or {@link #NO_ADVICE}. */
   private final int reuseAdvice;
 
+  /** The errno of the last failed advice, {@code 1} when none was readable, {@code 0} before any. */
+  private volatile long lastErrorCode;
+
   /**
    * A backend whose release and re-charge go through {@code madvise} with the given advice values; a
    * test passes another platform's values, or a handle of the same type, to exercise those paths.
@@ -220,15 +223,27 @@ final class PosixVirtualMemory implements VirtualMemory {
   }
 
   @Override
-  public int discard(final MemorySegment run) {
-    return advise(madvise, run, discardAdvice);
+  public boolean releaseRun(final MemorySegment run) {
+    return succeeded(advise(madvise, run, discardAdvice));
   }
 
   @Override
-  public int reuse(final MemorySegment run) {
-    return reuseAdvice == NO_ADVICE
-        ? 0
-        : advise(madvise, run, reuseAdvice);
+  public boolean recharge(final MemorySegment run) {
+    return reuseAdvice == NO_ADVICE || succeeded(advise(madvise, run, reuseAdvice));
+  }
+
+  @Override
+  public long lastErrorCode() {
+    return lastErrorCode;
+  }
+
+  /** Remembers a failure's error code (MEM-402); {@code result} is {@link #advise}'s. */
+  private boolean succeeded(final int result) {
+    if (result == 0) {
+      return true;
+    }
+    lastErrorCode = -result;
+    return false;
   }
 
   /**

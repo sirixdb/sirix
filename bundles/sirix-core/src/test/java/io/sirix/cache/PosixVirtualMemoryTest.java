@@ -14,6 +14,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -67,32 +68,31 @@ final class PosixVirtualMemoryTest {
       final long page = vm.osPageBytes();
       final MemorySegment run = region.asSlice(0L, page);
       run.set(ValueLayout.JAVA_LONG, 0L, 1L);
-      assertEquals(0, vm.discard(run));
+      assertTrue(vm.releaseRun(run));
       if (OS.isMacOSX()) {
         assertEquals(8, PosixVirtualMemory.REUSE_ADVICE);
       } else {
         assertEquals(PosixVirtualMemory.NO_ADVICE, PosixVirtualMemory.REUSE_ADVICE);
       }
-      assertEquals(0, vm.reuse(run), "re-charge advice succeeds on a discarded run");
+      assertTrue(vm.recharge(run), "re-charge advice succeeds on a released run");
       // An unaligned run is refused by madvise on both platforms; on Linux the re-charge advice must
       // not reach the kernel at all, so it still succeeds there.
       final MemorySegment unaligned = region.asSlice(8L, page);
-      assertEquals(OS.isMacOSX()
-          ? -EINVAL
-          : 0, vm.reuse(unaligned));
+      assertEquals(!OS.isMacOSX(), vm.recharge(unaligned));
     } finally {
       vm.release(region);
     }
   }
 
   @Test
-  @DisplayName("MEM-107/402: a refused release reports the negated errno, here EINVAL for an unaligned run")
+  @DisplayName("MEM-107/402: a refused release is reported and records the errno, here EINVAL for an unaligned run")
   void aRefusedReleaseReportsTheErrno() {
     assumePosix();
     final VirtualMemory vm = VirtualMemory.forCurrentPlatform();
     final MemorySegment region = vm.reserve(4 * vm.osPageBytes());
     try {
-      assertEquals(-EINVAL, vm.discard(region.asSlice(8L, vm.osPageBytes())));
+      assertFalse(vm.releaseRun(region.asSlice(8L, vm.osPageBytes())));
+      assertEquals(EINVAL, ((VirtualMemory.ErrorCodes) vm).lastErrorCode(), "the errno is recorded");
     } finally {
       vm.release(region);
     }
@@ -118,12 +118,13 @@ final class PosixVirtualMemoryTest {
     final VirtualMemory mac = new PosixVirtualMemory(madvise(), 7, 8);
     final MemorySegment run = MemorySegment.ofArray(new long[512]);
     fakeResult = 0;
-    assertEquals(0, mac.discard(run));
+    assertTrue(mac.releaseRun(run));
     assertEquals(7, seenAdvice);
-    assertEquals(0, mac.reuse(run));
+    assertTrue(mac.recharge(run));
     assertEquals(8, seenAdvice, "re-charge issues MADV_FREE_REUSE");
     fakeResult = -1;
-    assertTrue(mac.reuse(run) < 0, "failing re-charge advice is reported, MEM-107 (c) counts it");
+    assertFalse(mac.recharge(run), "failing re-charge advice is reported, MEM-107 (c) counts it");
+    assertTrue(((VirtualMemory.ErrorCodes) mac).lastErrorCode() > 0, "and records a code");
   }
 
   @Test
@@ -133,9 +134,9 @@ final class PosixVirtualMemoryTest {
     final MemorySegment run = MemorySegment.ofArray(new long[512]);
     fakeResult = -1;
     seenAdvice = 0;
-    assertEquals(0, linux.reuse(run), "no advice: nothing can fail");
+    assertTrue(linux.recharge(run), "no advice: nothing can fail");
     assertEquals(0, seenAdvice, "no madvise call");
-    assertTrue(linux.discard(run) < 0);
+    assertFalse(linux.releaseRun(run));
     assertEquals(4, seenAdvice);
   }
 
