@@ -2656,12 +2656,12 @@ query's dense PEXT, then binary-searches the terminal leaf:
 
 In practice these layouts are richer than the schematic above. A \code{HOTLeafPage} is
 \textbf{prefix-compressed}: all keys in a leaf share a \code{commonPrefix}, and each of up to
-$\code{MAX\_ENTRIES}=512$ entries stores only \code{[u16 suffixLen][suffix][u16 valueLen][value]};
+$\code{MAX\_ENTRIES}=512$ ordinary entries stores only \code{[u16 suffixLen][suffix][u16 valueLen][value]};
 unsigned-short lengths bound a key or value at 64\,KB, and an 8-byte big-endian word view lets
 \code{Long.compareUnsigned} do lexicographic comparison. A second, \emph{in-leaf} PEXT index
-accelerates leaves of $\le 32$ entries: differing bits of adjacent suffixes are folded into one dense
-mask and the search becomes an AVX2 broadcast-compare of all entries in a single vector op, falling
-back to branchless binary search. A \code{HOTIndirectPage} carries, for the single-mask case, an
+accelerates leaves of $\le 32$ entries; its runtime vector-width checks and fallback searches are
+specified in \code{docs/HOT\_INDEX\_SPECIFICATION.md}, \S3.2.2.
+A \code{HOTIndirectPage} carries, for the single-mask case, an
 \code{initialBytePos} and an 8-byte \code{bitMask} (the discriminative bits live in that one window)
 plus a cached most-significant-bit index; the multi-mask case spreads bits across
 \code{extractionPositions[]}/\allowbreak\code{extractionMasks[]}. Children are addressed by an \code{int[]} of
@@ -8331,7 +8331,7 @@ PathSummaryPage   [delegate][i32+i64 maxNodeKeys][i32+u8 currentMaxLevels]
 CAS/Path/Projection/ValidTime [delegate][i32 count; count $\times$ (i32 indexId, i64 maxHotPageKey)]
 VectorPage        [delegate][i32+i64 maxNodeKeys][i32+u8 currentMaxLevels]
 DeweyIDPage       [delegate][i64 maxNodeKey][u8 currentMaxLevel]            (scalars, not arrays)
-OverflowPage      [i32 dataLen][dataLen bytes]                             (one opaque overflow value)
+OverflowPage      envelope and payload codecs: spec/FMT-disk-format.md, FMT-216
 \end{diagramS}
 
 The HOT-only secondary-index containers persist only their sparse physical-page allocators; their
@@ -8343,11 +8343,12 @@ referenced pages, as Roaring64 bitmaps of live entry keys.
 
 \section{The HOT pages}
 
+The kind-12 leaf envelope, directory, slots and readable body modes are owned by
+\code{spec/FMT-disk-format.md}, FMT-210 through FMT-212 and FMT-214;
+FMT-217 owns writer selection.
+The indirect-page layout is shown below.
+
 \begin{diagramS}
-HOT_LEAF_PAGE     [varint pageKey][i32 revision][u8 indexType][i16 commonPrefixLen][commonPrefix]
-  full dump       [i32 entryCount (bit31 = completeDump)][i32 usedSlotMem][ count × i32 slotOffset ][slotMem]
-  sparse dump     [i32 dirtyCount][i32 dirtyUsed][ dirtyCount × i32 packedOffset ][packed]
-  one slot        [u16 suffixLen][suffix][u16 valueLen][value]
 HOT_INDIRECT_PAGE [varint pageKey][i32 revision][u8 height][u8 nodeType][u8 layoutType][i32 numChildren]
   single-mask     [i16 initialBytePos][i64 bitMask][i16 mostSigBit]
   multi-mask      [i16 mostSigBit][i16 nExtractBytes][positions][ ceil(n/8) × i64 extractionMask ]
