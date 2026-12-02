@@ -1093,21 +1093,23 @@ same arm."""
 [[mutant]]
 class = "io.sirix.page.PageKind"
 method = "deserializeCompressedOverflowPayload"
-descriptor = "(Lio/sirix/node/BytesIn;IZ)Lio/sirix/page/interfaces/Page;"
+descriptor = "(Lio/sirix/node/BytesIn;IZI)[B"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
 indexes = [19]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "6dcef79b897bf35be99aef75331873f5bbef21e4"
 justification = """storedLength <= 0 becomes storedLength < 0; the only input that changes arm is a stored length of zero.
-The mutant reads no frame bytes. validateOverflowPayload refuses a stale scratch marker mismatch,
-an invalid count or a size that differs from decodedLength. If the header matches, run codecs 0 and 2
-still fail validateOverflowRunTokens' final position != storedLength check: consuming the header has
-already advanced position beyond zero. For codec 3, a positive decodedLength fails the literal-span
-bound because storedLength - position is negative. A zero decodedLength skips the LZ77 token loop,
-reserves only a zero-length result and fixed decoder tail slack, then decodeChecked refuses inputLen
-zero as a missing frame marker. Ordinary and projection reads therefore still raise
-IllegalStateException before exposing data, with no positive decoded-payload reservation."""
+The mutant reads no frame bytes. validateOverflowHeader refuses a stale scratch marker mismatch,
+an invalid count or a size that differs from decodedLength. If the stale header matches, a payload
+within the decode landing reaches its bounded decoder with an input length of zero, and each of the
+three decoders refuses an empty frame as a missing frame marker before it writes anything; the
+payload array is allocated only after a decode returns, so nothing of the declared length is
+reserved. A payload beyond the landing is scanned as before: run codecs 0 and 2 fail
+validateOverflowRunTokens' final position != storedLength check, because consuming the header has
+already advanced position beyond zero, and codec 3 fails the literal-span bound on its first token
+because storedLength - position is negative. Ordinary and projection reads therefore still raise
+IllegalStateException before exposing data, with no decoded-payload reservation."""
 
 [[mutant]]
 class = "io.sirix.page.PageKind"
@@ -1509,19 +1511,21 @@ justification = """The packed body's 128-byte share of the heap estimate is subt
 estimated retained heap is 256 bytes lower. The estimate only weighs the leaf for cache accounting; no read,
 write or result depends on it. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
-# FMT-216 pre-allocation token scan: the diagnostic text of a refusal, and the per-step extension
-# bounds mirrored from the bounded decoders (the same bounds, the same arguments as the
-# SirixLZ77Codec entries above; review round 3 required this scan to carry them).
+# FMT-216 frame header check and pre-allocation token scan: the diagnostic text of a refusal, and
+# the per-step extension bounds mirrored from the bounded decoders (the same bounds, the same
+# arguments as the SirixLZ77Codec entries above; review round 3 required this scan to carry them).
+# The scan runs for a payload beyond the reader's decode landing; a smaller one is verified by its
+# bounded decode.
 
 [[mutant]]
 class = "io.sirix.page.PageKind"
-method = "validateOverflowPayload"
-descriptor = "([BIII)V"
+method = "validateOverflowHeader"
+descriptor = "([BIII)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [39]
 description = "Replaced bitwise AND with OR"
 kind = "equivalent"
-checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
+checked_at = "6dcef79b897bf35be99aef75331873f5bbef21e4"
 justification = """The mutated mask only widens the frame byte printed as hexadecimal in the
 IllegalStateException message when a frame's first byte is not its codec's marker. The refusal
 condition on the line before is unchanged, so exactly the same frames are refused with the same
