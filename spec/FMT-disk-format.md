@@ -276,7 +276,7 @@ in FMT-211 and FMT-212. Reopen a store with a mode-zero ancestor and
 packed descendants. Compare point reads, ordered ranges and historical
 reconstruction against independently recorded keys and values. Repeat
 across both persistent backends, with identity and compression resource
-pipelines and with writer settings changed on reopen. Test the mode byte
+pipelines and frames produced under different writer policies. Test the mode byte
 with and without a standard extension. Reject flag `0x02`, a missing
 mode byte, a zero mode byte and each unassigned mode bit, including
 `0x04` and `0x08`. Load a packed leaf through the page cache and
