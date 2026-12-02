@@ -44,7 +44,7 @@ dependencies {
     testImplementation testLibraries.junitPlatformLauncher
     testImplementation testLibraries.vertxJunit5
     testImplementation testLibraries.jsonassert
-    testImplementation 'org.yaml:snakeyaml:2.4'
+    testImplementation 'org.yaml:snakeyaml:2.7'
     testImplementation testLibraries.mockitoCore
 
 }
