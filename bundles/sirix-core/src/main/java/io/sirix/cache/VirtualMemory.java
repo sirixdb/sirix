@@ -66,9 +66,9 @@ public interface VirtualMemory {
   }
 
   /**
-   * The OS page size in bytes, read from the platform (never assumed: macOS arm64 uses 16 KiB, some
-   * Linux arm64 kernels 64 KiB). A run passed to {@link #releaseRun} starts and ends on a multiple of
-   * it; {@link #recharge} receives an individual returned slot.
+   * The OS page size in bytes, read from the platform with a backend-specific fallback if the query
+   * fails. A run passed to {@link #releaseRun} starts and ends on a multiple of it; {@link #recharge}
+   * receives an individual returned slot.
    */
   long osPageBytes();
 

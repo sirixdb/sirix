@@ -43,7 +43,7 @@ import java.util.function.BiFunction;
  * {@code VirtualAlloc(MEM_RESERVE)} on Windows — see {@link VirtualMemory}), subdivided into
  * fixed-position slots. A slot's virtual address is stable for the lifetime of the process.</li>
  * <li>A {@code long} version counter per slot. Even = slot is quiescent (either free or stably
- * owned by readers); odd = slot is being modified by a writer (allocate/release).</li>
+ * owned by readers); odd = slot is being modified by allocation, release or transfer.</li>
  * <li>Readers use optimistic versioning: snapshot {@code v1 = version}, read the slot bytes,
  * re-read {@code v2 = version}; if {@code v1 != v2} or the low bit is set, the read raced an
  * eviction and must be retried by re-locating the page.</li>
@@ -87,8 +87,8 @@ import java.util.function.BiFunction;
  *
  * Seven power-of-two size classes, 4 KiB through 256 KiB
  * ({@link MemorySegmentAllocator#SEGMENT_SIZES}). Each class has its own mmap'd virtual region,
- * version array, and recycled-slot set; there is no cross-class contention. Callers locate the
- * right class via {@link #indexForSize(long)}.
+ * version array, and recycled-slot set. Reuse stays class-local; refusal-path transfers share
+ * {@link #transferInProgress}. Callers locate the right class via {@link #indexForSize(long)}.
  *
  * <h2>One owner for every reusable buffer</h2>
  *
@@ -332,8 +332,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   }
 
   /**
-   * Per-size-class state. One instance per entry in {@link #SIZE_CLASSES}. Each class is
-   * independently addressable — no cross-class contention.
+   * Per-size-class state. One instance per entry in {@link #SIZE_CLASSES}.
    *
    * <p>
    * Slot-index allocation strategy: fresh slots are handed out lazily via {@link #nextFreshIndex};
@@ -1342,9 +1341,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
       c.slotVersion.setRelease(slotIdx, inProgress);
 
       // No MADV_POPULATE_WRITE on recycle: the slot's physical pages survive
-      // across allocate/release cycles. Fresh slots take the first-write fault
-      // which the kernel serves from the zero page — one page fault amortized
-      // across the slot's entire lifetime, not a per-recycle syscall storm.
+      // across allocate/release cycles. Fresh and returned slots may incur
+      // first-write faults; recycled-slot reuse needs no population syscall.
 
       final long owned = inProgress + 1L;
       c.slotVersion.setRelease(slotIdx, owned);
@@ -1616,10 +1614,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     }
     // Recycled slabs and idle scratch regions hold commitment nothing reads: give back what the
     // request is short of before refusing anyone, and no more than that, so the rest stays resident
-    // for its next borrower. Recycled page frames hold commitment nothing reads either: when the idle
-    // regions cannot cover the shortfall, a transfer returns recycled frames of other classes to the
-    // OS and refunds their bytes (MEM-103). The shortfall is re-read each round because other threads
-    // commit too; a refund another thread takes first is not an error, the next round transfers again.
+    // for its next borrower. Recycled page frames have no owner, but stale optimistic readers may
+    // still touch them: when the idle regions cannot cover the shortfall, a transfer returns their
+    // physical backing without unmapping their addresses (MEM-103/104). The shortfall is re-read each
+    // round because other threads commit too; a refund another thread takes first is not an error,
+    // the next round transfers again.
     while (!tryReserveCommittedBytes(bytes, limit)) {
       final long shortBy = nonExecutionCommittedBytes.getAcquire() - (limit - bytes);
       if (shortBy <= 0L) {
@@ -2356,7 +2355,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
 
   /**
    * Release a slot: advance its version and return its index to the class's recycled set. The slot's
-   * pages stay committed and keep their contents.
+   * mapping stays valid; a subsequent transfer may discard its contents.
    */
   boolean releaseSlot(final int classIdx, final int slotIdx, final long versionAtAlloc) {
     final SizeClass c = classes[classIdx];
