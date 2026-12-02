@@ -229,6 +229,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   private static final ConcurrentMap<Path, RecoveryIdentity> RECOVERY_REQUIRED = new ConcurrentHashMap<>();
 
+  /** Process-local recovery owners retained in memory; observed by resource-retirement budgets. */
+  public static int retainedCommitRecoveryOwners() {
+    return RECOVERY_REQUIRED.size();
+  }
+
   private final RecoveryIdentity recoveryIdentity;
 
   public static void forgetCommitRecovery(final Path resource) {

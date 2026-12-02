@@ -81,3 +81,6 @@ ai-docs/
 .jqwik-database
 **/.jqwik-database
 __pycache__/
+
+# Runtime multipart uploads
+file-uploads/

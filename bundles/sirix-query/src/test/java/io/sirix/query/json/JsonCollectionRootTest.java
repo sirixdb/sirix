@@ -1,12 +1,21 @@
 package io.sirix.query.json;
 
+import com.google.gson.stream.JsonReader;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jsonitem.object.ArrayObject;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.serialize.JsonSerializer;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.file.Path;
@@ -15,12 +24,22 @@ import java.util.List;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 class JsonCollectionRootTest {
   private static final Instant FIRST = Instant.parse("2026-01-01T00:00:00Z");
@@ -100,6 +119,47 @@ class JsonCollectionRootTest {
           writer.commit(null, FIRST.plusSeconds(revision));
         }
         assertEmptyReaders(collection, session, List.of(collection::getDocument, () -> collection.getDocument("root")));
+      }
+    }
+  }
+
+  /** Failed imports release their session, including readers borrowed before the failed operation. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void failedImportsReleaseTheirSessionAtBothTransactionBoundaries(final boolean afterCommit) throws Exception {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      final Database<JsonResourceSession> database = store.create("db").getDatabase();
+      database.createResource(ResourceConfiguration.newBuilder("root").build());
+      final JsonResourceSession session = database.beginResourceSession("root");
+      final var retainedReader = session.beginNodeReadOnlyTrx();
+      final JsonResourceSession failingSession = mock(JsonResourceSession.class, delegatesTo(session));
+      @SuppressWarnings("unchecked")
+      final Database<JsonResourceSession> boundary = mock(Database.class, delegatesTo(database));
+      doReturn(failingSession).when(boundary).beginResourceSession("root");
+      final IllegalStateException failure = new IllegalStateException("transaction unavailable");
+      if (afterCommit) {
+        doThrow(failure).when(failingSession).beginNodeReadOnlyTrx();
+      } else {
+        doThrow(failure).when(failingSession).beginNodeTrx(anyInt());
+        doThrow(failure).when(failingSession).beginNodeTrx(anyInt(), any(AfterCommitState.class));
+      }
+      final JsonDBCollection collection = new JsonDBCollectionImpl("db", boundary, store);
+      try (final JsonReader reader = JsonShredder.createStringReader("{\"v\":2}")) {
+        final RuntimeException refused = assertThrows(RuntimeException.class,
+            () -> collection.importResource("root", reader, new ArrayObject(new QNm[0], new Sequence[0])));
+        assertSame(failure, refused);
+      }
+      assertTrue(session.isClosed());
+      assertTrue(retainedReader.isClosed());
+      try (final JsonResourceSession reopened = database.beginResourceSession("root")) {
+        assertEquals(afterCommit
+            ? 1
+            : 0, reopened.getMostRecentRevisionNumber());
+        if (afterCommit) {
+          final ByteArrayOutputStream output = new ByteArrayOutputStream();
+          JsonSerializer.newBuilder(reopened, output).build().call();
+          assertEquals("{\"v\":2}", output.toString(StandardCharsets.UTF_8));
+        }
       }
     }
   }

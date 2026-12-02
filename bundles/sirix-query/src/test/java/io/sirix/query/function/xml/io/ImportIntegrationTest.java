@@ -87,7 +87,7 @@ class ImportIntegrationTest {
       assertTrue(created.getDatabase().existsResource("resource1"));
       assertEquals(1, created.getDocumentCount());
       store.create("appended", "existing", new DocumentParser("<root/>"));
-      new Query(chain, "xn:store('appended',(),<added/>,false())").evaluate(context);
+      new Query(chain, "xn:store('appended',(),<added/>)").evaluate(context);
       final var appended = store.lookup("appended");
       assertTrue(appended.getDatabase().existsResource("resource"));
       assertTrue(appended.getDatabase().existsResource("existing"));
@@ -95,7 +95,7 @@ class ImportIntegrationTest {
       assertFalse(appended.getDatabase().beginResourceSession("resource").getNodeTrx().isPresent());
       // An existing name is refused, not written into, when create-new is false (#1384).
       final QueryException refused = assertThrows(QueryException.class,
-          () -> new Query(chain, "xn:store('appended',(),<again/>,false())").evaluate(context));
+          () -> new Query(chain, "xn:store('appended',(),<again/>)").evaluate(context));
       assertEquals(XMLFun.ERR_RESOURCE_EXISTS, refused.getCode());
       assertEquals(1, appended.getDatabase().beginResourceSession("resource").getMostRecentRevisionNumber());
       assertEquals(2, appended.getDocumentCount());

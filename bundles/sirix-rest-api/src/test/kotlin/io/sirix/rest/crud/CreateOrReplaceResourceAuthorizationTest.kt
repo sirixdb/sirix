@@ -50,7 +50,7 @@ class CreateOrReplaceResourceAuthorizationTest {
     fun replacingWithoutModifyAndDeleteIsRefusedAndKeepsTheResource(roles: String) {
         withDatabase { database ->
             val refused = assertThrows(HttpException::class.java) {
-                AbstractCreateHandler.createAndWriteResource(database, config("doc"), "doc", userWith(roles), "auth") {}
+                AbstractCreateHandler.createAndWriteResource(database, ::config, "doc", userWith(roles), "auth") { _ -> }
             }
             assertEquals(403, refused.statusCode)
             assertEquals(setOf("doc"), resources(database))
@@ -62,7 +62,7 @@ class CreateOrReplaceResourceAuthorizationTest {
     @ValueSource(strings = ["create|modify|delete", "auth-create|auth-modify|auth-delete"])
     fun replacingWithModifyAndDeleteStartsANewHistory(roles: String) {
         withDatabase { database ->
-            AbstractCreateHandler.createAndWriteResource(database, config("doc"), "doc", userWith(roles), "auth") {}
+            AbstractCreateHandler.createAndWriteResource(database, ::config, "doc", userWith(roles), "auth") { _ -> }
             assertEquals(setOf("doc"), resources(database))
             assertEquals(0, revisions(database, "doc"), "the replacement is a new, still empty resource")
         }
@@ -71,7 +71,7 @@ class CreateOrReplaceResourceAuthorizationTest {
     @Test
     fun creatingAMissingResourceNeedsNothingBeyondTheRoutesCreateRole() {
         withDatabase { database ->
-            AbstractCreateHandler.createAndWriteResource(database, config("fresh"), "fresh", userWith("create"), "auth") {}
+            AbstractCreateHandler.createAndWriteResource(database, ::config, "fresh", userWith("create"), "auth") { _ -> }
             assertEquals(setOf("doc", "fresh"), resources(database))
             assertEquals(2, revisions(database, "doc"))
         }
@@ -92,11 +92,11 @@ class CreateOrReplaceResourceAuthorizationTest {
             val secondResult = CompletableFuture<Unit>()
             val first = Thread {
                 try {
-                    AbstractCreateHandler.createAndWriteResource(database, config("fresh"), "fresh", userWith("create"), "auth") {
+                    AbstractCreateHandler.createAndWriteResource(database, ::config, "fresh", userWith("create"), "auth") { target ->
                         entered.countDown()
                         release.await()
                         withContext(Dispatchers.Default) { Unit }
-                        writeValue(database, "fresh", "first")
+                        writeValue(database, target, "first")
                     }
                     firstResult.complete(Unit)
                 } catch (failure: Throwable) {
@@ -105,8 +105,8 @@ class CreateOrReplaceResourceAuthorizationTest {
             }
             val second = Thread {
                 try {
-                    AbstractCreateHandler.createAndWriteResource(database, config("fresh"), "fresh", userWith("create|modify|delete"), "auth") {
-                        writeValue(database, "fresh", "second")
+                    AbstractCreateHandler.createAndWriteResource(database, ::config, "fresh", userWith("create|modify|delete"), "auth") { target ->
+                        writeValue(database, target, "second")
                     }
                     secondResult.complete(Unit)
                 } catch (failure: Throwable) {
@@ -143,8 +143,8 @@ class CreateOrReplaceResourceAuthorizationTest {
     fun aFailedWriteRemovesOnlyItsOwnNewResource() {
         withDatabase { database ->
             assertThrows(IllegalArgumentException::class.java) {
-                AbstractCreateHandler.createAndWriteResource(database, config("fresh"), "fresh", userWith("create"), "auth") {
-                    writeValue(database, "fresh", "partial")
+                AbstractCreateHandler.createAndWriteResource(database, ::config, "fresh", userWith("create"), "auth") { target ->
+                    writeValue(database, target, "partial")
                     throw IllegalArgumentException("invalid input")
                 }
             }
@@ -157,7 +157,7 @@ class CreateOrReplaceResourceAuthorizationTest {
     @Test
     fun gatedWriteReturnsItsValueAndReleasesTheGateOnBothOutcomes() {
         withDatabase { database ->
-            val result = AbstractCreateHandler.createAndWriteResource(database, config("fresh"), "fresh", userWith("create"), "auth") {
+            val result = AbstractCreateHandler.createAndWriteResource(database, ::config, "fresh", userWith("create"), "auth") { _ ->
                 withContext(Dispatchers.Default) { yield() }
                 "committed"
             }
@@ -165,7 +165,7 @@ class CreateOrReplaceResourceAuthorizationTest {
             assertGateReleased(database, "fresh")
             val failure = IllegalArgumentException("invalid body")
             val thrown = assertThrows(IllegalArgumentException::class.java) {
-                AbstractCreateHandler.createAndWriteResource(database, config("failed"), "failed", userWith("create"), "auth") {
+                AbstractCreateHandler.createAndWriteResource(database, ::config, "failed", userWith("create"), "auth") { _ ->
                     withContext(Dispatchers.Default) { yield(); throw failure }
                 }
             }
@@ -185,7 +185,7 @@ class CreateOrReplaceResourceAuthorizationTest {
             Mockito.doThrow(unavailable).`when`(boundary).removeResource("fresh")
             val invalid = IllegalArgumentException("invalid body")
             val thrown = assertThrows(IllegalArgumentException::class.java) {
-                AbstractCreateHandler.createAndWriteResource(boundary, config("fresh"), "fresh", userWith("create"), "auth") {
+                AbstractCreateHandler.createAndWriteResource(boundary, ::config, "fresh", userWith("create"), "auth") { _ ->
                     throw invalid
                 }
             }

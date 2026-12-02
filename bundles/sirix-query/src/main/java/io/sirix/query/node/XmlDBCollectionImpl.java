@@ -154,51 +154,45 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   }
 
   private XmlDBNode getDocumentInternal(final String resName, final Instant pointInTime) {
-    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(resName, pointInTime), (unused) -> {
-      // Borrowed-session ownership is defined by Database.beginResourceSession: close only our trx.
-      final XmlResourceSession resource = database.beginResourceSession(resName);
-      XmlNodeReadOnlyTrx trx = null;
-      try {
-        trx = resource.beginNodeReadOnlyTrx(pointInTime);
+    final XmlDBNode cached = instantDocumentDataToXmlDBNodes.get(new InstantDocumentData(resName, pointInTime));
+    if (cached != null) {
+      return cached;
+    }
+    final XmlResourceSession resource = database.beginResourceSession(resName);
+    final String canonicalName = resource.getResourceConfig().getName();
+    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(canonicalName, pointInTime),
+        unused -> {
+          XmlNodeReadOnlyTrx trx = null;
+          try {
+            trx = resource.beginNodeReadOnlyTrx(pointInTime);
 
-        if (trx.getRevisionNumber() == 0) {
-          // Revision 0 is the internal empty state, before the first committed document.
-          trx.close();
-          return null;
-        }
+            if (trx.getRevisionNumber() == 0) {
+              // Revision 0 is the internal empty state, before the first committed document.
+              trx.close();
+              return null;
+            }
 
-        if (trx.getRevisionTimestamp().isAfter(pointInTime)) {
-          final int revision = trx.getRevisionNumber();
-
-          if (revision > 1) {
-            trx.close();
-
-            trx = resource.beginNodeReadOnlyTrx(revision - 1);
-          } else {
-            // Even the earliest revision was committed after the requested point
-            // in time, i.e. the resource did not exist yet. Return the empty
-            // sequence instead of anachronistically yielding the first revision.
-            // (Returning null from computeIfAbsent leaves the cache untouched.)
-            trx.close();
-            return null;
+            return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
+          } catch (final Exception e) {
+            if (trx != null) {
+              trx.close();
+            }
+            throw e;
           }
-        }
-
-        return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
-      } catch (final Exception e) {
-        if (trx != null && !trx.isClosed()) {
-          trx.close();
-        }
-        throw e;
-      }
-    });
+        });
   }
 
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
-    return revision == -1
-        ? createXmlDBNode(revision, resName)
-        : documentDataToXmlDBNodes.computeIfAbsent(new DocumentData(resName, revision),
-            (unused) -> createXmlDBNode(revision, resName));
+    if (revision == -1) {
+      return createXmlDBNode(revision, database.beginResourceSession(resName));
+    }
+    final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
+    if (cached != null) {
+      return cached;
+    }
+    final XmlResourceSession resource = database.beginResourceSession(resName);
+    return documentDataToXmlDBNodes.computeIfAbsent(new DocumentData(resource.getResourceConfig().getName(), revision),
+        unused -> createXmlDBNode(revision, resource));
   }
 
   @Override
@@ -217,20 +211,22 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     if (documentID >= 0) {
       final String resourceName = database.getResourceName((int) documentID);
       if (resourceName != null) {
+        releaseResourceSession(resourceName);
         database.removeResource(resourceName);
-
-        removeFromDocumentDataToXmlDBNodes(resourceName);
-        removeFromInstantDocumentDataToXmlDBNode(resourceName);
       }
     }
   }
 
-  private void removeFromInstantDocumentDataToXmlDBNode(String resourceName) {
-    instantDocumentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(resourceName));
+  @Override
+  public void releaseResourceSession(final String resourceName) {
+    closeResourceSession(database.beginResourceSession(requireNonNull(resourceName)));
   }
 
-  private void removeFromDocumentDataToXmlDBNodes(String resourceName) {
-    documentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(resourceName));
+  private void closeResourceSession(final XmlResourceSession resource) {
+    final String canonicalName = resource.getResourceConfig().getName();
+    documentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
+    instantDocumentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
+    resource.close();
   }
 
   @Override
@@ -247,8 +243,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
   }
 
-  private XmlDBNode createXmlDBNode(int revision, String resourceName) {
-    final XmlResourceSession resourceSession = database.beginResourceSession(resourceName);
+  private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
     try {
       final int version = revision == -1
           ? resourceSession.getMostRecentRevisionNumber()
@@ -256,7 +251,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final XmlNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(version);
       return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(rtx), this);
     } catch (final Exception e) {
-      resourceSession.close();
+      closeResourceSession(resourceSession);
       throw e;
     }
   }
@@ -349,7 +344,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
           ? resourceOptions.beginImportTrx(resource)
           : resource.beginNodeTrx();
     } catch (final Exception e) {
-      resource.close();
+      closeResourceSession(resource);
       throw e;
     }
 
@@ -370,7 +365,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       return new XmlDBNode(wtx, this);
     } catch (final Exception e) {
       wtx.close();
-      resource.close();
+      closeResourceSession(resource);
       throw e;
     }
   }
@@ -412,10 +407,10 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         final XmlNodeReadOnlyTrx trx = resource.beginNodeReadOnlyTrx();
         documents.add(new XmlDBNode(trx, this));
       } catch (final SirixException e) {
-        resource.close();
+        closeResourceSession(resource);
         throw new DocumentException(e.getCause());
       } catch (final Exception e) {
-        resource.close();
+        closeResourceSession(resource);
         throw e;
       }
     });

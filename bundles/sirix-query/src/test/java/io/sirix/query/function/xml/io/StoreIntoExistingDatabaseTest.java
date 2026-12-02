@@ -32,9 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * {@code xn:store} and {@code xn:load} into an existing database (#1384), with the same rule as
  * {@code jn:store} and {@code jn:load}: a free resource name adds the resource; a name that is
- * taken is refused with {@code SIRIXDBF0006} and nothing is written, whatever {@code $create-new}
- * says. No call drops the database or replaces a resource in place, and every other resource keeps
- * its content, revisions and indexes.
+ * taken is refused with {@code SIRIXDBF0006} and nothing is written. No call drops the database or
+ * replaces a resource in place, and every other resource keeps its content, revisions and indexes.
  */
 final class StoreIntoExistingDatabaseTest {
   private static final String OTHER = "xn:doc('db','other')";
@@ -53,37 +52,34 @@ final class StoreIntoExistingDatabaseTest {
   @ParameterizedTest
   @ValueSource(strings = {"store", "load"})
   void aNewResourceNameAddsTheResourceAndKeepsTheRest(final String function) {
-    for (final String flag : new String[] {"", ",true()", ",false()"}) {
-      withDatabase(function + flag, (chain, context, store) -> {
-        final Witness before = witness(chain, context, store);
-        run(chain, context, call(function, "added", flag));
-        assertEquals(List.of("added", "first", "other"), resources(store));
-        assertEquals("<v>new</v>", run(chain, context, "xn:doc('db','added')"));
-        assertEquals(before, witness(chain, context, store), function + flag);
-      });
-    }
+    withDatabase(function, (chain, context, store) -> {
+      final Witness before = witness(chain, context, store);
+      run(chain, context, call(function, "added"));
+      assertEquals(List.of("added", "first", "other"), resources(store));
+      assertEquals("<v>new</v>", run(chain, context, "xn:doc('db','added')"));
+      assertEquals(before, witness(chain, context, store), function);
+    });
   }
 
   /**
    * A name that is already taken is refused with {@code SIRIXDBF0006} and nothing is written, for
-   * every spelling of {@code $create-new}: these functions never replace a resource in place.
+   * these functions never replace a resource in place; replacing one is
+   * {@code jn:replace-resource}/{@code xn:replace-resource}.
    */
   @ParameterizedTest
   @ValueSource(strings = {"store", "load"})
-  void anExistingNameIsRefusedUnchangedWhateverCreateNewSays(final String function) {
-    for (final String flag : new String[] {"", ",true()", ",false()"}) {
-      withDatabase(function + flag, (chain, context, store) -> {
-        final Witness before = witness(chain, context, store);
-        final QueryException refused = assertThrows(QueryException.class,
-            () -> run(chain, context, call(function, "first", flag)), function + flag);
-        assertEquals(XMLFun.ERR_RESOURCE_EXISTS, refused.getCode(), refused.getMessage());
-        assertEquals("SIRIXDBF0006", refused.getCode().getLocalName());
-        assertEquals(List.of("first", "other"), resources(store), function + flag);
-        assertEquals("<v>first-2</v>", run(chain, context, "xn:doc('db','first')"), function + flag);
-        assertEquals(2, revisions(store, "first"), function + flag);
-        assertEquals(before, witness(chain, context, store), function + flag);
-      });
-    }
+  void anExistingNameIsRefusedUnchanged(final String function) {
+    withDatabase(function, (chain, context, store) -> {
+      final Witness before = witness(chain, context, store);
+      final QueryException refused =
+          assertThrows(QueryException.class, () -> run(chain, context, call(function, "first")), function);
+      assertEquals(XMLFun.ERR_RESOURCE_EXISTS, refused.getCode(), refused.getMessage());
+      assertEquals("SIRIXDBF0006", refused.getCode().getLocalName());
+      assertEquals(List.of("first", "other"), resources(store), function);
+      assertEquals("<v>first-2</v>", run(chain, context, "xn:doc('db','first')"), function);
+      assertEquals(2, revisions(store, "first"), function);
+      assertEquals(before, witness(chain, context, store), function);
+    });
   }
 
   @ParameterizedTest
@@ -103,15 +99,14 @@ final class StoreIntoExistingDatabaseTest {
     });
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"", ",true()", ",false()"})
-  void aNamedMultiInputLoadUsesNewAutomaticNames(final String flag) throws IOException {
+  @Test
+  void aNamedMultiInputLoadUsesNewAutomaticNames() throws IOException {
     Files.writeString(content.resolve("second.xml"), "<w>second</w>");
     final String inputs =
         "('" + content.resolve("new.xml").toUri() + "','" + content.resolve("second.xml").toUri() + "')";
-    withDatabase("named-multi" + flag, (chain, context, store) -> {
+    withDatabase("named-multi", (chain, context, store) -> {
       final Witness before = witness(chain, context, store);
-      run(chain, context, "xn:load('db','first'," + inputs + flag + ")");
+      run(chain, context, "xn:load('db','first'," + inputs + ")");
       assertEquals(2, revisions(store, "first"));
       assertEquals("<v>first-2</v>", run(chain, context, "xn:doc('db','first')"));
       assertEquals(List.of("first", "other", "resource3", "resource4"), resources(store));
@@ -149,9 +144,8 @@ final class StoreIntoExistingDatabaseTest {
   @Test
   void loadReturnsTheCollectionItLoadedInto() {
     withDatabase("load-result", (chain, context, store) -> {
-      assertEquals("true", run(chain, context, "exists(" + call("load", "added", "") + ")"));
-      assertEquals("true",
-          run(chain, context, "exists(" + call("load", "first", "").replace("'db'", "'created'") + ")"));
+      assertEquals("true", run(chain, context, "exists(" + call("load", "added") + ")"));
+      assertEquals("true", run(chain, context, "exists(" + call("load", "first").replace("'db'", "'created'") + ")"));
     });
   }
 
@@ -168,7 +162,7 @@ final class StoreIntoExistingDatabaseTest {
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       final Thread caller;
       try (var gate = MutationGate.acquireDatabase(store.databaseDirectory("db"))) {
-        caller = new Thread(() -> run(chain, context, call(function, "added", "")));
+        caller = new Thread(() -> run(chain, context, call(function, "added")));
         caller.start();
         // Without the hold the caller would create the database now; with it, it parks.
         while (caller.getState() != Thread.State.WAITING && caller.isAlive()) {
@@ -201,8 +195,8 @@ final class StoreIntoExistingDatabaseTest {
           : "'" + source.toUri() + "'";
       if ("load".equals(function)) {
         final Str uri = new Str(source.toUri().toString());
-        new Load(true).execute(null, context, new Sequence[] {new Str("db"), new Str("named"), uri});
-        new Load(true).execute(null, context, new Sequence[] {new Str("db"), null, new ItemSequence(uri, uri)});
+        new Load(Load.LOAD).execute(null, context, new Sequence[] {new Str("db"), new Str("named"), uri});
+        new Load(Load.LOAD).execute(null, context, new Sequence[] {new Str("db"), null, new ItemSequence(uri, uri)});
       } else {
         new Query(chain, "xn:store('db','named'," + argument + ")").evaluate(context);
         new Query(chain, "xn:store('db',(),(" + argument + "," + argument + "))").evaluate(context);
@@ -233,11 +227,11 @@ final class StoreIntoExistingDatabaseTest {
         run(chain, context, "xn:find-path-index(" + OTHER + ",'/v')"));
   }
 
-  private String call(final String function, final String resource, final String flag) {
+  private String call(final String function, final String resource) {
     final String input = "store".equals(function)
         ? "<v>new</v>"
         : "'" + content.resolve("new.xml").toUri() + "'";
-    return "xn:" + function + "('db','" + resource + "'," + input + flag + ")";
+    return "xn:" + function + "('db','" + resource + "'," + input + ")";
   }
 
   private interface Body {
@@ -252,7 +246,7 @@ final class StoreIntoExistingDatabaseTest {
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       run(chain, context, "xn:store('db','first',<v>first-1</v>)");
-      run(chain, context, "xn:store('db','other',<v>other-1</v>,false())");
+      run(chain, context, "xn:store('db','other',<v>other-1</v>)");
       run(chain, context, "replace value of node xn:doc('db','first')/v with 'first-2'");
       run(chain, context, "replace value of node " + OTHER + "/v with 'other-2'");
       run(chain, context,

@@ -382,8 +382,8 @@ final class DatabasesInMemoryLifetimeTest {
   }
 
   /**
-   * TXN-615 clause 6: incomplete discovery blocks admission; successful discovery preserves
-   * persistent state.
+   * TXN-405 recovery and TXN-615 clause 6: incomplete discovery blocks opening; successful discovery
+   * preserves persistent state.
    */
   @ParameterizedTest
   @MethodSource("modelsAndPendingScanAdmissions")
@@ -404,19 +404,10 @@ final class DatabasesInMemoryLifetimeTest {
     Files.setPosixFilePermissions(resources, PosixFilePermissions.fromString("--x--x--x"));
     try {
       assumeTrue(!Files.isReadable(resources), "running as a user who ignores permissions");
+      assertThrows(SirixIOException.class, () -> open(model, databasePath()),
+          "incomplete recovery must refuse database admission");
+      Files.setPosixFilePermissions(resources, readable);
       try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath())) {
-        try {
-          switch (admission) {
-            case "exists" -> assertThrows(SirixIOException.class, () -> database.existsResource(persistent));
-            case "list" -> assertThrows(SirixIOException.class, database::listResources);
-            case "open" -> assertThrows(SirixIOException.class, () -> database.beginResourceSession(persistent));
-            case "create" -> assertThrows(SirixIOException.class, () -> database.createResource(
-                ResourceConfiguration.newBuilder(VOLATILE).storageType(StorageType.IN_MEMORY).build()));
-            default -> throw new IllegalArgumentException(admission);
-          }
-        } finally {
-          Files.setPosixFilePermissions(resources, readable);
-        }
         switch (admission) {
           case "exists" -> assertTrue(database.existsResource(persistent));
           case "list" -> assertEquals(Set.of(persistent), resourceNames(database));

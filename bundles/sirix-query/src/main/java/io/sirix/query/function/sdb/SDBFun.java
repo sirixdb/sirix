@@ -129,17 +129,13 @@ public final class SDBFun {
     Functions.predefine(
         new GetRevisionTimestamp(GetRevisionTimestamp.TIMESTAMP, new Signature(SequenceType.ITEM, SequenceType.NODE)));
 
-    // store
-    Functions.predefine(new Store(false));
-    Functions.predefine(new Store(true));
-    Functions.predefine(new Store(Store.STORE, false));
-    Functions.predefine(new Store(Store.STORE, true));
+    // store and load: the retired $create-new argument is gone, so the fourth argument is the
+    // commit message (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+    Functions.predefine(new Store(Store.STORE));
+    Functions.predefine(new Store(Store.STORE, Store.commitMessageSignature()));
 
-    // load
-    Functions.predefine(new Load(false));
-    Functions.predefine(new Load(true));
-    Functions.predefine(new Load(Load.LOAD, false));
-    Functions.predefine(new Load(Load.LOAD, true));
+    Functions.predefine(new Load(Load.LOAD));
+    Functions.predefine(new Load(Load.LOAD, Load.commitMessageSignature()));
 
     // doc
     Functions.predefine(new Doc(Doc.DOC,

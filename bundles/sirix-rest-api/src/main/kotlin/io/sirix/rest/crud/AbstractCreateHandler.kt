@@ -17,6 +17,7 @@ import io.sirix.access.Databases
 import io.sirix.access.User
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
+import io.sirix.api.ResourceReplacement
 import io.sirix.api.ResourceSession
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
@@ -33,32 +34,60 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          * Create [resPathName], or replace it when it already exists. Creating needs only the CREATE
          * role the route checked. Replacing discards the resource's history, so it also needs MODIFY
          * and DELETE on [databaseName], both checked before anything is removed (REST-210, #1477).
+         *
+         * A replacement is atomic (TXN-405): the content is written under the staging name
+         * [ResourceReplacement.stagedResourceName] that [block] is handed, and only a complete,
+         * durable resource is published over the target. Publication failures and crash recovery
+         * follow [ResourceReplacement]. [preconditions] are evaluated inside the resource's hold, after authorization and
+         * before anything is read from the body, written or removed (REST-217); [onOutcome] is
+         * called there too, with `true` for a creation, so the caller can answer 201 or 200. A
+         * replacement's MODIFY and DELETE are checked before the precondition is evaluated, so an
+         * unauthorized caller is answered 403 rather than 412.
          */
         fun <R> createAndWriteResource(
             database: Database<*>,
-            resConfig: ResourceConfiguration,
+            resConfig: (String) -> ResourceConfiguration,
             resPathName: String,
             user: VertxUser,
             databaseName: String,
-            block: suspend CoroutineScope.() -> R
+            preconditions: CreatePreconditions = CreatePreconditions.NONE,
+            onOutcome: (Boolean) -> Unit = {},
+            block: suspend CoroutineScope.(String) -> R
         ): R {
             MutationGate.acquireResource(database.databaseConfig.databaseFile, resPathName).use {
-                if (!database.createResource(resConfig)) {
-                    check(database.existsResource(resPathName)) { "Could not create resource '$resPathName'" }
+                val exists = database.existsResource(resPathName)
+                if (exists) {
+                    // Replacing discards a history, so MODIFY and DELETE are checked before the
+                    // precondition decides: an unauthorized caller is answered 403, not 412
+                    // (REST-210, REST-217).
                     Auth.checkIfAuthorized(user, databaseName, AuthRole.MODIFY)
                     Auth.checkIfAuthorized(user, databaseName, AuthRole.DELETE)
-                    database.removeResource(resPathName)
-                    check(database.createResource(resConfig)) { "Could not create resource '$resPathName'" }
                 }
-                try {
-                    return runBlocking(block = block)
-                } catch (failure: Exception) {
-                    try {
-                        database.removeResource(resPathName)
-                    } catch (cleanup: Exception) {
-                        failure.addSuppressed(cleanup)
+                preconditions.check(resPathName, exists)
+                onOutcome(!exists)
+                if (!exists) {
+                    check(database.createResource(resConfig(resPathName))) {
+                        "Could not create resource '$resPathName'"
                     }
-                    throw failure
+                    try {
+                        return runBlocking { block(resPathName) }
+                    } catch (failure: Exception) {
+                        try {
+                            database.removeResource(resPathName)
+                        } catch (cleanup: Exception) {
+                            failure.addSuppressed(cleanup)
+                        }
+                        throw failure
+                    }
+                }
+                database.beginResourceReplacement(resPathName).use { replacement ->
+                    val staged = replacement.stagedResourceName()
+                    check(database.createResource(resConfig(staged))) {
+                        "Could not stage the replacement of resource '$resPathName'"
+                    }
+                    val result = runBlocking { block(staged) }
+                    replacement.publish()
+                    return result
                 }
             }
         }
@@ -136,12 +165,14 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                 for (index in uploads.indices) {
                     val upload = uploads[index]
                     val resPathName = resourceNames[index]
-                    val resConfig = ResourceConfiguration.Builder(resPathName)
-                        .hashKind(hashKind)
-                        .useDeweyIDs(useDeweyIDs)
-                        .build()
-                    createAndWriteResource(database, resConfig, resPathName, user, databaseName) {
-                        database.beginResourceSession(resPathName).use { manager ->
+                    val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                        ResourceConfiguration.Builder(name)
+                            .hashKind(hashKind)
+                            .useDeweyIDs(useDeweyIDs)
+                            .build()
+                    }
+                    createAndWriteResource(database, resConfigOf, resPathName, user, databaseName) { target ->
+                        database.beginResourceSession(target).use { manager ->
                             insertUploadedResource(manager, Path.of(upload.uploadedFileName()))
                         }
                     }
@@ -170,9 +201,17 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         ctx: RoutingContext
     ) {
         val dbFile = location.resolve(databaseName)
-        val context = ctx.vertx().orCreateContext
         ctx.request().pause()
-        createDatabaseIfNotExists(dbFile, context)
+        withContext(Dispatchers.IO) {
+            if (!Databases.existsDatabase(dbFile)) {
+                MutationGate.acquireDatabase(dbFile).use {
+                    if (!Databases.existsDatabase(dbFile)) {
+                        CreatePreconditions.of(ctx).check(resPathName, false)
+                        createDatabase(DatabaseConfiguration(dbFile))
+                    }
+                }
+            }
+        }
         // DON'T resume here - let insertResource/shredder handle resume AFTER setting up handlers
         insertResource(dbFile, resPathName, ctx)
     }

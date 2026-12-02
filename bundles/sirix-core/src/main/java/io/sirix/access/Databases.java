@@ -743,6 +743,8 @@ public final class Databases {
         final Database<M> database = createLocalDatabase(dbConfig, user);
         // A new instance holds no IN_MEMORY state: what an earlier one left on disk goes (TXN-615).
         ((LocalDatabase<?, ?>) database).retireInMemoryLeftovers();
+        // An interrupted replacement is resolved before anything reads the resources (TXN-405).
+        ((LocalDatabase<?, ?>) database).recoverInterruptedReplacements();
         final OpenDatabase<M> owner = new OpenDatabase<>(canonicalPath, database, lock);
         OPEN_DATABASES.put(canonicalPath, owner);
         return owner.newHandle(user);

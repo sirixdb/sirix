@@ -51,16 +51,16 @@ public final class StoreIntegrationTest {
       new Query(chain, query).evaluate(ctx);
 
       // Use Query to add a JSON string to the collection.
-      final String queryAdd = "jn:store('json-path1',(),'[\"bla\", \"blubb\"]',false())";
+      final String queryAdd = "jn:store('json-path1',(),'[\"bla\", \"blubb\"]')";
       new Query(chain, queryAdd).evaluate(ctx);
 
       // Use Query to add a JSON string to the collection.
-      final String queryAddStrings = "jn:store('json-path1',(),('[\"bla\", \"blubb\"]','{\"foo\": true}'),false())";
+      final String queryAddStrings = "jn:store('json-path1',(),('[\"bla\", \"blubb\"]','{\"foo\": true}'))";
       new Query(chain, queryAddStrings).evaluate(ctx);
 
       // Use Query to add a JSON string to the collection.
       final String queryAddWithOptions =
-          "jn:store('json-path1',(),('[\"bla\", \"blubb\"]','{\"foo\": true}'),false(),{\"commitMessage\": \"this is the first commit\"})";
+          "jn:store('json-path1',(),('[\"bla\", \"blubb\"]','{\"foo\": true}'),{\"commitMessage\": \"this is the first commit\"})";
       new Query(chain, queryAddWithOptions).evaluate(ctx);
     }
   }

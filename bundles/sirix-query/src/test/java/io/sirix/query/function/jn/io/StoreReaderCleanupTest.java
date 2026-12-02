@@ -53,7 +53,7 @@ final class StoreReaderCleanupTest {
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       shredder.when(() -> JsonShredder.createStringReader(anyString())).thenReturn(first, second, third);
-      final Query query = new Query(chain, "jn:store('database',(),('{}','{}','{}'),false())");
+      final Query query = new Query(chain, "jn:store('database',(),('{}','{}','{}'))");
       final QueryException thrown = assertThrows(QueryException.class, () -> query.evaluate(context));
 
       Throwable primary = thrown;

@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
+import io.sirix.access.ReplacementNames
 import io.sirix.access.ValidTimeConfig
 import io.sirix.access.User
 import io.sirix.access.trx.node.HashType
@@ -23,6 +24,7 @@ import io.sirix.api.json.JsonResourceSession
 import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.JsonNumber
@@ -75,6 +77,7 @@ class JsonCreate(
 
         withContext(Dispatchers.IO) {
             var body: Buffer? = null
+            var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
             val database = Databases.openJsonDatabase(dbFile, sirixDBUser)
 
@@ -94,32 +97,45 @@ class JsonCreate(
                     else -> null
                 }
 
-                val resConfigBuilder = ResourceConfiguration.Builder(resPathName)
-                    .useDeweyIDs(useDeweyIDs)
-                    .hashKind(HashType.valueOf(hashType.uppercase()))
-                    .customCommitTimestamps(commitTimestampAsString != null)
+                // One configuration per target name: a replacement writes under its staging name
+                // and is published over the target atomically (TXN-405).
+                val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                    val resConfigBuilder = ResourceConfiguration.Builder(name)
+                        .useDeweyIDs(useDeweyIDs)
+                        .hashKind(HashType.valueOf(hashType.uppercase()))
+                        .customCommitTimestamps(commitTimestampAsString != null)
 
-                if (validTimeConfig != null) {
-                    resConfigBuilder.validTimeConfig(validTimeConfig)
+                    if (validTimeConfig != null) {
+                        resConfigBuilder.validTimeConfig(validTimeConfig)
+                    }
+                    resConfigBuilder.build()
                 }
 
-                val resConfig = resConfigBuilder.build()
-
-                createAndWriteResource(database, resConfig, resPathName, ctx.get<VertxUser>("user")!!, ctx.pathParam("database")!!) {
-                    val manager = database.beginResourceSession(resPathName)
+                val preconditions = CreatePreconditions.of(ctx)
+                createAndWriteResource(
+                    database,
+                    resConfigOf,
+                    resPathName,
+                    ctx.get<VertxUser>("user")!!,
+                    ctx.pathParam("database")!!,
+                    preconditions,
+                    { isCreation -> created = isCreation }
+                ) { target ->
+                    val manager = database.beginResourceSession(target)
 
                     manager.use {
                         val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile?.fileName?.toString())
 
-                        if (maxNodeKey < MAX_NODES_TO_SERIALIZE) {
+                        if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                             body = serializeResource(manager, ctx)
-                        } else {
-                            ctx.response().setStatusCode(200)
                         }
                     }
                 }
             }
 
+            // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-217). The
+            // status is set here because the serializer sets 200 for the body it writes.
+            ctx.response().setStatusCode(if (created) 201 else 200)
             if (body != null) {
                 ctx.response().end(body)
             } else {
@@ -194,7 +210,11 @@ class JsonCreate(
         // Smaller values cause frequent commits which trigger cache eviction blocking
         val maxNodes = ctx.queryParam("maxNodes").getOrNull(0)?.toIntOrNull() ?: ((262_144 shl 4) + 262_144)
 
-        val wtx = manager.beginNodeTrx(maxNodes)
+        val wtx = if (ReplacementNames.isStagedName(manager.resourceConfig.name)) {
+            manager.beginNodeTrx()
+        } else {
+            manager.beginNodeTrx(maxNodes)
+        }
         return wtx.use {
             // #region debug trace
             debugLog("insertJsonSubtreeAsFirstChild_entry") { mapOf("maxNodes" to maxNodes) }

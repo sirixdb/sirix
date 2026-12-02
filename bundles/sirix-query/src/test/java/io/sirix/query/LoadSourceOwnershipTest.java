@@ -45,8 +45,8 @@ final class LoadSourceOwnershipTest {
       uris.when(() -> URIHandler.getInputStream("second")).thenReturn(second);
       uris.when(() -> URIHandler.getInputStream("missing")).thenThrow(missing);
       final QueryException failure =
-          assertThrows(QueryException.class, () -> new Load(true).execute(null, context, new Sequence[] {new Str("db"),
-              null, new ItemSequence(new Str("first"), new Str("second"), new Str("missing"))}));
+          assertThrows(QueryException.class, () -> new Load(Load.LOAD).execute(null, context, new Sequence[] {
+              new Str("db"), null, new ItemSequence(new Str("first"), new Str("second"), new Str("missing"))}));
       assertSame(missing, failure.getCause());
       assertTrue(first.closed);
       assertTrue(second.closed, "one close failure must not prevent release of later sources");
@@ -72,9 +72,9 @@ final class LoadSourceOwnershipTest {
       uris.when(() -> URIHandler.getInputStream("input")).thenReturn(source);
       final Sequence[] args = {new Str("db"), new Str("doc"), new Str("input")};
       if (invalid) {
-        assertThrows(QueryException.class, () -> new Load(true).execute(null, context, args));
+        assertThrows(QueryException.class, () -> new Load(Load.LOAD).execute(null, context, args));
       } else {
-        new Load(true).execute(null, context, args);
+        new Load(Load.LOAD).execute(null, context, args);
         try (var session = store.lookup("db").getDatabase().beginResourceSession("doc");
             var reader = session.beginNodeReadOnlyTrx()) {
           assertTrue(reader.moveToFirstChild());

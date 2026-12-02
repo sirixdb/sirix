@@ -5,9 +5,9 @@ import io.vertx.core.file.OpenOptions
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
@@ -17,6 +17,7 @@ import io.sirix.api.Database
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -36,44 +37,50 @@ class XmlCreate(
         ctx: RoutingContext
     ) {
         ctx.request().pause()
-        val tempFilePath = withContext(Dispatchers.IO) {
-            Files.createTempFile(UUID.randomUUID().toString(), null)
-        }
-        try {
-            val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
-            // pipeTo installs the consumer before it resumes buffered request data.
-            ctx.request().pipeTo(file).coAwait()
-            withContext(Dispatchers.IO) {
-                var body: Buffer? = null
-                val sirixDBUser = SirixDBUser.create(ctx)
-                Databases.openXmlDatabase(dbFile, sirixDBUser).use { database ->
-                    val hashType = ctx.queryParam("hashType").getOrNull(0) ?: "NONE"
-                    val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
-                    val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
-                    val resConfig = ResourceConfiguration.Builder(resPathName)
+        val requestContext = currentCoroutineContext()
+        withContext(Dispatchers.IO) {
+            var body: Buffer? = null
+            var created = false
+            val sirixDBUser = SirixDBUser.create(ctx)
+            Databases.openXmlDatabase(dbFile, sirixDBUser).use { database ->
+                val hashType = ctx.queryParam("hashType").getOrNull(0) ?: "NONE"
+                val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+                val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
+                val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                    ResourceConfiguration.Builder(name)
                         .hashKind(HashType.valueOf(hashType.uppercase()))
                         .useDeweyIDs(useDeweyIDs)
                         .customCommitTimestamps(commitTimestampAsString != null).build()
-                    createAndWriteResource(database, resConfig, resPathName, ctx.get<VertxUser>("user")!!, ctx.pathParam("database")!!) {
-                        database.beginResourceSession(resPathName).use { manager ->
-                            val maxNodeKey = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
-                            if (maxNodeKey < MAX_NODES_TO_SERIALIZE) {
-                                body = serializeResource(manager, ctx)
-                            } else {
-                                ctx.response().setStatusCode(200)
+                }
+                createAndWriteResource(
+                    database, resConfigOf, resPathName, ctx.get<VertxUser>("user")!!,
+                    ctx.pathParam("database")!!, CreatePreconditions.of(ctx),
+                    { isCreation -> created = isCreation }
+                ) { target ->
+                    val tempFilePath = Files.createTempFile(UUID.randomUUID().toString(), null)
+                    try {
+                        withContext(requestContext) {
+                            val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
+                            ctx.request().pipeTo(file).coAwait()
+                            withContext(Dispatchers.IO) {
+                                database.beginResourceSession(target).use { manager ->
+                                    val maxNodeKey = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
+                                    if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
+                                        body = serializeResource(manager, ctx)
+                                    }
+                                }
                             }
                         }
+                    } finally {
+                        Files.deleteIfExists(tempFilePath)
                     }
                 }
-                if (body != null) {
-                    ctx.response().end(body)
-                } else {
-                    ctx.response().end()
-                }
             }
-        } finally {
-            withContext(NonCancellable + Dispatchers.IO) {
-                Files.deleteIfExists(tempFilePath)
+            ctx.response().setStatusCode(if (created) 201 else 200)
+            if (body != null) {
+                ctx.response().end(body)
+            } else {
+                ctx.response().end()
             }
         }
     }

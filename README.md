@@ -251,24 +251,38 @@ xn:store('names', (), <root>
 </root>)
 ```
 
-`xn:store($coll, $res, $nodes, $create-new)` and the sibling `jn:store`, `jn:load` and
-`xn:load` functions create a database only when it is missing; they never drop an existing
-database. A single input uses `$res`, including singleton sorted
-or lazy sequences. A free resource name is added beside existing resources. A name that is already
-taken raises `SIRIXDBF0006` and writes nothing, whatever `$create-new` says: these functions never
-replace a resource in place. Every other resource keeps its content, revisions and indexes. Use
-`jn:import`/`xn:import` below to update a resource while preserving its history, drop the resource
-first to put unrelated content under its name, and see the [migration notes](CHANGELOG.md) for
-whole-database replacement.
+`xn:store($coll, $res, $nodes)` and the sibling `jn:store`, `jn:load` and
+`xn:load` functions **add** a resource: they create a database only when it is missing, never drop
+an existing one, and never replace a resource in place. A single input uses `$res`, including
+singleton sorted or lazy sequences. A free resource name is added beside existing resources. A name
+that is already taken raises `SIRIXDBF0006` and writes nothing. Every other resource keeps its
+content, revisions and indexes.
 
-Several inputs use new automatic `resourceN` names regardless of `$res` or `$create-new`.
+To put unrelated content under a name that is taken, use
+`jn:replace-resource($coll, $res, $fragment)` / `xn:replace-resource(...)`, or
+`jn:replace-resource-from` / `xn:replace-resource-from` for a file or URI source. A replacement
+starts a **fresh history**: the old revisions are discarded and the new content becomes revision 1.
+It needs the CREATE, MODIFY and DELETE roles and is refused while another session holds the
+resource. Atomic publication and crash recovery follow
+[TXN-405](spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement).
+Use `jn:import`/`xn:import` below
+instead to update a resource while preserving its history, and `jn:drop-resource`/`xn:drop-resource`
+to remove one. The full contract is in the
+[store, load, replace and drop specification](docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+
+The `$create-new` flag these functions used to take as a fourth argument is gone in 1.0: a call
+that still passes it fails with a message naming the replace and drop functions. The fourth
+argument is now the options object for JSON, or the commit message for XML (with the commit
+timestamp fifth). See the [migration table](docs/STORE_LOAD_FUNCTIONS_SPEC.md#removed-create-new-and-migration).
+
+Several inputs use new automatic `resourceN` names regardless of `$res`.
 Automatic naming skips names already in use, including names claimed by concurrent callers.
 With `$res = ()`, `xn:store` uses `resource1` for a single node in a new database and `resource`
 in an existing database, so storing a second unnamed single node into the same database is refused
 until that resource is dropped; `xn:load` uses automatic names in either case.
 
 For embedded Java/CLI queries, `xn:load` reads XML documents from URI strings, including a sequence of URIs. For example,
-`xn:load('names', (), ('file:///tmp/first.xml', 'file:///tmp/second.xml'), false())` adds
+`xn:load('names', (), ('file:///tmp/first.xml', 'file:///tmp/second.xml'))` adds
 documents to an existing collection, or creates it if absent. Loads acquire every source before
 preparing targets or writing, so an unavailable source leaves existing content and revisions
 unchanged. A later parsing or write failure can leave earlier imports committed; a load is not
@@ -289,7 +303,8 @@ xn:import('versions', 'orders', '<orders><order id="1">delivered</order></orders
 ```
 
 Over REST, `jn:load` and `xn:load` also take inline document strings (or sequences of strings),
-with their existing resource, create-new and options arguments. The
+with the resource and optional metadata arguments described in the
+[function contract](docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory). The
 [REST query contract](bundles/sirix-rest-api/src/main/resources/openapi.yaml) defines
 content restrictions, mutation permissions and error responses. Embedded `jn:load`/`xn:load`
 keep URI loading, and embedded `xn:import` and the Java FMSE import services retain file imports.

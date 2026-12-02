@@ -13,6 +13,7 @@ import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.ReplacementNames;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
@@ -465,9 +466,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
   }
 
   /**
-   * Begin the write transaction for a bulk import: the asynchronous background pre-flush when enabled
-   * and supported (FILE_CHANNEL or MEMORY_MAPPED — see the guard in {@code beginNodeTrx}), otherwise
-   * classic synchronous intermediate auto-commits. Both bound memory by
+   * Begin the write transaction for an ordinary bulk import: asynchronous background pre-flush when
+   * enabled and supported (FILE_CHANNEL or MEMORY_MAPPED — see the guard in {@code beginNodeTrx}),
+   * otherwise classic synchronous intermediate auto-commits. Both bound memory by
    * {@code numberOfNodesBeforeAutoCommit}; the async variant overlaps leaf I/O with parsing and
    * produces a single import revision instead of parser-progress checkpoints.
    *
@@ -475,9 +476,19 @@ public final class BasicJsonDBStore implements JsonDBStore {
    * The decision reads the RESOURCE's configured storage type, not this store's default — per-call
    * options may override the backend, and the fallback contract is "unsupported backend → synchronous
    * auto-commits", never a failed import.
+   * </p>
+   *
+   * <p>
+   * Staged replacements follow
+   * {@code docs/STORE_LOAD_FUNCTIONS_SPEC.md#replace-replace-resource-and-replace-resource-from}
+   * instead, to avoid publishing parser-progress revisions as part of the new history.
+   * </p>
    */
   @Override
   public JsonNodeTrx beginImportTrx(final JsonResourceSession resourceSession) {
+    if (ReplacementNames.isStagedName(resourceSession.getResourceConfig().getName())) {
+      return resourceSession.beginNodeTrx();
+    }
     final StorageType resourceStorageType = resourceSession.getResourceConfig().getStorageType();
     if (useAsyncFlushForImports
         && (resourceStorageType == StorageType.FILE_CHANNEL || resourceStorageType == StorageType.MEMORY_MAPPED)) {

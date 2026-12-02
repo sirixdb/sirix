@@ -225,7 +225,8 @@ public enum StorageType {
    * PostgreSQL's {@code shared_buffers} or InnoDB's {@code innodb_buffer_pool_size}.
    */
   static final AsyncCache<RevisionFileDataCacheKey, RevisionFileData> GLOBAL_REVISION_FILE_DATA_CACHE =
-      Caffeine.newBuilder().maximumSize(revisionFileDataCacheMaxSize()).buildAsync();
+      // Synchronous views are used under resource locks, including by common-pool callers.
+      Caffeine.newBuilder().maximumSize(revisionFileDataCacheMaxSize()).executor(Runnable::run).buildAsync();
 
   /**
    * Per-resource view registry. Each resource path maps to its own

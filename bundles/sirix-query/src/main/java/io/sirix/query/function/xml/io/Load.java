@@ -4,8 +4,8 @@ import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
-import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
 import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Item;
@@ -14,6 +14,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.type.AtomicType;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.ElementType;
 import io.brackit.query.jdm.type.SequenceType;
@@ -25,6 +26,7 @@ import io.brackit.query.util.io.URIHandler;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.FreeResourceName;
 import io.sirix.query.function.FunUtil;
+import io.sirix.query.function.RetiredStoreFlag;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.query.ContentOnlyStore;
@@ -47,14 +49,12 @@ import java.util.List;
  *
  * @author Johannes Lichtenberger
  */
-@FunctionAnnotation(
-    description = "Load the given resources into a collection. "
-        + "A missing collection is created. In an existing collection a new resource name is added "
-        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 "
-        + "without writes, whatever $create-new says. "
-        + "Several inputs go under new automatic names. No call drops a collection: "
-        + "use drop-database first to replace one, and import to write into an existing resource.",
-    parameters = {"$coll", "$res", "$fragments", "$create-new"})
+@FunctionAnnotation(description = "Load the given resources into a collection. "
+    + "A missing collection is created. In an existing collection a new resource name is added "
+    + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 " + "without writes. "
+    + "Several inputs go under new automatic names. No call drops a collection or replaces a resource: "
+    + "use xn:replace-resource-from to replace one, xn:drop-resource to remove one, and xn:import to write into an existing resource.",
+    parameters = {"$coll", "$res", "$sources", "$commit-message", "$commit-timestamp"})
 public final class Load extends AbstractFunction {
 
   /**
@@ -64,31 +64,42 @@ public final class Load extends AbstractFunction {
 
   private final DateTimeToInstant dateTimeToInstant = new DateTimeToInstant();
 
-  /**
-   * Constructor.
-   *
-   * @param createNew whether this overload omits the explicit {@code $create-new} argument
-   */
-  public Load(final boolean createNew) {
-    this(LOAD, createNew);
+  /** Constructor for the three-argument form. */
+  public Load() {
+    this(LOAD);
   }
 
   /**
-   * Constructor.
+   * Constructor for the three-argument form.
    *
    * @param name the function name
-   * @param createNew whether this overload omits the explicit {@code $create-new} argument
    */
-  public Load(final QNm name, final boolean createNew) {
-    super(name, createNew
-        ? new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany))
-        : new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One)),
-        true);
+  public Load(final QNm name) {
+    super(name, baseSignature(), true);
+  }
+
+  /** The three-argument signature: collection, resource and the sources to load. */
+  public static Signature baseSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany));
+  }
+
+  /** The four-argument signature: the fourth argument is the commit message, never a flag. */
+  public static Signature commitMessageSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
+  }
+
+  /** The five-argument signature: commit message and commit timestamp. */
+  public static Signature commitTimestampSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany),
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne),
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
   /**
@@ -111,11 +122,19 @@ public final class Load extends AbstractFunction {
       if (resources == null) {
         throw new QueryException(new QNm("No sequence of resources specified!"));
       }
-      final String commitMessage = args.length >= 5
-          ? FunUtil.getString(args, 4, "commitMessage", null, null, false)
+      if (args.length >= 4 && args[3] != null) {
+        // The fourth argument used to be $create-new (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+        RetiredStoreFlag.refuseBooleanOption(args[3], "xn:load");
+        if (!(args[3] instanceof Str)) {
+          throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
+              "The fourth argument is the string commit message");
+        }
+      }
+      final String commitMessage = args.length >= 4
+          ? FunUtil.getString(args, 3, "commitMessage", null, null, false)
           : null;
-      final Instant commitTimestamp = args.length == 6
-          ? dateTimeToInstant.convert((DateTime) args[5])
+      final Instant commitTimestamp = args.length >= 5
+          ? dateTimeToInstant.convert(FunUtil.getDateTime(args[4]))
           : null;
       final XmlDBStore store = (XmlDBStore) ctx.getNodeStore();
       MutationAuthorization.requireCreate(ctx, collName, resName);

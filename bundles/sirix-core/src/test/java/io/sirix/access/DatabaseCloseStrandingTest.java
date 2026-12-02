@@ -8,14 +8,19 @@ package io.sirix.access;
 
 import io.sirix.api.Transaction;
 import io.sirix.api.TransactionManager;
+import io.sirix.api.ResourceReplacement;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.BufferManager;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -25,6 +30,45 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Database close retains failed cleanup for retry")
 final class DatabaseCloseStrandingTest {
+
+  /**
+   * TXN-503/615: resource lifecycle admission closes when teardown starts, before backend release.
+   */
+  @Test
+  void replacementCannotBeginWhileTheBackendIsClosing(@TempDir final Path tempDir) throws Exception {
+    final DatabaseConfiguration config = new DatabaseConfiguration(tempDir);
+    Databases.createJsonDatabase(config);
+    try (final var database = Databases.openJsonDatabase(tempDir)) {
+      database.createResource(ResourceConfiguration.newBuilder("orders").build());
+    }
+    final CountDownLatch closing = new CountDownLatch(1);
+    final CountDownLatch finish = new CountDownLatch(1);
+    final ThrowingResourceStore store = new ThrowingResourceStore();
+    store.fail = false;
+    store.onClose = () -> {
+      closing.countDown();
+      try {
+        assertTrue(finish.await(30, TimeUnit.SECONDS), "test must release backend teardown");
+      } catch (final InterruptedException failure) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError(failure);
+      }
+    };
+    final LocalDatabase<JsonResourceSession, ?> database = newDatabase(config, store, new NoOpTransactionManager());
+    final CompletableFuture<Void> closed = CompletableFuture.runAsync(database::close);
+    try {
+      assertTrue(closing.await(30, TimeUnit.SECONDS));
+      assertThrows(IllegalStateException.class, () -> {
+        try (ResourceReplacement ignored = database.beginResourceReplacement("orders")) {
+          // A replacement must never be admitted while teardown owns the backend.
+        }
+      });
+    } finally {
+      finish.countDown();
+      closed.get(30, TimeUnit.SECONDS);
+    }
+    assertFalse(database.isOpen());
+  }
 
   /** TXN-503/615: backend failure preserves ownership; TXN-803: only successful close stops hooks. */
   @ParameterizedTest
@@ -63,6 +107,8 @@ final class DatabaseCloseStrandingTest {
 
   /** A store whose {@code close()} fails, standing in for any cleanup that can throw. */
   private static final class ThrowingResourceStore implements ResourceStore<JsonResourceSession> {
+    private Runnable onClose = () -> {
+    };
     private boolean fail = true;
     private final IllegalStateException failure = new IllegalStateException("cleanup failed");
     private final DatabaseNotifications notifications = new DatabaseNotifications();
@@ -95,6 +141,7 @@ final class DatabaseCloseStrandingTest {
 
     @Override
     public void close() {
+      onClose.run();
       if (fail) {
         throw failure;
       }

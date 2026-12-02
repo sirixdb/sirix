@@ -408,19 +408,19 @@ class QueryMutationAuthorizationTest {
      */
     /**
      * CREATE alone must never change a resource that already exists. A name that is taken is refused
-     * as a client error before anything is written (400, `SIRIXDBF0006`), whatever $create-new says:
-     * the query functions never replace a resource in place (#1384). The resource and its writer
+     * as a client error before anything is written (400, `SIRIXDBF0006`): the query functions never
+     * replace a resource in place (#1384). The resource and its writer
      * state are untouched.
      */
     @ParameterizedTest
-    @CsvSource("store,true", "store,false", "load,true", "load,false")
-    fun createRoleAloneCannotOverwriteAnExistingResource(function: String, createNew: Boolean) {
+    @ValueSource(strings = ["store", "load"])
+    fun createRoleAloneCannotOverwriteAnExistingResource(function: String) {
         createDatabase(resourceName = "records1")
         Databases.openJsonDatabase(directory.resolve("auth")).use { database ->
             database.createResource(ResourceConfiguration.newBuilder("records").storageType(StorageType.FILE_CHANNEL).build())
         }
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
-        val query = storeOrLoad(function, "records", createNew)
+        val query = storeOrLoad(function, "records")
         withRoles("auth-view", "create") { fixture ->
             fixture.store.lookup("auth")!!.database.beginResourceSession("records1").use { session ->
                 val before = witness(session)
@@ -589,7 +589,7 @@ class QueryMutationAuthorizationTest {
         }
         val before = databaseWitness(target)
         val input = "'{}'"
-        val query = "jn:$function('auth','fresh',($input,$input),false())"
+        val query = "jn:$function('auth','fresh',($input,$input))"
         withRoles("auth-view", "create") { fixture ->
             run(fixture, query, Mockito.mock(OAuth2Auth::class.java))
         }
@@ -629,11 +629,11 @@ class QueryMutationAuthorizationTest {
 
     /** Creating a resource needs CREATE, so MODIFY alone must not bring one into existence. */
     @ParameterizedTest
-    @CsvSource("store,true", "store,false", "load,true", "load,false")
-    fun modifyRoleAloneCannotCreateAResource(function: String, createNew: Boolean) {
+    @ValueSource(strings = ["store", "load"])
+    fun modifyRoleAloneCannotCreateAResource(function: String) {
         createDatabase()
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
-        val query = storeOrLoad(function, "fresh", createNew)
+        val query = storeOrLoad(function, "fresh")
         withRoles("auth-view", "modify") { fixture ->
             assertRefused(query) { run(fixture, query, keycloak) }
         }
@@ -645,12 +645,12 @@ class QueryMutationAuthorizationTest {
      * write when the caller holds the permission the operation needs.
      */
     @ParameterizedTest
-    @CsvSource("store,true", "store,false", "load,true", "load,false")
-    fun authorizedStoreAndLoadStillWrite(function: String, createNew: Boolean) {
+    @ValueSource(strings = ["store", "load"])
+    fun authorizedStoreAndLoadStillWrite(function: String) {
         createDatabase()
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
         withRoles("auth-view", "create", "modify", "delete") { fixture ->
-            run(fixture, storeOrLoad(function, "fresh", createNew), keycloak)
+            run(fixture, storeOrLoad(function, "fresh"), keycloak)
         }
         assertTrue(resourceExists("fresh"), "An authorized store/load must create the resource")
     }
@@ -662,8 +662,8 @@ class QueryMutationAuthorizationTest {
     @ParameterizedTest
     @ValueSource(strings = [
         "xn:store('fresh','r',<a/>)",
-        "xn:store('existing','added',<a/>,false())",
-        "xn:store('existing','resource1',<a/>,false())",
+        "xn:store('existing','added',<a/>)",
+        "xn:store('existing','resource1',<a/>)",
         "xn:store('sequence',(),(<a/>,<b/>))"
     ])
     fun xmlStoreWithoutCreateRoleIsRefused(query: String) {
@@ -675,7 +675,7 @@ class QueryMutationAuthorizationTest {
     }
 
     @ParameterizedTest
-    @CsvSource("xn:store('fresh'|'r'|<a/>),fresh,r", "xn:store('existing'|'added'|<a/>|false()),existing,added")
+    @CsvSource("xn:store('fresh'|'r'|<a/>),fresh,r", "xn:store('existing'|'added'|<a/>),existing,added")
     fun xmlStoreWithCreateRoleStores(query: String, database: String, resource: String) {
         val xquery = query.replace('|', ',')
         withXmlRoles("view", "create", "modify") { context, chain -> Query(chain, xquery).execute(context) }
@@ -700,11 +700,11 @@ class QueryMutationAuthorizationTest {
     }
 
     /** Both REST functions take inline content; local URI loading is tested in sirix-query. */
-    private fun storeOrLoad(function: String, resourceName: String, createNew: Boolean): String {
-        val flag = if (createNew) ",true()" else ",false()"
+    private fun storeOrLoad(function: String, resourceName: String): String {
+        // $create-new is gone: both functions only ever add a resource.
         return when (function) {
-            "store" -> "jn:store('auth','$resourceName','[{\"n\":1}]'$flag)"
-            "load" -> "jn:load('auth','$resourceName','[{\"n\":1}]'$flag)"
+            "store" -> "jn:store('auth','$resourceName','[{\"n\":1}]')"
+            "load" -> "jn:load('auth','$resourceName','[{\"n\":1}]')"
             else -> error(function)
         }
     }

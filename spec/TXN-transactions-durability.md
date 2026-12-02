@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, and the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter.
+Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, and the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
 
 ## Requirements
 
@@ -289,6 +289,92 @@ revertTo(r) MUST stage the content of retained revision r and require commit. Th
 
 truncateTo(r) MUST generate and durably publish a new resource incarnation id (FMT-209) before removing any data, so that conditional-write tokens issued against a removed revision fail under TXN-311 even though later commits reissue its revision number, subject to the 2^-64 reproduction bound of FMT-209. Publishing the incarnation id before the removal is required rather than convenient: a crash between the two leaves the new incarnation id with the old data, which only rejects tokens that would otherwise have been accepted, whereas the opposite order could accept a token from a destroyed timeline. truncateTo(r) MUST validate that r is retained. If any open reader holds a revision that truncation would remove, it MUST fail immediately with an error identifying those readers and their revisions, without waiting for them and without changing transaction state, metadata, files or visible history. Reader admission and the eligibility check MUST be coordinated so a new reader cannot enter the removed range between validation and mutation. Readers at or below r MUST NOT be rejected solely for being open. When eligible, truncate MUST durably publish the retained frontier before removing later data/directory records; a crash MUST leave the old head or r, never a partly readable history. Unsupported backends MUST reject before mutation.
 
+### TXN-405 — Atomic resource replacement
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`createResource`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`removeResource`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`listResources`; [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt):`createAndWriteResource`
+- **Verified by:** [ResourceReplacementForkedJvmTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceReplacementForkedJvmTest.java) (small-common-pool progress); [ResourceReplacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceReplacementTest.java); [JSON ReplaceResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/ReplaceResourceTest.java); [XML ReplaceResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/ReplaceResourceTest.java); [CreateOrReplacePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CreateOrReplacePreconditionTest.kt) **Planned:** ResourceReplacementAtomicityConformance: injected failure before, during and after the staged write and between the publish steps, plus a simulated crash at each of them, each followed by cold reopen asserting the old resource's revisions, content, configuration, indexes and derived state are complete and that no staged resource is listed, openable or counted; a replacement refused while a reader or writer session holds the target, naming the holders and changing nothing; concurrent replacements of one name, which serialise on the target so that the database ends with one complete resource and no leftover, whichever of them published last; a published replacement whose history starts at revision 1 with a new incarnation id, after which a token from the replaced resource fails under TXN-311; the replaced resource's buffer-manager, revision-index, projection and superblock state not being served to the new incarnation; and a reopen that removes leftovers of an interrupted publish without touching either resource.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** The staged name, the publish decision record, the two renames and the reopen cleanup are implemented in `LocalDatabase` behind `Database.beginResourceReplacement`, which the query replace functions and REST PUT both call; the interrupted publishes are specified against on-disk state built between two database instances rather than against a real crash, because this repository runs no crash harness in CI. Its classification in the stable-API manifest is still to be added. A resource's logical name is derived from its directory rather than a serialized name field; path-bound encryption handlers follow the ownership rule below. The incarnation-id clause is met by construction now that FMT-209 is implemented (#1507): the staged resource is a newly created resource, so its settings carry a fresh `incarnationId` and `resourceUuid` written durably before the replaced resource is touched. Token invalidation across the replacement is still unimplemented, for the same reason as in REST-210: no engine issues or checks the conditional-write token (TXN-311, REST-204). An IN_MEMORY resource is refused: its committed state lives in the process keyed by its path and does not move with the directory (TXN-615).
+
+Replacing a resource MUST publish a complete new history or change nothing observable. The new
+content MUST be written under an internal staged name in the same database, and MUST become the
+target name through one atomic publish step; a crash, failure or abort at any point MUST leave
+either the replaced resource or the published replacement complete and readable, never a name
+holding partial content, no content, or revisions of both histories. The replacement MUST be
+refused before anything is written while any other session holds the target resource, with an
+error naming that resource and without changing state, which is the same fail-fast protection
+TXN-404 gives truncate. A staged resource MUST NOT be listed as a resource of its database, MUST
+NOT be openable as a user session, and MUST NOT be left behind. Every rename and removal the
+publish performs MUST be durable before the step that follows it (TXN-616), so the state a crash
+leaves is always one of the states below.
+
+Concurrent replacement MUST make progress even when its callers occupy every worker of the
+ForkJoin common pool (including parallelism 1 and 2). A synchronously resolved revision cache
+MUST NOT require work scheduled on that pool while the caller holds resource or mutation locks.
+
+Internal staged and superseded names MUST have bounded length independent of the target name:
+`$replace-<sha256-target>-<random>` and `$replaced-<sha256-target>-<random>`, respectively,
+using the 64 lowercase hexadecimal digits of SHA-256 over the exact UTF-8 target and 16 random
+hexadecimal digits. Appending `$derived` MUST also fit within the supported component limit.
+Every resource name accepted for creation MUST remain replaceable. The exact target MUST come
+from a durable record inside the staged or superseded source, never by decoding its directory
+name; the digest MUST agree with the recorded name. Before moving the old target aside, its
+record MUST be installed atomically and durably too. A record left in an unmoved target is
+cleanup only and does not decide a replacement. There is one naming format, with no pre-1.0
+compatibility reader.
+
+An interrupted publish MUST be resolved when the database is next opened, from what is on disk
+alone. Exactly these states are legal, and each MUST yield one complete resource under the target
+name with no staged resource, no superseded resource and no publish record left:
+
+| On disk | Resolution |
+|---|---|
+| a staged resource, no publish record | the publish was never decided: discard the staged resource, keep the target |
+| a staged resource with a publish record, target present | complete the publish: the target becomes the staged content |
+| a staged resource with a publish record, target absent, superseded resource with its target record present | complete the publish and remove the superseded resource |
+| no staged resource, target present, superseded resource with its target record present | the publish got through: remove the superseded resource |
+| no staged resource, target absent, superseded resource with its target record present | nothing was published: restore the superseded resource under the target name |
+| a publish or superseded-target record inside the target | preserve the complete target and remove the record |
+
+A publish decision MUST appear atomically as a complete record; an interrupted temporary record
+MUST be treated as no decision. Each complete replacement record MUST be a UTF-8 JSON object
+with `target` (the exact target string) and `companion` (that source's companion resource UUID
+string, or JSON null for explicit absence). The companion identity is
+captured before either member moves and MUST NOT be re-inferred from an absent directory during
+replay. A new live publication captures current ownership after quiescence, replacing any completed
+publication's leftover target record before installing the staged publish decision; replay retains
+its existing snapshot. Recovery MUST reattach displaced companions by that recorded UUID before publishing or
+restoring a source, including when old and new configurations differ in companion presence. A
+recorded companion required for publication or restoration that cannot be located MUST fail
+recovery rather than be rebuilt or attributed to another source. Superseded history being discarded
+may already have lost its companion through completed cleanup; it MUST NOT be restored for deletion. Record removal follows complete source/companion relocation. A partially moved
+pair is the same table state as its source's location, with the companion at either rename endpoint;
+its recorded identity determines the owner, including during rollback and restoration. Every recovery directory scan MUST succeed
+before a database handle is admitted. Notification callbacks MUST quiesce before publication or
+discard acquires the database monitor, so supported callback metadata reads can finish.
+
+Staging MUST use persistent storage. Resource-owned encryption key resolution MUST follow a
+resource and its derived companion through publication and recovery. Only keys owned by the same
+resource family in the same database may be rebound; explicit external key paths MUST be preserved.
+Decision records MUST preserve the exact target name and agree with the digest in each internal source name before any relocation. Resource listings and name/id lookups
+MUST observe a complete publication. A live relocation failure MUST restore the old resource before
+admitting more operations; if restoration fails, the database MUST refuse further access until reopen.
+
+A reader MUST NOT be able to observe an unresolved state: resolution happens before the database
+serves a resource. The published
+replacement MUST draw and durably publish a new incarnation id (FMT-209) before any part of the
+replaced resource is removed, so tokens from the replaced history fail under TXN-311 even when the
+new history reissues their revision numbers, subject to the 2^-64 reproduction bound. The replaced
+resource's files, and the derived resource paired with it, MUST be removed only after the publish,
+and every cached state keyed by the replaced resource's path or id — page buffers, revision index,
+superblock validation, derived and projection state — MUST be discarded so no part of the old
+incarnation is served to the new one. A reader MUST NOT observe a resource paired with the other
+incarnation's derived state. Replacement MUST NOT be represented as a transaction spanning the two
+resources: it publishes one new resource and retires one old one, in that order.
+
 ### TXN-501 — Dirty transaction close
 
 - **Level:** MUST
@@ -545,8 +631,10 @@ At backup start, subject to TXN-615 clause 10, backup MUST pin the set of resour
   - Leftovers are removed at close and at the next open. A resource directory is retired by renaming it to `$retired-<uuid>` before deleting it, so a failure never leaves an unprovable half-deleted directory. The tombstone length is independent of the original name. A successful rename frees the name even if deletion fails; final close still reports the remaining tombstone. Resource names containing `$retired-` are therefore reserved.
   - A failed session teardown keeps the instance for a retry; a failure only in removing leftovers ends it.
   - Backups skip IN_MEMORY resources and list them.
-  - A failed initial directory scan remains pending. Resource admission retries it before opening,
-    listing, existence checks or creation; no new RAM state is admitted before the scan succeeds.
+  - A failed initial directory scan remains pending. TXN-405 recovery must also scan that directory,
+    so database opening fails before returning a handle while it is unreadable. Reopening retries
+    discovery and recovery before opening, listing, existence checks or creation can be admitted;
+    no new RAM state is admitted before the scan succeeds.
   - Source settings remain proof until the derived sibling leaves its original name, including
     removal and hidden-name creation retries. Retaining settings never retains cached source content.
   - Review regressions: `failedForcedRemovalReleasesAdmission` covers AC9/AC12's ended-instance
@@ -1407,7 +1495,7 @@ interruption, stalled workers and stale-forward secondary beacons.
   rather than prevented.
 - TXN-802–806: durable replay/resume and timeline-aware token registration remain follow-up work. The implemented bounded queue, overflow policy and callback ownership are specified in those requirements; configuration is owned by CONF-201.
 - TXN-102: existing 5-second node-writer and 20-second page-writer admission bounds are recorded; any API consolidation is outside this P0 draft.
-- TXN-311: the check, its exception, the subtree walk and its work-budget assertion are unimplemented. It depends on VER-206 stamping and on the FMT-209 incarnation id and last-revert metadata, including generation at resource creation, TXN-404 truncate, REST-210 replacement and TXN-613/614 restore.
+- TXN-311: the check, its exception, the subtree walk and its work-budget assertion are unimplemented. It depends on VER-206 stamping and on the FMT-209 incarnation id and last-revert metadata, including generation at resource creation, TXN-404 truncate, TXN-405 replacement (REST-210 and the query replace functions) and TXN-613/614 restore.
 - Open (CONV-101), recorded here because TXN-311's rationale establishes it: the rolling hash does not
   reflect child order or a node's placement among same-depth siblings, so an equal stored hash does
   not imply equal content. Every other consumer that treats hash equality as content equality needs
@@ -1418,6 +1506,9 @@ interruption, stalled workers and stale-forward secondary beacons.
   separately.
 - TXN-404: fail-fast reader identification/admission fencing is decided; implementation and race tests remain pending. TXN-613/614 define the decided backup start snapshot and fail-fast drop policy.
 - TXN-901–908: descendant-count maintenance is decided (captain interview of 2026-11-28) and unimplemented: per-operation maintenance under the `descendantCounts` gate, close-time computation that replaces the postorder pass and the JSON repair walk, lazy pinning of the active-path frontier defined by TXN-904, with left and right neighbours at the current insertion position whether pre-existing or imported, at flushes with bounded identity retirement (or the explicitly justified TXN-904 fallback), stamping at commit boundaries, the budgets and the timed gate. The captain's review of 2026-11-28 settled the remaining choices: a pin reservation sized as (pre-existing insertion-point depth + import nesting limit + 2) × record-page frame outside the storage-epoch intent-log bound, zero re-reads within it and ordinary cache reads whenever needed on exhaustion, counted and reported without a fixed bound or import failure (TXN-904/907); frontier own-hash refresh with replacement of accumulated contributions across commit boundaries and writer reinstantiation under TXN-904's record lifetime (TXN-903/905); refusal on leaves as well as containers (JAPI-112); and path-summary counts under the same `descendantCounts` gate (FMT-501).
+- TXN-405: the staged resource, the publish, the reopen cleanup and the incarnation-id draw are
+  implemented; the crash conformance suite, token invalidation (TXN-311) and the stable-API manifest
+  entry for the entry point remain. An IN_MEMORY resource cannot be replaced and is refused.
 - The three commit outcomes and CommitOutcomeUnknownException, IN_MEMORY marker exclusion, current-head revert append,
   copying `$derived` and the hook model are decided, not open alternatives.
 
@@ -1453,6 +1544,7 @@ Neither model nor a crash CI lane is delivered by this chapter.
 | TXN-402 | See [requirement mapping](#txn-402--rollback-failure). | designed |
 | TXN-403 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [JsonIdentityHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonIdentityHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`optionalHeadAndMessageAndRevertToHeadAppendARevision`; [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`prunedTargetFailsWithoutAppendingOrReplacingTheTarget` **Planned:** RevertParityConformance: Java/REST/MCP, JSON/XML, current head/old head/pruned target, unchanged history after cold reopen. | partial |
 | TXN-404 | [ExplicitRollbackCrashSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ExplicitRollbackCrashSimulationTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java); [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java) **Planned:** TruncateReaderFenceConformance: open readers below/at/above target across handles, dispatcher views and independent page-read paths; blocked set named in immediate error, unchanged bytes/history/state, no wait; reader-admission race; close conflicting readers then successful truncate, JSON/XML and supported backends. | designed |
+| TXN-405 | See [requirement mapping](#txn-405--atomic-resource-replacement). | partial |
 | TXN-501 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose` | partial |
 | TXN-502 | See [requirement mapping](#txn-502--close-preserves-the-classified-async-outcome). | designed |
 | TXN-503 | See [requirement mapping](#txn-503--independent-cleanup). | partial |
