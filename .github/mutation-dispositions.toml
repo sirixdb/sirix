@@ -1088,7 +1088,7 @@ justification = """bit < wanted becomes bit <= wanted; they differ only when bit
 returns middle for that input, so the mutated comparison never sees it. Every reachable input takes the
 same arm."""
 
-# PageKind: overflow envelope and side-reference scratch boundaries that decide nothing.
+# PageKind: overflow envelope boundary that decides nothing.
 
 [[mutant]]
 class = "io.sirix.page.PageKind"
@@ -1111,32 +1111,6 @@ already advanced position beyond zero, and codec 3 fails the literal-span bound 
 because storedLength - position is negative. Ordinary and projection reads therefore still raise
 IllegalStateException before exposing data, with no decoded-payload reservation."""
 
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "hotLeafSideReferenceKeyScratch"
-descriptor = "(I)[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [4]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """required < 0 becomes required <= 0; the only input that changes arm is zero, and the single caller,
-serializeSegmentRefs, runs only when hasSegmentRefs (segmentRefCount() > 0) holds. Zero never reaches
-the method, so every reachable input takes the same arm."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "hotLeafSideReferencePairScratch"
-descriptor = "(I)[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [4]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """count < 0 becomes count <= 0; the only input that changes arm is zero, and the single caller,
-deserializeSegmentRefs, returns before the call when the count is zero. Zero never reaches the method,
-so every reachable input takes the same arm."""
-
 # Cost-only or practically unreachable boundaries approved by the captain.
 
 [[mutant]]
@@ -1154,35 +1128,6 @@ on the next iteration (both postings are strictly ascending, so the new right or
 returns when the right side is exhausted, where no later left ordinal could match. The same ordinals
 are emitted in the same order; each equal pair costs one extra constant-time loop iteration. Captain
 decision (key pit-cost-boundaries-2, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "hotLeafSideReferenceKeyScratch"
-descriptor = "(I)[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [7]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """required > MAX_SIDE_REFERENCES becomes >=; the only input that changes arm is a leaf with exactly
-MAX_SIDE_REFERENCES = 512 x 65,536 side references, which the mutant refuses. Serializing such a leaf
-needs that many overflow segments and a 512 MiB side-reference block; no HOT leaf the writer builds
-reaches it, so the arms are equivalent in practice. Captain decision (key pit-cost-boundaries-2,
-2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "hotLeafSideReferencePairScratch"
-descriptor = "(I)[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [7]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """count > MAX_SIDE_REFERENCES becomes >=; the only input that changes arm is a page declaring exactly
-MAX_SIDE_REFERENCES = 512 x 65,536 side references, which the mutant refuses. Reading one needs a
-512 MiB side-reference block; no page the writer produces carries it, so the arms are equivalent in
-practice. Captain decision (key pit-cost-boundaries-2, 2026-11-27)."""
 
 # Cost-only or equally valid writer choices approved by the captain (pit-cost-boundaries-3).
 
@@ -1511,107 +1456,10 @@ justification = """The packed body's 128-byte share of the heap estimate is subt
 estimated retained heap is 256 bytes lower. The estimate only weighs the leaf for cache accounting; no read,
 write or result depends on it. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
-# FMT-216 frame header check and pre-allocation token scan: the diagnostic text of a refusal, and
-# the per-step extension bounds mirrored from the bounded decoders (the same bounds, the same
-# arguments as the SirixLZ77Codec entries above; review round 3 required this scan to carry them).
+# FMT-216 pre-allocation token scan: the remaining literal-span bound, mirrored from the
+# bounded decoder (the same argument as the SirixLZ77Codec entries above).
 # The scan runs for a payload beyond the reader's decode landing; a smaller one is verified by its
 # bounded decode.
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "validateOverflowHeader"
-descriptor = "([BIII)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [39]
-description = "Replaced bitwise AND with OR"
-kind = "equivalent"
-checked_at = "6dcef79b897bf35be99aef75331873f5bbef21e4"
-justification = """The mutated mask only widens the frame byte printed as hexadecimal in the
-IllegalStateException message when a frame's first byte is not its codec's marker. The refusal
-condition on the line before is unchanged, so exactly the same frames are refused with the same
-exception type before any token is read or any destination reserved; only the message text differs,
-which no contract specifies."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "validateOverflowLz77Tokens"
-descriptor = "([BIII)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [77]
-description = "Replaced long addition with subtraction"
-kind = "equivalent"
-checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
-justification = """The literal-extension bound (long) literalLength + extension > size - produced becomes
-literalLength - extension > the remaining output. An iteration then passes only while the previous sum
-is at most that remainder plus 255, so the finished literal length is at most the remainder plus 510
-and, for declared sizes below 2^31 - 511 bytes, never wraps. Every length the original refuses inside
-the loop the mutant refuses at most two extension bytes later, or else the literal-span check after
-the loop refuses it, with the same IllegalStateException and before the destination is reserved.
-Valid frames take identical steps, and no byte is exposed while extension bytes are read. Cost differs
-only on such corrupt frames, by the extra extension bytes read inside the stored region before the
-refusal. Same bound and same argument as the SirixLZ77Codec.decodeCoreSafe entry above, captain
-decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "validateOverflowLz77Tokens"
-descriptor = "([BIII)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [80]
-description = "Replaced integer subtraction with addition"
-kind = "equivalent"
-checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
-justification = """The literal-extension bound literalLength + extension > size - produced becomes
-literalLength + extension > size + produced, which is looser by twice the output produced so far.
-The finished literal length is then at most size + produced, so for declared sizes below
-(2^31 - 1) / 3 no length or sum the following checks compute can wrap, and the literal-span check
-after the loop (literalLength > storedLength - position, literalLength > size - produced) refuses
-every frame the original refuses inside the loop, with the same IllegalStateException and before the
-destination is reserved. Valid frames take identical steps, and no byte is exposed while extension
-bytes are read. Cost differs only on such corrupt frames, by the extra extension bytes read inside
-the stored region before the refusal. Same bound and same argument as the
-SirixLZ77Codec.decodeCoreSafe entry above, captain decision A (key lz77-extension-bound-mutants,
-2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "validateOverflowLz77Tokens"
-descriptor = "([BIII)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [240]
-description = "Replaced long addition with subtraction"
-kind = "equivalent"
-checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
-justification = """The match-extension bound (long) matchLength + extension > size - produced becomes
-matchLength - extension > the remaining output. An iteration then passes only while the previous sum
-is at most that remainder plus 255, so the finished match length is at most the remainder plus 510
-and, for declared sizes below 2^31 - 511 bytes, never wraps. The match check after the loop
-(matchLength > size - produced) refuses every frame the original refuses inside the loop, with the
-same IllegalStateException and before the destination is reserved, at most two extension bytes later.
-Valid frames take identical steps, and no byte is exposed while extension bytes are read. Cost differs
-only on such corrupt frames, by the extra extension bytes read inside the stored region before the
-refusal. Same bound and same argument as the SirixLZ77Codec.decodeCoreSafe entry above, captain
-decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind"
-method = "validateOverflowLz77Tokens"
-descriptor = "([BIII)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [243]
-description = "Replaced integer subtraction with addition"
-kind = "equivalent"
-checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
-justification = """The match-extension bound matchLength + extension > size - produced becomes
-matchLength + extension > size + produced, which is looser by twice the output produced so far. The
-finished match length is then at most size + produced, so for declared sizes below (2^31 - 1) / 3 no
-length or sum the following checks compute can wrap, and the match check after the loop
-(matchLength > size - produced) refuses every frame the original refuses inside the loop, with the
-same IllegalStateException and before the destination is reserved. Valid frames take identical steps,
-and no byte is exposed while extension bytes are read. Cost differs only on such corrupt frames, by
-the extra extension bytes read inside the stored region before the refusal. Same bound and same
-argument as the SirixLZ77Codec.decodeCoreSafe entry above, captain decision A (key
-lz77-extension-bound-mutants, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.page.PageKind"

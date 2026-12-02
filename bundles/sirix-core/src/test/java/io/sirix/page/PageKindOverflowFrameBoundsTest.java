@@ -278,6 +278,36 @@ final class PageKindOverflowFrameBoundsTest {
   }
 
   @Test
+  void minimumLengthRunsRemainReadableInEveryRunOpcodeForm() throws Exception {
+    // FMT-216's opcode table is the oracle: 80/ff02 (zero-run) and 80/fd02 (Byte-run)
+    // produce two zeros; c02a/fe022a produce two copies of 2a. A reader treating 80 as a
+    // literal opcode or refusing a count of exactly two must reject these valid images.
+    for (final String[] fixture : new String[][] {{"0", "80", "0000"}, {"0", "ff02", "0000"}, {"2", "80", "0000"},
+        {"2", "fd02", "0000"}, {"2", "c02a", "2a2a"}, {"2", "fe022a", "2a2a"}}) {
+      final int codec = Integer.parseInt(fixture[0]);
+      for (final int flags : new int[] {1, 3}) {
+        // Check a standalone run and one between literals: neither output length nor surrounding
+        // payload bytes may depend on the opcode form used to encode the same two-byte run.
+        for (final boolean surrounded : new boolean[] {false, true}) {
+          final byte[] tokens = HexFormat.of()
+                                         .parseHex(surrounded
+                                             ? "012a2b" + fixture[1] + "012c2d"
+                                             : fixture[1]);
+          final byte[] expected = HexFormat.of()
+                                           .parseHex(surrounded
+                                               ? "2a2b" + fixture[2] + "2c2d"
+                                               : fixture[2]);
+          final byte[] wire = image(flags, expected.length, codec, tokens);
+          for (final OverflowPage page : new OverflowPage[] {readThroughThePersister(wire), readScanningFirst(wire)}) {
+            assertArrayEquals(expected, page.getDataBytes(), HexFormat.of().formatHex(wire));
+            assertEquals(flags == 3, page.isProjectionPayload());
+          }
+        }
+      }
+    }
+  }
+
+  @Test
   void aFrameWhoseMarkerDoesNotMatchItsCodecIsRefused() throws Exception {
     // Codec 0 (zero-run, marker ff) carrying the Byte-run marker fe.
     assertRefused("090003" + "40000000" + "03000000" + "00" + "fe40be");
