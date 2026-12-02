@@ -19,11 +19,15 @@ import io.sirix.io.DurableFiles;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.Encryptor;
 import io.sirix.io.IOStorage;
+import io.sirix.io.PageHasher;
 import io.sirix.io.StorageType;
 import io.sirix.io.ram.RAMStorage;
 import io.sirix.io.SuperblockValidator;
 import io.sirix.utils.SirixFiles;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.UUID;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,11 +45,14 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.extension.TestExecutionExceptionHandler;
 import org.mockito.MockedStatic;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -62,6 +69,7 @@ import static io.sirix.access.InMemoryLifetimeFixture.createResource;
 import static io.sirix.access.InMemoryLifetimeFixture.open;
 import static io.sirix.access.InMemoryLifetimeFixture.resourceNames;
 import static io.sirix.access.InMemoryLifetimeFixture.valueAt;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -72,9 +80,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.times;
 
 /**
  * TXN-405 (spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement): a replacement
@@ -99,6 +110,27 @@ final class ResourceReplacementTest {
 
   @TempDir
   private Path databasePath;
+
+  private String interruptedPublishBeforeRecovery = "";
+
+  private int diagnosticRevisions = 1;
+
+  @RegisterExtension
+  final TestExecutionExceptionHandler recoveryDiagnostics = (context, failure) -> {
+    if (!interruptedPublishBeforeRecovery.isEmpty()) {
+      System.err.println("Interrupted publication failed: " + context.getDisplayName() + "\n"
+          + interruptedPublishBeforeRecovery + "After recovery attempt:\n" + recoveryDiskFacts());
+      // Preserve the refusal's key/declared-length message, causes and suppressed failures.
+      failure.printStackTrace(System.err);
+    }
+    throw failure;
+  };
+
+  @BeforeEach
+  void canonicalizeFixtureRoot() throws IOException {
+    // Production canonicalizes resource parents; aliases such as macOS /var must match too.
+    databasePath = databasePath.toRealPath();
+  }
 
   /** Clause 1: the target holds the staged content with a history of its own after the publish. */
   @Test
@@ -701,7 +733,9 @@ final class ResourceReplacementTest {
             }
             throw new IOException("injected rename failure");
           });
-          assertThrows(SirixIOException.class, replacement::publish);
+          assertAll(() -> assertThrows(SirixIOException.class, replacement::publish),
+              () -> files.verify(() -> DurableFiles.rename(eq(from), any(Path.class)),
+                  atLeastOnce().description("the rename injection never ran")));
         }
       }
       assertEquals(Set.of(TARGET), resourceNames(database));
@@ -729,7 +763,13 @@ final class ResourceReplacementTest {
         try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
           files.when(() -> DurableFiles.rename(any(Path.class), eq(resourceDirectory(TARGET))))
                .thenThrow(publicationFailure, restorationFailure);
-          final SirixIOException failure = assertThrows(SirixIOException.class, replacement::publish);
+          final SirixIOException failure;
+          try {
+            failure = assertThrows(SirixIOException.class, replacement::publish);
+          } finally {
+            files.verify(() -> DurableFiles.rename(any(Path.class), eq(resourceDirectory(TARGET))),
+                times(2).description("publication and restoration injections must both run"));
+          }
           assertSame(publicationFailure, failure.getCause(), "retain the original publication failure");
           assertEquals(1, failure.getSuppressed().length, "retain the subsequent restoration failure too");
           assertSame(restorationFailure, failure.getSuppressed()[0].getCause());
@@ -770,7 +810,9 @@ final class ResourceReplacementTest {
                  }
                  throw new IOException("injected paired source move failure");
                });
-          assertThrows(SirixIOException.class, replacement::publish);
+          assertAll(() -> assertThrows(SirixIOException.class, replacement::publish),
+              () -> files.verify(() -> DurableFiles.rename(resourceDirectory(staged), resourceDirectory(TARGET)),
+                  atLeastOnce().description("the paired source-move injection never ran")));
         }
       }
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
@@ -818,7 +860,18 @@ final class ResourceReplacementTest {
           files.when(
               () -> DurableFiles.rename(resourceDirectory(TARGET + "$derived"), resourceDirectory(staged + "$derived")))
                .thenThrow(rollbackFailure);
-          final SirixIOException failure = assertThrows(SirixIOException.class, replacement::publish);
+          final SirixIOException failure;
+          try {
+            failure = assertThrows(SirixIOException.class, replacement::publish);
+          } finally {
+            assertAll(
+                () -> files.verify(() -> DurableFiles.rename(resourceDirectory(staged), resourceDirectory(TARGET)),
+                    atLeastOnce().description("the source-move injection never ran")),
+                () -> files.verify(
+                    () -> DurableFiles.rename(resourceDirectory(TARGET + "$derived"),
+                        resourceDirectory(staged + "$derived")),
+                    atLeastOnce().description("the companion rollback injection never ran")));
+          }
           assertSame(sourceFailure, failure.getCause());
           assertEquals(1, failure.getSuppressed().length, "the failed rollback must remain diagnosable");
           assertSame(rollbackFailure, failure.getSuppressed()[0].getCause());
@@ -906,7 +959,10 @@ final class ResourceReplacementTest {
             Files.write(call.getArgument(0, Path.class), partial.getBytes(StandardCharsets.UTF_8));
             throw crash;
           });
-      assertThrows(AssertionError.class, () -> ReplacementNames.writePublishMarker(staged, TARGET));
+      assertAll(() -> assertThrows(AssertionError.class, () -> ReplacementNames.writePublishMarker(staged, TARGET)),
+          () -> files.verify(() -> Files.writeString(any(Path.class), any(CharSequence.class),
+              eq(StandardCharsets.UTF_8), any(OpenOption[].class)),
+              atLeastOnce().description("the torn decision-write injection never ran")));
     }
     assertSurvivesReopen(OLD, 1);
     assertNoLeftovers();
@@ -923,7 +979,9 @@ final class ResourceReplacementTest {
         try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
           files.when(() -> DurableFiles.forceFile(any(Path.class)))
                .thenThrow(new SirixIOException("injected decision barrier failure"));
-          assertThrows(SirixIOException.class, replacement::publish);
+          assertAll(() -> assertThrows(SirixIOException.class, replacement::publish),
+              () -> files.verify(() -> DurableFiles.forceFile(any(Path.class)),
+                  atLeastOnce().description("the decision-barrier injection never ran")));
         }
         try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
           assertEquals(OLD, firstValue(session), "the decision was not durable, so publication must not begin");
@@ -947,7 +1005,9 @@ final class ResourceReplacementTest {
         try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
           files.when(() -> DurableFiles.syncDirectory(published))
                .thenThrow(new SirixIOException("injected published marker barrier failure"));
-          assertThrows(SirixIOException.class, replacement::publish);
+          assertAll(() -> assertThrows(SirixIOException.class, replacement::publish),
+              () -> files.verify(() -> DurableFiles.syncDirectory(published),
+                  atLeastOnce().description("the published-marker barrier injection never ran")));
         }
       }
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
@@ -964,11 +1024,12 @@ final class ResourceReplacementTest {
     buildInterruptedPublish(InterruptedPublish.RECORDED_AFTER_THE_MOVE);
     try (MockedStatic<Files> files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
       files.when(() -> Files.list(dataDirectory())).thenThrow(new AccessDeniedException(dataDirectory().toString()));
-      assertThrows(SirixIOException.class, () -> {
+      assertAll(() -> assertThrows(SirixIOException.class, () -> {
         try (Database<? extends ResourceSession<?, ?>> ignored = open(Model.JSON, databasePath)) {
           throw new AssertionError("unresolved database must not be admitted");
         }
-      });
+      }), () -> files.verify(() -> Files.list(dataDirectory()),
+          atLeastOnce().description("the directory-scan injection never ran")));
     }
     assertSurvivesReopen(NEW, 1);
   }
@@ -1281,7 +1342,11 @@ final class ResourceReplacementTest {
             }
             return invocation.callRealMethod();
           });
-          assertThrows(SirixIOException.class, replacement::publish);
+          assertAll(() -> assertThrows(SirixIOException.class, replacement::publish),
+              () -> files.verify(() -> DurableFiles.rename(
+                  argThat(path -> ReplacementNames.isSupersededName(path.getFileName().toString())
+                      && !DerivedIndexMaintainer.isDerivedResourceName(path.getFileName().toString())),
+                  any(Path.class)), atLeastOnce().description("the superseded cleanup injection never ran")));
         }
       }
       try (ResourceSession<?, ?> source = database.beginResourceSession(TARGET)) {
@@ -1391,7 +1456,9 @@ final class ResourceReplacementTest {
             }
             throw new IOException("injected superseded record failure");
           });
-          assertThrows(SirixIOException.class, replacement::publish);
+          assertAll(() -> assertThrows(SirixIOException.class, replacement::publish),
+              () -> files.verify(() -> DurableFiles.replace(temporary, marker),
+                  atLeastOnce().description("the superseded-record injection never ran")));
           assertFalse(
               Files.exists(
                   resourceDirectory(replacement.stagedResourceName()).resolve(ReplacementNames.PUBLISH_MARKER_FILE)),
@@ -1536,7 +1603,9 @@ final class ResourceReplacementTest {
         try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
           files.when(() -> DurableFiles.rename(eq(staged), eq(resourceDirectory(TARGET))))
                .thenThrow(new IOException("injected publication failure"));
-          assertThrows(SirixIOException.class, replacement::publish);
+          assertAll(() -> assertThrows(SirixIOException.class, replacement::publish),
+              () -> files.verify(() -> DurableFiles.rename(eq(staged), eq(resourceDirectory(TARGET))),
+                  atLeastOnce().description("the publication injection never ran")));
         }
         assertFalse(Files.exists(staged.resolve(ReplacementNames.PUBLISH_MARKER_FILE)),
             "restoration must retract the decision before returning the failure");
@@ -1723,7 +1792,82 @@ final class ResourceReplacementTest {
       }
       case TORN_STAGED_WRITE -> truncateDataFile(staged);
     }
+    diagnosticRevisions = Math.max(1, expectedCompanionRevisions);
+    // Recovery can delete the superseded files. Retain their small raw metadata first, without
+    // opening engine readers (which could heal records or change caches). Passing cases stay silent.
+    interruptedPublishBeforeRecovery =
+        "Fixture " + state + ", target=" + target + ", encrypted=" + encrypted + ", oldCompanion=" + oldDerived
+            + ", newCompanion=" + newDerived + "\nBefore recovery:\n" + recoveryDiskFacts();
     return new BuiltPublish(state.expected, expectedCompanion, expectedCompanionRevisions);
+  }
+
+  /** Raw persisted-format diagnostics, not an alternative reader or an assertion oracle. */
+  private String recoveryDiskFacts() {
+    final StringBuilder facts = new StringBuilder();
+    try (var resources = Files.list(dataDirectory())) {
+      for (final Path resource : resources.sorted().toList()) {
+        facts.append("resource=")
+             .append(resource)
+             .append(", directory=")
+             .append(Files.isDirectory(resource))
+             .append('\n');
+        final Path data =
+            resource.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(IOStorage.FILENAME);
+        if (!Files.exists(data)) {
+          facts.append("  data file absent\n");
+          continue;
+        }
+        try {
+          final long length = Files.size(data);
+          facts.append("  data length=").append(length).append('\n');
+          final Path revisions = data.resolveSibling(IOStorage.REVISIONS_FILENAME);
+          for (int revision = 0; revision <= diagnosticRevisions; revision++) {
+            final byte[] record = readDiagnosticBytes(revisions, IOStorage.revisionsFileOffset(revision),
+                IOStorage.REVISIONS_FILE_RECORD_SIZE);
+            facts.append("  revision=").append(revision);
+            if (record.length != IOStorage.REVISIONS_FILE_RECORD_SIZE) {
+              facts.append(", short revision record: bytes=").append(record.length).append('\n');
+              continue;
+            }
+            final ByteBuffer fields = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN);
+            final long key = fields.getLong(0);
+            final long expectedHash = fields.getLong(24);
+            facts.append(", expected root key=").append(key).append(", stored hash=").append(expectedHash);
+            if (key < IOStorage.DATA_REGION_START || key > length - Integer.BYTES) {
+              facts.append(", outside data file\n");
+              continue;
+            }
+            final byte[] header = readDiagnosticBytes(data, key, Integer.BYTES);
+            if (header.length != Integer.BYTES) {
+              facts.append(", short length header: bytes=").append(header.length).append('\n');
+              continue;
+            }
+            final int declaredLength = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            facts.append(", declared length=").append(declaredLength);
+            if (declaredLength > 0 && declaredLength <= length - key - Integer.BYTES) {
+              final byte[] payload = readDiagnosticBytes(data, key + Integer.BYTES, declaredLength);
+              facts.append(", payload bytes=")
+                   .append(payload.length)
+                   .append(", actual hash=")
+                   .append(IOStorage.normalizeRevisionRootPageHash(PageHasher.computeLong(payload)));
+            }
+            facts.append('\n');
+          }
+        } catch (final IOException failure) {
+          facts.append("  diagnostic read failed: ").append(failure).append('\n');
+        }
+      }
+    } catch (final IOException failure) {
+      facts.append("directory scan failed: ").append(failure).append('\n');
+    }
+    return facts.toString();
+  }
+
+  private static byte[] readDiagnosticBytes(final Path file, final long offset, final int length) throws IOException {
+    try (InputStream input = Files.newInputStream(file)) {
+      input.skipNBytes(offset);
+      return input.readNBytes(length);
+    }
   }
 
   private CompletableFuture<String> replaceConcurrently(final Database<? extends ResourceSession<?, ?>> database,
