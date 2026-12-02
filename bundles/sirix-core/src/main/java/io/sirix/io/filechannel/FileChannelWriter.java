@@ -1227,8 +1227,8 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         }
         final long currOffset = referenceOffset;
         final long currTimestampMicros = revisionRootPage.getRevisionTimestampMicros();
-        cache.put(revisionRootPage.getRevision(), CompletableFuture.supplyAsync(
-            () -> new RevisionFileData(currOffset, CommitTimestamps.toInstant(currTimestampMicros), storedPageHash)));
+        cache.put(revisionRootPage.getRevision(), CompletableFuture.completedFuture(
+            new RevisionFileData(currOffset, CommitTimestamps.toInstant(currTimestampMicros), storedPageHash)));
         // Update the optimized revision index
         revisionIndexHolder.addRevision(currOffset, currTimestampMicros);
       }
