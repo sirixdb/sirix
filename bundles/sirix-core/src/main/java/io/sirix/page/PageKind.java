@@ -5733,32 +5733,7 @@ public enum PageKind {
     @Override
     public Page deserializePage(final ResourceConfiguration resourceConfiguration, final BytesIn<?> source,
         final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
-      final byte flags = readVersionAndFlagsAllowing(source, OVERFLOW_PAYLOAD_FLAGS);
-      final boolean projection = (flags & FLAG_OVERFLOW_PROJECTION_PAYLOAD) != 0;
-      final int length = source.readInt();
-      if (length < 0) {
-        throw new IllegalStateException("Corrupt OverflowPage length " + length);
-      }
-      if ((flags & FLAG_OVERFLOW_PAYLOAD_COMPRESSED) != 0) {
-        return deserializeCompressedOverflowPayload(source, length, projection);
-      }
-      // Corruption guard bounded by what the source actually holds, NOT by a fixed ceiling: an
-      // overflow page legitimately carries an arbitrarily large node record, so any absolute cap
-      // would reject valid committed data. A garbled length, by contrast, cannot be covered by
-      // the remaining bytes — so this catches it before the allocation without ever rejecting an
-      // intact page.
-      final long remaining = source.remaining();
-      if (length > remaining) {
-        throw new IllegalStateException(
-            "Corrupt OverflowPage length " + length + " (only " + remaining + " bytes remain in the source)");
-      }
-      final byte[] data = new byte[length];
-      source.read(data);
-
-      // Store as byte array to avoid memory leaks from Arena.global()
-      return projection
-          ? OverflowPage.forProjectionPayload(data)
-          : new OverflowPage(data);
+      return deserializeOverflowPage(source, OVERFLOW_DECODE_VALIDATED_MAX);
     }
 
     @Override
@@ -8794,10 +8769,10 @@ public enum PageKind {
    *
    * <p>
    * {@link SirixLZ77Codec#decode} requires output tail slack for native decoding, and an
-   * {@link OverflowPage} owns an exact-length heap array, so codecs 2 (byte-run) and 3 (LZ77) decode
-   * into padded native thread-local storage and copy the result into that array. Codec 0 (zero-run)
-   * decodes directly between byte arrays. Neither path wraps the output array as a heap segment; see
-   * PageLayout#getBitmapWord(byte[], int).
+   * {@link OverflowPage} owns an exact-length heap array, so a payload decodes into a padded native
+   * landing and the result is copied into that array. Only a zero-run payload (codec 0) larger than
+   * {@link #OVERFLOW_DECODE_VALIDATED_MAX} decodes directly between byte arrays. Neither path wraps
+   * the output array as a heap segment; see PageLayout#getBitmapWord(byte[], int).
    * </p>
    *
    * <p>
@@ -8881,6 +8856,82 @@ public enum PageKind {
     return true;
   }
 
+  /**
+   * Capacity of the landing a payload is decoded into on the decode-validated route. One fixed size
+   * for every payload: no stored length chooses it, so borrowing it reserves nothing a corrupt page
+   * asked for. 64 KiB is what the stored-bytes scratch above starts with, and one of the capacities
+   * the allocator lends without touching a shared counter.
+   */
+  private static final int OVERFLOW_DECODE_LANDING_BYTES = 1 << 16;
+
+  /**
+   * Largest declared decoded length whose token stream the bounds-checked decode itself validates
+   * (FMT-216): the landing less the tail slack the native decoder stores into.
+   */
+  static final int OVERFLOW_DECODE_VALIDATED_MAX =
+      OVERFLOW_DECODE_LANDING_BYTES - SirixLZ77Codec.NATIVE_OUTPUT_TAIL_SLACK;
+
+  /**
+   * Token streams scanned ahead of their decode, one per compressed payload declaring more than the
+   * landing holds. Counted unconditionally: the scan walks every token of the frame, so a counter
+   * touch per frame is not measurable beside it, and a payload within the landing never reaches it.
+   */
+  private static final LongAdder OVERFLOW_TOKEN_SCANS = new LongAdder();
+
+  /**
+   * Compressed overflow payloads whose stored token stream was scanned before its decode. A payload
+   * within {@link #OVERFLOW_DECODE_VALIDATED_MAX} is validated by the decode and adds nothing here.
+   */
+  public static long overflowTokenScans() {
+    return OVERFLOW_TOKEN_SCANS.sum();
+  }
+
+  /**
+   * Read one kind-9 body, positioned after the kind byte (FMT-216).
+   *
+   * <p>
+   * {@code decodeValidatedMax} selects how a compressed payload's token stream is verified before a
+   * destination of the declared length exists. Up to that length the bounds-checked decode verifies
+   * it, in a fixed-size landing, and the payload array is allocated once the decode has produced
+   * exactly the declared length. Beyond it the stored tokens are scanned first, without allocating or
+   * writing output. Production passes {@link #OVERFLOW_DECODE_VALIDATED_MAX}; conformance tests pass
+   * the bound of the route they exercise, a negative one to scan every payload.
+   *
+   * @throws IllegalArgumentException if {@code decodeValidatedMax} exceeds what the landing holds
+   */
+  static Page deserializeOverflowPage(final BytesIn<?> source, final int decodeValidatedMax) {
+    if (decodeValidatedMax > OVERFLOW_DECODE_VALIDATED_MAX) {
+      throw new IllegalArgumentException("decodeValidatedMax " + decodeValidatedMax + " exceeds the decode landing");
+    }
+    final byte flags = readVersionAndFlagsAllowing(source, OVERFLOW_PAYLOAD_FLAGS);
+    final boolean projection = (flags & FLAG_OVERFLOW_PROJECTION_PAYLOAD) != 0;
+    final int length = source.readInt();
+    if (length < 0) {
+      throw new IllegalStateException("Corrupt OverflowPage length " + length);
+    }
+    final byte[] data;
+    if ((flags & FLAG_OVERFLOW_PAYLOAD_COMPRESSED) != 0) {
+      data = deserializeCompressedOverflowPayload(source, length, projection, decodeValidatedMax);
+    } else {
+      // Corruption guard bounded by what the source actually holds, NOT by a fixed ceiling: an
+      // overflow page legitimately carries an arbitrarily large node record, so any absolute cap
+      // would reject valid committed data. A garbled length, by contrast, cannot be covered by
+      // the remaining bytes — so this catches it before the allocation without ever rejecting an
+      // intact page.
+      final long remaining = source.remaining();
+      if (length > remaining) {
+        throw new IllegalStateException(
+            "Corrupt OverflowPage length " + length + " (only " + remaining + " bytes remain in the source)");
+      }
+      data = new byte[length];
+      source.read(data);
+    }
+    // Store as byte array to avoid memory leaks from Arena.global()
+    return projection
+        ? OverflowPage.forProjectionPayload(data)
+        : new OverflowPage(data);
+  }
+
   private static long readOverflowCount(final byte[] frame, final int offset, final int storedLength) {
     int position = offset;
     int size = 0;
@@ -8900,7 +8951,12 @@ public enum PageKind {
     throw new IllegalStateException("Corrupt OverflowPage payload: count overflows");
   }
 
-  private static void validateOverflowPayload(final byte[] frame, final int storedLength, final int codec,
+  /**
+   * The codec frame's marker and declared size, which must be the page's decoded length.
+   *
+   * @return the offset of the frame's first token
+   */
+  private static int validateOverflowHeader(final byte[] frame, final int storedLength, final int codec,
       final int decodedLength) {
     final byte marker = switch (codec) {
       case 0 -> ZeroRunByteCodec.FRAME_MARKER;
@@ -8917,12 +8973,7 @@ public enum PageKind {
       throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " frame declares " + size
           + " bytes, the page declares " + decodedLength);
     }
-    final int position = (int) (header >>> Integer.SIZE);
-    if (codec == 3) {
-      validateOverflowLz77Tokens(frame, position, storedLength, size);
-    } else {
-      validateOverflowRunTokens(frame, position, storedLength, size, codec);
-    }
+    return (int) (header >>> Integer.SIZE);
   }
 
   private static void validateOverflowRunTokens(final byte[] frame, final int offset, final int storedLength,
@@ -9049,9 +9100,15 @@ public enum PageKind {
   /**
    * Reads a compressed {@link OverflowPage} payload back. {@code decodedLength} is the length the
    * writer recorded; the decoder must reproduce exactly that many bytes or the record is corrupt.
+   *
+   * <p>
+   * FMT-216 forbids reserving a destination of the declared length before the stored token stream is
+   * known to produce it. A payload declaring at most {@code decodeValidatedMax} bytes is verified by
+   * its bounds-checked decode, so a valid frame is walked once; a larger one has its tokens scanned
+   * first.
    */
-  private static Page deserializeCompressedOverflowPayload(final BytesIn<?> source, final int decodedLength,
-      final boolean projection) {
+  private static byte[] deserializeCompressedOverflowPayload(final BytesIn<?> source, final int decodedLength,
+      final boolean projection, final int decodeValidatedMax) {
     final int storedLength = source.readInt();
     final byte codec = source.readByte();
     final long remaining = source.remaining();
@@ -9072,7 +9129,16 @@ public enum PageKind {
     }
     source.read(in, 0, storedLength);
 
-    validateOverflowPayload(in, storedLength, codec, decodedLength);
+    final int tokens = validateOverflowHeader(in, storedLength, codec, decodedLength);
+    if (decodedLength <= decodeValidatedMax) {
+      return decodeValidatedOverflowPayload(in, storedLength, codec, decodedLength);
+    }
+    OVERFLOW_TOKEN_SCANS.increment();
+    if (codec == 3) {
+      validateOverflowLz77Tokens(in, tokens, storedLength, decodedLength);
+    } else {
+      validateOverflowRunTokens(in, tokens, storedLength, decodedLength, codec);
+    }
 
     final byte[] data = new byte[decodedLength];
     final int produced;
@@ -9107,9 +9173,40 @@ public enum PageKind {
       throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " produced " + produced
           + " bytes, expected " + decodedLength);
     }
-    return projection
-        ? OverflowPage.forProjectionPayload(data)
-        : new OverflowPage(data);
+    return data;
+  }
+
+  /**
+   * Decode a frame whose header already declares {@code decodedLength}, at most
+   * {@link #OVERFLOW_DECODE_VALIDATED_MAX}, and let the decode be its validation.
+   *
+   * <p>
+   * Each decoder bounds every token, span, count and match by the stored frame and by the size the
+   * frame declares, and refuses a frame that does not produce exactly that size. Scanning the same
+   * tokens first would walk a valid frame twice, which cost the short cold reads of the native gate 2
+   * to 11 %. The landing is borrowed at one fixed size and holds no payload a caller can see; the
+   * payload array is allocated only after the decode has returned, so a refused frame reserves
+   * nothing of the length it declared.
+   */
+  private static byte[] decodeValidatedOverflowPayload(final byte[] in, final int storedLength, final int codec,
+      final int decodedLength) {
+    final ScratchLease lease = OVERFLOW_DECODE_NATIVE.get().acquire(OVERFLOW_DECODE_LANDING_BYTES, ScratchUse.CODEC);
+    try {
+      final MemorySegment landing = lease.segment();
+      switch (codec) {
+        case 0 -> ZeroRunByteCodec.decode(in, 0, storedLength, landing, 0L);
+        case 2 -> ByteRunCodec.decode(in, 0, storedLength, landing, 0L);
+        // decodeChecked, not decode: these bytes come from disk, and decode is a trusted-frame
+        // entry point that would read the scratch tail as payload. The fast decoder is kept —
+        // decodeChecked carries its bounds inside the same native loop.
+        default -> SirixLZ77Codec.decodeChecked(in, 0, storedLength, landing, 0L);
+      }
+      final byte[] data = new byte[decodedLength];
+      MemorySegment.copy(landing, ValueLayout.JAVA_BYTE, 0L, data, 0, decodedLength);
+      return data;
+    } finally {
+      lease.close();
+    }
   }
 
   /**

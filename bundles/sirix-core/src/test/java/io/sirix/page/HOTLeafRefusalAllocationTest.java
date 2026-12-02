@@ -135,6 +135,67 @@ final class HOTLeafRefusalAllocationTest {
     }
   }
 
+  /**
+   * FMT-216: a reader may verify a token stream by decoding it into scratch no stored length sizes,
+   * and "MUST then reserve the payload destination only after that decode has produced exactly the
+   * declared length". This reader does so for a payload its 64 KiB landing holds. Each pair below
+   * carries the same single literal token, which produces one byte; one frame declares 64 bytes and
+   * the other 65,472, the most the landing holds. Only a destination reserved ahead of the refusal
+   * could make the larger declaration cost more.
+   */
+  @Test
+  void refusingAPayloadWithinTheDecodeLandingAllocatesIndependentlyOfItsDeclaredSize() throws IOException {
+    final var platform = ManagementFactory.getThreadMXBean();
+    assumeTrue(platform instanceof ThreadMXBean);
+    final ThreadMXBean bean = (ThreadMXBean) platform;
+    assumeTrue(bean.isThreadAllocatedMemorySupported());
+    bean.setThreadAllocatedMemoryEnabled(true);
+    Allocators.getInstance().init(1L << 30);
+    final long thread = Thread.currentThread().threadId();
+    final ResourceConfiguration config =
+        new ResourceConfiguration.Builder("overflow-landing-refusal").versioningApproach(VersioningType.FULL).build();
+    final int landing = (1 << 16) - SirixLZ77Codec.NATIVE_OUTPUT_TAIL_SLACK;
+    final byte[] landingCount = {(byte) 0xc0, (byte) 0xff, 0x03};
+    for (final int flags : new int[] {1, 3}) {
+      for (final int codec : new int[] {0, 2, 3}) {
+        // Run codecs: opcode 00 is a literal run of one byte. LZ77: literal length one in the upper
+        // nibble, and the frame ends where the match distance would have to follow.
+        final byte[] tokens = codec == 3
+            ? new byte[] {0x10, 0x2a}
+            : new byte[] {0x00, 0x2a};
+        final long extra =
+            refusalBytes(config, shortOverflowPayload(flags, codec, landing, landingCount, tokens), bean, thread)
+                - refusalBytes(config, shortOverflowPayload(flags, codec, 64, new byte[] {0x40}, tokens), bean, thread);
+        assertTrue(extra < 1024, "refusing the landing-sized frame allocated " + extra
+            + " more bytes than refusing the 64-byte frame, codec=" + codec + ", flags=" + flags);
+      }
+    }
+  }
+
+  /**
+   * Compressed {@link io.sirix.page.OverflowPage} image whose frame is the codec's marker,
+   * {@code sizeVarint} and {@code tokenBytes}: page and frame agree on {@code declared} bytes.
+   */
+  private static byte[] shortOverflowPayload(final int flags, final int codec, final int declared,
+      final byte[] sizeVarint, final byte[] tokenBytes) {
+    final int storedLength = 1 + sizeVarint.length + tokenBytes.length;
+    final ByteBuffer image = ByteBuffer.allocate(12 + storedLength).order(ByteOrder.LITTLE_ENDIAN);
+    image.put(PageKind.OVERFLOWPAGE.getID())
+         .put((byte) 0)
+         .put((byte) flags)
+         .putInt(declared)
+         .putInt(storedLength)
+         .put((byte) codec)
+         .put(codec == 0
+             ? ZeroRunByteCodec.FRAME_MARKER
+             : codec == 2
+                 ? ByteRunCodec.FRAME_MARKER
+                 : SirixLZ77Codec.FRAME_MARKER)
+         .put(sizeVarint)
+         .put(tokenBytes);
+    return image.array();
+  }
+
   /** Stop-bit counts of the declared sizes used above, least significant group first. */
   private static final byte[] MEBIBYTE_COUNT = {(byte) 0x80, (byte) 0x80, 0x40};
   private static final byte[] GIBIBYTE_COUNT = {(byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x04};

@@ -39,6 +39,11 @@
   scan before both destinations and limits the shared-grammar advice to decoder specialisations.
   Its documentation check follows the reported six-byte body and valid-frame path against
   FMT-216 and the shared reader's scan-before-reservation ordering; no prose-matching test is added.
+- Follow-up: scanning ahead of every decode walked each valid frame twice and cost the short cold
+  reads of the native gate 2 to 11 %. Since the
+  [double walk fix](2026-12-02-overflow-token-scan-double-walk.md) the scan runs only for a payload
+  beyond the reader's fixed decode landing; a smaller one is verified by its bounded decode, and the
+  regression test above still holds on both routes.
 - Vision check: corrupt stored bytes are refused before publication or decoded-size reservation;
   the bounded native decoder and kind-12/warm lookup paths remain intact. No default changes.
   End-to-end latency and mutation verification belong to the outer pipeline.

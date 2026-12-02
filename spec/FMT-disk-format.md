@@ -457,7 +457,7 @@ The measured operations allocate zero bytes.
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`OVERFLOWPAGE`; [ZeroRunByteCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/ZeroRunByteCodec.java); [ByteRunCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/ByteRunCodec.java); [SirixLZ77Codec.java](../bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77Codec.java)
 - **Verified by:** [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java); [ByteRunCodecTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ByteRunCodecTest.java); [ZeroRunByteCodecTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ZeroRunByteCodecTest.java) **Planned:** ProjectionOverflowFormatConformance for every codec and raw/compressed projection and ordinary frame.
 - **Evidence class:** code+test (source inspection of envelope and selected length checks)
-- **Gap/note:** Local fixtures attest to the envelope and length checks, the three accept-fixtures of the acceptance criteria and the enumerated rejections, including after decode-scratch reuse. Every codec now bounds literal, extension and repeat spans by the declared stored length and refuses byte-run counts below two, zero repeat bytes in nonzero repeat runs and the unassigned opcode; the run codecs additionally require exact frame consumption, which the LZ77 grammar does not admit because its trailing literal-only token may go unread. Before reserving either destination, the shared overflow reader corroborates the codec size against the outer decoded length and scans the stored token stream without allocating or writing output. This scan skips literal bytes, validates literal and extension spans, run counts and repeat bytes, and LZ77 match lengths and distances against output validated so far; it requires the produced length to equal the declared length. LZ77 overflow frames take a bounds-checked native entry point whose input checks are compiled into the same loop as the trusted one, so stored bytes never reach an unbounded input loop and a valid frame keeps native decode speed; the Java decoder gives the same refusals where the bundled library is absent. The bounded decoders retain their own checks after the pre-allocation token scan. The full rejection matrix still needs default-lane evidence.
+- **Gap/note:** Local fixtures attest to the envelope and length checks, the three accept-fixtures of the acceptance criteria and the enumerated rejections, including after decode-scratch reuse. Every codec now bounds literal, extension and repeat spans by the declared stored length and refuses byte-run counts below two, zero repeat bytes in nonzero repeat runs and the unassigned opcode; the run codecs additionally require exact frame consumption, which the LZ77 grammar does not admit because its trailing literal-only token may go unread. Before reserving a destination, the shared overflow reader corroborates the codec size against the outer decoded length. A payload declaring at most 65,472 bytes is then verified by its bounded decode: it decodes into a fixed 64 KiB landing borrowed from the allocator, whose size no stored length chooses, and the payload array is allocated only after the decode has produced exactly the declared length. A larger payload has its stored token stream scanned first, without allocating or writing output. This scan skips literal bytes, validates literal and extension spans, run counts and repeat bytes, and LZ77 match lengths and distances against output validated so far; it requires the produced length to equal the declared length. The scan ran ahead of every decode until the 2026-12-02 native+PGO gate: walking a valid frame twice cost the short cold reads 2 to 11 %. LZ77 overflow frames take a bounds-checked native entry point whose input checks are compiled into the same loop as the trusted one, so stored bytes never reach an unbounded input loop and a valid frame keeps native decode speed; the Java decoder gives the same refusals where the bundled library is absent. The bounded decoders retain their own checks after the pre-allocation token scan. The full rejection matrix still needs default-lane evidence.
 
 Kind 9 MUST start with `[kind=0x09][V0=0x00][flags:u8]`.
 Flag `0x01` selects an outer codec. Flag `0x02` marks a typed
@@ -517,10 +517,16 @@ Before reserving a destination based on the decoded length,
 the reader MUST verify that the token stream within the stored
 region can produce that exact length. A reader MAY instead
 grow storage as it validates tokens, bounded by the output
-validated so far. In both cases the reader MUST enforce any
-limit specified by the owning payload format, and MUST reject
-malformed or truncated tokens and decoded-length mismatches
-before exposing payload bytes.
+validated so far. A reader MAY also verify by decoding, with
+every bound of this requirement enforced, into scratch storage
+whose size no stored length determines. It MUST then reserve
+the payload destination only after that decode has produced
+exactly the declared length, and a declared length that does
+not fit the scratch MUST be verified in one of the first two
+ways. In every case the reader MUST enforce any limit specified
+by the owning payload format, and MUST reject malformed or
+truncated tokens and decoded-length mismatches before exposing
+payload bytes.
 
 **Acceptance criteria.** Pin the kind-9 envelope and decoding
 with independently supplied payload bytes. The following are
@@ -543,6 +549,11 @@ compressed projection frame. Check the same malformed spans
 with heap and segment inputs, including after scratch reuse.
 Allocation evidence checks that an impossible decoded size is
 rejected without reserving a destination of the declared size.
+A reader that verifies in more than one way MUST meet every
+criterion above in each of them, with the same accepted and
+rejected token forms. Work evidence checks that a valid frame
+verified by its decode is walked once: no token scan precedes
+that decode, and a frame beyond the scratch is scanned.
 
 ### FMT-217 — HOT and projection writer conformance
 

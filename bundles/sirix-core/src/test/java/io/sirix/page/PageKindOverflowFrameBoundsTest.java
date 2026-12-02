@@ -30,15 +30,56 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * decoded length as i32 LE and, for a compressed payload, the stored length as i32 LE, the codec ID
  * and the codec frame. Zero-run opcodes {@code 80..fe} produce opcode minus {@code 80} plus two
  * zero bytes, so {@code fe} is the longest short run, 128 bytes.
+ *
+ * <p>
+ * FMT-216 lets a reader verify a token stream in more than one way and requires the same accepted
+ * and rejected forms in each. This reader has two: a payload within its fixed decode landing is
+ * verified by the bounded decode, a larger one is scanned before any reservation. Every fixture
+ * below is therefore read both ways.
  */
 final class PageKindOverflowFrameBoundsTest {
 
   private static final ResourceConfiguration CONFIG =
       new ResourceConfiguration.Builder("overflow-frame-bounds").build();
 
+  /** The specification's zero-run accept-fixture: 64 zero bytes behind one short run. */
+  private static final byte[] VALID = HexFormat.of().parseHex("090003400000000300000000ff40be");
+
+  /** The page reader as production calls it: the reader picks the route from the declared length. */
+  private static OverflowPage readThroughThePersister(final byte[] image) throws Exception {
+    return (OverflowPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(image),
+        SerializationType.DATA);
+  }
+
+  /**
+   * The same image with its token stream scanned before anything is decoded, whatever it declares.
+   */
+  private static OverflowPage readScanningFirst(final byte[] image) {
+    final ByteArrayBytesIn source = new ByteArrayBytesIn(image);
+    assertEquals(PageKind.OVERFLOWPAGE.getID(), source.readByte());
+    return (OverflowPage) PageKind.deserializeOverflowPage(source, -1);
+  }
+
+  /** Read an image both ways; the two routes must publish the same payload and payload mode. */
   private static OverflowPage read(final String hex) throws Exception {
-    return (OverflowPage) new PagePersister().deserializePage(CONFIG,
-        new ByteArrayBytesIn(HexFormat.of().parseHex(hex)), SerializationType.DATA);
+    final byte[] image = HexFormat.of().parseHex(hex);
+    final OverflowPage page = readThroughThePersister(image);
+    final OverflowPage scanned = readScanningFirst(image);
+    assertArrayEquals(page.getDataBytes(), scanned.getDataBytes(), hex);
+    assertEquals(page.isProjectionPayload(), scanned.isProjectionPayload(), hex);
+    return page;
+  }
+
+  /**
+   * Both routes must refuse the image, and a refusal must leave the reader usable: the next valid
+   * payload on the same thread decodes, so no route keeps its scratch borrowed after refusing.
+   */
+  private static void assertRefused(final String hex) throws Exception {
+    final byte[] image = HexFormat.of().parseHex(hex);
+    assertThrows(IllegalStateException.class, () -> readThroughThePersister(image), hex);
+    assertArrayEquals(new byte[64], readThroughThePersister(VALID).getDataBytes(), hex);
+    assertThrows(IllegalStateException.class, () -> readScanningFirst(image), hex);
+    assertArrayEquals(new byte[64], readScanningFirst(VALID).getDataBytes(), hex);
   }
 
   /** An LZ77 nibble extension of the given total: bytes of 255 until a byte below it, included. */
@@ -130,13 +171,13 @@ final class PageKindOverflowFrameBoundsTest {
   }
 
   @Test
-  void aFrameDeclaringMoreThanItsTokensCanProduceIsRefusedBeforeDecoding() {
+  void aFrameDeclaringMoreThanItsTokensCanProduceIsRefusedBeforeDecoding() throws Exception {
     // Sirix LZ77: one token byte can produce at most 255 bytes, and the frame declares 300.
-    assertThrows(IllegalStateException.class, () -> read("090003" + "2c010000" + "04000000" + "03" + "fdac0210"));
+    assertRefused("090003" + "2c010000" + "04000000" + "03" + "fdac0210");
   }
 
   @Test
-  void tokenValidationRefusesEveryMalformedCodecOnBothOverflowRoutes() {
+  void tokenValidationRefusesEveryMalformedCodecOnBothOverflowRoutes() throws Exception {
     for (final int flags : new int[] {1, 3}) {
       for (final String body : new String[] {"00ff40", "00ff403f", "00ff40002a", "00ff40ff01", "00ff40ff8000",
           "00ff40ff8080808080", "00ff40ff8080808008", "00ff40bf", "00ff40be00", "00ff40ff", "00ff40ff41", "02fe40",
@@ -145,9 +186,7 @@ final class PageKindOverflowFrameBoundsTest {
           "03fd40f0", "03fd40f0ff", "03fd40f032", "03fd40702a", "03fd40102a", "03fd40102a0000", "03fd40102a0200",
           "03fd401f2a0100", "03fd401f2a0100ff", "03fd401f2a01002d", "03fd40102a0100"}) {
         final int stored = body.length() / 2 - 1;
-        final String image =
-            "0900" + String.format("%02x", flags) + "40000000" + String.format("%02x000000", stored) + body;
-        assertThrows(IllegalStateException.class, () -> read(image), image);
+        assertRefused("0900" + String.format("%02x", flags) + "40000000" + String.format("%02x000000", stored) + body);
       }
     }
   }
@@ -239,9 +278,55 @@ final class PageKindOverflowFrameBoundsTest {
   }
 
   @Test
-  void aFrameWhoseMarkerDoesNotMatchItsCodecIsRefused() {
+  void aFrameWhoseMarkerDoesNotMatchItsCodecIsRefused() throws Exception {
     // Codec 0 (zero-run, marker ff) carrying the Byte-run marker fe.
-    assertThrows(IllegalStateException.class, () -> read("090003" + "40000000" + "03000000" + "00" + "fe40be"));
+    assertRefused("090003" + "40000000" + "03000000" + "00" + "fe40be");
+  }
+
+  /**
+   * FMT-216 note: this reader's decode landing holds payloads of up to 65,472 bytes, 64 KiB less the
+   * 64 bytes the native decoder stores past its output. A payload of exactly that size and one a byte
+   * larger sit on either side of the two verification routes, and every codec must read both back: a
+   * zero run, a repeated-byte run, and one LZ77 literal followed by a match at distance one.
+   */
+  @Test
+  void payloadsOnEitherSideOfTheDecodeLandingReadBackOnEveryCodec() throws Exception {
+    final int landing = (1 << 16) - SirixLZ77Codec.NATIVE_OUTPUT_TAIL_SLACK;
+    for (final int size : new int[] {landing - 1, landing, landing + 1}) {
+      final byte[] zeros = new byte[size];
+      final byte[] repeated = new byte[size];
+      Arrays.fill(repeated, (byte) 0x2a);
+      for (final int flags : new int[] {1, 3}) {
+        final byte[] count = stopBits(size);
+        final byte[] zeroRun = new byte[1 + count.length];
+        zeroRun[0] = (byte) 0xff;
+        System.arraycopy(count, 0, zeroRun, 1, count.length);
+        assertArrayEquals(zeros, readThroughThePersister(image(flags, size, 0, zeroRun)).getDataBytes());
+        final byte[] byteRun = new byte[2 + count.length];
+        byteRun[0] = (byte) 0xfe;
+        System.arraycopy(count, 0, byteRun, 1, count.length);
+        byteRun[1 + count.length] = 0x2a;
+        assertArrayEquals(repeated, readThroughThePersister(image(flags, size, 2, byteRun)).getDataBytes());
+        // One literal, then a match of the remaining bytes: nibble 15 plus the four-byte minimum.
+        final byte[] lz77 = HexFormat.of().parseHex("1f2a0100" + extension(size - 1 - 19));
+        assertArrayEquals(repeated, readThroughThePersister(image(flags, size, 3, lz77)).getDataBytes());
+      }
+    }
+  }
+
+  /**
+   * The route bound is the reader's to raise only as far as its landing reaches: a larger one would
+   * hand the bounded decode a payload its fixed landing cannot hold.
+   */
+  @Test
+  void aDecodeBoundBeyondTheLandingIsRefused() {
+    final ByteArrayBytesIn source = new ByteArrayBytesIn(Arrays.copyOfRange(VALID, 1, VALID.length));
+    assertArrayEquals(new byte[64], ((OverflowPage) PageKind.deserializeOverflowPage(source,
+        PageKind.OVERFLOW_DECODE_VALIDATED_MAX)).getDataBytes());
+    source.position(0);
+    assertThrows(IllegalArgumentException.class,
+        () -> PageKind.deserializeOverflowPage(source, PageKind.OVERFLOW_DECODE_VALIDATED_MAX + 1));
+    assertEquals(0, source.position(), "refused before reading the page");
   }
 
   /**

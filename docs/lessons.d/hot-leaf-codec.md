@@ -203,16 +203,23 @@ bytes past the stored length.
 Hardening one codec and leaving its siblings is not a partial fix but no
 fix, because the codec id is attacker-chosen.
 Two declared lengths agreeing is not a producible length, and neither is a
-declared length with some tokens after it. FMT-216 requires a scan of the actual
-stored token stream before reserving either heap or native decoded storage.
-After checking header agreement, validate literal spans, run counts and repeat
-bytes, LZ77 extensions and match distances, and require exact declared output
-production without allocating or writing output. Apply this boundary to codecs
+declared length with some tokens after it. FMT-216 requires the actual stored
+token stream to be verified before a destination sized by a stored length is
+reserved, heap or native. After checking header agreement, validate literal
+spans, run counts and repeat bytes, LZ77 extensions and match distances, and
+require exact declared output production. Apply this boundary to codecs
 0, 2 and 3 on both ordinary and projection overflow reads. A theoretical
 expansion ceiling cannot establish what the actual tokens produce: six zero
 token bytes encode only three one-byte literals, even when both headers declare
-a gibibyte. Keep the decoder's own bounds after the scan. See the
+a gibibyte. See the
 [token preallocation postmortem](postmortems/2026-11-28-overflow-token-preallocation.md).
+Verifying is not the same as scanning first. A scan that allocates and writes
+nothing is one way; a bounded decode into scratch that no stored length sizes
+is another, with the destination allocated only after the decode has produced
+the declared length. Where both exist, give a valid frame the one that walks
+its tokens once: a scan ahead of a decoder that enforces the same bounds reads
+every token twice, on every read. See the
+[double walk postmortem](postmortems/2026-12-02-overflow-token-scan-double-walk.md).
 Bound a running length BEFORE adding to it, against the output still owed and
 in a wider type than the length: adding first and testing afterwards survives
 only on the headroom an unsigned type happens to have, and the same shape in
@@ -227,7 +234,8 @@ decoder either: that pays for safety in latency the change was measured not
 to spend. Put the bounds inside the fast loop and select them at compile
 time, the way LZ4 specialises one decode body into its safe and fast
 entry points. Share the decode body between guarded and trusted
-specialisations; this does not replace the separate pre-allocation token scan.
+specialisations; a payload too large for the fixed decode scratch still needs
+the separate pre-allocation token scan.
 The scan and decoders must enforce the same format rules, including the
 run codecs' exact consumption and LZ77's permitted unread terminal token.
 Exercise valid and malformed frames through both checks to detect drift.

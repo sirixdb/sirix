@@ -23,6 +23,7 @@ import io.sirix.index.projection.ProjectionColumnStore;
 import io.sirix.index.projection.ProjectionIndexHOTStorage;
 import io.sirix.index.projection.ProjectionRecordKeySet;
 import io.sirix.page.ChunkedBodyConfig;
+import io.sirix.page.PageKind;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.settings.VersioningType;
@@ -348,6 +349,16 @@ public final class EngineWorkCounters {
 
   /** The benchmark runner's {@code # chunked:} line. */
   public static final List<WorkCounter> CHUNKED_BODIES = List.of(LAZY_LOADS, CHUNK_MATERIALIZATIONS, EAGER_FALLBACKS);
+
+  // ===== Overflow payload decode ============================================
+
+  /**
+   * Compressed overflow payloads whose stored tokens were scanned ahead of their decode. A payload
+   * within the reader's decode landing is verified by the decode itself (FMT-216), so this stays zero
+   * for it; a payload beyond the landing counts one.
+   */
+  public static final WorkCounter OVERFLOW_TOKEN_SCANS = WorkCounter.alwaysOn("overflow.tokenScans",
+      "one compressed overflow payload's token stream scanned before its decode", PageKind::overflowTokenScans);
 
   // ===== Transaction intent log =============================================
 

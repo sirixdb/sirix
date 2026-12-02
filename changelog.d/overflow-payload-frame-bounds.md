@@ -14,7 +14,9 @@ section: Fixed
   Previously a projection or ordinary overflow page whose frame asked for more bytes than it carried
   decoded successfully and published bytes left in the decode scratch by an earlier payload, and a
   frame declaring a gibibyte in both headers reserved it before the decoder could refuse.
-  A token-only scan validates exact production before reservation, skipping literal bytes without
+  A payload of up to 65,472 bytes is verified by its bounded decode, in a fixed 64 KiB landing, and
+  its array is allocated only once the decode has produced the declared length, so a valid payload
+  is walked once. A larger payload has its tokens scanned first, skipping literal bytes without
   copying them. The native LZ77 decoder retains its second entry point that carries
   these input bounds inside the same vectorised loop, selected at compile time, so a valid payload
   still decodes natively and a corrupt one is refused rather than decoded. Platforms without the
