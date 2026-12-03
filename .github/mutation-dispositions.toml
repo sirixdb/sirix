@@ -309,6 +309,38 @@ kind = "equivalent"
 checked_at = "cd2527684cada0f2461723e1de3a13ecc62c30cc"
 justification = "REST-210 / Vert.x Route handler contract: database-only JSON PUT receives a non-null RoutingContext. The coroutineHandler bridge has already called ctx.vertx() on this same immutable captured reference before invoking the route lambda. A null callback argument cannot reach this generated assertion even through the bridge. Removing it preserves all request handling and errors and changes no allocation, IO or traversal. The real-router HTTP tests execute the corresponding named and database-only routes."
 
+# HOT leaf packed bodies (FMT-210..217): HOTLeafBody. Cost exception per CONV-201 (captain, 2026-11-21).
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "differingBit"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [27]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "48d3fe9efdfbe9031ce1faea43eb71ff2e749570"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time
+step. The single input is a common tail length end that is a multiple of 8 with no difference found
+before it: the mutant runs one more iteration at pos == end. keyTailWord pads bytes beyond a key with
+zeros, so for equal lengths both words are zero and the loop ends as before (-1); for unequal lengths
+the existing Math.min caps the returned bit at end * 8, the original's result. That iteration is the one
+extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "readWord"
+descriptor = "(II)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [61]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "48d3fe9efdfbe9031ce1faea43eb71ff2e749570"
+justification = """The shift count 48 - i * 8 becomes 48 + i * 8, where i is 0 or 4 at this statement. For
+i = 0 both are 48. For i = 4 the original shifts by 16 and the mutant by 80; the JLS masks a long
+shift count to its low six bits (80 & 63 = 16), so both execute the identical shift. Results, errors and
+cost are the same for every input."""
+
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractHeadHandler"
 method = "head"
@@ -604,6 +636,854 @@ description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpre
 kind = "equivalent"
 checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
 justification = """TXN-613 CLI reporting: This internal CLI formatter receives only backup/restore summaries: each derived resourceName is Path.getFileName().toString() for an existing resource directory and cannot be null. Null names cannot be supplied through either public command. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
+
+# FMT-216 overflow frame decoders: diagnostic text of a refusal.
+
+[[mutant]]
+class = "io.sirix.page.ByteRunCodec"
+method = "decode"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [93]
+description = "Replaced long subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutated subtraction only computes the remaining output size printed in the
+IllegalStateException message when a frame declares more bytes than the output holds. The refusal
+condition on the line before is unchanged, so the same frames are refused with the same exception
+type before anything is written; only the message text differs, which no contract specifies."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeChecked"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [90]
+description = "Replaced long subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutated subtraction only computes the remaining output size printed in the
+IllegalStateException message when a frame declares more bytes than the output holds. The refusal
+condition on the line before is unchanged, so the same frames are refused with the same exception
+type before either decoder runs; only the message text differs, which no contract specifies."""
+
+# The lane runs where the bundled library loads, so returning true there is the real answer; with the
+# decoder disabled the availability contract test refuses it (evidence below).
+[[mutant]]
+class = "io.sirix.page.SirixLZ77NativeDecoder"
+method = "isGuardedAvailable"
+descriptor = "()Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [4]
+description = "replaced boolean return with true for io/sirix/page/SirixLZ77NativeDecoder::isGuardedAvailable"
+kind = "killed-out-of-lane"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+test = "io.sirix.page.SirixLZ77CodecFrameBoundsTest#aFrameWithTheDocumentedSlackDecodesNativelyAndOneByteLessOnTheJavaPass"
+justification = """On the lane's platform the bundled library loads, so the original also returns true. Wherever
+the guarded decoder is absent or disabled (macOS, Windows, -Dsirix.lz77Codec.native.disable=true) the
+mutant claims a native decoder that does not exist; the availability contract test, whose expectation
+comes from the bundled-resource layout and the disable property, fails on it."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.java
+@@ -129,7 +129,7 @@
+    *         be decoded natively without trusting its tokens.
+    */
+   public static boolean isGuardedAvailable() {
+-    return GUARDED_AVAILABLE;
++    return true;
+   }
+
+   /**
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:test", "--tests", "io.sirix.page.SirixLZ77CodecFrameBoundsTest", "-Dsirix.lz77Codec.native.disable=true"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+[PageSectionDiag]   heap kind  24 OBJECT                       slots=4 (10.5%)  bytes=44 (16.4% of heap, 11.00 B/slot)  inlineValue=0 B over 0 slots (0.00 B/slot of that kind)
+[PageSectionDiag]   heap kind  31 JSON_DOCUMENT                slots=28 (73.7%)  bytes=224 (83.6% of heap, 8.00 B/slot)  inlineValue=0 B over 0 slots (0.00 B/slot of that kind)
+[PageSectionDiag] body path: encoded=28 pages  inline=4 pages (12.5%)  [emptyPage=0  templateDedupAborted=4  shortRecord=0]
+[PageSectionDiag]   indexType DOCUMENT           encoded=8  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=8  refused=0
+[PageSectionDiag]   indexType CHANGED_NODES      encoded=4  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag]   indexType RECORD_TO_REVISIONS encoded=4  inline=4  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag]   indexType PATH_SUMMARY       encoded=4  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag]   indexType NAME               encoded=4  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag]   indexType DEWEYID_TO_RECORDID encoded=4  inline=0  valueElision active=0 (0.0% of encoded)  noCandidate=4  refused=0
+[PageSectionDiag] serialization work: fullEncodes=32  cacheServes=0  pagesWritten=32  excessEncodes=0 (0.0% of encodes)  encodeWall=0.07 s over 7,148 B produced
+[PageSectionDiag]   by call path: write=32 (0.07 s)  snapshotPreSerialize=0 (0.00 s)
+[PageSectionDiag]   indexType DOCUMENT           encodes=8  writes=8  encodesPerWrite=1.00  cacheServes=0  wall=0.06 s  bytes=1,872  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType CHANGED_NODES      encodes=4  writes=4  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=880  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType RECORD_TO_REVISIONS encodes=8  writes=8  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=1,756  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType PATH_SUMMARY       encodes=4  writes=4  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=880  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType NAME               encodes=4  writes=4  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=880  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   indexType DEWEYID_TO_RECORDID encodes=4  writes=4  encodesPerWrite=1.00  cacheServes=0  wall=0.00 s  bytes=880  snapshotPromoted=0  snapshotDeferred=0
+[PageSectionDiag]   discarded encodes=0 (0 B produced then dropped)  [unresolvedOverflow=0  frameTooSmall=0  serializationFailed=0]
+[PageSectionDiag]   refusal carrier state: resolved=0  pendingSideWrites=0  unresolved=0  markedArrivals=0
+[PageSectionDiag]   repeat ledger: distinctPageKeys=6  encodedOnce=0  twice=0  3-5x=4  6+x=2  max=8  repeats[sameEpoch=26 crossEpoch=0]  ledgerOverflow=0
+[PageSectionDiag] codec wins: zeroRun=28 (87.5%) bytes=616 (0.0 MB)  byteRun=4 (12.5%) bytes=72 (0.0 MB)  lz77=0 (0.0%) bytes=0 (0.0 MB)
+[PageSectionDiag] codec total encoded bytes: 688 (0.0 MB) avg=21.5/page
+WARNING: Using incubator modules: jdk.incubator.vector
+
+===== FAILED TESTS (1) =====
+FAILED-TEST: io.sirix.page.SirixLZ77CodecFrameBoundsTest > aFrameWithTheDocumentedSlackDecodesNativelyAndOneByteLessOnTheJavaPass(): org.opentest4j.AssertionFailedError: guarded native decoder availability ==> expected: <false> but was: <true>
+===== END FAILED TESTS =====
+
+7 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:test'.
+> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 2m 57s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.java"
+sha256 = "25dd015d2325ec33c46128873c960d8fc57e400bca49613f8645bf90b2bb0c02"
+
+# SirixLZ77Codec Java fallback: loosened extension bounds that refuse the same frames later.
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [83]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The literal-extension bound (long) litLen + b > uncompressed - outPos becomes litLen - b > rem. An
+iteration then passes only while the previous sum is at most rem + 255, so the finished literal length is
+at most rem + 510 and, for declared sizes below 2^31 - 511 bytes, never wraps. Every length the original
+refuses in the loop is refused by the mutant either at most two extension bytes later or by the literal
+checks that follow the loop (outPos + litLen > uncompressed, inPos + litLen > inEnd), with the same
+IllegalStateException. Valid frames take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [86]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The literal-extension bound litLen + b > uncompressed - outPos becomes litLen + b > uncompressed +
+outPos. The finished literal length is then at most uncompressed + outPos, so for declared sizes below
+(2^31 - 17) / 3 = 715,827,877 bytes no length or the sums outPos + litLen (+ 16) that the following checks
+compute can wrap, and the literal checks after the loop (outPos + litLen > uncompressed, inPos + litLen >
+inEnd) refuse every frame the original refuses in the loop, with the same IllegalStateException. Valid
+frames take identical steps. On a refused frame the mutant reads at most ceil(2 * outPos / 255) + 2 more
+extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [313]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The match-extension bound (long) matchLen + b + MIN_MATCH > uncompressed - outPos becomes matchLen - b
++ MIN_MATCH > rem. An iteration passes only while the previous sum is at most rem + 251, so the finished
+match length (after adding MIN_MATCH) is at most rem + 510 and, for declared sizes below 2^31 - 511 bytes,
+never wraps. The check after the loop (outPos + matchLen > uncompressed) refuses every frame the original
+refuses in the loop, with the same IllegalStateException, at most two extension bytes later. Valid frames
+take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [315]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The match-extension bound (long) matchLen + b + MIN_MATCH > uncompressed - outPos becomes matchLen + b -
+MIN_MATCH > rem, eight bytes looser. The finished match length is then at most rem + 8, which cannot wrap
+for declared sizes below 2^31 - 511 bytes, and the check after the loop (outPos + matchLen > uncompressed)
+refuses every frame the original refuses in the loop, with the same IllegalStateException, at most one
+extension byte later. Valid frames take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.page.SirixLZ77Codec"
+method = "decodeCoreSafe"
+descriptor = "([BIILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [318]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The match-extension bound matchLen + b + MIN_MATCH > uncompressed - outPos becomes ... > uncompressed +
+outPos. The finished match length is then at most uncompressed + outPos, so for declared sizes below
+(2^31 - 17) / 3 = 715,827,877 bytes neither it nor outPos + matchLen (+ 16) can wrap, and the check after
+the loop (outPos + matchLen > uncompressed) refuses every frame the original refuses in the loop, with the
+same IllegalStateException. Valid frames take identical steps. On a refused frame the mutant reads at most
+ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+
+# JavaLz4BlockDecoder: copy-strategy boundaries (decision 102's cost-only boundary class).
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [113]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a literal run of exactly 16 bytes: the original moves it as two words,
+the mutant with one System.arraycopy of the same 16 bytes. Output, errors and the input consumed are
+identical."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [128]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a literal run of exactly 8 bytes: the mutant also moves the second word,
+writing 8 bytes past the literal, as the original already does for every run of 9 to 16 bytes. Bytes written past the produced position stay inside the scratch's word slack and are either overwritten by the next token before anything reads them or lie past the decoded length, which is all that is copied out."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [312]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a match at distance exactly 8: the mutant leaves the two-word path for
+System.arraycopy (match up to 8 bytes, non-overlapping) or the period copy (9 to 16 bytes), which write the
+same match bytes; the word path's extra bytes past the match are never read. Bytes written past the produced position stay inside the scratch's word slack and are either overwritten by the next token before anything reads them or lie past the decoded length, which is all that is copied out."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [315]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a match of exactly 16 bytes at a distance of at least 8: the mutant copies
+it with System.arraycopy or the period copy instead of two words; the same 16 bytes result."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [330]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a match of exactly 8 bytes at a distance of at least 8: the mutant also
+moves the second word, whose source lies in bytes already written, and writes 8 bytes past the match, as
+the original does for every match of 9 to 16 bytes. Bytes written past the produced position stay inside the scratch's word slack and are either overwritten by the next token before anything reads them or lie past the decoded length, which is all that is copied out."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decodeHeap"
+descriptor = "([BI[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [351]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a match whose distance equals its length: the original copies it with
+System.arraycopy, the mutant with the period copy, which for a period equal to the match length copies the
+same bytes once. The length is at least four, so the distance-1 fill is not taken."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decompressSafe"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [65]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+test = "io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest#anExactlyFullInputScratchIsReused"
+justification = """When the input scratch is exactly full (its length equals the block side plus the word slack) the
+mutant replaces it with a new array of the same capacity on every decode: a per-call allocation on the
+hot read path. The clean-fork allocation test, which runs outside the PIT lane because coverage
+instrumentation distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java
+@@ -108,7 +108,7 @@
+     }
+     final Scratch scratch = SCRATCH.get();
+     byte[] in = scratch.input;
+-    if (in.length < srcLen + WORD_SLACK) {
++    if (in.length <= srcLen + WORD_SLACK) {
+       in = new byte[scratchCapacity(srcLen)];
+       scratch.input = in;
+     }
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:dictionaryReadViewAllocationTest", "--tests", "io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+6 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
+> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 29s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java"
+sha256 = "faf11206502291d734c5561051f76b6eb50bdc7053a0985e21484ad5cc7821f7"
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
+method = "decompressSafe"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JILjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [90]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+test = "io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest#repeatedDecodesAllocateNothing"
+justification = """When the output scratch is exactly full (its length equals the block side plus the word slack) the
+mutant replaces it with a new array of the same capacity on every decode: a per-call allocation on the
+hot read path. The clean-fork allocation test, which runs outside the PIT lane because coverage
+instrumentation distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java
+@@ -113,7 +113,7 @@
+       scratch.input = in;
+     }
+     byte[] out = scratch.output;
+-    if (out.length < dstCapacity + WORD_SLACK) {
++    if (out.length <= dstCapacity + WORD_SLACK) {
+       out = new byte[scratchCapacity(dstCapacity)];
+       scratch.output = out;
+     }
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:dictionaryReadViewAllocationTest", "--tests", "io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+6 tests completed, 2 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
+> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 33s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java"
+sha256 = "faf11206502291d734c5561051f76b6eb50bdc7053a0985e21484ad5cc7821f7"
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.NativeCodecLibrary"
+method = "extractNativeLib"
+descriptor = "()Ljava/nio/file/Path;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [46]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """In the linux-aarch64 branch, os.contains("linux") becomes its negation, so the branch is taken for non-Linux aarch64 hosts and skipped for Linux aarch64. Linux x86_64 is matched by the branch before it in both
+programs. The only resource that branch names, /native/linux-aarch64/libsirix_lz77.so, is not bundled
+(src/main/resources/native holds linux-x86_64 only), so on every host where the programs differ both reach
+a missing resource and return null, and the Java decoder runs. Re-review when a linux-aarch64 library is
+bundled (issue 1450)."""
+
+[[mutant]]
+class = "io.sirix.io.bytepipe.NativeCodecLibrary"
+method = "extractNativeLib"
+descriptor = "()Ljava/nio/file/Path;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [50]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """In the linux-aarch64 branch, arch.equals("aarch64") becomes its negation, so the branch is taken for Linux hosts of any other non-x86_64 architecture and skipped for Linux aarch64. Linux x86_64 is matched by the branch before it in both
+programs. The only resource that branch names, /native/linux-aarch64/libsirix_lz77.so, is not bundled
+(src/main/resources/native holds linux-x86_64 only), so on every host where the programs differ both reach
+a missing resource and return null, and the Java decoder runs. Re-review when a linux-aarch64 library is
+bundled (issue 1450)."""
+
+# HOTPostingFrame (FMT-214): boundaries that are unreachable or decide nothing.
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTPostingFrame"
+method = "encodeIfSmaller"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IILjava/lang/foreign/MemorySegment;I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """length < 2 becomes length <= 2. The only input that changes arm is length == 2, which the original
+also rejects one statement later: the count byte it then reads is either 0 or makes 2 + count * 8 differ
+from 2, and both return 0, the 'keep the source form' result. The mutant returns the same 0 earlier,
+without that read; nothing is written in either program."""
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTPostingFrame"
+method = "encodeIfSmaller"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IILjava/lang/foreign/MemorySegment;I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [129]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """packedLength >= length becomes packedLength > length; they differ only when the packed frame is exactly
+as long as its source. That input cannot occur: the source is 2 + 8c bytes for c ordinals and the frame
+5 + (c - 1)w with w = 0 only for c = 1 and w in {1, 2} otherwise, and 5 = 10, 4 + c = 2 + 8c and
+3 + 2c = 2 + 8c have no solution in positive integers. Every reachable input takes the same arm."""
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTPostingFrame"
+method = "indexOf"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [53]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """bit < wanted becomes bit <= wanted; they differ only when bit == wanted, and the statement just before
+returns middle for that input, so the mutated comparison never sees it. Every reachable input takes the
+same arm."""
+
+# PageKind: overflow envelope boundary that decides nothing.
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "deserializeCompressedOverflowPayload"
+descriptor = "(Lio/sirix/node/BytesIn;IZI)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [19]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "6dcef79b897bf35be99aef75331873f5bbef21e4"
+justification = """storedLength <= 0 becomes storedLength < 0; the only input that changes arm is a stored length of zero.
+The mutant reads no frame bytes. validateOverflowHeader refuses a stale scratch marker mismatch,
+an invalid count or a size that differs from decodedLength. If the stale header matches, a payload
+within the decode landing reaches its bounded decoder with an input length of zero, and each of the
+three decoders refuses an empty frame as a missing frame marker before it writes anything; the
+payload array is allocated only after a decode returns, so nothing of the declared length is
+reserved. A payload beyond the landing is scanned as before: run codecs 0 and 2 fail
+validateOverflowRunTokens' final position != storedLength check, because consuming the header has
+already advanced position beyond zero, and codec 3 fails the literal-span bound on its first token
+because storedLength - position is negative. Ordinary and projection reads therefore still raise
+IllegalStateException before exposing data, with no decoded-payload reservation."""
+
+# Cost-only or practically unreachable boundaries approved by the captain.
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTPostingFrame"
+method = "intersect"
+descriptor = "(Ljava/lang/foreign/MemorySegment;ILjava/lang/foreign/MemorySegment;ILjava/util/function/IntConsumer;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [65]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """a <= b becomes a < b; the only input that changes arm is a == b, just after that ordinal was emitted.
+The original then advances both sides, the mutant advances only the right side and advances the left
+on the next iteration (both postings are strictly ascending, so the new right ordinal exceeds a), or
+returns when the right side is exhausted, where no later left ordinal could match. The same ordinals
+are emitted in the same order; each equal pair costs one extra constant-time loop iteration. Captain
+decision (key pit-cost-boundaries-2, 2026-11-27)."""
+
+# Cost-only or equally valid writer choices approved by the captain (pit-cost-boundaries-3).
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTProjectionImage"
+method = "indexPackedWordSlots"
+descriptor = "()[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [17]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
+packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
+the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
+turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
+8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
+searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTProjectionImage"
+method = "indexPackedWordSlots"
+descriptor = "()[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [19]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
+packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
+the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
+turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
+8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
+searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTProjectionImage"
+method = "indexPackedWordSlots"
+descriptor = "()[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
+packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
+the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
+turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
+8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
+searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+
+# HOTLeafPage: decision 102's cost-only boundary class.
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "msdbWith"
+descriptor = "(I[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [46]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is i == max(keyLength, otherLen): the mutant runs one
+more iteration in which both operands are past their ends and read as zero, so the difference is zero and
+the loop ends as before, returning or refusing exactly as the original."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "readKeyIntBE"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [27]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is pos == commonPrefixLen: the original reads the
+four bytes as the first word of the packed key tail, the mutant assembles the same four key bytes one by
+one through packedKeyByte; both return the same big-endian int."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "insertAtSuffixSegmentRange"
+descriptor = "(I[BIILjava/lang/foreign/MemorySegment;JIZ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [172]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input
+is an empty value (valueLen == 0): the mutant calls MemorySegment.copy for zero bytes, which writes nothing;
+its offsets are in range (callers check valueOff + valueLen against the source, and the slot space was
+reserved before this point), so no exception differs either."""
+
+# HOTLeafPage: masked immutability guards, SIMD path choice and heap estimate (pit-cost-boundaries-4).
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "ensureMutableSlotMemory"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """ensureMutableSlotMemory's fast path. The mutant sends some calls to the slow path, which returns at
+once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
+image with a full-size slot memory take the fast return; every public mutation of such an image is refused
+first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
+checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "ensureMutableSlotMemory"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [5]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """ensureMutableSlotMemory's fast path. The mutant sends some calls to the slow path, which returns at
+once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
+image with a full-size slot memory take the fast return; every public mutation of such an image is refused
+first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
+checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "ensureMutableSlotMemory"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [8]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """ensureMutableSlotMemory's fast path. The mutant sends some calls to the slow path, which returns at
+once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
+image with a full-size slot memory take the fast return; every public mutation of such an image is refused
+first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
+checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "handlePrefixForInsert"
+descriptor = "([BII)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [5]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "handlePrefixForInsert"
+descriptor = "([BII)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [8]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "updateValue"
+descriptor = "(I[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [5]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "splitTo"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [24]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "splitTo"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [27]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "splitToWithInsert"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;[BI[BI[IZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [24]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "splitToWithInsert"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;[BI[BI[IZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [27]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "recomputePrefix"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [5]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
+slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
+check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
+AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
+HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
+unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "simdEqualitySearchBytes"
+descriptor = "(B)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [20]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
+scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "simdEqualitySearchShorts"
+descriptor = "(S)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
+scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "simdEqualitySearchInts"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
+scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "estimatedRetainedHeapBytesUnderSideReferenceRead"
+descriptor = "()J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [18]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+justification = """The packed body's 128-byte share of the heap estimate is subtracted instead of added, so a packed leaf's
+estimated retained heap is 256 bytes lower. The estimate only weighs the leaf for cache accounting; no read,
+write or result depends on it. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+
+# FMT-216 pre-allocation token scan: the remaining literal-span bound, mirrored from the
+# bounded decoder (the same argument as the SirixLZ77Codec entries above).
+# The scan runs for a payload beyond the reader's decode landing; a smaller one is verified by its
+# bounded decode.
+
+[[mutant]]
+class = "io.sirix.page.PageKind"
+method = "validateOverflowLz77Tokens"
+descriptor = "([BIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [114]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "039a792ef86c478b9d0b4ead5cc585b3f87cd6c1"
+justification = """The second clause of the literal-span check, literalLength > size - produced, becomes
+literalLength > size + produced, which is looser by twice the output produced so far. The first
+clause, literalLength > storedLength - position, is unchanged, so an admitted span still lies inside
+the stored region and the scan reads no byte outside the frame. A literal the original refuses here
+the mutant admits only when it overshoots the remaining output, so produced passes size, the
+produced == size equality that leaves the loop cannot hold, and the match that must follow is
+refused: either fewer than two bytes remain for its distance, or its four-byte minimum exceeds the
+remaining output, which is then negative. For declared sizes below (2^31 - 1) / 3 no sum the loop
+computes can wrap; a larger declared size makes produced wrap, after which the scan refuses the
+exhausted input at the end of the stored region. Every frame is therefore refused with the same
+IllegalStateException before the destination is reserved and before any byte is exposed, and valid
+frames take identical steps. Cost differs only on such corrupt frames, by the few tokens scanned
+inside the frame before the refusal. Same bound and same argument as the SirixLZ77Codec entries
+above, captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # REST-101 createMultipleResources / REST-210: the multipart bulk-creation handler of
 # POST /{database}. Kotlin emits platform-type assertions, coroutine resumption checks and

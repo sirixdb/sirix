@@ -9,6 +9,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
+import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.xml.ElementNode;
 import io.sirix.index.hot.page.HOTLeafPage;
@@ -26,9 +27,12 @@ import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 
 import static io.sirix.cache.MemorySegmentAllocator.SIXTYFOUR_KB;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Golden byte-pins for COMPOSITE pages — a populated {@link KeyValueLeafPage} (record heap, compact
@@ -66,9 +70,12 @@ public final class GoldenCompositePageTest {
   private static final String GOLDEN_KVLP =
       "01000000010000000100000000000000000100000002005600000056000000010400000000000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000003a0000000100110000005400000003fd51f12d07410741010f000102030405060708090a0b131415000001000309071919030c0e0a01000f1d506d3cfcc7dd020002b10102c70101000105071717011d00f001c0f638d2d64b9c6b020002af0102c5010000000000000000000000000000";
 
-  private static final String GOLDEN_HOT_LEAF =
-      "0c00000101000000050000030000002f00000000000000100000001f0000000500616c7068610700"
-          + "76616c75652d31040062657461070076616c75652d32050067616d6d61070076616c75652d33";
+  private static final String GOLDEN_HOT_LEAF = "0c00040101000000050000030000002f000000000010001f00"
+      + "0500616c706861070076616c75652d31" + "040062657461070076616c75652d32" + "050067616d6d61070076616c75652d33";
+
+  private static final String GOLDEN_PACKED_HOT_LEAF =
+      "0c000c030101000000050000030000002900000000000e001b0005616c7068610776616c75652d"
+          + "3104626574610776616c75652d320567616d6d610776616c75652d33";
 
   @Test
   public void keyValueLeafPageBytesArePinned() throws IOException {
@@ -99,7 +106,7 @@ public final class GoldenCompositePageTest {
     final var config = storageEngineReader.getResourceSession().getResourceConfig();
     final MemorySegment slotMemory = arena.allocate(SIXTYFOUR_KB);
     final HOTLeafPage page =
-        new HOTLeafPage(1L, 1, IndexType.PATH, slotMemory, null, new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
+        new HOTLeafPage(1L, 1, IndexType.PATH, slotMemory, null, new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
     try {
       page.put("alpha".getBytes(StandardCharsets.UTF_8), "value-1".getBytes(StandardCharsets.UTF_8));
       page.put("beta".getBytes(StandardCharsets.UTF_8), "value-2".getBytes(StandardCharsets.UTF_8));
@@ -110,6 +117,24 @@ public final class GoldenCompositePageTest {
       assertGolden("hot-leaf", GOLDEN_HOT_LEAF, hex(data.toByteArray()));
     } finally {
       page.close();
+    }
+  }
+
+  @Test
+  public void packedHotLeafGoldenRemainsReadable() throws IOException {
+    final var config = storageEngineReader.getResourceSession().getResourceConfig();
+    try (HOTLeafPage page = (HOTLeafPage) new PagePersister().deserializePage(config,
+        new ByteArrayBytesIn(HexFormat.of().parseHex(GOLDEN_PACKED_HOT_LEAF)), SerializationType.DATA)) {
+      assertTrue(page.hasPackedBody());
+      assertEquals(1L, page.getPageKey());
+      assertEquals(1, page.getRevision());
+      assertEquals(IndexType.PATH, page.getIndexType());
+      assertEquals(3, page.getEntryCount());
+      final String[] keys = {"alpha", "beta", "gamma"};
+      for (int i = 0; i < keys.length; i++) {
+        assertArrayEquals(keys[i].getBytes(StandardCharsets.UTF_8), page.getKey(i));
+        assertArrayEquals(("value-" + (i + 1)).getBytes(StandardCharsets.UTF_8), page.getValue(i));
+      }
     }
   }
 

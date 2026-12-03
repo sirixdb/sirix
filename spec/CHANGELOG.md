@@ -2,6 +2,18 @@
 
 ## 1.0.0 (unreleased)
 
+- Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
+- Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.
+- Add FMT-212 for separate u8 key and value lengths and their slot bounds.
+- Add FMT-214 for posting tags and byte-width frame-of-reference postings in CAS and VALIDTIME leaves.
+- Add FMT-216 for kind-9 projection flags, codec assignments and bounded frame validation.
+- Add FMT-217 for writer conformance: the 1.0 writer emits every kind-12 frame in mode zero, a
+  packing policy is restricted to the bits it enables, and projection compression keeps its
+  inclusive 20% acceptance.
+- Retire the drafted FMT-213 (grouped key prefixes) and FMT-215 (same-frame value sharing) before
+  adoption; body-mode bits `0x04` and `0x08` stay unassigned and fail at the envelope.
+- FMT-210 requires a cached leaf to be admitted in mode zero, so packed images are expanded once.
+
 - Clarify REST-210's multipart import boundary: one complete document per file, all JSON root
   kinds with strict JSON syntax, descriptor release even when reader construction fails, and
   database-creation failure propagation before importing files.

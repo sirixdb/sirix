@@ -3998,7 +3998,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private @Nullable HOTLeafPage adoptCompleteHOTLeaf(final PageReference cacheKey, final PageReference handoffReference,
       final @Nullable HOTLeafPage incoming, final boolean retainLeafGuard) {
     final HOTLeafPage complete = adoptCanonicalHOTLeaf(resourceBufferManager.getHOTLeafPageCache(), cacheKey,
-        handoffReference, incoming, retainLeafGuard);
+        handoffReference, expandForCache(incoming), retainLeafGuard);
     try {
       if (complete != null && trxIntentLog == null && resourceConfig.versioningType != VersioningType.FULL
           && !handoffReference.getPageFragments().isEmpty()) {
@@ -4014,6 +4014,23 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
       throw failure;
+    }
+  }
+
+  /**
+   * FMT-210: the leaf page cache holds mode-zero leaves only. A packed image (written under a packing
+   * writer policy) is expanded once here, before admission, so every cache hit takes the ordinary
+   * slot reader instead of decoding the packed body per probe. The packed page is unpublished and
+   * caller-owned, so it is retired as soon as its expanded copy exists or the expansion fails.
+   */
+  static @Nullable HOTLeafPage expandForCache(final @Nullable HOTLeafPage incoming) {
+    if (incoming == null || !incoming.hasPackedBody()) {
+      return incoming;
+    }
+    try {
+      return incoming.copyForRead();
+    } finally {
+      incoming.retire();
     }
   }
 

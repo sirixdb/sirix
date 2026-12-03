@@ -1,9 +1,12 @@
-Immutable compatibility fixture: readers-base-7cd676bcd.zip
-Producer: unchanged sirix-core classes compiled from origin/main commit 7cd676bcd.
-SHA-256: fd354693a7665451c0473c7dd0726c33d3efd108f841cc1fc5efe5b6acc66dd5
+Immutable compatibility fixture: readers-1-0-format.zip
+Producer: the sirix-core 1.0 format writer of the S1 leaf-codec change (FMT-210..217: kind-12 HOT
+leaves with u16 slot directories). It replaces readers-base-7cd676bcd.zip, whose i32 leaf
+directories the approved FMT-211 amendment retired; 1.0 keeps one format and reads no
+older development stores.
+SHA-256: 5ff9c1c3bec901a0401e57324f36775da507a4a64f0e2d432fb9f90fe9be4f07
 
-The fixture was generated using a snapshot of the unchanged base's compiled
-classes captured before implementation changes, first on the runtime classpath.
+The fixture was generated with the same generator as its predecessor (kept with task
+evidence), writing to a fresh directory with the current writer on the runtime classpath.
 It uses the default checksum-verifying configuration, Dewey IDs, path statistics,
 and valid-time paths /[]/from and /[]/to. Five indexes cover name, path, CAS,
 projection and valid time. The initial document is:
@@ -11,10 +14,10 @@ projection and valid time. The initial document is:
 The first name becomes "revised" in revision 2 and "third" in revision 3.
 Only the closed database's .lock file was excluded from the archive.
 
-Do not regenerate with the current writer: this is a previous-writer oracle.
+Do not regenerate with a later writer: this is a previous-writer oracle.
 LegacyPageReadersFixtureTest extracts its own private copy, verifies the prior
 revisions, appends revision 4, and checks the existing page bytes are untouched.
 The test adds the required FMT-209 incarnationId to the extracted settings only:
-this pre-freeze page-reader oracle does not establish old settings compatibility.
+this page-reader oracle does not establish old settings compatibility.
 The archive and all page images remain unchanged.
 For the per-kind page-image oracle, see readers-base-pages/README.txt.
