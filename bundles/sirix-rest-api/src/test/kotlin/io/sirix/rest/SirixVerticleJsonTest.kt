@@ -488,6 +488,8 @@ class SirixVerticleJsonTest {
                     assertNull(compactDiff.getValue("sirix-diff-format"))
                     assertNull(compactDiff.getValue("operation-count"))
                     assertNull(compactDiff.getValue("operations-sha256"))
+                    // FMT-218 stamps the incarnation id into the sidecar only, never into a response.
+                    assertNull(compactDiff.getValue("incarnation-id"))
                     assertNull(compactInsert.getValue("data"))
                 }
 

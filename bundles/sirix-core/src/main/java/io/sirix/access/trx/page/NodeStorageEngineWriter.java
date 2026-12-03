@@ -46,6 +46,7 @@ import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.ScratchUse;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.index.path.json.JsonPCRCollector;
@@ -6793,6 +6794,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // the destroyed timeline once later commits reissue its revision numbers. The publication is
     // durable on return on every platform (TXN-616).
     getResourceSession().getResourceConfig().publishFreshIncarnationId();
+    // FMT-218 / TXN-404: the update-diff sidecars above the frontier describe the timeline this
+    // truncate ends, and the next commits reissue their revision numbers. A reissued revision whose
+    // commit publishes no sidecar of its own would otherwise be served the destroyed timeline's
+    // diff. Drop them with the incarnation that owns them. This is a cache invalidation: it needs no
+    // directory barrier and never fails the truncate, because a survivor of a crash between the two
+    // is refused by its incarnation id on read.
+    JsonDiffSidecar.removeAbove(getResourceSession().getResourceConfig().getResource(), revision);
 
     // Rollback semantics: any buffered (uncommitted) page writes refer to the world being
     // truncated away — discard them before touching the files.

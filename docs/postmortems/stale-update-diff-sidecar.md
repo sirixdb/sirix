@@ -1,0 +1,48 @@
+# Bug: a truncated resource served the destroyed timeline's update diff
+
+- Fix / issue: FMT-218 (new), TXN-404 amendment; found on 26 November 2026 by the durable
+  directory-entry work (TXN-616) while enumerating what a truncate leaves behind.
+- Symptom: after `truncateTo(r)`, a revision number above r that a later commit reissued was served
+  the *old* timeline's update operations as its diff. Observed through
+  `JsonNodeReadOnlyTrx.getUpdateOperations()`, and therefore through the REST `/diff` route and
+  `jn:diff` as well: with revision 1 holding `["bar","baz"]` and revision 2 updating node 2 to
+  `ORIGINAL-TIMELINE`, a truncate to 1 followed by a reissue of revision 2 that set the same node to
+  `NEW-TIMELINE` answered `[{"update":{"nodeKey":2,…,"value":"ORIGINAL-TIMELINE"}}]`. The answer was
+  not merely stale: it described content that no revision of the resource had ever held at that
+  revision number. Diff storage is on by default, so every resource with it enabled was affected.
+- Trigger: three things had to coincide, and separating them is what made the diagnosis short.
+  - *Initiating trigger*: `truncateTo(r)` removed data, index catalogues and cached pages above r
+    and published a fresh incarnation id, but left `update-operations/diffFrom…json` untouched. The
+    next commits then reissue the removed revision numbers, which VER-101 permits precisely because
+    the incarnation id, not the revision number, carries identity across a truncate.
+  - *Masking condition*: a reissued revision whose commit publishes no sidecar of its own. A commit
+    that publishes one overwrites the stale file and hides the defect completely, which is why the
+    proven path — any resource that was never truncated — looked healthy, and why an ordinary
+    reissuing commit is still served correctly. Revisions published while a bulk insertion is active
+    write no sidecar, so one public auto-committing `insertSubtreeAsFirstChild` reissues several such
+    revision numbers at once; the streaming shredder's import commits do the same.
+  - *Visible symptom*: the reader resolved `diffFromRev<r>toRev<r+1>.json`, found the file, and its
+    identity check passed, because the envelope named only the resource and the two revision numbers
+    and all three still matched.
+- Root cause: the sidecar's identity was `(resource name, old revision, new revision)`, and a
+  truncate makes that tuple ambiguous. Nothing in the envelope said which incarnation of the
+  resource's revision numbering the operations belonged to, and nothing dropped the cache when that
+  numbering was reissued. The smallest counterfactual is one removal: on a resource that is never
+  truncated the same code is correct, because revision numbers are then issued once.
+- Why tests missed it: the sidecar suites all worked on an append-only history, and the truncate
+  suites asserted on pages, beacons, catalogues and the incarnation id but never on the diff a later
+  reissued revision serves. No test crossed the two. The existing reader *did* validate identity,
+  which made the gap easy to overlook: the check was complete for the identity it knew about.
+- Regression test: `io.sirix.diff.JsonDiffSidecarIdentityTest` (14 cases),
+  `io.sirix.budget.JsonDiffSidecarIdentityWorkBudgetTest` and
+  `io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest`. Run with
+  `./gradlew :sirix-core:test --tests 'io.sirix.diff.JsonDiffSidecarIdentity*' --tests
+  'io.sirix.budget.JsonDiffSidecarIdentityWorkBudgetTest'`.
+  Counterfactual arms, built from the fixed sources with one behaviour removed and every seam kept:
+  with the reader check, the sidecar stamp and both removals reverted, 15 of the 16 cases fail and
+  the reissued revision answers `ORIGINAL-TIMELINE`; with only the truncate removal reverted, 14 of
+  16 pass, so the reader check alone already keeps the wrong diff out and the removal is cache
+  hygiene; with only the reader check reverted, 9 fail, including the surviving-sidecar case, so the
+  check is what covers the crash window the removal cannot.
+- Lesson: a cache file whose name is derived from reissuable identifiers must carry the identity of
+  the epoch that produced it; see [LESSONS.md](../LESSONS.md).

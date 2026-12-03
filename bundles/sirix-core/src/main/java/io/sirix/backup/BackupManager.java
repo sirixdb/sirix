@@ -14,6 +14,7 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.BufferManagerImpl;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
@@ -529,6 +530,10 @@ public final class BackupManager {
         // A settings file already proves this entry is a resource directory; avoid a second stat.
         if (Files.exists(resource.resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath()))) {
           ResourceConfiguration.publishFreshIncarnationId(resource);
+          // FMT-218: the copied update-diff sidecars name the incarnation this restore just ended,
+          // so every read would refuse them for the life of the restored resource. Drop the cache
+          // with the id instead of leaving files behind that can never be served.
+          JsonDiffSidecar.removeAbove(resource, 0);
         }
       }
     } catch (final IOException e) {

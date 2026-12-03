@@ -735,13 +735,25 @@ explicitly decided; **nothing remains open**:
 ## JSON revision-diff sidecars
 
 `update-operations/diffFromRev<old>toRev<new>.json` is a rebuildable cache written after the
-authoritative storage commit. Version 1 sidecars add three top-level fields:
+authoritative storage commit. Version 1 sidecars add four top-level fields:
 
 ```text
+"incarnation-id": <16 lowercase hexadecimal characters>
 "sirix-diff-format": 1
 "operation-count": <number of entries in "diffs">
 "operations-sha256": <64 lowercase hexadecimal characters>
 ```
+
+`incarnation-id` is the resource's FMT-209 incarnation id at the commit that wrote the sidecar
+(spec: [FMT-218](../spec/FMT-disk-format.md#fmt-218--update-diff-sidecar-identity)). The file name
+and the `resource`/`old-revision`/`new-revision` members name a revision pair only, and a truncate
+reissues revision numbers over different content, so the id is what tells the two timelines apart.
+A reader refuses a sidecar whose id is absent, is not that encoding, or is not the resource's live
+id, and serves the computed diff instead. Publishing a fresh incarnation id for a resource that
+already exists drops the sidecars the ending incarnation owns: a truncate removes those above its
+frontier, a backup restore removes all of a restored resource's. The removal is a cache
+invalidation only — a sidecar surviving a crash between the frontier publication and the removal is
+refused by its id.
 
 An ordinary subtree insertion is represented by its inserted root; descendants are carried by
 that fragment. When ingestion skips the input root, each inserted sibling subtree has its own
@@ -756,7 +768,7 @@ object-field order, names, values, and numeric lexical forms; it is computed inc
 Gson tree without creating another whole-file string or byte array. The writer first creates a
 unique sibling temp file and then publishes it by same-directory atomic move where supported.
 
-The core reader performs one strict JSON read and validates resource/revision identity, Unicode
+The core reader performs one strict JSON read and validates resource/revision/incarnation identity, Unicode
 scalar values, format version, count, digest, and the required schema of every operation before
 hydrating fragment data. Missing or invalid sidecars are cache misses: `jn:diff` computes the
 revision diff, while `getUpdateOperations()` uses the historically named

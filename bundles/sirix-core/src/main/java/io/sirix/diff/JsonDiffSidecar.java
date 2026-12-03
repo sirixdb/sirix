@@ -1,5 +1,7 @@
 package io.sirix.diff;
 
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.utils.LogWrapper;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -17,16 +19,38 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 
 import static java.util.Objects.requireNonNull;
 
 /** Strict single-read decoder and validator for internal JSON diff sidecars. */
 public final class JsonDiffSidecar {
+
+  /**
+   * FMT-218: the envelope member naming the resource incarnation whose commit wrote the sidecar,
+   * encoded as CONF-102 persists an incarnation id.
+   */
+  public static final String INCARNATION_ID_FIELD = "incarnation-id";
+
+  /** CONF-102: the encoded length of an incarnation id. */
+  private static final int INCARNATION_ID_DIGITS = 16;
+
+  /** The three literal parts of a sidecar file name: {@code diffFromRev<old>toRev<new>.json}. */
+  private static final String NAME_PREFIX = "diffFromRev";
+
+  private static final String NAME_INFIX = "toRev";
+
+  private static final String NAME_SUFFIX = ".json";
+
+  private static final LogWrapper LOGGER = new LogWrapper(LoggerFactory.getLogger(JsonDiffSidecar.class));
 
   private JsonDiffSidecar() {
     throw new AssertionError("No instances");
@@ -176,6 +200,8 @@ public final class JsonDiffSidecar {
    *
    * @param path sidecar path
    * @param expectedResource resource name encoded in the sidecar
+   * @param expectedIncarnationId the resource's live FMT-209 incarnation id; a sidecar naming another
+   *        one belongs to a timeline this resource no longer has (FMT-218)
    * @param expectedOldRevision old revision encoded in the sidecar
    * @param expectedNewRevision new revision encoded in the sidecar
    * @param requireDeweyMetadata whether every operation must carry a Dewey ID and matching depth
@@ -184,8 +210,9 @@ public final class JsonDiffSidecar {
    * @throws IllegalStateException if strict JSON, identity, integrity, Unicode, or operation schema
    *         validation fails
    */
-  public static JsonObject read(final Path path, final String expectedResource, final int expectedOldRevision,
-      final int expectedNewRevision, final boolean requireDeweyMetadata) throws IOException {
+  public static JsonObject read(final Path path, final String expectedResource, final long expectedIncarnationId,
+      final int expectedOldRevision, final int expectedNewRevision, final boolean requireDeweyMetadata)
+      throws IOException {
     ReplayWorkDiagnostics.sidecarRead();
     final JsonElement root;
     try (final var bufferedReader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
@@ -207,7 +234,7 @@ public final class JsonDiffSidecar {
     }
     final JsonObject document = root.getAsJsonObject();
     validateUnicodeScalarValues(document);
-    validateIdentity(document, expectedResource, expectedOldRevision, expectedNewRevision);
+    validateIdentity(document, expectedResource, expectedIncarnationId, expectedOldRevision, expectedNewRevision);
     JsonDiffIntegrity.validate(document);
     for (final JsonElement operation : document.getAsJsonArray("diffs")) {
       validateOperation(operation, requireDeweyMetadata);
@@ -216,11 +243,114 @@ public final class JsonDiffSidecar {
   }
 
   private static void validateIdentity(final JsonObject document, final String expectedResource,
-      final int expectedOldRevision, final int expectedNewRevision) {
+      final long expectedIncarnationId, final int expectedOldRevision, final int expectedNewRevision) {
     if (!hasString(document, "database") || !hasStringValue(document, "resource", expectedResource)
         || !hasIntValue(document, "old-revision", expectedOldRevision)
         || !hasIntValue(document, "new-revision", expectedNewRevision)) {
       throw new IllegalStateException("JSON diff sidecar identity does not match its resource/revisions");
+    }
+    // FMT-218: the file name and these three members name a revision pair of a resource, and
+    // truncate (TXN-404) reissues revision numbers over different content. Only the incarnation id
+    // says which timeline the operations below describe.
+    if (!hasIncarnationId(document, expectedIncarnationId)) {
+      ReplayWorkDiagnostics.sidecarIdentityRefused();
+      throw new IllegalStateException(
+          "JSON diff sidecar belongs to another incarnation of this resource; expected incarnation id "
+              + ResourceConfiguration.formatIncarnationId(expectedIncarnationId));
+    }
+  }
+
+  /**
+   * Whether the sidecar names {@code expected} in the CONF-102 encoding: exactly 16 lowercase
+   * hexadecimal digits. Decoded in place rather than compared against a formatted expectation, so the
+   * check an accepted sidecar pays on every diff read allocates nothing. Package-private because that
+   * zero is pinned by an allocation budget beside this class.
+   */
+  static boolean hasIncarnationId(final JsonObject document, final long expected) {
+    if (!hasString(document, INCARNATION_ID_FIELD)) {
+      return false;
+    }
+    final String encoded = document.get(INCARNATION_ID_FIELD).getAsString();
+    if (encoded.length() != INCARNATION_ID_DIGITS) {
+      return false;
+    }
+    long value = 0L;
+    for (int index = 0; index < INCARNATION_ID_DIGITS; index++) {
+      final char digit = encoded.charAt(index);
+      final int nibble;
+      if (digit >= '0' && digit <= '9') {
+        nibble = digit - '0';
+      } else if (digit >= 'a' && digit <= 'f') {
+        nibble = digit - 'a' + 10;
+      } else {
+        return false;
+      }
+      value = value << 4 | nibble;
+    }
+    return value == expected;
+  }
+
+  /**
+   * Drops the sidecars an ending resource incarnation owns (FMT-218): every sidecar of
+   * {@code resourceDirectory} whose new revision is greater than {@code frontierRevision}. Pass 0 to
+   * drop all of them, as a backup restore does (TXN-613); truncate passes its retained frontier
+   * (TXN-404).
+   *
+   * <p>
+   * This is a cache invalidation, not durable state: it needs no directory barrier and it never fails
+   * its caller. A sidecar that survives a crash between the frontier publication and this call is
+   * refused by {@link #read}, which is where correctness lives. A revision pair at or below the
+   * frontier, a file that is not a sidecar, and every other resource are left untouched.
+   *
+   * @param resourceDirectory the resource directory holding {@code update-operations/}
+   * @param frontierRevision the highest new revision to keep; 0 keeps none
+   * @throws IllegalArgumentException if {@code frontierRevision} is negative
+   */
+  public static void removeAbove(final Path resourceDirectory, final int frontierRevision) {
+    requireNonNull(resourceDirectory);
+    if (frontierRevision < 0) {
+      throw new IllegalArgumentException("Frontier revision must not be negative, but was " + frontierRevision);
+    }
+    final Path updateOperations =
+        resourceDirectory.resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath());
+    try (final DirectoryStream<Path> entries = Files.newDirectoryStream(updateOperations)) {
+      for (final Path entry : entries) {
+        if (isSidecarAbove(entry.getFileName().toString(), frontierRevision)) {
+          Files.deleteIfExists(entry);
+        }
+      }
+    } catch (final NoSuchFileException | NotDirectoryException absent) {
+      // A resource that stores no diffs has no such directory; nothing can be stale.
+    } catch (final IOException e) {
+      // The cache outlives its incarnation, which only costs recomputed diffs: every stale sidecar
+      // is refused on read. Reporting it must not turn a successful truncate or restore into a
+      // failure.
+      LOGGER.error("Could not drop the update-diff sidecars above revision {} of {}.", frontierRevision,
+          updateOperations, e);
+    }
+  }
+
+  /**
+   * Whether {@code fileName} is the sidecar of a revision pair whose new revision is above
+   * {@code frontierRevision}. A name that is not a sidecar's — a leftover temporary file of a
+   * publication, for instance — belongs to no revision pair and is never above a frontier. The
+   * revision digits are parsed in place, without allocating a substring, and an unparsable or empty
+   * run of them means the same as no sidecar.
+   */
+  private static boolean isSidecarAbove(final String fileName, final int frontierRevision) {
+    if (!fileName.startsWith(NAME_PREFIX) || !fileName.endsWith(NAME_SUFFIX)) {
+      return false;
+    }
+    final int infix = fileName.indexOf(NAME_INFIX, NAME_PREFIX.length());
+    if (infix == -1) {
+      return false;
+    }
+    try {
+      return Integer.parseInt(fileName, infix + NAME_INFIX.length(), fileName.length() - NAME_SUFFIX.length(),
+          10) > frontierRevision;
+    } catch (final NumberFormatException | IndexOutOfBoundsException malformed) {
+      // An empty or non-numeric revision run, or a name whose infix overlaps its suffix.
+      return false;
     }
   }
 

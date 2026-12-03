@@ -13,6 +13,15 @@
 - Add FMT-217 for writer conformance: the 1.0 writer emits every kind-12 frame in mode zero, a
   packing policy is restricted to the bits it enables, and projection compression keeps its
   inclusive 20% acceptance.
+- Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for update-diff sidecar
+  identity: the sidecar carries the FMT-209 incarnation id of the commit that wrote it, a reader
+  refuses one from another incarnation and serves the computed diff instead, and publishing a
+  fresh incarnation id for an existing resource drops the sidecars the ending incarnation owns.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate) so truncate removes
+  every update-diff sidecar above its frontier, and record that removal in TXN-616's crash model
+  as needing no directory barrier. Found by the stale-sidecar defect of 26 November 2026: a
+  revision reissued after a truncate, by a commit that publishes no sidecar of its own, was
+  served the destroyed timeline's diff.
 - Retire the drafted FMT-213 (grouped key prefixes) and FMT-215 (same-frame value sharing) before
   adoption; body-mode bits `0x04` and `0x08` stay unassigned and fail at the envelope.
 - FMT-210 requires a cached leaf to be admitted in mode zero, so packed images are expanded once.

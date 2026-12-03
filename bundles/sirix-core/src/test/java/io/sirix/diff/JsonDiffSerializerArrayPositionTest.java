@@ -116,8 +116,13 @@ final class JsonDiffSerializerArrayPositionTest {
           + "{\"insert\":{\"nodeKey\":5,\"insertPositionNodeKey\":4,\"insertPosition\":\"asRightSibling\","
           + "\"path\":\"/[1]/[1]\",\"type\":\"number\",\"data\":11}},{\"insert\":{\"nodeKey\":9,"
           + "\"insertPositionNodeKey\":8,\"insertPosition\":\"asRightSibling\","
-          + "\"path\":\"/[2]/items/[1]\",\"type\":\"number\",\"data\":21}}],\"sirix-diff-format\":1,"
-          + "\"operation-count\":3,\"operations-sha256\":"
+          + "\"path\":\"/[2]/items/[1]\",\"type\":\"number\",\"data\":21}}],"
+          // FMT-218: the writer stamps the incarnation id between the operations and the integrity
+          // metadata. It is a fresh random draw per resource, so it is read from the live resource
+          // rather than frozen here; its position is part of what this byte-for-byte check pins.
+          + "\"incarnation-id\":\""
+          + ResourceConfiguration.formatIncarnationId(session.getResourceConfig().getIncarnationId())
+          + "\",\"sirix-diff-format\":1," + "\"operation-count\":3,\"operations-sha256\":"
           + "\"67c86d9b0a761e2183a7318f10e871a68bc0c6e771b0e7ed623e02082c001e78\"}";
       assertEquals(expected, actual);
 

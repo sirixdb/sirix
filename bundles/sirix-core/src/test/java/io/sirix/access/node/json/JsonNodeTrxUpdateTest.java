@@ -14,6 +14,7 @@ import org.junit.Test;
 import io.sirix.JsonTestHelper;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.diff.JsonDiffIntegrity;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.service.json.shredder.JsonShredder;
 
 import java.io.IOException;
@@ -210,6 +211,10 @@ public class JsonNodeTrxUpdateTest {
       actual.remove(JsonDiffIntegrity.FORMAT_VERSION_FIELD);
       actual.remove(JsonDiffIntegrity.OPERATION_COUNT_FIELD);
       actual.remove(JsonDiffIntegrity.OPERATIONS_DIGEST_FIELD);
+      // FMT-218: the incarnation id is a fresh random draw per resource, so it cannot be frozen in
+      // the fixture. Check it against the live resource, then drop it from the envelope comparison.
+      assertEquals(ResourceConfiguration.formatIncarnationId(manager.getResourceConfig().getIncarnationId()),
+          actual.remove(JsonDiffSidecar.INCARNATION_ID_FIELD).getAsString());
       final var expected = JsonParser.parseString(Files.readString(JSON.resolve(golden))).getAsJsonObject();
       final var expectedOperations = expected.remove("diffs").getAsJsonArray();
       final var actualOperations = actual.remove("diffs").getAsJsonArray();
