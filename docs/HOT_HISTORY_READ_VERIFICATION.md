@@ -117,7 +117,7 @@ Eight of nine target cells meet against the parent. The remaining
 0.592–1.113. It does **not** meet the original upper-bound criterion.
 The campaign supervisor explicitly accepted this as passing: its median is 23% faster,
 and it meets the bound against current main. All nine targets meet against
-current main. The statistical verdict remains a straddle; acceptance is an
+current main. The statistical verdict remains a straddle; acceptance is
 an explicit supervisor decision, not a widened bound or a claim of equivalence.
 
 Ratios below are fix/baseline; bounds use unrounded values for verdicts.

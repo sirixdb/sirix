@@ -72,7 +72,7 @@ two documentation files conflicted; their resolutions are the only differences f
 
 - `rig/README.md`: keep the validated paired command, ownership rules, scoring and uncertainty
   explanations. Add the string-decode report link and historical-observation caveat, clarify that
-  1.345 ln uses ten pairs rather than one, distinguish the twenty-leg range, and require a
+  1.345 ln uses ten pairs rather than one, distinguish the twenty-leg range, and require an
   authorized measurement window independently of lock availability. Relative to the validated README, this
   is one eight-line paragraph after the variance-study links.
 - `docs/HANDOFF_SEGMENT_LANE_2026-09-06.md`, section 2: attribute SEG6T's build and database to
