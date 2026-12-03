@@ -2355,27 +2355,26 @@ report says ``guarded,'' not ``below the watermark,'' wherever it describes what
 
 The frames the buffer pool hands out come from \code{FrameSlotAllocator}, again Umbra-shaped.
 Supported configuration is specified in the
-\href{operations.md\#4-cache-budgets}{operations guide}. It reserves \textbf{seven power-of-two size
-classes} from 4\,KiB to 256\,KiB, and for each class reserves a large \emph{virtual} region (up to 32\,GiB)
-up front while committing physical pages only on demand through the platform's virtual-memory backend,
-so a slot's address is stable for the JVM's lifetime but its RAM is paid for only when used. A slot is
-recycled rather than unmapped on release (no \code{MADV\_DONTNEED}), trading a touch of resident memory
-for a constant-cost, syscall-free recycle.
+\href{operations.md\#4-cache-budgets}{operations guide}.
+\href{../spec/MEM-memory-pool.md\#requirements--step-1-frames-return-budget-across-classes}{MEM step 1}
+owns per-class virtual capacity, cross-class budget transfer, returned-slot recharge and pressure
+routing. Slot addresses remain stable while the allocator lives; owner release recycles a slot
+without an OS call.
 
 The interesting part is how a reader can trust a recycled slot. Each slot carries a \textbf{version
-counter} with the even/odd discipline of a seqlock: an allocation or release bumps it through an odd
-(``in progress'') value to the next even (``quiescent'') one, and a reader brackets its access with
+counter} with the even/odd discipline of a seqlock: an allocation, release or transfer bumps it
+through an odd (``in progress'') value to the next even (``quiescent'') one, and a reader brackets its access with
 \code{acquireVersion} before and \code{validateVersion} after, retrying if the version moved or is odd.
 This is the optimistic, lock-free complement to the page guard: the guard is the coarse ``do not evict
 me'' pin, and the slot version is the fine ``the bytes did not change under me'' check.
 
 \dcap{Frame-slot allocation: size classes, lazy commit, seqlock versioning}
 \begin{diagramS}
-size classes:   4K  8K  16K  32K  64K  128K  256K        up to 32 GiB virtual per class, RAM on demand
-allocate(n):    reserve budget ; reuse a slot or commit a fresh one ; version even→odd→even
-release(slot):  version even→odd→even ; mark slot recycled    (no MADV_DONTNEED — pages stay resident)
+size classes:   4K  8K  16K  32K  64K  128K  256K
+allocate(n):    acquire a slot ; version even→odd→even
+release(slot):  version even→odd→even ; mark slot recycled    (no OS call)
 reader:         v0 = acquireVersion ; if odd → retry ; read bytes ; if !validateVersion(v0) → retry
-budget hit:     pressure listener → cache.evictUnderPressure() on every cache, then clear metadata pages
+admission:      see MEM-103, MEM-105 and MEM-109 for transfer, recharge and capacity
 \end{diagramS}
 
 \begin{figure}[t]
@@ -2392,10 +2391,10 @@ budget hit:     pressure listener → cache.evictUnderPressure() on every cache,
      \foreach \i in {0,...,4}{ \node[virt] at (2.25+0.52*\i,0.5*\y){}; }
   }
   \draw[decorate,decoration={brace,amplitude=4pt},slate] (2.0,3.28) -- (4.6,3.28)
-     node[midway,above=3pt,font=\scriptsize,align=center]{up to 32\,GiB \emph{virtual} per class;\\RAM on first write};
+     node[midway,above=3pt,font=\scriptsize,align=center]{reserved address space;\\RAM on demand};
   % legend
   \node[used,label={[font=\scriptsize]right:committed (in use)}]  at (6.4,3.0) {};
-  \node[free,label={[font=\scriptsize]right:free-stack (recycled)}] at (6.4,2.5) {};
+  \node[free,label={[font=\scriptsize]right:recycled}] at (6.4,2.5) {};
   \node[virt,label={[font=\scriptsize]right:reserved, uncommitted}] at (6.4,2.0) {};
   % the overall max memory: ONE shared physical budget, drawn down on demand
   \node[font=\scriptsize\bfseries,text=slate!80!black,anchor=west] at (6.4,1.25)
@@ -2405,17 +2404,11 @@ budget hit:     pressure listener → cache.evictUnderPressure() on every cache,
   \node[font=\scriptsize,text=ember!82!black] at (7.575,0.75) {$\Sigma$ committed};
   \draw[<->,slate] (6.45,0.33) -- (10.95,0.33) node[midway,below,font=\scriptsize,inner sep=1.5pt]{$=$ max memory};
   \node[font=\scriptsize,anchor=north west,align=left,text width=5.7cm,text=slate!75!black] at (6.4,-0.05)
-     {one global counter shared by \emph{all} classes, so the runtime mix is workload-driven: a single class can fill it (e.g.\ all 64\,KiB leaf pages during a bulk load), and the ceiling then evicts rather than failing.};
+     {one global counter shared by \emph{all} classes; MEM step 1 specifies admission and reclamation.};
 \end{tikzpicture}
-\caption{The off-heap frame allocator. \textbf{All seven} power-of-two size classes (4\,KiB--256\,KiB) each
-reserve a large 32\,GiB \emph{virtual} region up front but commit physical RAM only on first write
-(\code{MADV\_POPULATE\_WRITE}), so a slot's address is stable for the JVM's life while memory is paid for
-only when used; a per-class free-stack recycles released slots syscall-free (no \code{MADV\_DONTNEED}). The
-configured \textbf{maximum memory is a single shared physical budget} --- one global counter --- drawn
-down on demand: a request resolves to the smallest class that fits it, and because nothing is split
-per-class the runtime distribution across classes is workload-driven, so a single class can consume the
-entire budget (e.g.\ all 64\,KiB leaf pages during a bulk load). Reaching the ceiling triggers cache
-eviction, not an allocation failure.}
+\caption{The off-heap frame allocator's seven size classes and shared physical budget.
+Capacity and reclamation follow MEM step 1 (linked above); stable addresses and version checks
+protect optimistic readers across recycling and transfers.}
 \label{fig:allocator}
 \end{figure}
 

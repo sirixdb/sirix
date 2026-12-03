@@ -16,8 +16,8 @@ import java.lang.invoke.MethodHandle;
 
 /**
  * {@link VirtualMemory} over POSIX {@code mmap}/{@code madvise}/{@code munmap}. Linux and macOS
- * differ only in mmap FLAG VALUES ({@code MAP_ANON} is {@code 0x20} on Linux but {@code 0x1000} on
- * Darwin, and Darwin has no {@code MAP_NORESERVE}); the calls are otherwise identical.
+ * differ in reservation flags, release advice and re-charge requirements; {@link VirtualMemory}
+ * defines the platform contract.
  *
  * <p>
  * Symbols are bound SOFTLY: class-loading never throws on a platform that lacks them (Windows
