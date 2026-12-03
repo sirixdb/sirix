@@ -195,7 +195,9 @@ On supported 64-bit platforms, each class *c* MUST reserve at least `ceil(L_f / 
 slots, replacing the current capacity cap. The seven regions reserve a total of 7 × *L_f*, rounded
 up per class; this is virtual address space only, not physical commitment. Per-slot version and
 scope metadata MUST be materialized only as slots are minted: never-minted capacity MUST cost no
-heap beyond fixed per-class tables and the recycled bit set (one bit per slot).
+heap beyond fixed per-class tables and the recycled and returned bit sets (one bit each per slot).
+Summed over the seven classes, each bit set costs about *L_f* / 16 KiB bytes, about 0.9 MiB at a
+16 GiB budget.
 
 Linux `mmap(MAP_NORESERVE)` is not charged under overcommit modes 0/1; mode
 `vm.overcommit_memory=2` ignores that flag and may refuse the reservation. macOS anonymous `mmap`

@@ -13,6 +13,9 @@
 - Retire the drafted FMT-213 (grouped key prefixes) and FMT-215 (same-frame value sharing) before
   adoption; body-mode bits `0x04` and `0x08` stay unassigned and fail at the envelope.
 - FMT-210 requires a cached leaf to be admitted in mode zero, so packed images are expanded once.
+- Clarify [MEM-109](MEM-memory-pool.md#mem-109--class-capacity-covers-the-frame-budget) to permit
+  both recycled and returned bit sets for never-minted capacity and state their heap cost;
+  per-slot version and scope metadata remain lazy.
 
 - Clarify REST-210's multipart import boundary: one complete document per file, all JSON root
   kinds with strict JSON syntax, descriptor release even when reader construction fails, and
