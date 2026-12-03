@@ -32,7 +32,7 @@ final class HOTLeafPageFrameClassTest {
   void mem103UnbackedImagesCannotRelieveAFrameSlot() {
     try (Arena arena = Arena.ofConfined()) {
       final HOTLeafPage leaf =
-          new HOTLeafPage(2L, 1, IndexType.PATH, arena.allocate(8192L), null, new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
+          new HOTLeafPage(2L, 1, IndexType.PATH, arena.allocate(8192L), null, new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
       try {
         for (int classIdx = 0; classIdx < FrameSlotAllocator.SIZE_CLASSES.length; classIdx++) {
           assertFalse(leaf.holdsFrameOfClass(classIdx));
@@ -57,7 +57,7 @@ final class HOTLeafPageFrameClassTest {
   void mem103SlotReliefEvictsTheBackingFramesClass() {
     final MemorySegment backing = allocator.allocate(8192L);
     final HOTLeafPage leaf = new HOTLeafPage(4L, 1, IndexType.PATH, backing.asSlice(64L, 4096L),
-        () -> allocator.release(backing), new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
+        () -> allocator.release(backing), new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
     leaf.setStampBaseSegment(backing);
     final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(16L << 20);
     try {
@@ -78,10 +78,11 @@ final class HOTLeafPageFrameClassTest {
   void mem103SlotReliefClassifiesTheBackingFrameAcrossPromotionAndClose() {
     final MemorySegment backing = allocator.allocate(8192L);
     final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.PATH, backing.asSlice(64L, 4096L),
-        () -> allocator.release(backing), new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
+        () -> allocator.release(backing), new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
     leaf.setStampBaseSegment(backing);
     try {
-      assertEquals(4096L, leaf.getActualMemorySize());
+      assertEquals(4096L, leaf.slotCapacity());
+      assertEquals(8192L, leaf.getActualMemorySize());
       assertTrue(leaf.holdsFrameOfClass(1), "the serialized header and payload retain an 8 KiB frame");
       assertFalse(leaf.holdsFrameOfClass(0));
       assertFalse(leaf.holdsFrameOfClass(-1));

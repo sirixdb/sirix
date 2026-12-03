@@ -56,7 +56,7 @@ final class FrameSlotAllocatorFrameTransferTest {
       // slotCoordinates documents (class << 32) | slot: zero is a valid owned frame.
       assertEquals(0L, fixture.allocator.slotCoordinates(backing));
       final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.PATH, backing, () -> fixture.allocator.release(backing),
-          new int[HOTLeafPage.MAX_ENTRIES], 0, 0);
+          new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
       final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(16L << 20);
       try {
         cache.put(new PageReference().setKey(1L).revisionCacheKey(1), leaf);
