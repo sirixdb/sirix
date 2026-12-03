@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
+P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311) and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
 
 ## Requirements
 
@@ -271,7 +271,7 @@ OpenAPI schema (REST-101) MUST declare the parameter wherever it declares `hashT
 - **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java):`emitMetaData`; [JsonLimitedSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonLimitedSerializer.java); [JsonRecordSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonRecordSerializer.java); [JsonSerializeHelper.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSerializeHelper.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) (`withMetaData`, `NodeMetadata.descendantCount`)
 - **Verified by:** Written ahead of the implementation and disabled until descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [RestDescendantCountMetadataConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestDescendantCountMetadataConformanceTest.kt). No enabled test is mapped yet. **Planned:** RestDescendantCountMetadataConformance, on three JSON resources: counts on with `hashType` NONE, counts on with ROLLING, and counts off. It runs every REST-203 read branch with `withMetaData=true`. The test asserts that `descendantCount` is present on every container with the TXN-901 oracle value, 0 on an empty container, and absent on every leaf. On the counts-off resource the field must be absent everywhere. The `nodeKey` and `nodeKeyAndChildCount` modes must produce unchanged output. The responses are validated against the updated schema descriptions.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A, and the accepted default that the web GUI's diff view and sunburst use counts whenever present). Today the three serializers emit `descendantCount` only when the node's hash is nonzero, so the field appears only on hashed resources and never on a container of a hashless one. The REST diff tree output for the GUI sunburst view is specified by its own server items ([#1521](https://github.com/sirixdb/sirix/issues/1521), [#1522](https://github.com/sirixdb/sirix/issues/1522), [#1523](https://github.com/sirixdb/sirix/issues/1523)). The last sentence of this requirement constrains only where those items take subtree sizes from.
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A, and the accepted default that the web GUI's diff view and sunburst use counts whenever present). Today the three serializers emit `descendantCount` only when the node's hash is nonzero, so the field appears only on hashed resources and never on a container of a hashless one. The diff output for the GUI sunburst view is the diff-annotated read of REST-301 to REST-311. The last sentence of this requirement constrains only where that read takes subtree sizes from (REST-304).
 
 JSON serialization with full metadata MUST emit `descendantCount` on every container node exactly
 when the resource has counts (CONF-110), whatever its hash kind and whatever the node's hash value.
@@ -342,6 +342,509 @@ MUST commit exactly once, ignoring `maxNodes` checkpoints, so revision 1 contain
 new document (REST-210). Large replacements may hold more uncommitted data in memory than
 checkpointed creations. Failure responses follow REST-211, including
 the current token when the request identifies one surviving resource head.
+
+### REST-301 — Diff-annotated read: request and envelope
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`getSerializedBody`; [JsonSerializeHelper.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSerializeHelper.kt); [AbstractHeadHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractHeadHandler.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`getResource`, `NodeMetadata`
+- **Verified by:** No existing test mapped. **Planned:** RestDiffReadRequestConformance: a valid request on a hashed and on an unhashed resource (status, content type, root record shape, every `diff` member, no `ETag`); each refusal of the list below with its status, a message naming the parameter and no body record; numeric, timestamp and default selection of the new revision; a view-only user and an unauthorized one; an XML resource; HEAD; the four diff-only parameters without `diffAgainst`; a request without `diffAgainst` compared byte for byte with the same request on a build without this feature's parameters; `GET /{database}/{resource}/diff` unchanged; the OpenAPI declarations.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (the diff is served through the existing resource read with `withMetaData=all` and `diffAgainst`, not through a separate tree endpoint; the flat `/diff` stays). Server requirement SRV-1 of the web GUI's sunburst diff view ([#1516](https://github.com/sirixdb/sirix/issues/1516)). Nothing of REST-301 to REST-311 exists at this baseline: the read ignores `diffAgainst`, which is how a client detects a server without it. The refusal of the diff-only parameters without `diffAgainst` and the absent `ETag` are choices of this draft, following REST-213 and REST-205.
+
+`GET /{database}/{resource}` on a JSON resource MUST accept the query parameter `diffAgainst` and
+answer with the *diff-annotated read*: the metadata serialization of one revision (the *new*
+revision) annotated with its changes against revision `diffAgainst` (the *old* revision). The
+request MUST select exactly one revision under REST-203, by number, by timestamp or by the
+default most recent revision; that revision is the new one. `diffAgainst` MUST be a decimal
+integer with `1 <= diffAgainst < new revision`. `withMetaData` MUST be present and MUST select
+full metadata as REST-215 defines it (canonically `all`).
+
+The request MUST be answered 400, with a message naming the offending parameter, before any diff
+is computed and without serializing a record, when:
+
+- `diffAgainst` is not a decimal integer, is below 1, or is not below the new revision;
+- the request selects a revision range (`start-revision`, `end-revision` or their timestamp forms);
+- `withMetaData` is absent, `nodeKey` or `nodeKeyAndChildCount`;
+- `query`, `maxChildren`, `numberOfNodes` or `nextTopLevelNodes` is present (the last three cut
+  records without counting them; REST-306 bounds the response instead);
+- a parameter of REST-306 or REST-307 is malformed, as those requirements state;
+- the resource is not a JSON resource (the message says that diffs support JSON resources only).
+
+`HEAD` with `diffAgainst` MUST return 400. A request that carries `rootSide`, `lastChildKey`,
+`changeBudget` or `runMin` without `diffAgainst` MUST return 400 naming `diffAgainst`. A new
+revision that does not exist fails as REST-203 requires. The request needs the same authorization
+as the plain read (REST-201).
+
+A successful response MUST have status 200 and content type `application/json`. Its body MUST be
+exactly one JSON object: the record of the scope root (REST-307) in the shape the plain metadata
+read gives a node, `{"metadata": {…}, "value": …}`, or `{"key": …, "metadata": {…}, "value": …}`
+when the scope root is an object member, with one additional member `diff` on that root object.
+No revision envelope is used. `diff` MUST be an object with exactly these members:
+
+| Member | Value |
+|---|---|
+| `version` | the integer `1` |
+| `database`, `resource` | the names from the request path |
+| `old-revision`, `new-revision` | the two revision numbers the response compares, as integers |
+| `childRange` | present exactly for a child-range request (REST-307): `{"firstChildKey": …, "lastChildKey": …}`, echoing the request's bounds |
+| `totalChanges` | the number of change entries in the request's scope (REST-304) |
+| `totalChangeCounts` | their per-type counts (REST-304) |
+| `grouped` | `true` exactly when at least one record of the response carries `groupedChanges` (REST-306) |
+| `hashed` | `true` exactly when the resource's `hashKind` is not NONE |
+
+Every record of the response MUST carry the diff metadata of REST-304 and REST-305 beside the
+fields the plain read emits (`nodeKey`, `type`, `childCount`, and `hash` and `descendantCount`
+where the plain read emits them). The response MUST NOT carry an `ETag`, because no single
+revision identifies it (REST-205). `prettyPrint` keeps its meaning.
+
+A request without `diffAgainst` MUST produce the same bytes as before this requirement existed.
+`GET /{database}/{resource}/diff` and its flat response (REST-208) are unchanged. The OpenAPI
+schema (REST-101) MUST declare `diffAgainst`, `rootSide`, `lastChildKey`, `changeBudget` and
+`runMin` on `getResource`, MUST describe the `diff` member and the diff metadata, and MUST state
+that `startNodeKey` and `maxLevel` have the meanings of REST-306 and REST-307 on a diff read.
+
+### REST-302 — Change entries are a function of the two revisions
+
+- **Level:** MUST
+- **Status:** open
+- **Since:** 1.0
+- **Code:** [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java); [JsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiff.java); [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`normalizeReplacements`
+- **Verified by:** No existing test mapped. **Planned:** DiffReadClassificationConformance, on hashed and unhashed resources, asserting the entries (type, keys, pairing) each example below names and: an insert, delete, value update, rename and type-changing replacement of an object member and of an array element; a subtree insert and delete with further edits inside (one entry); `a → b → a` over three revisions (no entry for the outer pair); insert then delete inside the span (no entry); `P` in r1, `X` inserted in `P` in r2, `P` deleted in r3 (one deleted entry); a deletion inside a subtree inserted during the span; a replacement chain 5 → 9 → 13 (one replaced entry, old 5, new 13); replace 5 by 9 against delete 5 then insert 9 at the same position (identical entries); two adjacent replaced array elements; unequal numbers of deleted and inserted children in one gap; a move to another parent, a move among the siblings of one parent, and a tie between two longest in-place sets; a replaced document root value.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Open on clause 5 only, the replacement pairing; clauses 1 to 4 and 6 follow from the maintainer's decision of 2026-11-28 that the recorded-changes paths and the computed diff return identical results. That decision names the computed diff as the oracle. The existing computed diff (`AbstractDiff`) decides a replacement from the traversal's running state: the right siblings of the compared pair, or for a last child whether the preceding comparison, possibly deep inside the previous sibling's subtree, ended as unchanged. It therefore reports the type-changing replacement of a last member that follows an updated member as an insert and a delete, which JAPI-301 forbids, and no rule over the two revisions alone reproduces it. Alternatives: (A) the existing traversal's verdicts are canonical and the recorded paths reproduce them; (B, drafted below) a rule over the two revisions alone, which the read's computed diff applies itself, so the flat `/diff` may pair differently in the cases just named; (C) rule B with pairing in objects restricted to members of equal name. The in-place rule of clause 1 exists because the Java API can move a JSON subtree; no REST or query operation does.
+
+The change entries of a revision pair MUST be a function of the committed content of the two
+revisions alone. They MUST NOT depend on which source served the request (REST-308), on any
+revision between the two, on the order or labels of recorded operations, or on the request's
+scope, depth cap or budget. They are defined as follows.
+
+1. **Retained.** The document node is retained. A node key is retained when it exists in both
+   revisions with the same parent key, that parent is retained, and the key belongs to the parent's
+   in-place set. For a retained parent, let `C` be the keys that are its children in both revisions.
+   When `C` has the same relative order in both revisions, the in-place set is `C`. Otherwise it is
+   a longest subsequence of `C`, taken in new-revision order, whose old-revision order is also
+   increasing; among several longest ones it is the one whose members' new-revision positions,
+   listed ascending, are lexicographically smallest.
+2. **Deleted.** A node that exists in the old revision, is not retained, and whose old parent is
+   retained is one `deleted` entry. Its whole old subtree belongs to that entry.
+3. **Inserted.** A node that exists in the new revision, is not retained, and whose new parent is
+   retained is one `inserted` entry. Its whole new subtree belongs to that entry.
+4. **Updated.** A retained node whose member name or whose primitive value differs between the two
+   revisions is one `updated` entry. A node's kind never differs for one key (JAPI-301).
+5. **Replaced.** Among the children of one retained parent, the in-place children split the child
+   list into gaps: before the first, between two neighbours, and after the last. Within one gap let
+   `D1 … Dm` be the deleted children in old order and `I1 … In` the inserted children in new order.
+   For every `i <= min(m, n)`, `Di` and `Ii` form one `replaced` entry in place of the two, whatever
+   their names, kinds and keys; `Di` is its old side and `Ii` its new side. The document node's
+   child is paired by the same rule.
+6. Nothing else is an entry. In particular a node below a deleted, inserted or replaced node has no
+   entry of its own; a value or name that differs in an intermediate revision but is equal in the
+   two compared ones has none; a node inserted and deleted inside the span has none; and a node
+   that changed its parent, or left its place among its siblings, has exactly one `deleted` entry at
+   its old place and one `inserted` entry at its new one, unless clause 5 pairs either.
+
+Each entry has exactly one type: `inserted`, `updated`, `deleted` or `replaced`.
+
+Examples, all for arrays whose elements are named by their keys: `[a, b, c] → [a, x, c]` is one
+`replaced` entry (`b`, `x`); `[a, b, c] → [a, c, d]` is one `deleted` (`b`) and one `inserted` (`d`)
+entry, because they lie in different gaps; `[a, b] → [x, y]` is two `replaced` entries (`a`, `x`)
+and (`b`, `y`); `[a, b, c] → [x]` is one `replaced` (`a`, `x`) and two `deleted` entries;
+`[a, b] → [b, a]` keeps `b` in place and gives one `deleted` and one `inserted` entry for `a`.
+`{"k": 1} → {"k": 2}` keeps the member's key and is one `updated` entry; `{"k": 1} → {"k": "x"}`
+gives the member a new key (JAPI-301) and is one `replaced` entry.
+
+### REST-303 — Aggregated tree: records, order and values
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java):`emitNode`, `emitMetaData`; [JsonSerializeHelper.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSerializeHelper.kt)
+- **Verified by:** No existing test mapped. **Planned:** DiffReadTreeConformance: `[a, b, c] → [a, c, d]` gives `a`, ghost `b`, `c`, `d`; deleting the first child; deleting two adjacent children; a replacement (ghost directly followed by its new node); a gap with more deleted than inserted children and the reverse; a changed leaf deep in a large tree gives its ancestor chain, each ancestor expanded, and every unchanged sibling subtree along it collapsed with no record below it; an inserted and a deleted subtree are one collapsed record each; a scope root inside an inserted and inside a deleted subtree; the value of a collapsed, an empty and an expanded object and array, as document root, array element and object member; every primitive kind unchanged, inserted, updated, as ghost and at the depth cap, including `false`, `0`, `""` and `null`; an empty old document, an empty new document and both empty.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Server requirement SRV-1 ([#1516](https://github.com/sirixdb/sirix/issues/1516)); the order is that of the web GUI spec's aggregated tree. The response does not bound the width of a scope root that lies inside an inserted, deleted or replaced subtree: its children are not change records and never form runs. Such bodies are read page by page through the plain read.
+
+The response is the *aggregated tree* below the scope root: the nodes of the new revision plus
+every deleted node at its old position. A record is a *node record* for one node, read from the
+new revision, or from the old revision when the node is a *ghost*: the node of a `deleted` entry,
+the old side of a `replaced` entry, or a node below either. Unchanged runs and range groups
+(REST-306) are *synthetic records* and stand for several sibling records.
+
+**Order.** The child records of a retained node MUST appear in this order: its in-place children
+in new-revision order and, in each gap of REST-302 clause 5, first the pairs `D1, I1, D2, I2, …`,
+then the remaining deleted children in old order, then the remaining inserted children in new
+order. Every deleted child therefore lies in the gap after its nearest preceding in-place sibling,
+or in the first gap when there is none, and the ghost of a replacement is directly followed by its
+new node. The child records of a node that is not retained are its children in its own revision's
+order.
+
+**Which records.** The scope root is always a record. A node record is *expanded* when all its
+aggregated children are records of the response, each child either as its own node record or
+inside a synthetic record, and *collapsed* when it has at least one child in its own revision and
+none of them is a record. The response MUST contain the records of every expanded record's
+children and no other record. Subject to the cap and the budget of REST-306:
+
+- the scope root MUST be expanded;
+- any other retained node with at least one change entry strictly below it MUST be expanded;
+- any other retained node with no change entry strictly below it MUST NOT be expanded, and no
+  record strictly inside its subtree may be read to produce the response, except as REST-309
+  allows for a comparison without hashes;
+- the node of an `inserted` or `deleted` entry and both nodes of a `replaced` entry MUST NOT be
+  expanded, unless the node is the scope root. Below a scope root that is not retained, no child
+  record is expanded.
+
+**Values.** An expanded container's `value` MUST be what the plain metadata read serializes for
+that container, with its child records, ghosts and synthetic records included, in the order above.
+A collapsed container and a container without children MUST serialize the empty container of
+their own type, `{}` for an object and `[]` for an array, as document root, array element and
+object member alike. A primitive MUST always serialize its value: the new value for a node of the
+new revision, the old value for a ghost, whatever its change type and also at the depth cap. An
+object member's `key` is its name in the revision its record is read from. A synthetic record is
+`{"metadata": {…}}`, without `key` and `value`.
+
+**Empty documents.** Without `nodeId` the scope root is the document's root value. When the new
+revision has no root value and the old one has, the root record is the old root value as a ghost.
+When neither has one, the root record is `{"metadata": {…}, "value": null}` for the document node,
+with key 0, `change` `unchanged` and no change entries.
+
+### REST-304 — Diff metadata: change type, counts and sizes
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java):`emitMetaData`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`NodeMetadata`
+- **Verified by:** No existing test mapped. **Planned:** DiffReadCountsConformance, each case on a resource with counts and on one without: every field of the table on node, ghost, replacement, run, group and capped records; two inserts, three updates, four deletes and one replacement give `totalChanges` 10 and `totalChangeCounts` 2/3/4/1; an inserted subtree of 1,000 records is one record with `changes` 0 and adds 1,000 to its ancestors' `mods`; a replacement adds both subtree sizes to `mods` and counts once in `replaced`; a deleted subtree's records count in `descs` once; a group's and a capped record's counts equal those of the entries they hide; the root's own entry counts in `totalChanges` for a subtree request and not for a child range; sizes against an independent subtree walk on the counts resource, and the stated lower bounds with `exact` `false` on the other, where no record of a collapsed subtree is read; counts are equal for the three sources of REST-308.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Server requirement SRV-3 ([#1518](https://github.com/sirixdb/sirix/issues/1518)); sizes come from stored descendant counts by the maintainer's decision of 2026-11-28 (REST-215). A resource *has counts* when it stores them under CONF-110. CONF-110 is not implemented at this baseline, where counts are stored exactly when `hashKind` is not NONE (TXN-901 note), so until it lands exact sizes exist only on hashed resources. Every object member is one record at 1.0 (FMT-501, TXN-901), so a member's entry key and value key coincide and no key-wrapper accounting applies on the server. The wire names are fixed here; the web GUI spec leaves them to the server.
+
+Every record's `metadata` MUST carry the fields below that apply to it. *Below* a record means
+strictly inside its aggregated subtree; for a synthetic record it means the records it stands for
+and everything below them. *Its revision* is the old revision for a ghost and the new one otherwise.
+
+| Field | On | Value |
+|---|---|---|
+| `kind` | every record | `node`, `unchanged-run` or `group` |
+| `change` | every record | `inserted`, `updated`, `deleted`, `replaced-old`, `replaced-new` or `unchanged`. A node record carries the type of its own entry, with the two sides of a `replaced` entry as `replaced-old` and `replaced-new`. A record below the node of an entry inherits `inserted` on the new side and `deleted` on the old side. Every other node record and every synthetic record is `unchanged`. |
+| `changes` | every record | the number of change entries below the record. An inherited record and the node of an `inserted`, `deleted` or `replaced` entry have 0. |
+| `changeCounts` | every record | `{"inserted": …, "updated": …, "deleted": …, "replaced": …}`, non-negative integers that sum to `changes`; a replacement counts once, in `replaced`. |
+| `mods` | every record | the number of changed records below the record: each `inserted` entry contributes the size of its new subtree, each `deleted` entry the size of its old subtree, each `replaced` entry both, each `updated` entry 1. Below an inherited record or the node of an `inserted`, `deleted` or `replaced` entry every record is changed, so `mods` equals `descs`. |
+| `descs` | every record | the number of records below the record in the aggregated tree: the descendants in its revision plus, for a retained node, the old subtree of every `deleted` entry and of every `replaced` entry's old side below it. |
+| `size` | node records read from the new revision; synthetic records | for a node record the number of records of its new subtree, itself included; for a synthetic record the sum, over the records it stands for, of `size`, or of `oldSize` for a ghost. |
+| `oldSize` | retained node records and ghosts | the number of records of the node's old subtree, itself included. |
+| `oldChildCount` | retained container records | the node's child count in the old revision. |
+| `exact` | every record | whether `size`, `oldSize`, `mods` and `descs` are exact |
+| `collapsed` | every record | `true` for a collapsed node record (REST-303) and for every synthetic record, otherwise `false` |
+| `replaces` | `replaced-new` records | the node key of the entry's old side |
+| `replacedBy` | `replaced-old` records | the node key of the entry's new side |
+
+`changes` and `changeCounts` MUST always be exact and complete, whatever the cap and the budget
+hide. On a resource that has counts, `size` and `oldSize` MUST equal the stored descendant count
+plus one, `mods` and `descs` MUST be the exact values defined above, `exact` MUST be `true` on
+every record, and no record MAY be read only to count it (REST-215, REST-309).
+
+On a resource without counts the server MUST NOT traverse to count. A primitive node record has
+`size` or `oldSize` 1, `mods` and `descs` 0, and `exact` `true`. Every other record MUST have
+`exact` `false` and these lower bounds. For a node record, `size` is one plus the number of node
+records read from the new revision that the response serializes below it, plus the `runLength` of
+every run below it; `oldSize` is the same over retained node records and ghosts; `descs` is the
+number of node records below it plus those run lengths; `mods` is the number of node records
+below it whose `change` is not `unchanged`. A `group` record below contributes nothing to these
+sums. A run's and a group's own `size` and `descs` are the number of records they stand for, a
+run's `mods` is 0 and a group's `mods` is the number of records it stands for whose `change` is
+not `unchanged`.
+
+`totalChanges` MUST be the number of change entries of the request's scope and
+`totalChangeCounts` their per-type counts, summing to it. For a subtree request the scope is the
+scope root's own entry, if it has one, and every entry below it. For a child range it is the entry
+of every selected child and every entry below one; the context root's own entry is excluded.
+
+### REST-305 — Old side
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java):`emitMetaData`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`NodeMetadata`
+- **Verified by:** No existing test mapped. **Planned:** DiffReadOldSideConformance: a value update, a rename and both at once on an object member; a value update of an array element; every primitive kind including `false`, `0`, `""` and `null` as old value; a deleted first child, a deleted later child and a deleted subtree (old parent, old left sibling, old size); a replaced primitive and a replaced container; a pair whose old value differs from every intermediate value; no old-side field on unchanged and inserted records.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Server requirement SRV-4 ([#1519](https://github.com/sirixdb/sirix/issues/1519)).
+
+Old-side fields MUST be read from the old revision only, never from an intermediate one.
+
+- An `updated` record MUST carry `oldType`, the node's kind in the old revision; `oldName`, its old
+  member name, when it is an object member; and `oldValue`, its old value, when it is a primitive.
+- A `deleted` and a `replaced-old` record MUST carry `oldParentKey`, the key of its old parent, and
+  `oldLeftSiblingKey`, the key of its left sibling in the old revision, omitted when it was the
+  first child. Its `nodeKey`, `type`, `childCount` and `key` are those of the old revision, and its
+  `oldSize` is that of REST-304. A primitive one MUST also carry `oldValue`, equal to its `value`.
+- A `replaced-new` record MUST carry `oldType`, the kind of the entry's old side, and `oldValue`
+  when that old side is a primitive.
+
+An old value that is `false`, `0`, the empty string or `null` MUST be emitted as that value, not
+omitted. Records with `change` `unchanged` or `inserted` carry none of these fields.
+
+### REST-306 — Depth cap, change budget and unchanged runs
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`getSerializedBody`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`maxLevel`
+- **Verified by:** No existing test mapped. **Planned:** DiffReadBudgetConformance: `maxLevel` 1, 2 and 3 on a tree with changes at depth 5 (records, collapsed capped records, complete counts, primitive values kept); budgets 4, 10, 50 and 5,000 on fixtures whose changes fit, fit at some depth only, and do not fit at depth 1; the number of change records never exceeds the budget; the chosen depth is the deepest that fits; the hidden entries of every group and capped record sum with the visible ones to `totalChanges`; 100,000 inserted and 10,000 updated children alternating with unchanged siblings under budget 5,000 (range groups in order, every change represented once, replacement pairs undivided, summed sizes preserved, no member also a record); the exact range boundaries for small unit counts; a single-unit chunk; a changed root; drilling a range group and a subtree group repeatedly reaches a single change; 8 unchanged siblings stay records and 9 form a run with `runMin` 8; runs never cross a changed, ghost or group record; `runMin` 0 and a large value; each malformed value returns 400.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Server requirement SRV-5 ([#1520](https://github.com/sirixdb/sirix/issues/1520)); the maintainer decided on 2026-11-28 that `maxLevel` is the depth cap, that capped records carry their counts so that changes are grouped and never dropped, and that `changeBudget` bounds wide levels. The web GUI spec asks for balanced sibling ranges without fixing their boundaries; the split below fixes them. It spends two slots per range so that a range holding one replacement stays within the budget, and the minimum budget of 4 is what makes a range drill always split its range. The defaults 5,000 and 8 are the web GUI's `DIFF_CHANGE_BUDGET` and `UNCHANGED_RUN_MIN`; they are new defaults of this draft.
+
+Depth counts from the scope root, which has depth 0. `maxLevel`, when present, MUST be an integer
+of at least 1; `changeBudget` an integer of at least 4, default 5,000; `runMin` an integer of at
+least 0, default 8. Any other value MUST return 400 (REST-301).
+
+A *change record* is a node record whose `change` is neither `unchanged` nor inherited, a node
+record that carries `groupedChanges`, or a `group` record; a record that is several of these
+counts once. The response MUST contain at most `changeBudget` change records. No change entry may
+be dropped: every entry of the scope is either the entry of a node record or counted in exactly
+one record that carries `groupedChanges`.
+
+**Depth cap.** No record deeper than `maxLevel − 1` is serialized, and a container at that depth
+MUST be collapsed. With `maxLevel=1` the response is the root record alone.
+
+A collapsed node record with `changes > 0`, whatever collapsed it, MUST carry `groupedChanges`,
+equal to its `changes`.
+
+**Subtree grouping.** Let `tree(∞)` be the tree REST-303 and the depth cap give, and for a depth
+`G >= 1` let `tree(G)` be that tree with every record at depth `G` collapsed and nothing deeper
+serialized. When `tree(∞)` has at most `changeBudget` change records, it MUST be the response.
+Otherwise the response MUST be `tree(G)` for the greatest `G >= 1` whose number of change records
+does not exceed the budget.
+
+**Range grouping.** When no such `G` exists, the scope root's children MUST be grouped instead;
+the scope root itself is never collapsed by the budget. A *unit* is a child record of the root
+that is a change record or has `changes > 0`, where the two records of a replacement are one
+unit. With `u` units in order, `s` the budget minus one when the root is itself a change record,
+and `g = min(floor(s / 2), u)`, chunk `i` (`0 <= i < g`) holds the units with index `j`,
+`floor(i·u / g) <= j < floor((i + 1)·u / g)`. No child record of the root is expanded. A chunk of
+one unit is serialized as that unit's node records. A chunk of several units is replaced by one
+`group` record, at the position of its first record, that stands for every child record from the
+first record of its first unit to the last record of its last unit, unchanged records between
+them included. A `group` record carries `groupedChanges`, the number of entries it hides (equal
+to its `changes`), and `groupFirst` and `groupLast`, the `nodeKey` of the first and of the last
+record it stands for. Child records outside every chunk stay records.
+
+**Unchanged runs.** After grouping, at every expanded record, each maximal sequence of more than
+`runMin` consecutive child records that are node records with `change` `unchanged` and
+`changes` 0 MUST be replaced by one `unchanged-run` record carrying `runLength`, the number of
+records it stands for, and `runFirstKey` and `runLastKey`, the `nodeKey` of the first and the
+last. A run never extends over a record with a change, a ghost or a group.
+
+### REST-307 — Scope: subtree root, root side and child range
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`getSerializedBody`, `requireCursorInSubtree`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`nodeId`, `startNodeKey`
+- **Verified by:** No existing test mapped. **Planned:** DiffReadScopeConformance: no `nodeId` and `nodeId=0`; `nodeId` on a retained, an updated, an inserted and a replaced node and on a node inside an inserted subtree; `rootSide=old` on a deleted node, on a node inside a deleted subtree and on a retained node (same response as `new`); a key absent on the named side (404); the scoped response equals the corresponding subtree of the unscoped one where neither is grouped; a child range over present children, over ghosts, across a replacement, of one member and of a whole run; the context root's own update excluded, its counts and sizes restricted to the range; `childRange` echoed; each invalid range (one bound alone, a key that is not a child, reversed bounds, a split replacement, a key named on both sides after a move among siblings) returns 400 or resolves as stated; changes outside the range are absent from records and counts.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Server requirement SRV-6 ([#1521](https://github.com/sirixdb/sirix/issues/1521)); the maintainer decided on 2026-11-28 that the read's existing `nodeId`, `startNodeKey` and `maxLevel` scope and drill. Unlike the paginated plain read, where `startNodeKey` is the last loaded sibling and is excluded, a diff read includes it and ends at `lastChildKey` instead of after a count, because a group knows its first and last record but not how many it stands for.
+
+`nodeId` scopes the read to one subtree. `rootSide`, `old` or `new` with default `new`, names the
+revision in which the key is resolved; any other value MUST return 400. A key that is not a node
+of that revision MUST return 404 without a body record (REST-203). Without `nodeId`, or with
+`nodeId=0`, the scope root is the document's root value (REST-303). The scope root's record is
+read from the new revision when the node is retained and from the revision named by `rootSide`
+otherwise; a node resolved on the old side that is not retained is a ghost. Its `change` is its
+own or inherited change type, and classification never depends on the scope (REST-302): a scoped
+response MUST carry, for every record it shares with the unscoped response, the same diff
+metadata, except where the cap, the budget or the runs of REST-306 apply differently.
+
+A *child range* restricts the read to consecutive child records of the scope root. It is requested
+by `startNodeKey`, its first member, together with `lastChildKey`, its last member; one without
+the other MUST return 400. Both name child records of the scope root by `nodeKey`, a ghost by its
+old key, in the aggregated order of REST-303 before any grouping or runs. A key that is the
+`nodeKey` of two child records, as after a move among siblings, resolves to the first of them as
+`startNodeKey` and to the last as `lastChildKey`. The request MUST return 400 when a bound is not
+such a child, when the last member precedes the first, or when the range would divide a
+replacement, that is when it starts at a `replaced-new` record or ends at a `replaced-old` one.
+
+For a child range the scope root is a *context root*: its record MUST be expanded, MUST have
+`change` `unchanged` and no old-side fields whatever its own entry, and MUST have as child records
+exactly the members of the range, subject to REST-306, which applies inside the range with the
+context root as the scope root. Its `changes`, `changeCounts`, `mods` and `descs` cover the range
+only; its `size` is one plus the sizes of the members that exist in the new revision and its
+`oldSize` one plus the old sizes of those that exist in the old one. The fields of the plain read
+(`childCount`, `descendantCount`, `hash`) keep their meaning. `diff.childRange` MUST echo the two
+bounds. Entries outside the range MUST NOT appear in any record or count, and the response MUST
+NOT be computed by building the full parent's tree (REST-309).
+
+### REST-308 — Change sources and identical results
+
+- **Level:** MUST
+- **Status:** open
+- **Since:** 1.0
+- **Code:** [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`read`; [JsonDiffIntegrity.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffIntegrity.java); [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java); [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`readValidSidecar`; [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt)
+- **Verified by:** No existing test mapped. **Planned:** DiffReadSourceEquivalenceProperty: generated revision histories of inserts, deletes, value updates, renames, type-changing replacements, subtree inserts and deletes and Java-API moves over many revisions, on hashed and unhashed resources each with and without counts; for consecutive and non-consecutive pairs, whole roots, subtree scopes on both sides, child ranges, depth caps and budgets, the recorded or accumulated response and the computed response are byte-identical, with the source forced through the setting and by removing a file. DiffReadSourceConformance: the source named for a consecutive pair with and without its file; for a span whose summed operations are one below, equal to and above the setting; with the setting 0; with one file of the span missing, truncated, failing its integrity check, belonging to another resource or written by a bulk insert spanning several revisions; with `storeDiffs` false; after a truncate that reissues a revision number, where the response describes the current history only.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Server requirements SRV-2 and SRV-6 ([#1517](https://github.com/sirixdb/sirix/issues/1517), [#1521](https://github.com/sirixdb/sirix/issues/1521)); maintainer decisions of 2026-11-28: consecutive pairs are served from the commit-time update-operations file, non-consecutive pairs accumulate those files when the summed operation count is below a measured bound, the computed diff is the fallback, and the paths return identical results with the computed diff as the oracle. Open on two points. (1) The `Sirix-Diff-Source` response header is this draft's proposal for making the choice of source observable, since identical bodies cannot show it; the alternative is no HTTP exposure, with the choice visible only to tests inside the server. (2) The default of `diffAccumulationMaxOperations` is the measured crossover of REST-311 and is not yet measured; no default is claimed until then. The recorded sources depend on the stale-file defect being fixed: at this baseline a file's identity does not include the resource's incarnation id (FMT-209), so a file left by a truncated revision could be served; that fix is a separate change, and until it lands every pair uses the computed diff.
+
+A diff read takes its change entries from one of three sources, and the response body MUST be
+byte-identical whichever one serves a given request:
+
+- **recorded**: for `diffAgainst = new revision − 1`, the commit-time file
+  `update-operations/diffFromRev{N}toRev{N+1}.json` of that step;
+- **accumulated**: for a wider span, the files of every step of the span, composed into their net
+  effect;
+- **computed**: a comparison of the two revisions, which on a resource with hashes MUST NOT
+  descend into a subtree whose root has the same key, parent and hash in both revisions.
+
+A file is *usable* when it exists and passes the integrity and identity checks of its format for
+this resource, this incarnation of it and exactly this one revision step. The server MUST use the
+recorded source for a consecutive pair whose file is usable. For a wider span it MUST use the
+accumulated source exactly when every file of the span is usable and the sum of the numbers of
+operations they record is below the server setting `diffAccumulationMaxOperations`. In every
+other case it MUST use the computed source: a missing, torn or foreign file, a file written by a
+bulk insert for several revisions, a resource with `storeDiffs` false, or a sum at or above the
+setting. An unusable file MUST NOT fail the request and MUST NOT be rewritten by it.
+
+`diffAccumulationMaxOperations` is a non-negative integer of the server configuration, beside
+`port`; 0 disables the accumulated source. The response MUST name its source in the header
+`Sirix-Diff-Source` with the value `recorded`, `accumulated` or `computed`.
+
+Recorded operations are inputs to REST-302, not results. Whatever the files record — operation
+labels, replacement links, operations later undone, operations on nodes that no longer exist at
+either end, operations below a node that was itself inserted or deleted, their order — the
+entries, pairings, counts, sizes, old-side fields and order of the response are those REST-302 to
+REST-307 define from the two revisions. After a truncate that publishes a revision number again,
+a file left by the discarded revision MUST NOT influence any response.
+
+### REST-309 — Work, response-size and allocation budgets of the diff read
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [README.md](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md); [BasicJsonDiffWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/BasicJsonDiffWorkBudgetTest.java) (the existing flat-diff budget)
+- **Verified by:** No existing test mapped. **Planned:** DiffReadWorkBudgetTest and DiffReadAllocationBudgetTest in the work-budget package (CONV-301), with no wall-clock assertion: clauses 1 to 7 below on lane-scale fixtures, each for the sources it names, on FILE_CHANNEL and MEMORY_MAPPED; a control per counter showing it is nonzero for a read that does descend; the size pair of clause 1 at 1,000 and 100,000 records. A fixture of 1,000,000 records for clause 1 may run as a recorded `heavy` measurement beside the lane-scale one.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Server requirement SRV-2 ([#1517](https://github.com/sirixdb/sirix/issues/1517)) and the deterministic half of the web GUI's performance acceptance SDV-120 to SDV-123, which the maintainer approved on 2026-11-28 ("The view must scale of course and it must be very fast"); the timed half is REST-311. The constants 4, 8 and 16 are allowances for cursor positioning and both-side reads; they have no term in resource size, which is the property the bounds exist for. A *record read* is one positioning of a cursor on a document record of either revision, as the engine's work counters count it.
+
+Let `E` be the number of change entries of the request's scope, `h` the greatest depth of one
+below the scope root, and `K` the sum, over the retained nodes on a path from the scope root to an
+entry, of their child counts in both revisions. Let `R` be the summed number of operations in the
+files a recorded or accumulated read uses, and `d` the greatest depth, below the document node, of
+a node one of those operations names.
+
+1. **Independence of unchanged size.** For two resources and revision pairs that differ only in
+   records strictly below unchanged records the response collapses, the same request MUST perform
+   the same number of record reads, read the same update-operations files and return the same
+   number of records. This holds for the recorded and accumulated sources on every resource and
+   for the computed source on a resource with hashes.
+2. **Bound.** Record reads MUST NOT exceed `8 × (R × (d + 1) + K) + 16` for the recorded and
+   accumulated sources and `8 × (E × (h + 1) + K) + 16` for the computed source on a resource
+   with hashes.
+3. **No read below a collapsed record.** No source reads a record strictly inside the subtree of
+   a collapsed record of the response. The one exception is the computed source on a resource
+   without hashes, which reads the subtree of a collapsed `unchanged` record to compare it. Sizes
+   never justify a read: they come from stored counts or are the lower bounds of REST-304.
+4. **Computed, without hashes.** Record reads MUST NOT exceed `4 × (n_old + n_new) + 16`, with
+   `n_old` and `n_new` the numbers of records of the scope in the two revisions: one comparison
+   traversal, and no traversal for sizes.
+5. **Files.** A request reads each update-operations file at most once, and an operation whose
+   node does not exist at the end it would be read from costs at most one record read.
+6. **Child range.** For a child-range request, `E` and `h` count the range's entries only, and
+   `K` the context root's child counts plus those on paths inside the range. No record strictly
+   inside the subtree of a context-root child outside the range is read by the computed source.
+7. **Response size.** The number of child records of an expanded record with `c` child records
+   that are change records or have `changes > 0` MUST NOT exceed `c + (c + 1) × max(runMin, 1)`.
+   On a resource of uniform objects with the default `runMin`, the response to a request whose
+   scope holds `E` entries at depth at most `h` therefore has at most `20 × (E + 1) × (h + 1)`
+   records, whatever the resource's size.
+
+Allocation: for the two resources of clause 1, the same request MUST allocate the same number of
+bytes after warm-up, within the fixed measurement allowance the test states, and serializing one
+more unchanged collapsed child record MUST allocate nothing beyond the output's own growth. A
+read without `diffAgainst` MUST execute no diff code per node: the existing serialization budgets
+and allocation checks hold unchanged for it.
+
+### REST-310 — Diff concurrency and cancellation
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java):`invokeJsonDiff`; [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`handle`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt)
+- **Verified by:** No existing test mapped. **Planned:** DiffConcurrencyConformance, with no wall-clock assertion: while a computed diff of resource A is held inside its comparison by a test seam, a diff read and a flat `/diff` of resource B, of another pair of A and of the same pair of A complete; results under concurrency equal the serial ones. DiffCancellationConformance: a client closes the connection while a computed diff read of a large unhashed resource is in flight; the request's record reads stop within the stated bound, its read-only transactions are closed, no cache or update-operations file is written or changed, and a following request of the same pair succeeds with the full response; the same for the accumulated source during composition and for the flat `/diff`.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Server requirement SRV-7 ([#1522](https://github.com/sirixdb/sirix/issues/1522)). At this baseline `DiffFactory.invokeJsonDiff` is `static synchronized`, so all JSON diffs of a JVM run one at a time, and a diff whose client has gone runs to its end. The interval of 4,096 record reads is this draft's bound for noticing a closed connection.
+
+No diff computation may wait for another one: diff reads and `GET /{database}/{resource}/diff`
+requests MUST run concurrently, across resources and within one, with no process-wide,
+database-wide or resource-wide mutual exclusion around the computation. A response computed under
+concurrency MUST equal the one computed alone.
+
+When the client's connection closes before the response is complete, the server MUST stop
+computing that request: after the close is observed by the server's HTTP layer, the request MUST
+perform at most 4,096 further record reads and read no further update-operations file. It MUST
+then release its read-only transactions and every other resource it holds, MUST NOT write or
+replace any file on behalf of the request, and MUST NOT affect any other request. A cancelled
+request MUST leave no state that changes a later response.
+
+### REST-311 — Timed acceptance of the diff read
+
+- **Level:** MUST
+- **Status:** open
+- **Since:** 1.0
+- **Code:** [CONV-conventions.md](CONV-conventions.md) (CONV-302, CONV-303); `bundles/sirix-benchmarks` (benchmark to be added)
+- **Verified by:** No existing test mapped. **Planned:** DiffReadBenchmark in `bundles/sirix-benchmarks`, run in a granted timing slot on the machine and conditions CONV-303 records, never in the ordinary suites: the three figures below, each as a median over fresh server processes, with the report attached to the implementation PR and entered in the results ledger.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Open: the maintainer approved the web GUI's end-to-end targets on 2026-11-28 (first render at most 300 ms from the response, SDV-120; timeline release at most 500 ms including the server, SDV-122; cost scaling with the changes up to 10,000,000 nodes, SDV-123), not a server share of them. Alternatives: (A, drafted below) the server gates both the scaling ratio and an absolute 200 ms, the remainder of SDV-122 after SDV-120; (B) the server gates the ratio and only records the absolute figure; (C) no timed server gate, the web GUI's end-to-end gate alone. The fixtures are the web GUI spec's F1 and F2. No timed run has been made for this draft.
+
+Measured at the HTTP interface, from the request to the last response byte, with the web GUI's
+request shape (`withMetaData=all`, `changeBudget=5000`, `runMin=8`, no `nodeId`):
+
+1. **F1**, a resource with hashes and counts of 50,000 nodes and depth 12 with 5,000 changes (40 %
+   updates, 30 % inserts, 30 % deletes) over all depths between two consecutive revisions: the
+   median MUST NOT exceed 200 ms for the recorded source and for the computed source.
+2. **F2**, resources with hashes and counts of 100,000, 1,000,000 and 10,000,000 nodes with the
+   same 10 updates: the median at 1,000,000 and at 10,000,000 nodes MUST each be at most twice the
+   median at 100,000 nodes, for the recorded and for the computed source. The same MUST hold for
+   the recorded source on resources without hashes, with and without counts.
+3. **Crossover.** On a resource with many revisions the benchmark measures the accumulated and
+   the computed source over spans of growing summed operation count; the count at which the
+   computed source becomes faster is recorded and becomes the default of
+   `diffAccumulationMaxOperations` (REST-308).
+
+Fixture creation is never part of a measured figure. A timed figure MUST NOT be asserted in an
+ordinary test (CONV-301); REST-309 is the part every CI machine checks.
+
+## Diff-annotated read example (informative)
+
+Revision 1 holds `{"a": 1, "b": [10, 20, 30], "c": "x"}` and revision 2
+`{"a": 2, "b": [10, 30, 40], "c": "x"}`: `a` was updated, the element `20` deleted and the element
+`40` inserted. On a resource with counts,
+`GET /db/res?revision=2&diffAgainst=1&withMetaData=all` answers as below. The listing is abridged:
+`…` stands for the plain read's own fields (`type`, `childCount`, `hash`, `descendantCount`) and
+for the diff fields not shown, and the node keys are illustrative.
+
+```json
+{"metadata": {"nodeKey": 1, "kind": "node", "change": "unchanged", "changes": 3,
+              "changeCounts": {"inserted": 1, "updated": 1, "deleted": 1, "replaced": 0},
+              "mods": 3, "descs": 7, "size": 7, "oldSize": 7, "exact": true, "collapsed": false, …},
+ "value": [
+   {"key": "a", "metadata": {"nodeKey": 2, "change": "updated", "oldValue": 1, "oldName": "a", …},
+    "value": 2},
+   {"key": "b", "metadata": {"nodeKey": 3, "change": "unchanged", "changes": 2, "mods": 2,
+                             "descs": 4, "size": 4, "oldSize": 4, …},
+    "value": [
+      {"metadata": {"nodeKey": 4, "change": "unchanged", …}, "value": 10},
+      {"metadata": {"nodeKey": 5, "change": "deleted", "oldValue": 20, "oldParentKey": 3,
+                    "oldLeftSiblingKey": 4, "oldSize": 1, …}, "value": 20},
+      {"metadata": {"nodeKey": 6, "change": "unchanged", …}, "value": 30},
+      {"metadata": {"nodeKey": 8, "change": "inserted", "size": 1, …}, "value": 40}]},
+   {"key": "c", "metadata": {"nodeKey": 7, "change": "unchanged", …}, "value": "x"}],
+ "diff": {"version": 1, "database": "db", "resource": "res", "old-revision": 1, "new-revision": 2,
+          "totalChanges": 3,
+          "totalChangeCounts": {"inserted": 1, "updated": 1, "deleted": 1, "replaced": 0},
+          "grouped": false, "hashed": false}}
+```
+
+The deleted element is a ghost at its old position, after its nearest in-place sibling. It is not
+paired with the inserted element, because the in-place element `30` lies between them
+(REST-302 clause 5). The root's `descs` is its six new descendants plus the one deleted record.
 
 ## Machine contract and route coverage (REST-101)
 
@@ -436,6 +939,7 @@ mechanism rather than the retired hash form:
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.
 - A response-validation filter, final schema version and immutable 1.0 baseline are planned.
 - REST-214/215: the `descendantCounts` creation parameter, the counts-gated metadata field and their schema descriptions are decided and unimplemented.
+- REST-301 to REST-311: the diff-annotated read is specified and unimplemented. REST-302 (replacement pairing), REST-308 (source header, accumulation default) and REST-311 (timed server gate) carry open points. Exact sizes wait for CONF-110, and the recorded and accumulated sources wait for the stale update-operations file fix (REST-308 note).
 - REST-216/CONF-111: POSTORDER refusal before creation side effects and the OpenAPI `hashType` enum `[NONE, ROLLING]` are decided; handlers and schema remain to be changed in the implementation PR.
 
 ## Traceability
@@ -461,3 +965,14 @@ mechanism rather than the retired hash form:
 | REST-214 | See [REST-214 verification](#rest-214--descendant-count-creation-parameter). | proposed |
 | REST-215 | See [REST-215 verification](#rest-215--descendant-counts-in-serialized-metadata). | proposed |
 | REST-216 | See [REST-216 verification](#rest-216--supported-hash-kind-creation-parameter). | proposed |
+| REST-301 | See [REST-301 verification](#rest-301--diff-annotated-read-request-and-envelope). | proposed |
+| REST-302 | See [REST-302 verification](#rest-302--change-entries-are-a-function-of-the-two-revisions). | open |
+| REST-303 | See [REST-303 verification](#rest-303--aggregated-tree-records-order-and-values). | proposed |
+| REST-304 | See [REST-304 verification](#rest-304--diff-metadata-change-type-counts-and-sizes). | proposed |
+| REST-305 | See [REST-305 verification](#rest-305--old-side). | proposed |
+| REST-306 | See [REST-306 verification](#rest-306--depth-cap-change-budget-and-unchanged-runs). | proposed |
+| REST-307 | See [REST-307 verification](#rest-307--scope-subtree-root-root-side-and-child-range). | proposed |
+| REST-308 | See [REST-308 verification](#rest-308--change-sources-and-identical-results). | open |
+| REST-309 | See [REST-309 verification](#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read). | proposed |
+| REST-310 | See [REST-310 verification](#rest-310--diff-concurrency-and-cancellation). | proposed |
+| REST-311 | See [REST-311 verification](#rest-311--timed-acceptance-of-the-diff-read). | open |
