@@ -102,6 +102,13 @@ change. What it asks of every pull request:
   files. Two pull requests then never touch the same lines, so merging one no longer forces the
   others to rebase and revalidate. A pull-request check enforces this; the convention, the collector
   and what the check allows are documented in [`changelog.d/README.md`](changelog.d/README.md).
+- Keep private text out of what you add. A pull-request check refuses an added line that holds an
+  absolute user directory path, a new file under a top-level `data/` directory, or a term of
+  `.github/private-text-terms.txt` in any spelling, in the diff and in the pull request's own
+  title and body. It
+  reads only new content, so existing occurrences are not your problem; the rules, the allow-list
+  for a genuine false positive and the local command are in
+  [Verification](docs/VERIFICATION.md#private-text-gate).
 - `spec/CHANGELOG.md` is the one shared log that takes entries directly; `.gitattributes` unions it,
   so a local rebase keeps both sides' entries. GitHub may still show a conflict there until you
   rebase locally, and a union can drop the blank line between two entries. See

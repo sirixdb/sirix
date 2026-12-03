@@ -535,6 +535,67 @@ late native-image properties and values containing commas or whitespace. The
 [Gradle configuration](../gradle/pr-mutation.gradle) owns the encoding for PIT's comma-separated
 CLI and Java launcher argument file; those arguments remain intact across both transports.
 
+## Private text gate
+
+`Private text gate` in [gradle.yml](../.github/workflows/gradle.yml) refuses private text in what
+a pull request **adds**. Work done with local tooling leaves traces that belong to the machine a
+change was written on rather than to the repository: absolute user directories, pooled worktree
+paths, task data directories, and the vocabulary of the tooling itself. Published history is
+permanent, so the cheapest place to stop them is the pull request that would add them.
+
+[`private_text_gate.py`](../.github/scripts/private_text_gate.py) owns the rules as requirements
+**PTG-101 to PTG-109** in its module docstring, and
+[`tests/test_private_text_gate.py`](../.github/scripts/tests/test_private_text_gate.py) has one
+test class per ID. In short: an added line may not hold an absolute user directory followed by a
+name (`/home/<name>`, `/Users/<name>` and the drive-letter `Users` spelling, `file://` URLs
+included); a change may not add a file under the top-level `data/` directory; and an added line
+may not hold a term of [`.github/private-text-terms.txt`](../.github/private-text-terms.txt),
+matched case-folded with every non-alphanumeric character dropped - whitespace included - so no
+hyphenated, underscored, capitalised or spaced spelling slips through while another is refused. The pull request's own title
+and body are scanned as added text as well.
+
+What the gate does **not** do is relitigate history: it reads only the lines added against the
+merge base with the target branch, the paths the change creates, and the title and body. An
+occurrence already in the repository, and a line the change does not touch, never fail. Removing
+what is already there is a separate, reviewed change. What is judged is committed content, not the
+working tree, and a file that moves is new at its new path - the conservative reading, because the
+check then cannot miss a line that moves into a new file, and the allow-list is the escape when a
+move really carries old text. Angle brackets keep documentation readable:
+`/home/<name>` is a placeholder, not a path. The vocabulary normalization, by contrast, is
+deliberately aggressive: it drops whitespace too, so one term covers every spelling of it and a
+new line that writes a term as two words is refused like the term itself. The allow-list is the
+escape for the false positive that aggression can produce.
+
+The gate fails **closed**. A base commit that is not a full lowercase commit ID, a git invocation
+that fails, an unresolvable merge base, a diff or title/body file that is not valid UTF-8, a
+missing or empty term file, and a malformed allow-list line each exit 2 with a message naming the
+cause, because a check that cannot read its input has not cleared it. A file git reports as binary
+has no scannable lines: it is skipped explicitly and listed by path. Every run prints the surface
+it saw - files, added lines, added paths, skipped binaries - so a scan that saw nothing cannot be
+mistaken for a clean result. That mistake is the one this design is built against: a gate that
+scans an empty diff passes everything, which is why PTG-109 plants every shipped term and every
+path shape into the scanned surface and requires the check to fail.
+
+Each hit is reported as `<path>:<line>: <rule ID> <reason> (matched: <token>)` and as a GitHub
+annotation on that file and line; only the matched token is echoed, never the rest of the line.
+The one escape is [`.github/private-text-allowlist.txt`](../.github/private-text-allowlist.txt):
+exact `<path> <token>` pairs, one occurrence each, reviewed in the pull request that needs them.
+There is no pattern, no directory and no rule-wide skip, and an entry that suppresses nothing is
+reported. The term file and the allow-list file are the rule rather than content, so their own
+lines are not scanned - change them and a reviewer sees a rule change, which is the point.
+
+The job runs on `pull_request` events only, with `contents: read`, no secrets and no persisted
+checkout credentials. Its tests run in the `Python mutation tooling` lane with every other
+repository Python suite, and the script is itself mutation-tested with mutmut under the rules of
+[CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record); the per-mutant record
+is [`MUTATION_DISPOSITIONS_PRIVATE_TEXT_GATE.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_PRIVATE_TEXT_GATE.md).
+Locally:
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_private_text_gate.py'
+python3 .github/scripts/private_text_gate.py check --base-sha "$(git rev-parse origin/main)"
+```
+
 ## HOT leaf encoding release acceptance
 
 Use the [paired read and allocation gate](../bundles/sirix-benchmarks/scripts/HOT_LEAF_CODEC_GATE.md)
