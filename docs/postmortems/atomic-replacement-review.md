@@ -34,7 +34,7 @@
   --tests io.sirix.query.function.jn.io.ReplaceResourceTest`.
 - Verification result: 88 focused engine/query cases passed, with no failures or skips.
 - Vision check: preserves the engine's bytes, result and historical-read contracts during the
-  captain-approved explicit history replacement; introduces no new product default.
+  maintainer-approved explicit history replacement; introduces no new product default.
 - Lesson: see [Lessons](../LESSONS.md). Mutation execution remains owned by the outer validation
   phase; associations include the new regression coverage.
 

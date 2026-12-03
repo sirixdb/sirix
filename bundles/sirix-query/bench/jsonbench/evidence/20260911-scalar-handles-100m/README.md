@@ -12,7 +12,7 @@ e6c7c98dc766394d51f7d506a3dd2b5d51165d70](https://github.com/ClickHouse/JSONBenc
 the Bluesky workload, not ClickBench's web hits. Upstream provides a 100M tier;
 the dashboard's actual default is 1B/hot with retained structure. At the pinned
 revision, the 100M hot leader is ClickHouse 25.11, score 1.0229245566. The cold
-leader is StarRocks 4.0.1. This comparison uses captain-authorized ClickHouse
+leader is StarRocks 4.0.1. This comparison uses maintainer-authorized ClickHouse
 26.7.3.19 for an informal local comparison; it is neither a version-identical
 reproduction of the published entry nor a cold-leader comparison.
 
@@ -149,7 +149,7 @@ The candidate is a fresh `git archive` of the baseline plus exactly five hashed
 files. Its source archive SHA-256 is
 `a621963582e48ca5c2026722966c444184ec0844c80aa965d3100b2160c2f964`.
 Builds ran offline with no build-cache reuse, tasks rerun, a private Gradle home,
-and the captain-selected GraalVM `jdk-25i4-25.0.4.1.1-ea.01`, source
+and the maintainer-selected GraalVM `jdk-25i4-25.0.4.1.1-ea.01`, source
 `cb905c0ea0e868072ee525107e468ac2b5ff964d`. This lane downloaded no new tool or data.
 Runtime manifests freeze JDK hashes, native arguments and every retained JAR.
 Measured executable SHA-256:

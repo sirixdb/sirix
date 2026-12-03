@@ -2,7 +2,7 @@ gradle.projectsEvaluated {
     def root = gradle.rootProject
     def benchmark = root.project(':sirix-benchmarks')
     benchmark.sourceSets.jmh.java.setSrcDirs([
-        root.file('data/sirix-1-0-lifecycle-fences/lock-benchmark'),
+        root.file('docs/postmortems/evidence/lifecycle-fences/lock-benchmark'),
         root.file('build/r15-benchmark-src')
     ])
     benchmark.tasks.register('r15LockBenchmark', JavaExec) {

@@ -2,7 +2,7 @@
   "status": "provisional: performance effect unverified pending measurement resolution",
   "performance_validated": false,
   "accepted_score": null,
-  "restriction": "All historical timing figures are provisional. Do not use them for tuning, performance acceptance or delivery. Firstmate reports a harness minimum detectable effect of approximately 1.345 ln; this is a measurement-resolution limit, not a performance result for this change. No 100M work is authorized, and merge remains held pending measurement resolution and Firstmate approval.",
+  "restriction": "All historical timing figures are provisional. Do not use them for tuning, performance acceptance or delivery. The campaign supervisor reports a harness minimum detectable effect of approximately 1.345 ln; this is a measurement-resolution limit, not a performance result for this change. No 100M work is authorized, and merge remains held pending measurement resolution and the campaign supervisor's approval.",
   "tested_source_identity": {
     "head": "b3d34899b0320d35bcd166c0017d09c6c9a35e16",
     "head_subject": "Document accepted aggregation gain and exclusive measurement requirement",
@@ -54,7 +54,7 @@
       "base": "aa4d81d547fb0e2353ede959786d6e8ba442edf2",
       "candidate_head": "b3d34899b0320d35bcd166c0017d09c6c9a35e16",
       "candidate_worktree_diff_sha256": "b6eff370a6765945421c4b2a7e3326f28eb06caffa5045d307e37e921bfb7bd4",
-      "java": "/home/johannes/.sdkman/candidates/java/25.0.3-graal/bin/java",
+      "java": "$HOME/.sdkman/candidates/java/25.0.3-graal/bin/java",
       "flags": [
         "--add-opens",
         "java.base/sun.nio.ch=ALL-UNNAMED",
@@ -1186,7 +1186,7 @@
       "base": "aa4d81d547fb0e2353ede959786d6e8ba442edf2",
       "candidate_head": "b3d34899b0320d35bcd166c0017d09c6c9a35e16",
       "candidate_worktree_diff_sha256": "b6eff370a6765945421c4b2a7e3326f28eb06caffa5045d307e37e921bfb7bd4",
-      "java": "/home/johannes/.sdkman/candidates/java/25.0.3-graal/bin/java",
+      "java": "$HOME/.sdkman/candidates/java/25.0.3-graal/bin/java",
       "flags": [
         "--add-opens",
         "java.base/sun.nio.ch=ALL-UNNAMED",
@@ -2315,9 +2315,9 @@
       }
     }
   ],
-  "delivery_status": "Correctness review, tests and CI authorized now; Firstmate holds merge pending a repaired-rig performance verdict.",
-  "rig_audit_reported_by_firstmate": {
-    "source": "Firstmate instruction 2026-09-08T03:55:11Z",
+  "delivery_status": "Correctness review, tests and CI authorized now; the campaign supervisor holds merge pending a repaired-rig performance verdict.",
+  "rig_audit_reported_by_supervisor": {
+    "source": "supervisor instruction 2026-09-08T03:55:11Z",
     "unchanged_code_sum_ln": [
       65.398,
       66.156,

@@ -61,7 +61,7 @@ The k=3 minimum is the historical min(try2,try3) projection for only these five 
 All prefix lengths and estimators were specified before analysis, but choosing the best-looking row is still exploratory. The nominal ten chronological null-pair intervals and normal-model power estimates are not simultaneous guarantees across the table. More tries alone can bias a minimum downward as the number of samples grows; both candidate arms must use exactly the same prespecified estimator and trial counts.
 
 Full-context five/nine-try variance has not been calibrated, which is why the live mode was removed
-rather than shipped. Firstmate subsequently canceled the GC-budget switch
+rather than shipped. The campaign supervisor subsequently canceled the GC-budget switch
 comparison after the explicit pause in that initial profile was attributed to
 q18's cold try and only 2.09% of traced GC pause time. Later profiles show that the
 explicit call is not universally cold. Its budget-sizing performance tradeoff

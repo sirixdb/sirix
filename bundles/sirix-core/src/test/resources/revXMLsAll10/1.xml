@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<fsml st_ctime="1312371189" st_mtime="1312371189" name="/home/johannes/workspace/treetank/bundles/treetank-core/src/main/java" st_nlink="4" st_gid="1000" st_dev="2053" st_size="4096" st_mode="040755" st_uid="1000" st_atime="1319760232">
+<fsml st_ctime="1312371189" st_mtime="1312371189" name="/home/user/workspace/treetank/bundles/treetank-core/src/main/java" st_nlink="4" st_gid="1000" st_dev="2053" st_size="4096" st_mode="040755" st_uid="1000" st_atime="1319760232">
   <dir st_ctime="1319626019" st_mtime="1319626019" name=".svn" st_nlink="6" st_gid="1000" st_dev="2053" st_size="4096" st_mode="040755" st_uid="1000" st_atime="1319760232">
     <file st_ctime="1319428849" st_mtime="1319428849" name="entries" st_nlink="1" st_gid="1000" st_dev="2053" st_size="297" st_mode="0100444" st_uid="1000" st_atime="1319625886" suffix=""/>
     <dir st_ctime="1319428849" st_mtime="1319428849" name="tmp" st_nlink="5" st_gid="1000" st_dev="2053" st_size="4096" st_mode="040755" st_uid="1000" st_atime="1319760232">

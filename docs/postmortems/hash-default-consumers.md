@@ -40,7 +40,7 @@ The follow-up excludes those unchanged methods and retains the changed construct
   Focused command (preceded by a free-disk check; run with over 60 GB available):
 
   ```sh
-  /home/johannes/IdeaProjects/firstmate/data/tools/heavy.sh ./gradlew :sirix-query:test \
+  heavy.sh ./gradlew :sirix-query:test \
     --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g \
     -PtestHeapMin=256m -PtestHeapMax=3g \
     --tests 'io.sirix.query.compiler.optimizer.stats.HistogramCollectorTest' \

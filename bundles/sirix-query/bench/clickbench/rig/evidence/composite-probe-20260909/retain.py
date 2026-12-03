@@ -80,7 +80,7 @@ def main(directory):
         authorized_maximum_pairs=12, fixed_plan_complete=True,
         minimum_available_bytes=min(row['available_bytes'] for row in launches),
         correct_answers_per_leg=43, all_legs_byte_identical=True,
-        further_100m_runs='No additional run is prescribed by this fixed study; ask Firstmate for any new collection, including pipeline verification.'), indent=2) + '\n')
+        further_100m_runs='No additional run is prescribed by this fixed study; ask the campaign supervisor for any new collection, including pipeline verification.'), indent=2) + '\n')
     print(f'Retained and verified {len(members)} archive members, twenty steering legs, and all answer proofs.')
 
 

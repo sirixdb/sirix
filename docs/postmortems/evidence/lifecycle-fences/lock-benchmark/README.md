@@ -24,7 +24,7 @@ current disk-floor check immediately before Gradle. This review used the authori
 Do not run it alongside a benchmark campaign.
 
 ```sh
-./gradlew -I data/sirix-1-0-lifecycle-fences/lock-benchmark.gradle \
+./gradlew -I docs/postmortems/evidence/lifecycle-fences/lock-benchmark.gradle \
   :sirix-benchmarks:r15LockBenchmark \
   --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g
 ```

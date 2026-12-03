@@ -227,7 +227,7 @@ per request. Requests without `nodeId` are unchanged.
   [LESSONS.md](../LESSONS.md).
 - Vision check: keeps committed empty and historical revisions readable without substituting a
   different node or changing storage format; the explicit null representation follows the
-  captain's decision for this review.
+  maintainer's decision for this review.
 
 ## CI follow-up: serializer contracts and mutation selection
 

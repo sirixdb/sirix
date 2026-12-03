@@ -5,7 +5,7 @@
         "mode" : "avgt",
         "threads" : 1,
         "forks" : 2,
-        "jvm" : "/home/johannes/.sdkman/candidates/java/25.0.3-graal/bin/java",
+        "jvm" : "$HOME/.sdkman/candidates/java/25.0.3-graal/bin/java",
         "jvmArgs" : [
             "-XX:ThreadPriorityPolicy=1",
             "-XX:+UnlockExperimentalVMOptions",
@@ -82,7 +82,7 @@
         "mode" : "avgt",
         "threads" : 1,
         "forks" : 2,
-        "jvm" : "/home/johannes/.sdkman/candidates/java/25.0.3-graal/bin/java",
+        "jvm" : "$HOME/.sdkman/candidates/java/25.0.3-graal/bin/java",
         "jvmArgs" : [
             "-XX:ThreadPriorityPolicy=1",
             "-XX:+UnlockExperimentalVMOptions",
@@ -159,7 +159,7 @@
         "mode" : "avgt",
         "threads" : 1,
         "forks" : 2,
-        "jvm" : "/home/johannes/.sdkman/candidates/java/25.0.3-graal/bin/java",
+        "jvm" : "$HOME/.sdkman/candidates/java/25.0.3-graal/bin/java",
         "jvmArgs" : [
             "-XX:ThreadPriorityPolicy=1",
             "-XX:+UnlockExperimentalVMOptions",
@@ -236,7 +236,7 @@
         "mode" : "avgt",
         "threads" : 1,
         "forks" : 2,
-        "jvm" : "/home/johannes/.sdkman/candidates/java/25.0.3-graal/bin/java",
+        "jvm" : "$HOME/.sdkman/candidates/java/25.0.3-graal/bin/java",
         "jvmArgs" : [
             "-XX:ThreadPriorityPolicy=1",
             "-XX:+UnlockExperimentalVMOptions",

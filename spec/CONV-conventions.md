@@ -220,7 +220,7 @@ The scheduled run MUST NOT read the dispositions file for a verdict. It MAY repo
 
 Existing deterministic work-bound assertions, including those outside the current Work budgets command block, MUST be treated as official performance requirements. A bound MUST NOT be widened merely to pass a regression, and a wall-clock assertion MUST NOT replace it. Read, load and query changes MUST run the applicable work budgets and allocation checks. The six classes listed below MUST join the maintained budget inventory and invocation in follow-up tooling work.
 
-Lifecycle budget refinement (Firstmate097, TXN-503/504/802): on FILE_CHANNEL JSON and XML
+Lifecycle budget refinement (campaign round 097, TXN-503/504/802): on FILE_CHANNEL JSON and XML
 resources with hashing, path summaries and diff storage disabled, an empty KEEP_OPEN,
 KEEP_OPEN_ASYNC_FLUSH or KEEP_OPEN_ASYNC_COMMIT commit (including awaiting its publication)
 after loading a flat 16- or 4,096-value document MUST perform 1–2 data-file forces and at most

@@ -69,7 +69,7 @@
 ## Was the decrypted-page reclaim the same cause? No.
 
 The flake investigation of `DerivedIndexMaintainerTest`
-(`firstmate/data/sirix-derived-index-maintainer-flake/diagnosis.md`) listed, as one of three
+(`task-data/sirix-derived-index-maintainer-flake/diagnosis.md`) listed, as one of three
 hypotheses, that a GC-reclaimed automatically managed copy of a decrypted page could be freed while
 the decoder still read it. That hypothesis is not this defect, and its own investigation retracted
 it:
@@ -321,7 +321,7 @@ performance measurement and mutation gates remain owned by the outer pipeline.
   the pass by draining the free stack and tallying per slab, so the lease path keeps no counter for
   it. A pass is skipped when free blocks are fewer than the smallest slab's block count, or when a
   hand-out is in flight. The strategy, its alternatives and the agreed fallback are in
-  `firstmate/data/sirix-compact-decode-arena/reclaim-strategy.md`.
+  `task-data/sirix-compact-decode-arena/reclaim-strategy.md`.
 - Also superseded by round 4: an idle slab is **discarded in place**, not unmapped (Umbra/vmcache's decommit-keep-mapping): its
   pages are dropped and its commitment refunded while the mapping, its segment and every block view
   over it stay valid, and the next growth charges it again and leases from it instead of mapping a
@@ -411,8 +411,8 @@ the positive control.
   slabs retained and reused before mapping new ones (jemalloc's dirty extents, mimalloc's lazy page
   retire). Frames and the pool are separate budgets with separate owners, as in PostgreSQL's shared
   buffers versus memory contexts and RocksDB's block cache versus write-buffer manager. Comparison:
-  `firstmate/data/sirix-dbcompare-slab-reclaim/report.md`; mapping and the one part with no
-  counterpart: `firstmate/data/sirix-compact-decode-arena/reclaim-strategy.md`.
+  `task-data/sirix-dbcompare-slab-reclaim/report.md`; mapping and the one part with no
+  counterpart: `task-data/sirix-compact-decode-arena/reclaim-strategy.md`.
 - Reverted with the reclaimer: the round-2 fix that evicted the fragment cache's compact half under
   allocator pressure. Once the pool holds none of the frame allowance, evicting a cache that owns no
   frames cannot relieve a frame shortage; pressure on one budget never evicts another budget's
@@ -462,8 +462,8 @@ the positive control.
   and metadata can never exceed the share together. That is RocksDB's shape — one capacity, charged
   per entry whatever the memory's provenance, refusing the insert when full so the caller keeps its
   own copy. The comparison that settled the shape is in
-  `firstmate/data/sirix-dbcompare-slab-reclaim/report.md`; the mapping and the parts with no
-  counterpart are in `firstmate/data/sirix-compact-decode-arena/reclaim-strategy.md`.
+  `task-data/sirix-dbcompare-slab-reclaim/report.md`; the mapping and the parts with no
+  counterpart are in `task-data/sirix-compact-decode-arena/reclaim-strategy.md`.
 - Kept in this change, as an independent defect: `resetSegment` and `discardToZeros` are **removed**.
   Their documented contract is that the next read observes zeros while the address stays valid.
   POSIX used `MADV_DONTNEED`, which is advisory on Darwin — it neither zeroes nor releases anonymous
@@ -475,4 +475,4 @@ the positive control.
   per compact decode, plus the 24-byte arena object whenever escape analysis does not remove it
   (11 of 12 JMH forks at 994.5 B/op, one at 1018.4 — identical code, different compilation), and
   ±1 B/op of jitter that follows GC timing through the `Cleaner`. Evidence:
-  `firstmate/data/sirix-fp-s1-leaf-codec/packed-049/gate-4pct/compactmaterialize-alloc.md`.
+  `task-data/sirix-fp-s1-leaf-codec/packed-049/gate-4pct/compactmaterialize-alloc.md`.

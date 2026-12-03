@@ -27,4 +27,4 @@ Fresh verification: 1,320 selected cases passed with zero failures/errors and fi
 maintainer cases and documented work-budget selections passed. Independently compiling the two
 starting-HEAD classes reproduced retirement timeouts in all 24 metadata matrix cases; all 24 pass
 on the fixed classes. The five previously compared hot class files remain byte-identical. See
-[exact counts, source hashes and limits](../../data/sirix-1-0-lifecycle-fences/bootstrap-monitor-order-verification.json).
+[exact counts, source hashes and limits](evidence/lifecycle-fences/bootstrap-monitor-order-verification.json).

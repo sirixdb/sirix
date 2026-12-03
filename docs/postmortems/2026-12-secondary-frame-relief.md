@@ -21,7 +21,7 @@
   now declare their ownership explicitly. The independent oracle is MEM-103: eviction qualifies
   exactly when page teardown can recycle a frame of the requested class. No failing-before run was
   performed because this review requires all fixes before verification.
-- Verification command: `/home/johannes/IdeaProjects/firstmate/data/tools/heavy.sh ./gradlew :sirix-core:test`
+- Verification command: `heavy.sh ./gradlew :sirix-core:test`
   with filters for the above suites, `KeyValueLeafPageFrameClassTest`, `BufferManagerImplPressureTest`,
   `FrameStarvationTest`, and `RegionTableTest`; unrelated isolated prerequisite tests are excluded.
 - Vision check: fixes pressure recovery using existing allocation and ownership records. Point-get,

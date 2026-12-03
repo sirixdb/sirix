@@ -49,7 +49,7 @@ made the measured JVM inherit its campaign-identity decision, and captures the J
 The cooldown gate requires three package-temperature readings below 55 C, five seconds apart,
 with a final launch recheck. Thermal throttle counts are recorded, not used as a pass/fail gate.
 The Java-process census cannot exclude every background workload: reserve the quiet window
-through Firstmate and inspect the retained load/thermal telemetry.
+through the campaign supervisor and inspect the retained load/thermal telemetry.
 
 The report gives the mean paired benefit and nominal 95% paired t interval, the estimated
 80%-power detectable effect, and required pair counts for the requested target. A second count
@@ -79,7 +79,7 @@ The `STRDEC*` records in `legs/` retain historical observations and do not estab
 The 1.345-ln estimate above uses **ten paired differences**, not one baseline/candidate pair.
 It cannot qualify earlier single-pair lever claims or serve as a cross-regime noise floor.
 The 3.023-ln range describes the twenty individual legs in that same calibration.
-Reserve every 100M window through Firstmate; an available lock alone grants no window.
+Reserve every 100M window through the campaign supervisor; an available lock alone grants no window.
 
 [Additional tries](../../../../../docs/CLICKBENCH_RIG_FAST_TRIES_2026-09-08.md) reduced the
 component variance of four leading fast queries in a selected-query pilot, but q6 remained unstable.

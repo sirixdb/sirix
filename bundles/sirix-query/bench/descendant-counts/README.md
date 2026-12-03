@@ -38,7 +38,7 @@ baseline build that already has it, fails at setup.
 
 A `regression` refuses the change. An `unstable` case is not acceptance: open the benchmark issue under
 CONV-302 and answer it by a new run. If benchmark 1 or 3 cannot pass, TXN-902's per-operation design is
-reconsidered with the captain (option Q1 B). No bound is widened.
+reconsidered with the maintainer (option Q1 B). No bound is widened.
 
 The bulk import's corpus fills at least eight storage-epoch bounds: setup fixes the bound at 512
 record pages through `NodeStorageEngineWriter.setStorageEpochLogEntryCountForTesting` on both arms

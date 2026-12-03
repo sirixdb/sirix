@@ -155,20 +155,20 @@
   "sampling": "none; supplemental exhaustive changed-method scope",
   "command": [
     "/usr/bin/python3",
-    "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/validation-admission-094.py",
-    "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/gradlew",
+    "<sirix-worktree>/build/ci-100/validation-admission-094.py",
+    "<sirix-worktree>/gradlew",
     "--no-daemon",
     "--max-workers=2",
     "-Dorg.gradle.jvmargs=-Xmx2g",
     "-I",
-    "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/no-container-tasks.gradle",
-    "-Dlifecycle.taskGraph=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/supplement-task-graph.json",
+    "<sirix-worktree>/build/ci-100/no-container-tasks.gradle",
+    "-Dlifecycle.taskGraph=<sirix-worktree>/build/ci-100/supplement-task-graph.json",
     "-I",
-    "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/supplement-methods.gradle",
+    "<sirix-worktree>/build/ci-100/supplement-methods.gradle",
     ":sirix-core:pitest",
     "-PprMutationModule=sirix-core",
-    "-PprMutationTargetsFile=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/supplement-targets.txt",
-    "-PprMutationReportDir=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/supplement-report",
+    "-PprMutationTargetsFile=<sirix-worktree>/build/ci-100/supplement-targets.txt",
+    "-PprMutationReportDir=<sirix-worktree>/build/ci-100/supplement-report",
     "-PprMutationTests=io.sirix.budget.LifecycleWorkBudgetTest,io.sirix.access.DatabaseNotificationLifecycleTest"
   ]
 }

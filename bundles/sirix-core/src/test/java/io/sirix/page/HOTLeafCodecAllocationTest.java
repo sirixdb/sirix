@@ -70,7 +70,7 @@ final class HOTLeafCodecAllocationTest {
         }
         System.out.printf("codecAllocation repeated=%s keyBytes=%d operation=%d raw=%d encoded=%d bytes/%d pages%n",
             repeated, keyBytes, operation, raw, encoded, ITERATIONS);
-        // The captain's allocation bar is a median allocation delta <= 0 against main. Operation 5
+        // The maintainer's allocation bar is a median allocation delta <= 0 against main. Operation 5
         // decodes a compact raw fragment, whose directory is char[count] in this change and was
         // int[count] on main. Holding the encoded arm to main's raw cost therefore adds the
         // measured int[count] - char[count] difference; every other operation compares arm to arm.

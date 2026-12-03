@@ -26,7 +26,7 @@ the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
 also accept the legacy `-DhashType` override, which takes precedence over `sirix.hashType` there.
 REST still defaults to `NONE` unless its creation request explicitly supplies `hashType`.
 
-**Specified, implementation pending:** POSTORDER is removed for 1.0, by the captain's decision of
+**Specified, implementation pending:** POSTORDER is removed for 1.0, by the maintainer's decision of
 2026-11-28. The supported kinds and refusal rules belong to
 [CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds); the enum and parser
 removal follows in a separate implementation PR.

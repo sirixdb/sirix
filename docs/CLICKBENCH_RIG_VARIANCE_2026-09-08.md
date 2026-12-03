@@ -12,7 +12,7 @@ Ten chronological adjacent A-A pairs give an observed difference of **+0.203 ± 
 > demonstrated precision under a uniform effective 50 W envelope, and every figure below inherits
 > that qualification.
 >
-> **Open hypothesis, owned by a separate Firstmate task.** A firmware-managed envelope moving between
+> **Open hypothesis, owned by a separate supervised task.** A firmware-managed envelope moving between
 > 45 W and 76 W during a leg would slow or speed the whole leg together, which is the shape of the
 > cross-query covariance that GC, thread placement and JIT each failed to account for (see the
 > [attribution report](CLICKBENCH_RIG_VARIANCE_ATTRIBUTION_2026-09-08.md)). If that is a contributor,
@@ -25,13 +25,13 @@ Planning from the observed pair SD (1.350 ln) suggests **60 pairs** for a 0.5 ln
 
 ## Protocol and provenance
 
-The measured code and original serving JVM command are from `aa4d81d547fb0e2353ede959786d6e8ba442edf2`. The checkout was the evidence-only checkpoint `f7c7f991c`. Firstmate inbox 008 established the quiet-machine cutoff at 2026-09-08 07:57:48 UTC; both other lanes stood down completely. No query execution or committed harness source was changed before this series completed. Runtime artifact hashes and the original source-file hashes are preserved with the evidence.
+The measured code and original serving JVM command are from `aa4d81d547fb0e2353ede959786d6e8ba442edf2`. The checkout was the evidence-only checkpoint `f7c7f991c`. Supervisor instruction 008 established the quiet-machine cutoff at 2026-09-08 07:57:48 UTC; both other lanes stood down completely. No query execution or committed harness source was changed before this series completed. Runtime artifact hashes and the original source-file hashes are preserved with the evidence.
 
 Each leg starts a fresh JVM and runs all 43 queries exactly three times. The envelope remains `-Xms6g -Xmx14g`, a 10 GiB arena, `-XX:-UseJVMCICompiler`, and `-Dsirix.projection.eagerMaterializeBytes=5368709120`. The existing C6A score is unchanged: `min(try 2, try 3)`, `ln((0.01 + ours)/(0.01 + board best))` per query, and `exp(sum-ln/43)`. Every exported score was checked against the original `rank.py` and its unchanged board snapshot.
 
 The preserved cooldown controller waits for three package-temperature readings below 55°C, five seconds apart, and rechecks immediately before launch. It holds the shared OS lock, samples sensors every 0.5 seconds and at query-resource lines, and records both power limits. Every complete leg is retained irrespective of score or throttle activity. Throttle counts are observations, not acceptance gates. No power setting was changed by this worker.
 
-All twenty `quiet50-01` through `quiet50-20` legs start after the quiet cutoff. Adjacent null pairs are 01/02, …, 19/20. Earlier `flat50-01`, `flat50-02`, and `flat50-04` through `flat50-12` measured varying background load and are retained separately; `flat50-13` crosses the cutoff and is a transition observation. The captain-interrupted `flat50-03` remains unscorable. No background-exposed or transition leg enters the quiet variance estimate.
+All twenty `quiet50-01` through `quiet50-20` legs start after the quiet cutoff. Adjacent null pairs are 01/02, …, 19/20. Earlier `flat50-01`, `flat50-02`, and `flat50-04` through `flat50-12` measured varying background load and are retained separately; `flat50-13` crosses the cutoff and is a transition observation. The maintainer-interrupted `flat50-03` remains unscorable. No background-exposed or transition leg enters the quiet variance estimate.
 
 ## Suite distribution
 

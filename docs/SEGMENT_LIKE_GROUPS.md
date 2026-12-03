@@ -5,7 +5,7 @@ re-captured at revision `b00ed9e4`. The historical figures below are the empty-l
 `ca4c34d38`; **The measured capture at 100M** carries the revision that measures this change, and
 says exactly how it relates to the branch tip. No new score is claimed — no scored suite has run on
 any of these. The measured SEG4T report
-(`data/sirix-cb-measure-1/report.md` in Firstmate) gives:
+(`task-data/sirix-cb-measure-1/report.md`, outside the repository) gives:
 
 | Query | Hot / board best | ln contribution | Change against projection |
 |---|---:|---:|---:|
@@ -95,8 +95,8 @@ q21: `route=group-aggregate+numeric-group-by`, two selected rows in one of 978 l
 MIN ranks one URL. q22: `route=group-aggregate+numeric-group-by+group-distinct`, 217 selected rows
 in 78 leaves; its minima rank 18 URLs and 10 titles. q21 adopts q20's two verdict tables; q22's
 first try allocates two tables per literal. These cold 1M observations do not decide the hot 100M
-hypotheses. Logs and the initial candidate note are under `build/firstmate-validation/` in the task
-worktree.
+hypotheses. Logs and the initial candidate note are under the task worktree's validation
+output directory.
 
 ## Measured 100M baseline
 
@@ -231,7 +231,7 @@ and covers the presence lane. It has since been captured in its own window — s
 capture at 100M (`b00ed9e4`)** below, which supersedes this section for every claim about what
 ships. This section is kept as the historical record it is.
 
-Firstmate authorized a second window after the private 1M gate passed. Both builds ran q21/q22
+The campaign supervisor authorized a second window after the private 1M gate passed. Both builds ran q21/q22
 with the same five-try CPU/allocation capture, JVM envelope, flags and fresh-executor settings as
 the initial diagnostic. Both additionally dumped the final serialized answers outside the timed
 query body. The original core JAR was preserved before rebuilding; a local Gradle init script
@@ -415,7 +415,7 @@ Duplicate predicate-mask evaluation remains q22's dominant hot cost and its reus
 
 ## Evidence reproduction
 
-The task worktree's `build/firstmate-validation/` contains `profile-window.sh`,
+The task worktree's validation output directory contains `profile-window.sh`,
 `profile-100m.log`, `q21q22-100m.jfr`, `trace-windows.json`, and per-query collapsed CPU/allocation
 stacks. `jfr print --json --events jdk.MethodTrace` identifies query windows; use
 `jfrconv --cpu` or `--alloc --total`, with `--from <epoch-ms> --to <epoch-ms> --dot --lines

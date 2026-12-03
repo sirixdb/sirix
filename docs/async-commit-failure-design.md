@@ -1,16 +1,16 @@
 # Async commit failure and recovery
 
-Current contracts: [async ownership design](../../docs/ASYNC_COMMIT_DESIGN.md#failure-and-teardown-ownership) and the API references linked there. The round specifications below are historical, including superseded callback-close and execution-reservation proposals.
+Current contracts: [async ownership design](ASYNC_COMMIT_DESIGN.md#failure-and-teardown-ownership) and the API references linked there. The round specifications below are historical, including superseded callback-close and execution-reservation proposals.
 
 Decision: “A, but with a clear design of course. Why does the cleanup for instance fail? It should simply be a truncation once a \".commit\" file is in the resource”.
 
-R4 is a shared completion-boundary defect. The implemented slot, failure and teardown contracts are owned by [the async commit design](../../docs/ASYNC_COMMIT_DESIGN.md#failure-and-teardown-ownership).
+R4 is a shared completion-boundary defect. The implemented slot, failure and teardown contracts are owned by [the async commit design](ASYNC_COMMIT_DESIGN.md#failure-and-teardown-ownership).
 
 R5 is an ownership/recovery abstraction defect: closed means unusable, not recovered. After fencing workers, bound and unbound writers release independent in-memory ownership even when cleanup fails. Recovery is exclusively the existing marker-driven admission barrier. The same contract covers public clean close, explicit session abort, failed rollback and both node/page writer admissions, for XML and JSON. Public dirty close remains refused.
 
-Truncation repairs persisted state. Successor construction, task submission, catalogue serialization, data/beacon writes, cache invalidation, listener/reader/log/backend close and marker I/O can independently fail; none warrants a second disk-repair algorithm. The admission contract and marker-creation failure handling are owned by [marker recovery](../../docs/operations.md#marker-recovery).
+Truncation repairs persisted state. Successor construction, task submission, catalogue serialization, data/beacon writes, cache invalidation, listener/reader/log/backend close and marker I/O can independently fail; none warrants a second disk-repair algorithm. The admission contract and marker-creation failure handling are owned by [marker recovery](operations.md#marker-recovery).
 
-For the final teardown boundary, see [ResourceSession.close()](../../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java). Earlier proposed cleanup ordering and scheduler-initiated close below are superseded.
+For the final teardown boundary, see [ResourceSession.close()](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java). Earlier proposed cleanup ordering and scheduler-initiated close below are superseded.
 
 Successful hardening work and record/page loops retain their ordering. Recovery adds I/O only when the marker/guard is present. Failure-only marker retention and slot completion share boundaries; no retries or second disk recovery subsystem is added.
 
@@ -152,6 +152,6 @@ The existing TXN-REENTRY-1 shared resource guard already covers both close and p
 
 ## Database-dispatched notifications (governing contract update)
 
-The captain's database-handle-cycle decision supersedes synchronous post-delivery and unbounded callback fences above. [The hooks contract](../../docs/hooks.md) is authoritative for this update: synchronous vetoing pre-hooks; asynchronous per-database/resource-ordered post-hooks and revision listeners with pinned independent read scope; pre-lock database-wide lifecycle rejection; bounded close/drain with queued-job abandonment and retained active dependencies on timeout. One dispatcher is owned by the root database resource store and shared by its user stores. Its daemon worker never borrows the writer cursor. Session/database teardown drains before taking owner monitors; writer close need not drain post hooks. Pre-hook ownership and writer-lock acquisition are bounded. Successful final database teardown stops the dispatcher; a timeout does not free live callback state.
+The maintainer's database-handle-cycle decision supersedes synchronous post-delivery and unbounded callback fences above. [The hooks contract](hooks.md) is authoritative for this update: synchronous vetoing pre-hooks; asynchronous per-database/resource-ordered post-hooks and revision listeners with pinned independent read scope; pre-lock database-wide lifecycle rejection; bounded close/drain with queued-job abandonment and retained active dependencies on timeout. One dispatcher is owned by the root database resource store and shared by its user stores. Its daemon worker never borrows the writer cursor. Session/database teardown drains before taking owner monitors; writer close need not drain post hooks. Pre-hook ownership and writer-lock acquisition are bounded. Successful final database teardown stops the dispatcher; a timeout does not free live callback state.
 
 Remove post-callback queues/reservations/drains from TransactionExecutionLock, node async epoch delivery, shared resource completion maps/RW ownership and monitor-maintenance queues. Keep positive async storage-worker fencing, exactly-once permit release, marker recovery and failure accumulation. Context/preflight spans handles, LocalDatabase, resource sessions, node/page write lifecycle, manager cleanup and JVM shutdown. No source mutation path gains per-row state; proof uses compiled before/after hot caller paths plus focused overlap/order tests, without a benchmark campaign. Historical postmortems and counts remain historical; the new hooks document/spec and final evidence describe the current contract.

@@ -68,7 +68,7 @@ no canonicalization samples. Inclusive categories overlap.
 
 ## 100M verification, 2026-09-07
 
-The firstmate-controlled window compared the parent `ca4c34d38` executor with
+The supervisor-controlled window compared the parent `ca4c34d38` executor with
 `e9f0f5c76` on the same read-only, 148-segment database. `e9f0f5c76` is this change
 before the rebases that renamed it `87a5f04be`: `ca4c34d38` is literally its parent.
 The only later edit to that file is the campaign formatter's reflow of the new
@@ -127,8 +127,7 @@ Both q16 and q35 return byte-identical ordered JSONL results before and after at
 preserved in the [diagnostic transcript](diagnostics/Q16_Q35_100M_2026-09-07.txt).
 Raw logs, collapsed profiles, exact launch arguments, result hashes and parsed
 statistics are retained outside the repository, in the measurement worktree's
-`build/q16q35/100m-summary.json`, under
-`/home/johannes/.treehouse/sirix-cdde48/4/sirix`, and the sibling artifacts it
+`build/q16q35/100m-summary.json`, and the sibling artifacts it
 names. The earlier 54 differential tests and full 1M gate remain applicable: after
 the measured production commit only documentation, the
 `ClickBenchQ16Q35RouteEvidenceTest` witness and that formatter reflow changed, so no

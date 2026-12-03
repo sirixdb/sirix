@@ -181,7 +181,7 @@ The explicit *Work budgets* block from `docs/VERIFICATION.md` passed with unchan
 Logs: `build/let-materialize/full-tests.log` (full core), `full-query-final.log` (final full
 query), `final-targeted-green.log`, `q3-benchmark-final.log` and `final-budgets.log`. The final
 budget invocation also passes `:sirix-query:spotlessCheck`. No no-mistakes pipeline was started
-during implementation: the committed branch is handed off to firstmate before that stage.
+during implementation: the committed branch is handed off to the campaign supervisor before that stage.
 
 ## Post-main-merge validation (2026-10-09)
 

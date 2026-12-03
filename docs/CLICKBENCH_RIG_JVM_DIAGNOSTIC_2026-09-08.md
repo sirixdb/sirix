@@ -59,7 +59,7 @@ q18 try 1 (7.034 s), after q2/q3/q6 had already finished. It cannot directly pau
 those earlier tries in this process. Removing it could still change subsequent
 heap budgets, number of grouping passes and later allocation-driven collections.
 The proposed `-Dsirix.projection.groupPasses.refreshBudgetByGc=false` comparison
-was canceled by Firstmate after this attribution. One flag-on leg completed;
+was canceled by the campaign supervisor after this attribution. One flag-on leg completed;
 the flag-off controller stopped during cooldown before launching Java. There is
 no paired result or variance claim. Its effect on budget sizing, spills and
 grouped-query performance remains a follow-up. The original engine was unchanged.

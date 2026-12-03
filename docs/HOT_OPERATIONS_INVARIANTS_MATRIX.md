@@ -10,8 +10,8 @@
 `HOTTrieWriter.java`, `HOTLeafPage.java`, `HOTIndirectPage.java` as of commit `1815f9d2e`
 (branch `fix/hot-strict-binna-conformance`). No code was changed for this stage — this is research.
 
-**Inputs:** Stage A's `HOT_INVARIANTS_CATALOG.md` (16 invariants); the C++ reference at
-`/home/johannes/IdeaProjects/hot-reference/`; the live writer source.
+**Inputs:** Stage A's `HOT_INVARIANTS_CATALOG.md` (16 invariants); the C++ reference, a local
+clone of <https://github.com/speedskater/hot>; the live writer source.
 
 **Output of this stage:** a per-operation preservation table that names, for every mutating
 operation in the writer, **which invariants it claims to preserve and via what code mechanism**,

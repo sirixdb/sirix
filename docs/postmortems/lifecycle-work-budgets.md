@@ -1,6 +1,6 @@
 # Bug: lifecycle performance acceptance had no counted-work boundary
 
-- Fix / issue: PR #1353, Firstmate097; CONV-301 and TXN-503/504/802.
+- Fix / issue: PR #1353, campaign round 097; CONV-301 and TXN-503/504/802.
 - Symptom: lifecycle correctness tests could pass while commit or teardown revisited an entire
   unchanged document or repeated a completed durability barrier. The separate recovery-cleanup
   predicate survivor also lacked an accepted behavioral disposition.
