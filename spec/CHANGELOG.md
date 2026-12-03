@@ -89,7 +89,7 @@
     - work and allocation budgets with no bookkeeping term in record count: import pin slots and
       forwarding entries are bounded by O(depth); if safe retirement cannot be proven, the
       implementation PR must justify the explicit O(flushes × depth) alternative; lazy pinning
-      and retirement were approved by the captain on 2026-11-28 ("Ok");
+      and retirement were approved by the maintainer on 2026-11-28 ("Ok");
     - a CONV-302 write-path gate against today's default.
   - [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal): the builder
     option, `hasDescendantCounts()`, and a refusing `getDescendantCount()`.
@@ -106,9 +106,9 @@
     before the format freeze. 1.0 accepts only NONE and ROLLING, default NONE. Persisted settings
     and every creation surface refuse POSTORDER and unknown kinds before side effects; REST
     returns 400 and its required OpenAPI enum is `[NONE, ROLLING]`. The enum, stable manifest
-    and schema changes follow in a separate implementation PR. Decided by the captain on 2026-11-28.
+    and schema changes follow in a separate implementation PR. Decided by the maintainer on 2026-11-28.
 
-  Decided by the captain on 2026-11-28, in a design interview. The setting is a new default: counts
+  Decided by the maintainer on 2026-11-28, in a design interview. The setting is a new default: counts
   on, while hashes stay off. Its write-path cost is bounded by the CONV-302 gate of TXN-908.
 
 - Add the [QRY](QRY-query-execution.md) chapter (QRY-101 to QRY-601, all proposed): a
@@ -118,8 +118,8 @@
   existential, NULL and type-mismatch semantics, exact integer folds, scope proofs from the path
   summary, record attribution with nested objects, page seams, page decline versus query refusal,
   thread-count independence, revision and cache correctness, and work, allocation and timed
-  budgets. The chapter's [decisions](QRY-query-execution.md#decisions-captain-2026-11-28)
-  record the captain's choices on representation and landing order, default activation,
+  budgets. The chapter's [decisions](QRY-query-execution.md#decisions-maintainer-2026-11-28)
+  record the maintainer's choices on representation and landing order, default activation,
   projection-index scope and acceptance gates. No product behavior changes with this entry.
 - Record step 1 of [MEM](MEM-memory-pool.md) (MEM-101 to MEM-109, MEM-401, MEM-402) as
   implemented, moving those requirements from `proposed` to `partial` without changing requirement

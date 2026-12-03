@@ -29,7 +29,7 @@ remained at `e6c7c98dc766394d51f7d506a3dd2b5d51165d70` on the
 the dashboard default is actually **1B**, hot, retains-structure=yes. At 100M the hot leader is
 ClickHouse 25.11, with score 1.0229245566260303; the cold leader is StarRocks 4.0.1.
 The upstream score formula is `geomean((engine_seconds + 0.010) / (fastest_seconds + 0.010))`.
-The captain authorized local **ClickHouse 26.7.3.19** for the informal leader-engine comparison.
+The maintainer authorized local **ClickHouse 26.7.3.19** for the informal leader-engine comparison.
 
 The five [canonical queries](../../queries.sql) count collections, count creations and exact
 distinct users, group hourly activity for three collections, select the earliest three post

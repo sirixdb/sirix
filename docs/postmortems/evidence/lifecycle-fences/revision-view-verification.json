@@ -98,9 +98,9 @@
   "benchmark": {
     "result": "completed one bounded same-machine JMH comparison",
     "log": "build/lifecycle-revision-views-jmh.log",
-    "raw_results": "data/sirix-1-0-lifecycle-fences/revision-view-lock-jmh.json",
-    "source": "data/sirix-1-0-lifecycle-fences/lock-benchmark/TimedTransactionLockBenchmark.java",
-    "gradle_init": "data/sirix-1-0-lifecycle-fences/lock-benchmark.gradle",
+    "raw_results": "docs/postmortems/evidence/lifecycle-fences/revision-view-lock-jmh.json",
+    "source": "docs/postmortems/evidence/lifecycle-fences/lock-benchmark/TimedTransactionLockBenchmark.java",
+    "gradle_init": "docs/postmortems/evidence/lifecycle-fences/lock-benchmark.gradle",
     "before_source_commit": "a574857c716a640c6d92e1a46262518dee598200",
     "before_original_source_sha256": "44c1d5240a9d7961721f04c52c2ab8a9ff160af9312ac803112c1776fb7977ad",
     "before_compiled_source_sha256": "16c094b670263d4c7d54a008f75f1a629f2efc3c76c2e1ca9d7c2d37f6142750",

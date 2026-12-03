@@ -359,7 +359,7 @@ sibling suite's inline mock of `TransactionIntentLog` had instrumented that clas
 
 ## Adding a budget test
 
-`LifecycleWorkBudgetTest` implements the Firstmate097 refinement of CONV-301 for JSON/XML
+`LifecycleWorkBudgetTest` implements the campaign round 097 refinement of CONV-301 for JSON/XML
 commit and writer/session/database close with a peer retaining the storage pool, using a
 document-only refinement of the existing record-visit diagnostic and data-file-force counter.
 The refinement excludes XML name-dictionary reads without changing the original total. Its

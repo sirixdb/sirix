@@ -1,6 +1,6 @@
 # Bug: async hardening failure confused ownership with recovery
 
-- Fix / issue: lifecycle audit V05/V06, review R2–R5; design in `data/sirix-1-0-lifecycle-fences/async-commit-failure-design.md`.
+- Fix / issue: lifecycle audit V05/V06, review R2–R5; design in `docs/async-commit-failure-design.md`.
 - Symptom: a construction plus hardening error could strand the async permit forever; a terminal writer could instead release admission and delete the marker despite incomplete cleanup, exposing stale offsets.
 - Trigger: fail successor construction or submission and inline hardening together; alternatively abandon prewrites and fail cleanup before handing off to another user session.
 - Root cause: only the background route paired hardening failure retention with slot release. Node teardown used a reader/writer terminal flag as proof both of completed node ownership and safe disk reuse. Marker deletion in ordinary close erased the independent recovery obligation. Reader guard failure could also skip node-reader finalization. The first focused run exposed a path-only guard surviving database recreation; persisted identity and explicit deletion now delimit its lifetime.

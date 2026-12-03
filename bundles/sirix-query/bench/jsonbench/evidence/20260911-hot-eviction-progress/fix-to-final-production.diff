@@ -1,5 +1,5 @@
---- /home/johannes/.treehouse/sirix-cdde48/1/sirix/build/jsonbench-campaign/source-eviction-fix/bundles/sirix-core/src/main/java/io/sirix/access/trx/page/HOTTrieReader.java	2026-09-11 12:21:02.000000000 +0200
-+++ /home/johannes/.treehouse/sirix-cdde48/1/sirix/build/jsonbench-campaign/source-eviction-final/bundles/sirix-core/src/main/java/io/sirix/access/trx/page/HOTTrieReader.java	2026-09-11 12:26:21.000000000 +0200
+--- <sirix-worktree>/build/jsonbench-campaign/source-eviction-fix/bundles/sirix-core/src/main/java/io/sirix/access/trx/page/HOTTrieReader.java	2026-09-11 12:21:02.000000000 +0200
++++ <sirix-worktree>/build/jsonbench-campaign/source-eviction-final/bundles/sirix-core/src/main/java/io/sirix/access/trx/page/HOTTrieReader.java	2026-09-11 12:26:21.000000000 +0200
 @@ -1129,8 +1129,8 @@
        if (page == null) {
          return null;
@@ -11,8 +11,8 @@
        ref.setPage(page);
      }
  
---- /home/johannes/.treehouse/sirix-cdde48/1/sirix/build/jsonbench-campaign/source-eviction-fix/bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexReader.java	2026-09-11 11:24:38.000000000 +0200
-+++ /home/johannes/.treehouse/sirix-cdde48/1/sirix/build/jsonbench-campaign/source-eviction-final/bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexReader.java	2026-09-11 12:26:21.000000000 +0200
+--- <sirix-worktree>/build/jsonbench-campaign/source-eviction-fix/bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexReader.java	2026-09-11 11:24:38.000000000 +0200
++++ <sirix-worktree>/build/jsonbench-campaign/source-eviction-final/bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexReader.java	2026-09-11 12:26:21.000000000 +0200
 @@ -429,12 +429,13 @@
        // exactly-sized caller buffer uses the pooled fallback scratch, allocating at most when it grows.
        final byte[] fromBytes = state.compositeSeekBuffer(prefixBuf, prefixLen, compositeLen);

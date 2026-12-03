@@ -1,18 +1,14 @@
 {
   "scope": [
     "review-shared-retirement-reentrancy",
-    "review-idle-publication-dispatch"
+    "review-prehook-lifetime"
   ],
-  "starting_head": "d05db87759ef5a2c76755416b59871abbce8a37b",
+  "starting_head": "f0f3fa6661e2b0c0cb7b613de559c5607927820e",
   "base": "802984dc79044e67190a1fcf47814f212fe42731",
-  "binding": "Uncommitted review fix; final Java hashes bind the tested worktree content for the outer executor.",
+  "binding": "The review changes are uncommitted; final Java hashes bind the tested worktree content for the outer executor.",
   "result": "passed",
-  "finding_disposition": {
-    "review-shared-retirement-reentrancy": "Already fixed at the starting head: shared registered writer guard rejects enclosing execution before close snapshots and page-truncation waits. Retained unchanged and verified by JSON/XML same-resource/different-resource cases.",
-    "review-idle-publication-dispatch": "Fixed: remove registration-only routing; route only explicit/current execution, preserve async epoch context, queue idle truncation notifications until maintenance ownership is released, and publish idle close notifications after terminal cleanup."
-  },
   "selected": {
-    "tests": 386,
+    "tests": 370,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
@@ -66,7 +62,7 @@
         "module": "sirix-core",
         "task": "test",
         "class": "io.sirix.access.trx.node.SharedCallbackLifetimeTest",
-        "tests": 138,
+        "tests": 122,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -270,49 +266,48 @@
       }
     ]
   },
-  "command": "/home/johannes/IdeaProjects/firstmate/data/tools/heavy.sh bash build/verify-idle-publication.sh",
-  "log": "build/verify-idle-publication.log",
+  "command": "heavy.sh bash build/verify-resource-prehooks.sh",
+  "log": "build/verify-resource-prehooks.log",
   "fresh_compilation": [
     "sirix-core:compileJava",
     "sirix-core:compileTestJava",
     "sirix-query:compileJava",
     "sirix-query:compileTestJava"
   ],
-  "new_regression": {
-    "test": "SharedCallbackLifetimeTest.rawPagePublicationDeliversBeforeSequentialSessionCleanup",
-    "cases": 16,
-    "matrix": "JSON/XML x untimed/timed x raw truncate/bound close x success/listener Error",
-    "oracle": "Listener navigates the expected revision/value before the publishing call returns, without T/session/retirement ownership; independent later listener still runs, Error identity is retained, then A.close and B.close finish sequentially with all owners and permits released."
-  },
-  "retained_regressions": [
-    "resource-wide reentrancy and different-resource independence",
-    "pre-hook sync/async shared reader lifetime/veto/retry",
-    "async successor overlap and ordered epoch completion",
-    "pinned distant-page views versus truncation",
-    "writer refusal/failure/admission/owner release",
-    "query atomic update/scheduler lifecycle"
+  "spec_mapping": [
+    {
+      "invariant": "TXN-REENTRY-1",
+      "test": "SharedCallbackLifetimeTest.enclosingExecutionRejectsRetirementAcrossUserSessions",
+      "cases": 4,
+      "oracle": "Same-resource close and raw/public truncation reject before reader or history retirement while a timed writer holds outer execution, regardless of pending post-hooks; different-resource page truncation and close work, then A closes normally after outer unlock."
+    },
+    {
+      "invariant": "TXN-PRE-1",
+      "test": "SharedCallbackLifetimeTest.preHooksRetainCrossSessionReadersUntilReturnOrVeto",
+      "cases": 72,
+      "oracle": "Before publication, A direct/shared/page readers remain navigable until B pre-hook return/veto; A close waits across initial/late admission, interrupts and injected independent failures, then releases all reader ownership. RuntimeException/Error veto has exact original identity and no publication; a subsequent commit succeeds."
+    }
   ],
+  "ownership": "Registered node writers are shared across user sessions and removed at the existing final permit-release boundary. Retirement checks acquire no execution lock. Public node truncation rejects enclosing execution before T and identifies only its validated internal page operation through existing execution context.",
   "performance": {
     "TransactionExecutionLock": "unchanged",
     "runLocked": "unchanged",
-    "timed_mutators": "unchanged",
+    "timed_mutation_callers": "unchanged",
     "count_only_row_paths": "unchanged",
-    "new_state_queues_threads": false,
-    "benchmark_run": false,
-    "changed_boundaries": "cold publication routing, async owner context, page cleanup/maintenance delivery"
+    "registry_updates": "cold node writer registration and final release only",
+    "pre_hook_tracking": "only nonempty configured pre-hook phases; ordinary no-hook return unchanged",
+    "benchmarks_run": false
   },
   "limitations": [
-    "The pre-fix source was not executed in this round; the independent regression oracle is the existing publication timing, committed-value and sequential cleanup contract.",
-    "Raw destructive truncation leaves the owning node cursor on its old lineage; sequential session abort can surface the existing IllegalArgumentException with message Revision must not be bigger than 1! after releasing owners. Tests permit only that exact exception for truncation and still require session/node/page closure and one writer permit.",
-    "Full repository tests/lint, benchmarks and mutation runs were not run in this review phase. Fresh scoped PIT, final compiled-path/work-budget evidence and delivery remain with the outer executor.",
-    "Earlier focused and benchmark results remain historical; no performance equivalence claim is made."
+    "The pre-fix source was not executed in this fix round; tests derive expectations from the existing lifecycle rejection, reader lifetime and pre-publication veto contracts.",
+    "Persistent I/O cancellation diagnostics remain possible after restoring interruption; the lifetime matrix asserts completion fencing, cleanup and interrupt restoration rather than uninterrupted backend I/O.",
+    "No complete repository test/lint suite or benchmarks were run. Fresh scoped PIT, final compiled-path/work-budget evidence and delivery remain with the outer executor.",
+    "Earlier focused and benchmark evidence remains historical; no new equivalence/performance claim is made."
   ],
   "source_sha256": {
-    "bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java": "045148c89e59287e4d3c5771fd1e5ee1eea34ddd4f931fef4bef65ad8e070b16",
-    "bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java": "563a0aa5249f335c78620261f8894353c66e5c872bcc94531393dddd5933869e",
-    "bundles/sirix-core/src/main/java/io/sirix/access/trx/node/InternalNodeTrx.java": "78f4eaecf30fa359400382aa31aa7cdb7232ecdf2ea73fab1b790aaf23b7de6f",
-    "bundles/sirix-core/src/main/java/io/sirix/access/trx/node/InternalResourceSession.java": "8dba8e4e153ee58581c1814767cd577d31a33ea1ec46857d120c12f6c2975e47",
-    "bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java": "eaf79443d38cb081bf20304826d6d88707d12d969e87a84be127b8b234e251f8",
-    "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SharedCallbackLifetimeTest.java": "05eaf84a6499cd752c26341e0b9df6ee84caf3274eb2e27a1c0772bdb5c90cc6"
+    "bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java": "59fed3168e66563d8919e94013c716f16764a64bf91b2feddd4b224d823f210b",
+    "bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java": "ab9d1d3c073d0662897f9fb285586ee813d555bf558f979f6239f38ae304217a",
+    "bundles/sirix-core/src/main/java/io/sirix/access/trx/node/InternalResourceSession.java": "51573bb67fc43ac0889474b68a10cff55761e5eaf1012cd88d350e7d59264e2f",
+    "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SharedCallbackLifetimeTest.java": "a7efefa083aae974559f1ac450a04893dbf82c0bb325726a59853ce81e769ef4"
   }
 }

@@ -1,6 +1,6 @@
 # Bug: MCP head reverts skipped the commit
 
-- Fix / issue: captain call 9 (C3).
+- Fix / issue: maintainer call 9 (C3).
 - Symptom: the same successful head revert appended a revision through REST/core but returned the existing head through MCP.
 - Trigger: invoke `sirix_revert` with the current head as a numeric revision or snapshot target.
 - Root cause: MCP added an equality shortcut before the shared revert/commit path, treating identical content as permission to omit a requested history event.

@@ -191,7 +191,7 @@ These are diagnostic-only artifacts; default behavior unchanged. Keep them. They
 - 4a — Replace `rebuildParentAbsorbingSplit`:
   - Port Binna's `compressEntriesAndAddOneEntryIntoNewNode` from `HOTSingleThreadedNode.hpp` lines 511-545.
   - Algorithm: take parent's mask, compute relevant bits via `getRelevantBitsForRange(0, numChildren)` over parent's existing partials, extract sub-mask, add the new disc bit, reposition partials via `Long.compress` + `Long.expand`.
-  - Reference at `/home/johannes/IdeaProjects/hot-reference/libs/hot/single-threaded/include/hot/singlethreaded/HOTSingleThreadedNode.hpp`.
+  - Reference at `libs/hot/single-threaded/include/hot/singlethreaded/HOTSingleThreadedNode.hpp` in the C++ reference clone.
 
 - 4b — Implement MultiMask inheritance for `buildCompressedHalf`:
   - The 4 fallback cases (MultiMask parent, identical keys, cross-window split bit, newMask==0) currently delegate to `createNodeFromChildren-N`. Replace each with a MultiMask-aware variant of the SingleMask inheritance code already in `buildCompressedHalf`.
@@ -262,7 +262,7 @@ The risk of Phase 4-first: it may surface the same walls the 6 in-session attemp
 ## 7. References
 
 - Robert Binna et al., *HOT: A Height Optimized Trie Index for Main-Memory Database Systems* (SIGMOD 2018).
-- C++ reference: `https://github.com/speedskater/hot` (locally cloned at `/home/johannes/IdeaProjects/hot-reference/`).
+- C++ reference: `https://github.com/speedskater/hot` (read from a local clone).
   - `HOTSingleThreadedNode.hpp` lines 488-547 (`compressEntries`, `compressEntriesAndAddOneEntryIntoNewNode`, `split`).
   - `HOTSingleThreaded.hpp` lines 493-547 (`integrateBiNodeIntoTree`).
   - `SparsePartialKeys.hpp` lines 175-200 (`getRelevantBitsForRange`).

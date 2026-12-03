@@ -1,6 +1,6 @@
 # ClickBench rig thermal findings, 2026-09-08
 
-> **Paused checkpoint:** the captain stopped work via firstmate inbox 007. Later inboxes 005–006 supersede the binary throttle-counter acceptance described below: variance is the criterion, with capped steering separate from uncapped publication. Two full flat-50-W distribution legs completed; the third was interrupted and must not be scored. This intermediate report is retained as historical evidence, not a final verdict. See `PARKED.md` beside the evidence.
+> **Paused checkpoint:** the maintainer stopped work via supervisor instruction 007. Later supervisor instructions 005–006 supersede the binary throttle-counter acceptance described below: variance is the criterion, with capped steering separate from uncapped publication. Two full flat-50-W distribution legs completed; the third was interrupted and must not be scored. This intermediate report is retained as historical evidence, not a final verdict. See `PARKED.md` beside the evidence.
 
 The unchanged campaign head cannot yet produce a demonstrated unthrottled reference on this machine. Cooling before a full suite did not prevent throttling within it. A subsequent probe recorded a 65 W sustained setting, despite being queued after a 50 W announcement, and also throttled. **There is no valid 50 W result or calibrated effect-size confidence interval yet.**
 
@@ -8,7 +8,7 @@ This report is an intermediate measurement checkpoint on `fm/sirix-cb-rig-trust-
 
 ## What was measured
 
-The original plan prescribed twenty identical three-try legs before any harness change. Firstmate stopped that series for a thermal re-plan after three complete legs. Consequently, the original series provides descriptive observations and thermal evidence, **not** a distribution characterization. Calling it unimodal, bimodal, or stationary would exceed the evidence.
+The original plan prescribed twenty identical three-try legs before any harness change. The campaign supervisor stopped that series for a thermal re-plan after three complete legs. Consequently, the original series provides descriptive observations and thermal evidence, **not** a distribution characterization. Calling it unimodal, bimodal, or stationary would exceed the evidence.
 
 All legs retain the 6 GiB initial / 14 GiB maximum heap, 10 GiB arena, `-XX:-UseJVMCICompiler`, and 5 GiB eager materialization. The running process command lines confirmed those flags. Each query still has exactly three tries; the C6A hot value is `min(try 2, try 3)`. Scores use the existing, unchanged `rank.py` and its committed 2026-09-02 board snapshot.
 
@@ -36,7 +36,7 @@ These standard deviations include changing system conditions. They must not be p
 
 The original three legs reached 100°C. The first direct-JVM cool-start probe launched at 49°C after three sub-55°C observations, five seconds apart, and still reached 100°C. Its cpu0 package throttle count increased by 15,378 across the process. Cooldown before a leg is therefore insufficient under those conditions.
 
-Firstmate then relayed that the captain had changed the sustained MSR package limit from 200 W to 50 W. The initial separately exposed MMIO limit was 45 W; settings alone do not establish actual package power. The second cool probe overlapped the external change and is retained as a transition run. No exact change timestamp or continuous power-limit trace is available for it.
+The campaign supervisor then relayed that the maintainer had changed the sustained MSR package limit from 200 W to 50 W. The initial separately exposed MMIO limit was 45 W; settings alone do not establish actual package power. The second cool probe overlapped the external change and is retained as a transition run. No exact change timestamp or continuous power-limit trace is available for it.
 
 The next probe was queued as `capped50-01`, but **every JVM-time power-limit observation reads 65,000,000 µW**. Its evidence is exported as `cap65-01`. It reached 100°C and its cpu0 package throttle count increased by 15,604. Counter growth was already 8,415 between the first observed query completion and q27, so this was not merely startup activity. The three cool-gate readings were 53/52/53°C, but a subsequent pre-JVM snapshot was 58°C: the final launch temperature must also be rechecked by the repaired gate. This leg is suspect for both reasons.
 

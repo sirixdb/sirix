@@ -1,15 +1,15 @@
 # steering-only rig protocol: 3 tries per query; steering measurement, never a publication leg
 WARNING: Using incubator modules: jdk.incubator.vector
-# rig lease: pid=3720120 mode=exclusive db=/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db campaign=/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db via=CB_RIG_CLASSIFICATION host=/tmp/sirix-clickbench-1000.lock
+# rig lease: pid=3720120 mode=exclusive db=<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db campaign=<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db via=CB_RIG_CLASSIFICATION host=/tmp/sirix-clickbench-1000.lock
 22:37:21,923 |-INFO in ch.qos.logback.classic.LoggerContext[default] - Found logback-core version 1.5.34
 22:37:21,924 |-INFO in ch.qos.logback.classic.util.ContextInitializer@2c767a52 - No custom configurators were discovered as a service.
 22:37:21,924 |-INFO in ch.qos.logback.classic.util.ContextInitializer@2c767a52 - Trying to configure with ch.qos.logback.classic.util.DefaultJoranConfigurator
 22:37:21,924 |-INFO in ch.qos.logback.classic.util.ContextInitializer@2c767a52 - Constructed configurator of type class ch.qos.logback.classic.util.DefaultJoranConfigurator
 22:37:21,925 |-INFO in ch.qos.logback.classic.LoggerContext[default] - Could NOT find resource [logback-test.xml]
-22:37:21,925 |-INFO in ch.qos.logback.classic.LoggerContext[default] - Found resource [logback.xml] at [file:/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/q28-guarded-runtime/frozen/02/main/logback.xml]
+22:37:21,925 |-INFO in ch.qos.logback.classic.LoggerContext[default] - Found resource [logback.xml] at [file:<sirix-worktree>/build/q28-guarded-runtime/frozen/02/main/logback.xml]
 22:37:21,925 |-WARN in ch.qos.logback.classic.util.DefaultJoranConfigurator@619713e5 - Resource [logback.xml] occurs multiple times on the classpath.
-22:37:21,925 |-WARN in ch.qos.logback.classic.util.DefaultJoranConfigurator@619713e5 - Resource [logback.xml] occurs at [file:/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/q28-guarded-runtime/frozen/02/main/logback.xml]
-22:37:21,925 |-WARN in ch.qos.logback.classic.util.DefaultJoranConfigurator@619713e5 - Resource [logback.xml] occurs at [jar:file:/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/q28-guarded-runtime/frozen/05/sirix-core-1.0.0-beta7.jar!/logback.xml]
+22:37:21,925 |-WARN in ch.qos.logback.classic.util.DefaultJoranConfigurator@619713e5 - Resource [logback.xml] occurs at [file:<sirix-worktree>/build/q28-guarded-runtime/frozen/02/main/logback.xml]
+22:37:21,925 |-WARN in ch.qos.logback.classic.util.DefaultJoranConfigurator@619713e5 - Resource [logback.xml] occurs at [jar:file:<sirix-worktree>/build/q28-guarded-runtime/frozen/05/sirix-core-1.0.0-beta7.jar!/logback.xml]
 22:37:21,982 |-INFO in ch.qos.logback.classic.model.processor.ConfigurationModelHandlerFull - Scan attribute not set or set to unrecognized value.
 22:37:21,985 |-INFO in ch.qos.logback.core.model.processor.AppenderModelHandler - Processing appender named [STDOUT]
 22:37:21,985 |-INFO in ch.qos.logback.core.model.processor.AppenderModelHandler - About to instantiate appender of type [ch.qos.logback.core.ConsoleAppender]
@@ -24,9 +24,9 @@ WARNING: Using incubator modules: jdk.incubator.vector
 22:37:22,017 |-INFO in ch.qos.logback.classic.joran.JoranConfigurator@68999068 - Registering current configuration as safe fallback point
 22:37:22,018 |-INFO in ch.qos.logback.classic.util.ContextInitializer@2c767a52 - ch.qos.logback.classic.util.DefaultJoranConfigurator.configure() call lasted 93 milliseconds. ExecutionStatus=DO_NOT_INVOKE_NEXT_IF_ANY
 
-# ClickBench run: db=/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db tries=3 variant=0 threads=20 freshExecutor=true fastPaths=true strictServing=false
+# ClickBench run: db=<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db tries=3 variant=0 threads=20 freshExecutor=true fastPaths=true strictServing=false
 WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
-WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/q28-guarded-runtime/frozen/22/zero-allocation-hashing-2026.0.jar)
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:<sirix-worktree>/build/q28-guarded-runtime/frozen/22/zero-allocation-hashing-2026.0.jar)
 WARNING: Please consider reporting this to the maintainers of class net.openhft.hashing.UnsafeAccess
 WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
 [cat] 1 projection def(s); want root='/[]' fields=[AdvEngineID]

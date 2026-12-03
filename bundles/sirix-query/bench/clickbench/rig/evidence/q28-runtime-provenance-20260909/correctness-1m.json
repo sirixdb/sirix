@@ -1,5 +1,5 @@
 {
-  "database": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/bundles/sirix-query/build/diagnostics/seg1m/db",
+  "database": "<sirix-worktree>/bundles/sirix-query/build/diagnostics/seg1m/db",
   "sources": {
     "baseline": {
       "runtime_id": "eae82082e322177bf30a3bf90eb1e3db76a4abcdeab35146ca5572ffbebc40f4",

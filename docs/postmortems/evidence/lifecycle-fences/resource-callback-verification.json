@@ -285,7 +285,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "command": "/home/johannes/IdeaProjects/firstmate/data/tools/heavy.sh bash build/verify-resource-callbacks.sh"
+      "command": "heavy.sh bash build/verify-resource-callbacks.sh"
     },
     {
       "log": "build/verify-resource-callbacks-final.log",
@@ -293,7 +293,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "command": "/home/johannes/IdeaProjects/firstmate/data/tools/heavy.sh bash build/verify-resource-callbacks-final.sh"
+      "command": "heavy.sh bash build/verify-resource-callbacks-final.sh"
     }
   ],
   "invariants": [

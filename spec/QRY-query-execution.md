@@ -1,6 +1,6 @@
 # QRY — Query execution: column-served predicated aggregates
 
-Spec target: **1.0.0**. Chapter status: **Draft; captain decisions of 2026-11-28 folded in**.
+Spec target: **1.0.0**. Chapter status: **Draft; maintainer decisions of 2026-11-28 folded in**.
 Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 `master` `e6515a9ffa0a9565db7baa024b1a9a9c42ec63c0` (28 November 2026).
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance. Every
@@ -307,7 +307,7 @@ be proven exactly, never served approximately. In particular:
 
 The route MUST use only region kinds that exist in the 1.0 disk format. If an implementation
 finds it needs a new region kind or new region contents, that is an FMT change: it needs its own
-specification and the captain's decision before it is built.
+specification and the maintainer's decision before it is built.
 
 *Design note (informative).* On a preorder shred, the key slot of `user` is a fused
 `OBJECT_NAMED_OBJECT` node with the record's ordinal `o_r`. The first key slot inside it carries a
@@ -485,7 +485,7 @@ both exist, the route MUST stay off by default.
 - **Code:** [GetDescendantCount.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetDescendantCount.java):`execute`; [SDBFun.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/SDBFun.java) (error QNames)
 - **Verified by:** Written ahead of the implementation and disabled until descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [DescendantCountFunctionConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/DescendantCountFunctionConformanceTest.java). No enabled test is mapped yet. **Planned:** `DescendantCountFunctionConformanceTest`, for JSON and XML, on resources with counts on and `hashType` NONE and ROLLING, and with counts off. It calls the function on the document root, on a container and on a leaf, on the latest revision and on an older one opened by revision number. With counts on, it asserts the TXN-901 oracle value, typed `xs:long`. With counts off, it asserts the error code and the message. A `try`/`catch` in the query must see `sdb:SIRIXDBF0007`.
 - **Evidence class:** doc-only
-- **Gap/note:** Decided by the captain on 2026-11-28 (Q4 A). Today the function returns the stored value, which is 0 on every node of a resource without hashes. `SIRIXDBF0007` is the next unused code in the SirixDB function namespaces.
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A). Today the function returns the stored value, which is 0 on every node of a resource without hashes. `SIRIXDBF0007` is the next unused code in the SirixDB function namespaces.
 
 On a resource with descendant counts (CONF-110), `sdb:descendant-count($node)` MUST return the
 TXN-901 count of `$node` as `xs:long`: the stored count of a container, and 0 for a leaf. On a
@@ -510,7 +510,7 @@ node-key frontier for estimates, and stride 1 for sampling. They MUST NOT call t
 `getDescendantCount()`, and MUST NOT traverse to compute a count. A query's result MUST NOT depend
 on whether its resource has counts.
 
-## Decisions (captain, 2026-11-28)
+## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
 |---|---|---|---|

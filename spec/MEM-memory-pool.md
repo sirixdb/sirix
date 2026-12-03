@@ -1,6 +1,6 @@
 # MEM — One evictable memory pool
 
-Spec target: **1.0.0**. Chapter status: **Draft; captain decisions of 2026-11-26 folded in**.
+Spec target: **1.0.0**. Chapter status: **Draft; maintainer decisions of 2026-11-26 folded in**.
 Code baseline: `bf3e95c7fbb61c2a054d0af90da3c3f20f6bd64c`
 (25 November 2026). [Conventions](CONV-conventions.md) define requirement status, evidence and
 conformance. Step 1 (MEM-101 to MEM-109, MEM-401, MEM-402) is implemented and `partial`: its
@@ -334,7 +334,7 @@ epoch-deferred decommit; shrinking the oversized headroom.
 
 ## Decisions folded in (2026-11-26)
 
-The captain accepted all eight recommendations of the review draft: 2 MiB batch; most recycled
+The maintainer accepted all eight recommendations of the review draft: 2 MiB batch; most recycled
 bytes first (MEM-103); Windows RAM returned lazily, accepted (MEM-106); Rosetta no-op accepted
 (MEM-106); proportional fragment-tier eviction and HOT caps derived only from a set
 `sirix.cache.recordPage` (MEM-201, 202); full compact account evicts then decodes into a scratch

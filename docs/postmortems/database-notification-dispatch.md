@@ -20,5 +20,5 @@ owns retirement; independent node close still supports the existing cooperative 
 Fresh evidence: 1,207 selected cases, zero failures/errors and five configured skips; 69 auxiliary
 cases, zero failures/errors and two skips. The six hot caller instruction/exception-table comparisons
 match the independently compiled starting HEAD. See
-[verification](../../data/sirix-1-0-lifecycle-fences/notification-dispatch-verification.json) and
-[compiled comparison](../../data/sirix-1-0-lifecycle-fences/notification-dispatch-shape.json).
+[verification](../evidence/lifecycle-fences/notification-dispatch-verification.json) and
+[compiled comparison](../evidence/lifecycle-fences/notification-dispatch-shape.json).

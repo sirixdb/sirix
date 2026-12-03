@@ -55,8 +55,8 @@
   pool sizes before the writer correction (`build/ci-round15-before-fix.log`, exit 1), then passed
   both after it (`build/ci-round15-pinned-pool.log`, exit 0). Each child checks all six scenarios;
   both use a 64 MiB allocator. The before/after JUnit reports are saved under
-  `build/ci-round15-evidence/`. All Gradle verification and PIT execution commands ran through the absolute
-  `/home/johannes/IdeaProjects/firstmate/data/tools/heavy.sh` wrapper.
+  `build/ci-round15-evidence/`. All Gradle verification and PIT execution commands ran through the memory-gated
+  `heavy.sh` run wrapper kept outside the repository.
 - Writer-publication validation: `:sirix-core:test --tests io.sirix.access.ResourceReplacementTest`
   passed all 136 cases (`build/ci-round15-replacement.log`), and `classes testClasses spotlessCheck`
   passed (`build/ci-round15-build.log`), both with `--max-workers=2`. Every command in the

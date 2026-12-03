@@ -7,7 +7,7 @@ Mean hot time across these four falls from **8.3982 to 7.9266 seconds**, saving
 profiled landed baseline in every one of the twenty legs. The mechanism is
 retained under the brief's resolved-positive-family landing rule.
 
-Firstmate authorized landing this result on 2026-09-09. **The remaining 100M
+The campaign supervisor authorized landing this result on 2026-09-09. **The remaining 100M
 allowance is now zero for every pipeline agent, including fixers and verifiers.**
 Use local fixtures and offline artifact replay for delivery validation. Do not
 launch another profile, correctness dump, or benchmark against the 100M database.
@@ -156,7 +156,7 @@ included here.
   bias from drift correlated with the arms.
 - **Allowance used: one profiling JVM plus ten paired comparisons.** The fixed
   study is complete. Two pairs of the twelve-pair authorization cap were not
-  spent. Firstmate subsequently set the remaining allowance to **zero for every
+  spent. The campaign supervisor subsequently set the remaining allowance to **zero for every
   pipeline agent, including fixers and verifiers**. This study ran one fresh
   profile and ten pairs; profiles and pairs are recorded separately. **Do not
   launch any additional 100M collection.** Validation must use fixtures and

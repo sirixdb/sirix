@@ -9,7 +9,7 @@
 **Purpose**: enumerate every invariant the HOT design requires, sourced from primary references, with precise predicates and Sirix-coverage status. This is the source of truth for Stage B (operations × invariants matrix), Stage C (complete validator), and beyond.
 
 **Sources cross-referenced**:
-1. **C++ reference** — `/home/johannes/IdeaProjects/hot-reference/`. The canonical implementation. Authoritative for every invariant's intent.
+1. **C++ reference** — a local clone of <https://github.com/speedskater/hot>. The canonical implementation. Authoritative for every invariant's intent.
    - `HOTSingleThreadedNode.hpp` (~890 lines)
    - `HOTSingleThreaded.hpp` (~656 lines)
    - `HOTSingleThreadedNodeBase.hpp` (86 lines)

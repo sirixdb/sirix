@@ -128,7 +128,7 @@
   "static_trace": "All initial/shared/direct and late reader retirement now follows the node-writer pass. Independent page writers receive cleanup even after node refusal; unfinished node owners retain ordinary node/page readers and pools for retry. Successful writer fencing precedes refreshed reader union closure and ordinary storage-reader teardown. Normal success, callback/cache/reader failure, interrupted fencing, public close races and retry paths were traced. No new reentrant lifecycle deadlock was observed.",
   "benchmark": {
     "rerun": false,
-    "prior_evidence": "data/sirix-1-0-lifecycle-fences/revision-view-verification.json",
+    "prior_evidence": "docs/postmortems/evidence/lifecycle-fences/revision-view-verification.json",
     "lock_sha256_at_starting_head": "232e59e7de91d0207657de720c82dd2c7bfda686944d63b5c0ceccb9b6224a94",
     "lock_sha256_current": "232e59e7de91d0207657de720c82dd2c7bfda686944d63b5c0ceccb9b6224a94",
     "interpretation": "TransactionExecutionLock and all timed/count-only row paths are unchanged. Earlier JMH measures that lock implementation; it is not new evidence for this cold teardown ordering correction."

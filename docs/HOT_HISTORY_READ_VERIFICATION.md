@@ -1,6 +1,6 @@
 # Historical HOT last-key verification
 
-Status: firstmate accepted the completed pinned-core campaigns on 2026-10-04,
+Status: the campaign supervisor accepted the completed pinned-core campaigns on 2026-10-04,
 including the explicitly documented parent p99 straddle below.
 
 ## Scope and artifacts
@@ -61,7 +61,7 @@ Full sirix-core: 12,122 cases, 76 skipped, no failures or errors. Full sirix-que
 `GroupTopKDifferentialTest.stringMinAndMaxWithCollationAdversariesAndAllMissingGroup`
 and `StringPredicateDifferentialTest.supplementaryCharacterOrderingMatchesTheInterpreter`.
 Both reproduce with the frozen pre-change core and are the known Brackit
-codepoint-order issue tracked separately by firstmate. Firstmate authorized
+codepoint-order issue tracked separately by the campaign supervisor. The campaign supervisor authorized
 proceeding with these two failures; no unrelated query fix was included.
 Core/query Java formatting checks and `git diff --check` passed. These suite
 counts describe the frozen `28a95fe8e` source, before the separately delivered
@@ -70,7 +70,7 @@ the earlier query failures are not represented here as a clean full-suite pass.
 
 All builds and benchmark JVMs use the mandated two-slot memory limiter. Builds
 and profiles use at most 2 GiB heap; acceptance JVMs retain the archived 6 GiB
-heap by explicit firstmate instruction. Maven uses the task-private
+heap by explicit supervisor instruction. Maven uses the task-private
 `build/history-lastkey/m2` repository. No installs were made into `~/.m2`.
 
 ## Measurement protocol
@@ -84,7 +84,7 @@ confirms regression; upper bound <=1.05 meets. No trimming or pooling.
 
 The resource protocol requires 14 GiB available memory stable for 60 seconds
 before launch, at least 8 GiB during each operation, and at most 10 GiB own
-process-tree RSS. Firstmate authorized a 25 GiB free-disk floor after the
+process-tree RSS. The campaign supervisor authorized a 25 GiB free-disk floor after the
 inherited 50 GiB floor interrupted a limiter wait. All eight completed SH1 runs
 and two completed read runs were retained; only the interrupted operation was
 archived and replayed. Heaps, memory requirements and statistical bounds were
@@ -96,7 +96,7 @@ the workload JVM exits; no compressor overlaps timing.
 
 The initial unpinned campaigns failed the requested gates (details below).
 A follow-up diagnostic identified CPU placement as a plausible confounder on
-the hybrid i7-12700H laptop. Firstmate authorized two fresh complete campaigns,
+the hybrid i7-12700H laptop. The campaign supervisor authorized two fresh complete campaigns,
 with **every workload JVM in both arms restricted by `taskset -c 0-11`** to the
 same performance-core set. Resource observations verify each completed JVM's
 allowed CPU list. CPU affinity changes experimental conditions and JVM-detected
@@ -115,10 +115,10 @@ write percentile regressions**.
 Eight of nine target cells meet against the parent. The remaining
 `w32/latency/65/max/p99` cell straddles: paired median 0.768, bounds
 0.592–1.113. It does **not** meet the original upper-bound criterion.
-Firstmate explicitly accepted this as passing: its median is 23% faster,
+The campaign supervisor explicitly accepted this as passing: its median is 23% faster,
 and it meets the bound against current main. All nine targets meet against
 current main. The statistical verdict remains a straddle; acceptance is an
-explicit firstmate decision, not a widened bound or a claim of equivalence.
+an explicit supervisor decision, not a widened bound or a claim of equivalence.
 
 Ratios below are fix/baseline; bounds use unrounded values for verdicts.
 

@@ -309,7 +309,7 @@ kind = "equivalent"
 checked_at = "cd2527684cada0f2461723e1de3a13ecc62c30cc"
 justification = "REST-210 / Vert.x Route handler contract: database-only JSON PUT receives a non-null RoutingContext. The coroutineHandler bridge has already called ctx.vertx() on this same immutable captured reference before invoking the route lambda. A null callback argument cannot reach this generated assertion even through the bridge. Removing it preserves all request handling and errors and changes no allocation, IO or traversal. The real-router HTTP tests execute the corresponding named and database-only routes."
 
-# HOT leaf packed bodies (FMT-210..217): HOTLeafBody. Cost exception per CONV-201 (captain, 2026-11-21).
+# HOT leaf packed bodies (FMT-210..217): HOTLeafBody. Cost exception per CONV-201 (maintainer, 2026-11-21).
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
@@ -736,7 +736,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-core:test'.
-> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/test/index.html
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:test run>
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
@@ -763,7 +763,7 @@ iteration then passes only while the previous sum is at most rem + 255, so the f
 at most rem + 510 and, for declared sizes below 2^31 - 511 bytes, never wraps. Every length the original
 refuses in the loop is refused by the mutant either at most two extension bytes later or by the literal
 checks that follow the loop (outPos + litLen > uncompressed, inPos + litLen > inEnd), with the same
-IllegalStateException. Valid frames take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+IllegalStateException. Valid frames take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
@@ -780,7 +780,7 @@ outPos. The finished literal length is then at most uncompressed + outPos, so fo
 compute can wrap, and the literal checks after the loop (outPos + litLen > uncompressed, inPos + litLen >
 inEnd) refuse every frame the original refuses in the loop, with the same IllegalStateException. Valid
 frames take identical steps. On a refused frame the mutant reads at most ceil(2 * outPos / 255) + 2 more
-extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
@@ -796,7 +796,7 @@ justification = """The match-extension bound (long) matchLen + b + MIN_MATCH > u
 match length (after adding MIN_MATCH) is at most rem + 510 and, for declared sizes below 2^31 - 511 bytes,
 never wraps. The check after the loop (outPos + matchLen > uncompressed) refuses every frame the original
 refuses in the loop, with the same IllegalStateException, at most two extension bytes later. Valid frames
-take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
@@ -811,7 +811,7 @@ justification = """The match-extension bound (long) matchLen + b + MIN_MATCH > u
 MIN_MATCH > rem, eight bytes looser. The finished match length is then at most rem + 8, which cannot wrap
 for declared sizes below 2^31 - 511 bytes, and the check after the loop (outPos + matchLen > uncompressed)
 refuses every frame the original refuses in the loop, with the same IllegalStateException, at most one
-extension byte later. Valid frames take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+extension byte later. Valid frames take identical steps. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
@@ -827,7 +827,7 @@ outPos. The finished match length is then at most uncompressed + outPos, so for 
 (2^31 - 17) / 3 = 715,827,877 bytes neither it nor outPos + matchLen (+ 16) can wrap, and the check after
 the loop (outPos + matchLen > uncompressed) refuses every frame the original refuses in the loop, with the
 same IllegalStateException. Valid frames take identical steps. On a refused frame the mutant reads at most
-ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # JavaLz4BlockDecoder: copy-strategy boundaries (decision 102's cost-only boundary class).
 
@@ -950,7 +950,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
-> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:dictionaryReadViewAllocationTest run>
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
@@ -1004,7 +1004,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
-> There were failing tests. See the report at: file:///home/johannes/.treehouse/sirix-cdde48/4/sirix/bundles/sirix-core/build/reports/tests/dictionaryReadViewAllocationTest/index.html
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:dictionaryReadViewAllocationTest run>
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
@@ -1111,7 +1111,7 @@ already advanced position beyond zero, and codec 3 fails the literal-span bound 
 because storedLength - position is negative. Ordinary and projection reads therefore still raise
 IllegalStateException before exposing data, with no decoded-payload reservation."""
 
-# Cost-only or practically unreachable boundaries approved by the captain.
+# Cost-only or practically unreachable boundaries approved by the maintainer.
 
 [[mutant]]
 class = "io.sirix.index.hot.HOTPostingFrame"
@@ -1126,10 +1126,10 @@ justification = """a <= b becomes a < b; the only input that changes arm is a ==
 The original then advances both sides, the mutant advances only the right side and advances the left
 on the next iteration (both postings are strictly ascending, so the new right ordinal exceeds a), or
 returns when the right side is exhausted, where no later left ordinal could match. The same ordinals
-are emitted in the same order; each equal pair costs one extra constant-time loop iteration. Captain
+are emitted in the same order; each equal pair costs one extra constant-time loop iteration. Maintainer
 decision (key pit-cost-boundaries-2, 2026-11-27)."""
 
-# Cost-only or equally valid writer choices approved by the captain (pit-cost-boundaries-3).
+# Cost-only or equally valid writer choices approved by the maintainer (pit-cost-boundaries-3).
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTProjectionImage"
@@ -1145,7 +1145,7 @@ packed search (findValidatedValueRef). Both are binary searches over the same va
 the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
 turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
 8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTProjectionImage"
@@ -1161,7 +1161,7 @@ packed search (findValidatedValueRef). Both are binary searches over the same va
 the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
 turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
 8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTProjectionImage"
@@ -1177,7 +1177,7 @@ packed search (findValidatedValueRef). Both are binary searches over the same va
 the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
 turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
 8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Captain decision (key pit-cost-boundaries-3, 2026-11-27)."""
+searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
 
 # HOTLeafPage: decision 102's cost-only boundary class.
 
@@ -1236,7 +1236,7 @@ justification = """ensureMutableSlotMemory's fast path. The mutant sends some ca
 once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
 image with a full-size slot memory take the fast return; every public mutation of such an image is refused
 first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
-checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+checks the refusal and the unchanged content). Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1251,7 +1251,7 @@ justification = """ensureMutableSlotMemory's fast path. The mutant sends some ca
 once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
 image with a full-size slot memory take the fast return; every public mutation of such an image is refused
 first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
-checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+checks the refusal and the unchanged content). Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1266,7 +1266,7 @@ justification = """ensureMutableSlotMemory's fast path. The mutant sends some ca
 once for a writable leaf with a full-size slot memory and refuses an immutable image, or lets a decoder-only
 image with a full-size slot memory take the fast return; every public mutation of such an image is refused
 first by its own entry guard (HOTLeafPageImmutableImageTest pads the decoder-only image to a full frame and
-checks the refusal and the unchanged content). Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+checks the refusal and the unchanged content). Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1283,7 +1283,7 @@ check leaves the other refusal in place: an immutable image is still refused (Il
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1300,7 +1300,7 @@ check leaves the other refusal in place: an immutable image is still refused (Il
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1317,7 +1317,7 @@ check leaves the other refusal in place: an immutable image is still refused (Il
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1334,7 +1334,7 @@ check leaves the other refusal in place: an immutable image is still refused (Il
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1351,7 +1351,7 @@ check leaves the other refusal in place: an immutable image is still refused (Il
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1368,7 +1368,7 @@ check leaves the other refusal in place: an immutable image is still refused (Il
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1385,7 +1385,7 @@ check leaves the other refusal in place: an immutable image is still refused (Il
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1402,7 +1402,7 @@ check leaves the other refusal in place: an immutable image is still refused (Il
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1415,7 +1415,7 @@ kind = "equivalent"
 checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
 justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
 scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
-bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1428,7 +1428,7 @@ kind = "equivalent"
 checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
 justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
 scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
-bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1441,7 +1441,7 @@ kind = "equivalent"
 checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
 justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
 scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
-bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1454,7 +1454,7 @@ kind = "equivalent"
 checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
 justification = """The packed body's 128-byte share of the heap estimate is subtracted instead of added, so a packed leaf's
 estimated retained heap is 256 bytes lower. The estimate only weighs the leaf for cache accounting; no read,
-write or result depends on it. Captain decision (key pit-cost-boundaries-4, 2026-11-27)."""
+write or result depends on it. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 # FMT-216 pre-allocation token scan: the remaining literal-span bound, mirrored from the
 # bounded decoder (the same argument as the SirixLZ77Codec entries above).
@@ -1483,7 +1483,7 @@ exhausted input at the end of the stored region. Every frame is therefore refuse
 IllegalStateException before the destination is reserved and before any byte is exposed, and valid
 frames take identical steps. Cost differs only on such corrupt frames, by the few tokens scanned
 inside the frame before the refusal. Same bound and same argument as the SirixLZ77Codec entries
-above, captain decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
+above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # REST-101 createMultipleResources / REST-210: the multipart bulk-creation handler of
 # POST /{database}. Kotlin emits platform-type assertions, coroutine resumption checks and

@@ -6,7 +6,7 @@
   eight alternating fork pairs and both slot contents: warm cached key lookup 56 ns -> 78-80 ns,
   warm value reference 70 ns -> 105-107 ns, cold full materialization 1.4-1.6 µs -> 2.9-3.2 µs.
   The eight-byte cohort was at parity, and both projection-image selectors were faster. The
-  captain's acceptance order is reads first, then a store smaller than today, so any lower bound
+  maintainer's acceptance order is reads first, then a store smaller than today, so any lower bound
   above 1 is a loss.
 - Trigger: a projection leaf of 128 one-byte keys whose 128-byte values are all equal
   (`HOTLeafCodecBenchmark`, `keyBytes=1`, `ZERO` or `REPEATED`). Value sharing makes the packed

@@ -298,7 +298,7 @@ figures remain unchanged, with this limitation. Ascending insertion's profile di
 seven 32-byte cache ReservationNodes; HOT page sizes/counts and cache-retirement call
 counts match. The original gate's larger mean difference is mostly three baseline JVMs
 entering a 24-B/key lower allocation mode. Neither observation waives its failed criterion.
-The captain authorized retaining the workspace at session scope and pinned only fold graphs
+The maintainer authorized retaining the workspace at session scope and pinned only fold graphs
 plus 184 bytes per published replacement. The corrected allocation-only harness uses one
 production classes directory per arm, with unique, otherwise identical classpaths and
 equal-length production paths. The original timing gate remains unchanged and qualified;

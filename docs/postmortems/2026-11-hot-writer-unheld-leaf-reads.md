@@ -249,7 +249,7 @@ At that snapshot, the remaining reported survivor was
 detection for the oldest leaf and may acquire and register another guard. Successful acquisitions
 are still released on normal and exceptional exits; failed acquisitions still request resolution.
 This is mechanism/efficiency coverage debt, not a claim of universal equivalence: an additional
-entry can also cause scratch-array growth at capacity. The captain deliberately removed tests
+entry can also cause scratch-array growth at capacity. The maintainer deliberately removed tests
 that assert guard counts and dispositioned mechanism-only mutants. No such test or mutation
 allowlist is reintroduced here. The blocking reporter still rejected this survivor; documenting
 it did not make that check green. The next follow-up resolves that gate failure.

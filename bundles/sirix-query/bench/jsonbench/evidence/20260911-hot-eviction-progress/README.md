@@ -93,7 +93,7 @@ telemetry and campaign scripts. Run the focused test classes listed above plus
 The paired script records the two frozen JVM launcher/classpath manifests and uses
 the repository's JSONBench comparator and file-eviction helper.
 
-The decisive comparison must use the captain-selected Oracle GraalVM
+The decisive comparison must use the maintainer-selected Oracle GraalVM
 `jdk-25i4-25.0.4.1.1-ea.01`, based on
 `cb905c0ea0e868072ee525107e468ac2b5ff964d`, with a newly collected 100M PGO profile.
 At this checkpoint that toolchain and the complete official corpus are still being

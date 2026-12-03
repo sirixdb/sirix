@@ -41,7 +41,7 @@ failure occurred in the accepted stages. Only the benchmark process tree is subj
 Upstream remains pinned to ClickHouse/JSONBench
 `e6c7c98dc766394d51f7d506a3dd2b5d51165d70`. Its 100M tier exists; the dashboard defaults to 1B.
 The 100M hot leader is ClickHouse 25.11, while the cold leader is StarRocks 4.0.1. The local references
-use captain-authorized ClickHouse 26.7.3.19. The canonical workload is
+use maintainer-authorized ClickHouse 26.7.3.19. The canonical workload is
 [the five Bluesky queries](../../queries.sql), not web-hits ClickBench.
 
 The committed [Q1/Q4 attempts](q1-q4-attempts.jsonl) and [Q2/Q3/Q5 attempts](q2-q3-q5-attempts.jsonl)

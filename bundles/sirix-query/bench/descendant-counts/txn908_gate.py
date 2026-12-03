@@ -193,7 +193,7 @@ def plan() -> dict[str, Any]:
                   for case in cases()],
         "allocation_check": "every case, candidate median minus baseline median at most 0 bytes per operation",
         "unstable": "not acceptance: open the benchmark issue under CONV-302 and answer it by a new run",
-        "on_failure": "benchmarks 1 and 3 failing reconsiders TXN-902's per-operation design with the captain "
+        "on_failure": "benchmarks 1 and 3 failing reconsiders TXN-902's per-operation design with the maintainer "
                       "(option Q1 B); no bound is widened",
         "corpus": {"allocator_bytes": FORK_ALLOCATOR_BYTES,
                    "epoch_reference_allocator_bytes": EPOCH_REFERENCE_ALLOCATOR_BYTES,
@@ -255,7 +255,7 @@ def accept(verdicts: Iterable[Mapping[str, Any]]) -> Acceptance:
     if refused:
         outcome = "refused"
         if any(case.benchmark != BULK_IMPORT for case in refused):
-            lines.append("benchmark 1 or 3 failed: TXN-902's per-operation design is reconsidered with the captain "
+            lines.append("benchmark 1 or 3 failed: TXN-902's per-operation design is reconsidered with the maintainer "
                          "(option Q1 B); no bound is widened")
     elif unstable:
         outcome = "rerun"

@@ -6,11 +6,11 @@
     ],
     "command": [
       "/usr/bin/python3",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/validation-admission-094.py",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/gradlew",
+      "<sirix-worktree>/build/ci-100/validation-admission-094.py",
+      "<sirix-worktree>/gradlew",
       "-I",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/no-container-tasks.gradle",
-      "-Dlifecycle.taskGraph=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/task-graph-0.json",
+      "<sirix-worktree>/build/ci-100/no-container-tasks.gradle",
+      "-Dlifecycle.taskGraph=<sirix-worktree>/build/ci-101/full-pit/task-graph-0.json",
       "--max-workers=2",
       "-Dorg.gradle.jvmargs=-Xmx2g",
       "-PtestHeapMin=512m",
@@ -20,7 +20,7 @@
       ":sirix-query:testClasses",
       ":sirix-rest-api:testClasses"
     ],
-    "log": "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/compile.log",
+    "log": "<sirix-worktree>/build/ci-101/full-pit/compile.log",
     "timeout": 8999.999955713749
   },
   {
@@ -30,11 +30,11 @@
     ],
     "command": [
       "/usr/bin/python3",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/validation-admission-094.py",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/gradlew",
+      "<sirix-worktree>/build/ci-100/validation-admission-094.py",
+      "<sirix-worktree>/gradlew",
       "-I",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/no-container-tasks.gradle",
-      "-Dlifecycle.taskGraph=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/task-graph-1.json",
+      "<sirix-worktree>/build/ci-100/no-container-tasks.gradle",
+      "-Dlifecycle.taskGraph=<sirix-worktree>/build/ci-101/full-pit/task-graph-1.json",
       "--max-workers=2",
       "-Dorg.gradle.jvmargs=-Xmx2g",
       "-PtestHeapMin=512m",
@@ -42,12 +42,12 @@
       ":sirix-core:pitest",
       "--no-daemon",
       "-PprMutationModule=sirix-core",
-      "-PprMutationTargetsFile=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-1/targets.txt",
-      "-PprMutationReportDir=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-1/report",
+      "-PprMutationTargetsFile=<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-1/targets.txt",
+      "-PprMutationReportDir=<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-1/report",
       "-PprMutationMaxMutations=4",
       "-PprMutationTests=io.sirix.access.DatabaseCloseStrandingTest*,io.sirix.access.DatabaseNotificationLifecycleTest*,io.sirix.access.DatabaseOwnershipTest*,io.sirix.access.DatabasesInMemoryLifetimeTest*,io.sirix.access.LocalDatabaseInMemoryLifetimeTest*,io.sirix.access.trx.node.AbstractResourceSessionWriteFailureCleanupTest*,io.sirix.access.trx.node.NodeTransactionAbortLifecycleTest*,io.sirix.access.trx.node.SharedCallbackLifetimeTest*,io.sirix.access.trx.page.AsyncFlushFailurePathTest*,io.sirix.access.trx.page.WriterConstructionFailureCleanupTest*"
     ],
-    "log": "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-1/pitest.log",
+    "log": "<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-1/pitest.log",
     "timeout": 8926.179637761787
   },
   {
@@ -57,11 +57,11 @@
     ],
     "command": [
       "/usr/bin/python3",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/validation-admission-094.py",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/gradlew",
+      "<sirix-worktree>/build/ci-100/validation-admission-094.py",
+      "<sirix-worktree>/gradlew",
       "-I",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/no-container-tasks.gradle",
-      "-Dlifecycle.taskGraph=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/task-graph-2.json",
+      "<sirix-worktree>/build/ci-100/no-container-tasks.gradle",
+      "-Dlifecycle.taskGraph=<sirix-worktree>/build/ci-101/full-pit/task-graph-2.json",
       "--max-workers=2",
       "-Dorg.gradle.jvmargs=-Xmx2g",
       "-PtestHeapMin=512m",
@@ -69,12 +69,12 @@
       ":sirix-core:pitest",
       "--no-daemon",
       "-PprMutationModule=sirix-core",
-      "-PprMutationTargetsFile=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-2/targets.txt",
-      "-PprMutationReportDir=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-2/report",
+      "-PprMutationTargetsFile=<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-2/targets.txt",
+      "-PprMutationReportDir=<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-2/report",
       "-PprMutationMaxMutations=4",
       "-PprMutationTests=io.sirix.access.DatabaseCloseStrandingTest*,io.sirix.access.DatabaseNotificationLifecycleTest*,io.sirix.access.DatabaseOwnershipTest*,io.sirix.access.trx.node.AbstractResourceSessionWriteFailureCleanupTest*,io.sirix.access.trx.node.NodeTransactionAbortLifecycleTest*,io.sirix.access.trx.node.SharedCallbackLifetimeTest*,io.sirix.access.trx.node.TransactionExecutionLockTest*,io.sirix.access.trx.page.AsyncFlushFailurePathTest*,io.sirix.access.trx.page.NodeStorageEngineReaderTest*,io.sirix.access.trx.page.NodeStorageEngineWriterTruncateToRevisionIntegrationTest*,io.sirix.access.trx.page.WriterConstructionFailureCleanupTest*,io.sirix.axis.concurrent.ConcurrentAxisLifecycleTest*"
     ],
-    "log": "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-2/pitest.log",
+    "log": "<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-2/pitest.log",
     "timeout": 7162.8704113205895
   },
   {
@@ -84,11 +84,11 @@
     ],
     "command": [
       "/usr/bin/python3",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/validation-admission-094.py",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/gradlew",
+      "<sirix-worktree>/build/ci-100/validation-admission-094.py",
+      "<sirix-worktree>/gradlew",
       "-I",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/no-container-tasks.gradle",
-      "-Dlifecycle.taskGraph=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/task-graph-3.json",
+      "<sirix-worktree>/build/ci-100/no-container-tasks.gradle",
+      "-Dlifecycle.taskGraph=<sirix-worktree>/build/ci-101/full-pit/task-graph-3.json",
       "--max-workers=2",
       "-Dorg.gradle.jvmargs=-Xmx2g",
       "-PtestHeapMin=512m",
@@ -96,12 +96,12 @@
       ":sirix-core:pitest",
       "--no-daemon",
       "-PprMutationModule=sirix-core",
-      "-PprMutationTargetsFile=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-3/targets.txt",
-      "-PprMutationReportDir=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-3/report",
+      "-PprMutationTargetsFile=<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-3/targets.txt",
+      "-PprMutationReportDir=<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-3/report",
       "-PprMutationMaxMutations=4",
       "-PprMutationTests=io.sirix.access.DatabaseCloseStrandingTest*,io.sirix.access.DatabaseNotificationLifecycleTest*,io.sirix.access.DatabaseOwnershipTest*,io.sirix.access.trx.node.AbstractResourceSessionWriteFailureCleanupTest*,io.sirix.access.trx.node.NodeTransactionAbortLifecycleTest*,io.sirix.access.trx.node.SharedCallbackLifetimeTest*,io.sirix.access.trx.page.AsyncFlushFailurePathTest*,io.sirix.access.trx.page.WriterConstructionFailureCleanupTest*,io.sirix.axis.concurrent.ConcurrentAxisLifecycleTest*"
     ],
-    "log": "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-3/pitest.log",
+    "log": "<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-3/pitest.log",
     "timeout": 5810.583306564018
   },
   {
@@ -111,11 +111,11 @@
     ],
     "command": [
       "/usr/bin/python3",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/validation-admission-094.py",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/gradlew",
+      "<sirix-worktree>/build/ci-100/validation-admission-094.py",
+      "<sirix-worktree>/gradlew",
       "-I",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/no-container-tasks.gradle",
-      "-Dlifecycle.taskGraph=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/task-graph-4.json",
+      "<sirix-worktree>/build/ci-100/no-container-tasks.gradle",
+      "-Dlifecycle.taskGraph=<sirix-worktree>/build/ci-101/full-pit/task-graph-4.json",
       "--max-workers=2",
       "-Dorg.gradle.jvmargs=-Xmx2g",
       "-PtestHeapMin=512m",
@@ -123,12 +123,12 @@
       ":sirix-core:pitest",
       "--no-daemon",
       "-PprMutationModule=sirix-core",
-      "-PprMutationTargetsFile=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-4/targets.txt",
-      "-PprMutationReportDir=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-4/report",
+      "-PprMutationTargetsFile=<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-4/targets.txt",
+      "-PprMutationReportDir=<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-4/report",
       "-PprMutationMaxMutations=4",
       "-PprMutationTests=io.sirix.access.BufferManagerTest*,io.sirix.axis.concurrent.ConcurrentAxisLifecycleTest*,io.sirix.cache.BufferManagerTeardownTest*,io.sirix.index.projection.ProjectionParallelDirectoryWalkTest*,io.sirix.service.json.shredder.ParallelJsonShredderTest*,io.sirix.utils.WorkerTerminationTest*"
     ],
-    "log": "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-core/part-4/pitest.log",
+    "log": "<sirix-worktree>/build/ci-101/full-pit/sirix-core/part-4/pitest.log",
     "timeout": 5434.202624129131
   },
   {
@@ -138,11 +138,11 @@
     ],
     "command": [
       "/usr/bin/python3",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/validation-admission-094.py",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/gradlew",
+      "<sirix-worktree>/build/ci-100/validation-admission-094.py",
+      "<sirix-worktree>/gradlew",
       "-I",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/no-container-tasks.gradle",
-      "-Dlifecycle.taskGraph=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/task-graph-5.json",
+      "<sirix-worktree>/build/ci-100/no-container-tasks.gradle",
+      "-Dlifecycle.taskGraph=<sirix-worktree>/build/ci-101/full-pit/task-graph-5.json",
       "--max-workers=2",
       "-Dorg.gradle.jvmargs=-Xmx2g",
       "-PtestHeapMin=512m",
@@ -150,12 +150,12 @@
       ":sirix-query:pitest",
       "--no-daemon",
       "-PprMutationModule=sirix-query",
-      "-PprMutationTargetsFile=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-query/targets.txt",
-      "-PprMutationReportDir=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-query/report",
+      "-PprMutationTargetsFile=<sirix-worktree>/build/ci-101/full-pit/sirix-query/targets.txt",
+      "-PprMutationReportDir=<sirix-worktree>/build/ci-101/full-pit/sirix-query/report",
       "-PprMutationMaxMutations=25",
       "-PprMutationTests=io.sirix.query.compiler.translator.OrderedUnionAxisTest*,io.sirix.query.compiler.translator.TraversalCloseOwnershipTest*,io.sirix.query.scan.DirectPageScannerLifecycleTest*"
     ],
-    "log": "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-query/pitest.log",
+    "log": "<sirix-worktree>/build/ci-101/full-pit/sirix-query/pitest.log",
     "timeout": 5352.9238401688635
   },
   {
@@ -165,11 +165,11 @@
     ],
     "command": [
       "/usr/bin/python3",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/validation-admission-094.py",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/gradlew",
+      "<sirix-worktree>/build/ci-100/validation-admission-094.py",
+      "<sirix-worktree>/gradlew",
       "-I",
-      "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-100/no-container-tasks.gradle",
-      "-Dlifecycle.taskGraph=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/task-graph-6.json",
+      "<sirix-worktree>/build/ci-100/no-container-tasks.gradle",
+      "-Dlifecycle.taskGraph=<sirix-worktree>/build/ci-101/full-pit/task-graph-6.json",
       "--max-workers=2",
       "-Dorg.gradle.jvmargs=-Xmx2g",
       "-PtestHeapMin=512m",
@@ -177,12 +177,12 @@
       ":sirix-rest-api:pitest",
       "--no-daemon",
       "-PprMutationModule=sirix-rest-api",
-      "-PprMutationTargetsFile=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-rest-api/targets.txt",
-      "-PprMutationReportDir=/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-rest-api/report",
+      "-PprMutationTargetsFile=<sirix-worktree>/build/ci-101/full-pit/sirix-rest-api/targets.txt",
+      "-PprMutationReportDir=<sirix-worktree>/build/ci-101/full-pit/sirix-rest-api/report",
       "-PprMutationMaxMutations=40",
       "-PprMutationTests=io.sirix.rest.crud.QuerySerializerLifecycleTest*"
     ],
-    "log": "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M81WPQ9BTK8X3THXJZ83WNWH/build/ci-101/full-pit/sirix-rest-api/pitest.log",
+    "log": "<sirix-worktree>/build/ci-101/full-pit/sirix-rest-api/pitest.log",
     "timeout": 5277.1004147036
   }
 ]

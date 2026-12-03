@@ -11,7 +11,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** CONV-301 / Firstmate097: the uncontended commit/close admission primitive allocates nothing. */
+/**
+ * CONV-301 / campaign round 097: the uncontended commit/close admission primitive allocates
+ * nothing.
+ */
 @Isolated
 final class LifecycleLockAllocationBudgetTest {
   @Test

@@ -1,12 +1,12 @@
 # Thermal investigation, 2026-09-08
 
-> **Paused checkpoint:** the captain stopped work via firstmate inbox 007. Later inboxes 005–006 supersede the binary throttle-counter acceptance described below: variance is the criterion, with capped steering separate from uncapped publication. Two full flat-50-W distribution legs completed; the third was interrupted and must not be scored. This intermediate report is retained as historical evidence, not a final verdict. See `PARKED.md` beside the evidence.
+> **Paused checkpoint:** the maintainer stopped work via supervisor instruction 007. Later supervisor instructions 005–006 supersede the binary throttle-counter acceptance described below: variance is the criterion, with capped steering separate from uncapped publication. Two full flat-50-W distribution legs completed; the third was interrupted and must not be scored. This intermediate report is retained as historical evidence, not a final verdict. See `PARKED.md` beside the evidence.
 
 This is measurement evidence from unchanged campaign code `aa4d81d547fb0e2353ede959786d6e8ba442edf2`,
 not a new campaign standing or an optimization result. The experiment is in progress.
 
 The initially prescribed twenty identical, consecutive `suite100m.sh 3` legs were stopped after
-three complete legs when firstmate directed a thermal re-plan. All three reached 100 C and
+three complete legs when the campaign supervisor directed a thermal re-plan. All three reached 100 C and
 increased package-throttle counters. Their means, sample standard deviations, minima and maxima
 are descriptive: **three observations cannot characterize modality, stationary variance, or the
 confidence of a proposed optimization**. None is discarded from the evidence.
@@ -17,7 +17,7 @@ measured interval so the cool gate is immediately before the query JVM, not befo
 startup that would warm the machine. No query, JVM envelope, JIT policy, cache setting, persisted
 format or data changed. This is a protocol experiment, not a causal estimate of cooling alone.
 
-The captain subsequently applied a 50 W sustained package cap, as relayed by firstmate.
+The maintainer subsequently applied a 50 W sustained package cap, as relayed by the campaign supervisor.
 `cool-02` overlapped that change and is a **transition run**; it must not be pooled with either
 stable power regime. The initial MSR long-term setting was 200 W; the separately exposed MMIO
 long-term setting was 45 W. The recorded settings do not establish delivered package power.

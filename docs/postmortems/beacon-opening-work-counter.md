@@ -65,8 +65,8 @@ allocated once per participating thread, not per node, page or beacon attempt.
 
 ## Local evidence
 
-All Gradle/JVM commands used
-`/home/johannes/IdeaProjects/firstmate/data/tools/heavy.sh`, with disk checks above
+All Gradle/JVM commands used the memory-gated
+`heavy.sh` run wrapper, with disk checks above
 the 60 GB floor, two Gradle workers, a 1 GB Gradle heap and 2 GB ordinary test heap.
 PIT used the existing bounded configuration (two minions with 3 GB heaps and a
 1536 MB main heap). No benchmark, publication, pipeline-control or hosted rerun
