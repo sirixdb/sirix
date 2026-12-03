@@ -19,4 +19,4 @@ Fresh verification: 1,415 selected cases passed with zero failures/errors and fi
 49 query gate/store cases and documented work budgets passed. Independently compiled starting-HEAD
 classes reproduced retirement timeouts in all 22 held-gate cases; all 22 pass on the fix. The five
 previously compared hot class files remain byte-identical. See
-[exact suites, source hashes and limits](../evidence/lifecycle-fences/mutation-retirement-order-verification.json).
+[exact suites, source hashes and limits](evidence/lifecycle-fences/mutation-retirement-order-verification.json).
