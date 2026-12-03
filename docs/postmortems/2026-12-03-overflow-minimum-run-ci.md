@@ -42,3 +42,25 @@
   [LESSONS.md](../LESSONS.md).
 - Vision check: this strengthens evidence that valid persisted frames remain readable, without
   changing the engine's bytes, defaults, allocation behavior or work bounds.
+
+## CI follow-up: lesson fragment omitted front matter
+
+- Symptom and trigger: the `Changelog fragments` check rejected
+  `docs/lessons.d/overflow-minimum-run-ci.md` before checking the shared-file diff.
+- Root cause: the previous CI fix created a Markdown note without the mandatory fragment
+  front matter. Both validation and release collection require every lesson to declare its kind;
+  an otherwise readable note is not a valid fragment.
+- Why tests missed it: the previous fix ran engine and mutation checks but omitted the fragment
+  checker after adding its lesson. The existing parser tests already reject missing front matter.
+- Fix: declare `kind: note`, preserving the lesson as a note rather than a table row. All 103
+  changelog and lesson fragments were inspected with the real parser; this was the only invalid one.
+- Regression evidence: `python3 .github/scripts/changelog_fragments.py check --base-sha
+  34aa40880ae7c7ab4f76ae5b1976d8f463f4ff35` reproduced the hosted error with exit 2 before
+  the fix. The acceptance oracle is the front-matter contract in `changelog.d/README.md`;
+  the same command passed after the fix (exit 0). A temporary collection fixture appended the
+  exact note body to `docs/LESSONS.md` without metadata, deleted the consumed fragment, and
+  left the result unchanged on a second collection. All 63 tests passed with `python3 -m unittest
+  discover -s .github/scripts/tests -p test_changelog_fragments.py`; `git diff --check` passed.
+- Lesson: validate newly added lesson artifacts with their actual consumer; see
+  [LESSONS.md](../LESSONS.md) after collection.
+- Vision check: documentation metadata only; no engine behavior, default or work budget changes.
