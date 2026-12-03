@@ -272,7 +272,33 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.cache.BackupPressureHandlerTest"]
+tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest"]
+
+# MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
+# and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
+[[association]]
+class = "io.sirix.cache.FrameSlotAllocator"
+tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.cache.OptimisticReaderReleaseStressTest", "io.sirix.cache.FrameSlotAllocatorSearchProgressTest", "io.sirix.cache.FrameSlotAllocatorFailureRollbackTest"]
+
+[[association]]
+class = "io.sirix.cache.PosixVirtualMemory"
+tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
+
+[[association]]
+class = "io.sirix.cache.ShardedPageCache"
+tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest"]
+
+[[association]]
+class = "io.sirix.cache.CacheablePage"
+tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest"]
+
+[[association]]
+class = "io.sirix.cache.VirtualMemory"
+tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
+
+[[association]]
+class = "io.sirix.page.KeyValueLeafPage"
+tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"
@@ -304,7 +330,7 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest"]
+tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]
@@ -415,3 +441,11 @@ tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.n
 [[association]]
 class = "io.sirix.query.function.FunUtil"
 tests = ["io.sirix.query.function.RetiredStoreFlagTest"]
+
+[[association]]
+class = "io.sirix.page.OverflowSlotSidecar"
+tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
+
+[[association]]
+class = "io.sirix.page.pax.RegionTable"
+tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]

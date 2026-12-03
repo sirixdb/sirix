@@ -3,9 +3,11 @@
 Spec target: **1.0.0**. Chapter status: **Draft; captain decisions of 2026-11-26 folded in**.
 Code baseline: `bf3e95c7fbb61c2a054d0af90da3c3f20f6bd64c`
 (25 November 2026). [Conventions](CONV-conventions.md) define requirement status, evidence and
-conformance. Every requirement below remains `proposed`. The named acceptance tests now have
-sources in [the cache test package](../bundles/sirix-core/src/test/java/io/sirix/cache), but planned
-scenarios still await implementation and passing evidence.
+conformance. Step 1 (MEM-101 to MEM-109, MEM-401, MEM-402) is implemented and `partial`: its
+acceptance tests in [the cache test package](../bundles/sirix-core/src/test/java/io/sirix/cache) are
+enabled and pass, and the status stays below `enforced` until the trace tooling of CONV-104 records a
+default-lane result. Steps 2 and 3 remain `proposed`; their planned scenarios still await
+implementation and passing evidence.
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their step
 enablement and forced-execution option; test-source presence alone establishes no conformance.
 
@@ -35,11 +37,11 @@ shortfall** of one slot of class *c* when the budget admits the bytes but *c* ha
 
 ### MEM-101 — Accounting identity
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [FrameSlotAllocator.java](../bundles/sirix-core/src/main/java/io/sirix/cache/FrameSlotAllocator.java) `commitFreshSlot`, `releaseSlot`, `shutdown`
-- **Verified by:** **Planned:** `FrameBudgetAccountingTest` (deterministic, recording `VirtualMemory` fake): after every operation of a seeded sequence of allocate/release/transfer/re-charge/shutdown over all seven classes, assert both identities and the limit; jqwik property `FrameBudgetAccountingProperty` with the same oracle.
+- **Verified by:** `FrameBudgetAccountingTest` (deterministic, recording `VirtualMemory` fake): after every operation of a seeded sequence of allocate/release/transfer/re-charge/shutdown over all seven classes, assert both identities and the limit; jqwik property `FrameBudgetAccountingProperty` with the same oracle.
 - **Evidence class:** doc-only
-- **Gap/note:** Today a slot's charge is permanent until shutdown (`FrameSlotAllocator.java:66-70`). The recording fake needs an injectable `VirtualMemory`; the allocator holds it in a static field today.
+- **Gap/note:** —
 
 For every class *c*: `minted(c) = owned(c) + recycled(c) + inTransfer(c) + returned(c)` and
 `chargedFrames(c) = slotSize(c) · (owned(c) + recycled(c) + inTransfer(c))`. Process-wide,
@@ -51,9 +53,9 @@ bytes returned success (MEM-104), and MUST be re-charged before a returned slot 
 
 ### MEM-102 — Same-class reuse and the read path are unchanged
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `acquireSlot`, `popRecycledSlot`, `releaseSlot`, `acquireVersion`, `validateVersion`
-- **Verified by:** **Planned:** `FrameReuseSyscallFreeTest`: a warmed allocate/release cycle within one class, and a cycle that refills from the class's own recycled set, issue zero `VirtualMemory` calls (recording fake). **Planned:** `FrameReuseAllocationBudgetTest` (clean allocation JVM, CONV-301): zero bytes per allocate/release and per `readStamp`/`validateStamp` after warmup. The CONV-302 comparison of step 1.
+- **Verified by:** `FrameReuseSyscallFreeTest`: a warmed allocate/release cycle within one class, and a cycle that refills from the class's own recycled set, issue zero `VirtualMemory` calls (recording fake). `FrameReuseAllocationBudgetTest` (clean allocation JVM, CONV-301): zero bytes per allocate/release and per `readStamp`/`validateStamp` after warmup. The CONV-302 comparison of step 1.
 - **Evidence class:** doc-only
 - **Gap/note:** —
 
@@ -64,11 +66,17 @@ refused; the re-charge check of MEM-105 runs only where a fresh slot is minted t
 
 ### MEM-103 — Cross-class transfer on demand
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `reserveCommittedBytesUpTo`, `acquireSlotOrWait`, `reserveScratchCommittedBytes`
-- **Verified by:** **Planned:** `CrossClassTransferTest` (independent allocators, *B* = 256 MiB, default reserves, 4 KiB OS-page fake): (a) fill the 64 KiB class to *L_f* = 208 MiB, release every slot, allocate one 4 KiB frame — throws `OutOfMemoryError` on the baseline and succeeds on the change without firing the pressure listener (counting listener) and without parking; (b) scratch: hold 208 MiB of frames plus 16 MiB of live scratch, exhausting its 224 MiB ceiling; slabs: independently hold 208 MiB of frames plus 12 MiB of live slabs, exhausting their 220 MiB ceiling. In each case the next 4 KiB reservation is refused while the frames are owned; release the frames, retain the live non-frame charges, then retry: mandatory scratch throws and slab allocation is refused on the baseline, while both succeed on the change without pressure or parking. (c) Batch bounds: with byte shortfalls of 1 byte, one granule, and one batch + 1, the refunded bytes are ≥ the shortfall and ≤ shortfall + one batch; (d) no recycled slot of the requesting frame's own class is returned while that class's recycled set is non-empty; (e) with recycled bytes in three other classes, slots are taken from the class holding the most recycled bytes first, re-ranked after each batch. **Planned:** `ClassSlotReliefTest`: exhaust class *c* with budget left through a bounded-capacity fake, leave unguarded class-*c* frames cached alongside other classes, and assert that a request for *c* succeeds by recycling one class-*c* slot without evicting other classes, transferring bytes or parking.
+- **Verified by:** `CrossClassTransferTest` (independent allocators, *B* = 256 MiB, default reserves, 4 KiB OS-page fake): (a) fill the 64 KiB class to *L_f* = 208 MiB, release every slot, allocate one 4 KiB frame — throws `OutOfMemoryError` on the baseline and succeeds on the change without firing the pressure listener (counting listener) and without parking; (b) scratch: hold 208 MiB of frames plus 16 MiB of live scratch, exhausting its 224 MiB ceiling; slabs: independently hold 208 MiB of frames plus 12 MiB of live slabs, exhausting their 220 MiB ceiling. In each case the next 4 KiB reservation is refused while the frames are owned; release the frames, retain the live non-frame charges, then retry: mandatory scratch throws and slab allocation is refused on the baseline, while both succeed on the change without pressure or parking. (c) Batch bounds: with byte shortfalls of 1 byte, one granule, and one batch + 1, the refunded bytes are ≥ the shortfall and ≤ shortfall + one batch; (d) no recycled slot of the requesting frame's own class is returned while that class's recycled set is non-empty; (e) with recycled bytes in three other classes, slots are taken from the class holding the most recycled bytes first, re-ranked after each batch. `ClassSlotReliefTest`: exhaust class *c* with budget left through a bounded-capacity fake, leave unguarded class-*c* frames cached alongside other classes, and assert that a request for *c* succeeds by recycling one class-*c* slot without evicting other classes, transferring bytes or parking.
 - **Evidence class:** doc-only
 - **Gap/note:** Batch and source order decided 2026-11-26 (2 MiB, most recycled bytes first).
+  `FrameSlotAllocatorSearchProgressTest` bounds cumulative scan work and checks wraparound;
+  it also covers sparse words, partially minted granules and wraparound in a partial final word.
+  `HOTLeafPageFrameClassTest` checks backing-frame classification through promotion, eviction and close.
+  `FrameSlotAllocatorFrameTransferTest` checks actual HOT slot relief for class 0, slot 0.
+  `KeyValueLeafPageSecondaryFrameReliefTest` checks actual eviction for sidecar chunks and column
+  allocations, including final-owner, retained-replacement and deferred-materialization transitions.
 
 When a reservation has a byte shortfall, the allocator MUST, before firing the pressure listener,
 claim recycled slots up to the shortfall and give them back (MEM-104). A frame request claims slots
@@ -78,22 +86,31 @@ shortfall when that many granule-releasable recycled bytes exist, and MUST NOT e
 by more than one batch. Claiming MUST use the same compare-and-set on the recycled bit set and the
 same `recycledCount` credit as allocators, so a slot is never both claimed and allocated. After the
 pressure listener runs, and on every round of the existing wait loop, the transfer MUST be retried
-before parking. Transfers MAY be serialized among themselves (for example by a try-acquire flag);
+before parking. In a quiescent class, draining and re-charging N slots MUST take O(N + W)
+bit-set word probes in total, where W is the number of minted words; repeated requests MUST NOT
+rescan cleared prefixes. Searches MUST wrap to discover slots returned or recycled behind their
+previous position. Transfers MAY be serialized among themselves (for example by a try-acquire flag);
 a request that finds a transfer in progress MUST fall through to the existing wait loop and MUST
 NOT block an allocate or release fast path.
 
 When pressure is needed, `acquireSlotOrWait` MUST pass the requesting class, shortfall kind and
 amount to the pressure listener. For a slot shortfall, the listener MUST evict unguarded entries
 holding frames of that class until one slot is recycled, preserving the existing tier order
-restricted to that class. It MUST NOT evict frames of other classes or transfer their budget for
-slot relief. This applies in step 1 as well as under MEM-202 in step 2; each retry MUST distinguish
-byte pressure from slot pressure anew.
+restricted to that class. It MUST NOT evict entries that cannot recycle a frame of that class or
+transfer other classes' budget for slot relief. An eligible entry MAY also release secondary frames
+of other classes. A zero-copy page holding a payload slice MUST classify the backing frame, including
+its serialized header, rather than the payload weight. Record-page classification MUST include all
+owned sidecar chunks and allocator-backed column allocations, including replaced allocations retained
+until table close. Shared column allocations qualify only when the page is their final owner;
+heap weight, external payloads and unmaterialized deferred wire bytes do not imply frame ownership.
+This applies in step 1 as well as under MEM-202 in step 2; each retry MUST distinguish byte pressure
+from slot pressure anew.
 
 ### MEM-104 — Release protocol and reader safety
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** new transfer path in `FrameSlotAllocator`; [VirtualMemory.java](../bundles/sirix-core/src/main/java/io/sirix/cache/VirtualMemory.java)
-- **Verified by:** **Planned:** `FrameReleaseProtocolTest` (fake): call order per batch is claim → all versions odd → one OS call per contiguous granule-aligned run → versions even → refund; each version is strictly greater after the transfer; a run never covers an unclaimed slot. **Planned:** `GranuleAlignmentTest`: with *P* = 16 KiB and 64 KiB (fake), a 4 KiB slot is returned only when all slots of its page are claimed, otherwise it goes back to the recycled set charged. *Existing, rerun:* `HOTLeafUseAfterCloseTest`, the poison-on-release suites and `HOTStructuralPropertyTest` (eviction + poisoning) with a test-only switch that returns every slot to the OS on every release (the worst case); **Planned:** `OptimisticReaderReleaseStressTest`: readers spin `readStamp`/read/`validateStamp` on slots being released, re-charged and reissued on real memory; no fault, no validated read of bytes other than the owner's.
+- **Verified by:** `FrameReleaseProtocolTest` (fake): call order per batch is claim → all versions odd → one OS call per contiguous granule-aligned run → versions even → refund; each version is strictly greater after the transfer; a run never covers an unclaimed slot. `GranuleAlignmentTest`: with *P* = 16 KiB and 64 KiB (fake), a 4 KiB slot is returned only when all slots of its page are claimed, otherwise it goes back to the recycled set charged. *Existing, rerun:* `HOTLeafUseAfterCloseTest`, the poison-on-release suites and `HOTStructuralPropertyTest` (eviction + poisoning) with a test-only switch that returns every slot to the OS on every release (the worst case); `OptimisticReaderReleaseStressTest`: readers spin `readStamp`/read/`validateStamp` on slots being released, re-charged and reissued on real memory; no fault, no validated read of bytes other than the owner's.
 - **Evidence class:** doc-only
 - **Gap/note:** vmcache §3 is the precedent: a reader of a released page reads zeros and its version check fails.
 
@@ -108,9 +125,9 @@ zero or being stale; both occur.
 
 ### MEM-105 — Re-charge before minting
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `commitFreshSlot`, `popFreshSlot`
-- **Verified by:** **Planned:** `FrameRechargeTest` (fake): with returned slots in class *c* and none recycled, the next allocation of *c* reserves the bytes, takes a returned slot and leaves `nextFreshIndex` unchanged; with the reservation refused it claims nothing and the returned count is unchanged; a re-charged slot is handed out with the normal odd/even version transition.
+- **Verified by:** `FrameRechargeTest` (fake): with returned slots in class *c* and none recycled, the next allocation of *c* reserves the bytes, takes a returned slot and leaves `nextFreshIndex` unchanged; with the reservation refused it claims nothing and the returned count is unchanged; a re-charged slot is handed out with the normal odd/even version transition.
 - **Evidence class:** doc-only
 - **Gap/note:** —
 
@@ -121,9 +138,9 @@ untouched. A re-charged slot's contents are unspecified; the dirty-reuse contrac
 
 ### MEM-106 — Platform release primitives
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [PosixVirtualMemory.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PosixVirtualMemory.java), [WindowsVirtualMemory.java](../bundles/sirix-core/src/main/java/io/sirix/cache/WindowsVirtualMemory.java)
-- **Verified by:** **Planned:** `PlatformReleaseSemanticsTest`, run on every CI lane (Linux x64, Linux arm64, macOS arm64, Windows) on a real reserved region: write a pattern to every page of a granule-aligned run and record residency, release the run, then (1) immediately measure residency before any read or write of that run: on Linux and macOS it drops by at least the run size (Linux `mincore` or `/proc/self/smaps_rollup`; macOS `proc_pid_rusage` `ri_phys_footprint`); on Windows the working set (`GetProcessMemoryInfo`) is recorded in the test output, not asserted; (2) assert a read does not fault; (3) Linux reads zeros; macOS and Windows read zeros or the old pattern (either accepted); (4) a write after release reads back, also after a second release of a neighbouring run; (5) on a separate released, untouched macOS run, re-charge issues `MADV_FREE_REUSE` and the footprint rises again on first touch.
+- **Verified by:** `PlatformReleaseSemanticsTest`, run on every CI lane (Linux x64, Linux arm64, macOS arm64, Windows) on a real reserved region: write a pattern to every page of a granule-aligned run and record residency, release the run, then (1) immediately measure residency before any read or write of that run: on Linux and macOS it drops by at least the run size (Linux `mincore` or `/proc/self/smaps_rollup`; macOS `proc_pid_rusage` `ri_phys_footprint`); on Windows the working set (`GetProcessMemoryInfo`) is recorded in the test output, not asserted; (2) assert a read does not fault; (3) Linux reads zeros; macOS and Windows read zeros or the old pattern (either accepted); (4) a write after release reads back, also after a second release of a neighbouring run; (5) on a separate released, untouched macOS run, re-charge issues `MADV_FREE_REUSE` and the footprint rises again on first touch.
 - **Evidence class:** doc-only
 - **Gap/note:** Sources read 2026-11-25. Linux: man-pages `madvise(2)`. macOS: XNU `osfmk/vm/vm_map.c` maps `MADV_DONTNEED` to `vm_map_msync(VM_SYNC_DEACTIVATE)` (deactivate only: pages stay resident, contents kept) and `MADV_FREE_REUSABLE` to `vm_map_reusable_pages`, which returns success without effect when the map page size is below the hardware page size. Windows: Microsoft Learn `VirtualAlloc` (`MEM_RESET`: "does not guarantee … zeros"; "should not be decommitted"; it does not state that pages stay accessible or when RAM is freed), `VirtualFree` (a decommitted page faults), `OfferVirtualMemory` (offered pages are inaccessible). The unused `resetSegment`/`discardToZeros` path, whose macOS `MADV_DONTNEED` did not zero, was removed by #1497; nothing in the allocator relies on `MADV_DONTNEED` zeroing on macOS.
 
@@ -142,9 +159,9 @@ reachability-metadata files.
 
 ### MEM-107 — Error cases
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** transfer path, `acquireSlotOrWait`, `shutdown`
-- **Verified by:** **Planned:** `FrameReleaseFailureTest` (fake injecting failures): (a) a failed or throwing release call returns that run's slots to the recycled set, refunds nothing, increments the failure counter, and the transfer continues with other runs; a request whose shortfall is then not covered proceeds to pressure, wait and the existing `OutOfMemoryError`, whose message includes returned and failed counts; (b) a refunded byte taken by another thread before the requester retries: the requester retries in the wait loop and the accounting identity holds; (c) a failing `MADV_FREE_REUSE` does not fail the allocation and is counted; (d) shutdown racing a transfer ends with `committedBytes == 0` and no OS call after the regions were released.
+- **Verified by:** `FrameReleaseFailureTest` (fake injecting failures): (a) a failed or throwing release call returns that run's slots to the recycled set, refunds nothing, increments the failure counter, and the transfer continues with other runs; a request whose shortfall is then not covered proceeds to pressure, wait and the existing `OutOfMemoryError`, whose message includes returned and failed counts; (b) a refunded byte taken by another thread before the requester retries: the requester retries in the wait loop and the accounting identity holds; (c) a failing `MADV_FREE_REUSE` does not fail the allocation and is counted; (d) shutdown racing a transfer ends with `committedBytes == 0` and no OS call after the regions were released.
 - **Evidence class:** doc-only
 - **Gap/note:** —
 
@@ -155,9 +172,9 @@ Shutdown MUST close admission to transfers before releasing the regions.
 
 ### MEM-108 — No page-frame starvation
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** as MEM-103
-- **Verified by:** MEM-103 (a) and `ClassSlotReliefTest`. **Planned:** `FrameStarvationTest`: through a real `BufferManagerImpl` with explicit cache-policy weights allowing *L_f*, fill one class through the record-page cache to *L_f*, then read pages needing every other class; every read succeeds within the existing 10 s wait bound and no `OutOfMemoryError` is thrown while the caches hold unguarded frames covering the byte shortfall. Repeat slot pressure using the bounded-capacity seam of `ClassSlotReliefTest`, with budget left and unguarded frames of the requesting class.
+- **Verified by:** MEM-103 (a) and `ClassSlotReliefTest`. `FrameStarvationTest`: through a real `BufferManagerImpl` with explicit cache-policy weights allowing *L_f*, fill one class through the record-page cache to *L_f*, then read pages needing every other class; every read succeeds within the existing 10 s wait bound and no `OutOfMemoryError` is thrown while the caches hold unguarded frames covering the byte shortfall. Repeat slot pressure using the bounded-capacity seam of `ClassSlotReliefTest`, with budget left and unguarded frames of the requesting class.
 - **Evidence class:** doc-only
 - **Gap/note:** Writer intent-log frames stay pinned consumers bounded by the intent-log limit; they are not covered.
 
@@ -167,24 +184,29 @@ shortfall, it MUST NOT fail while an unguarded cached frame of its own class can
 
 ### MEM-109 — Class capacity covers the frame budget
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `FrameSlotAllocator.reserveSizeClasses`, per-class version and scope metadata
-- **Verified by:** **Planned:** `ClassCapacityTest` (recording `VirtualMemory` fake): for *B* = 256 MiB, 16 GiB and 64 GiB, every class reserves at least *L_f*, rounded up to whole slots; never-minted capacity has no materialized per-slot version or scope metadata. A refusing fake fails initialization with the class and requested bytes in the error and releases every earlier region. Existing allocator startup tests MUST pass on all four CI lanes with these reservations; filling real 64 KiB frames past 32 GiB is not required, since the fake verifies address-space arithmetic.
+- **Verified by:** `ClassCapacityTest` (recording `VirtualMemory` fake): for *B* = 256 MiB, 16 GiB and 64 GiB, every class reserves at least *L_f*, rounded up to whole slots; never-minted capacity has no materialized per-slot version or scope metadata. A refusing fake fails initialization with the class and requested bytes in the error and releases every earlier region. `FrameSlotAllocatorFailureRollbackTest` injects version-materialization and transfer-preparation
+  failures and checks admission/mapping rollback. Existing allocator startup tests MUST pass on all four CI lanes with these reservations; filling real 64 KiB frames past 32 GiB is not required, since the fake verifies address-space arithmetic.
 - **Evidence class:** doc-only
-- **Gap/note:** Today `reserveSizeClasses` uses `VIRTUAL_PER_CLASS / slotSize`, capped at `1 << 20` slots: 4 KiB holds only 4 GiB and 64 KiB only 32 GiB.
+- **Gap/note:** —
 
 On supported 64-bit platforms, each class *c* MUST reserve at least `ceil(L_f / slotSize(c))`
 slots, replacing the current capacity cap. The seven regions reserve a total of 7 × *L_f*, rounded
 up per class; this is virtual address space only, not physical commitment. Per-slot version and
 scope metadata MUST be materialized only as slots are minted: never-minted capacity MUST cost no
-heap beyond fixed per-class tables and the recycled bit set (one bit per slot).
+heap beyond fixed per-class tables and the recycled and returned bit sets (one bit each per slot).
+Summed over the seven classes, each bit set costs about *L_f* / 16 KiB bytes, about 0.9 MiB at a
+16 GiB budget.
 
 Linux `mmap(MAP_NORESERVE)` is not charged under overcommit modes 0/1; mode
 `vm.overcommit_memory=2` ignores that flag and may refuse the reservation. macOS anonymous `mmap`
 is lazy. Windows `VirtualAlloc(MEM_RESERVE)` charges no commit, only user address space (128 TiB
 on x64). A refused reservation MUST fail allocator initialization with an error naming the class
 and requested bytes and MUST release all regions already reserved; silently reducing capacity is
-forbidden.
+forbidden. A failure preparing transfer metadata after reservation MUST release all seven regions.
+A failure materializing version metadata MUST leave the fresh index unpublished and refund the
+admitted bytes, preserving MEM-101.
 
 ## Requirements — step 2: one frame budget in the buffer manager
 
@@ -267,9 +289,9 @@ Mapped pool slabs MUST stay reserved until shutdown; MEM-103 MUST NOT take budge
 
 ### MEM-401 — Configuration surface
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) `SEGMENT_ALLOCATION_SIZE_PROPERTY`; `Databases`
-- **Verified by:** **Planned:** `MemoryConfigurationTest`: no new public property exists; the caps of MEM-201 apply only when set; the reserves keep their values for budgets of 256 MiB, 16 GiB and 64 GiB.
+- **Verified by:** `MemoryConfigurationTest`: no new public property exists; the caps of MEM-201 apply only when set; the reserves keep their values for budgets of 256 MiB, 16 GiB and 64 GiB.
 - **Evidence class:** doc-only
 - **Gap/note:** Decision Q4.
 
@@ -282,9 +304,9 @@ configuration property.
 
 ### MEM-402 — Observability
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `FrameSlotAllocator` stats and `dumpStateForOOM`; `BufferManagerImpl` pressure log
-- **Verified by:** **Planned:** assertions inside the MEM-103, MEM-107 and MEM-202 tests on the counters below.
+- **Verified by:** assertions inside the MEM-103, MEM-107 and MEM-202 tests on the counters below.
 - **Evidence class:** doc-only
 - **Gap/note:** —
 

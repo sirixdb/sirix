@@ -5512,6 +5512,12 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   @Override
+  public boolean holdsFrameOfClass(final int classIdx) {
+    final long coordinates = stampCoordinates;
+    return !closed.get() && coordinates >= 0L && (int) (coordinates >>> 32) == classIdx;
+  }
+
+  @Override
   public void markAccessed() {
     hot = true;
   }

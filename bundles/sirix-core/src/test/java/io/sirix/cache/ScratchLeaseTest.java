@@ -520,7 +520,7 @@ final class ScratchLeaseTest {
     final FrameSlotAllocator allocator = allocator(BUDGET, IDLE);
     final AtomicInteger pressure = new AtomicInteger();
     final FrameSlotAllocator.PressureListener previous = FrameSlotAllocator.pressureListener();
-    FrameSlotAllocator.setPressureListener(pressure::incrementAndGet);
+    FrameSlotAllocator.setPressureListener((kind, amount, requestingClass) -> pressure.incrementAndGet());
     final ScratchLease read = new ScratchLease(allocator);
     final ScratchLease run = new ScratchLease(allocator);
     final ScratchLease tooMuch = new ScratchLease(allocator);
@@ -562,7 +562,7 @@ final class ScratchLeaseTest {
     final FrameSlotAllocator allocator = allocator(4 * MIB, IDLE);
     final AtomicInteger pressure = new AtomicInteger();
     final FrameSlotAllocator.PressureListener previous = FrameSlotAllocator.pressureListener();
-    FrameSlotAllocator.setPressureListener(pressure::incrementAndGet);
+    FrameSlotAllocator.setPressureListener((kind, amount, requestingClass) -> pressure.incrementAndGet());
     try {
       final ScratchLease lease = new ScratchLease(allocator);
       assertThrows(OutOfMemoryError.class, () -> lease.acquire(8 * MIB, ScratchUse.READ));

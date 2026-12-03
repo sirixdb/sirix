@@ -5923,12 +5923,27 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     releaseRegionTableOwnership();
   }
 
+  @Override
+  public boolean holdsFrameOfClass(final int classIdx) {
+    final MemorySegment frame = slottedPage;
+    if (frame != null && FrameSlotAllocator.indexForSize(frame.byteSize()) == classIdx) {
+      return true;
+    }
+    final OverflowSlotSidecar sidecar = overflowSlotSidecar;
+    if (sidecar != null && sidecar.releasesFrameOfClass(classIdx)) {
+      return true;
+    }
+    final RegionTable regions = regionTable;
+    return regions != null && regions.releasesFrameOfClass(classIdx);
+  }
+
   /**
    * Get the actual memory size used by this page's memory segments. Used for accurate Caffeine cache
    * weighing.
    * 
    * @return Total size in bytes of all memory segments used by this page
    */
+  @Override
   public long getActualMemorySize() {
     // The heap segment is allocated at full size the moment the page exists, lazily loaded or not,
     // so a lazy page's extra weight is exactly the chunks it still holds encoded. Counted from the

@@ -1,5 +1,6 @@
 package io.sirix.page;
 
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.settings.Constants;
 
@@ -250,6 +251,15 @@ final class OverflowSlotSidecar implements AutoCloseable {
     liveBytes -= oldLength;
     deadBytes += oldLength;
     return true;
+  }
+
+  boolean releasesFrameOfClass(final int classIdx) {
+    for (int i = 0; i < chunkCount; i++) {
+      if (FrameSlotAllocator.indexForSize(chunks[i].byteSize()) == classIdx) {
+        return true;
+      }
+    }
+    return false;
   }
 
   long retainedBytes() {

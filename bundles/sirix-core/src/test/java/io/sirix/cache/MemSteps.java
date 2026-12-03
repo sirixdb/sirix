@@ -27,7 +27,7 @@ final class MemSteps {
   static final String FORCE_PROPERTY = "sirix.mem.planned";
 
   /** Whether MEM-101..109, MEM-401, MEM-402 have landed. */
-  static final boolean STEP_1_LANDED = false;
+  static final boolean STEP_1_LANDED = true;
 
   /** Whether MEM-201..203 have landed. */
   static final boolean STEP_2_LANDED = false;

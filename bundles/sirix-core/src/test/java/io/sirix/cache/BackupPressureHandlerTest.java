@@ -126,7 +126,8 @@ final class BackupPressureHandlerTest {
     final NamePage page = new NamePage();
     live.getPageCache().put(key, page);
     assertSame(page, live.getPageCache().get(key));
-    Objects.requireNonNull(FrameSlotAllocator.pressureListener()).onPressure();
+    Objects.requireNonNull(FrameSlotAllocator.pressureListener())
+           .onPressure(FrameSlotAllocator.ShortfallKind.BYTES, 1L, FrameSlotAllocator.NO_FRAME_CLASS);
     assertNull(live.getPageCache().get(key), "TXN-613: pressure must still evict pages from the live cache");
   }
 }

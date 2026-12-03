@@ -3,6 +3,7 @@ package io.sirix.page.pax;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.cache.Allocators;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.io.SharedArenas;
 import io.sirix.page.PageSectionDiag;
@@ -628,6 +629,18 @@ public final class RegionTable implements AutoCloseable {
       }
     }
     return total;
+  }
+
+  public synchronized boolean releasesFrameOfClass(final int classIdx) {
+    if ((int) REFERENCE_COUNT.getAcquire(this) != 1) {
+      return false;
+    }
+    for (int i = 0; i < allocatorAllocationCount; i++) {
+      if (FrameSlotAllocator.indexForSize(allocatorAllocations[i].byteSize()) == classIdx) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Payloads read in deferred form and not yet materialized. */

@@ -278,6 +278,40 @@ public final class BufferManagerImpl implements BufferManager {
         maxNamesCacheSize, maxPathSummaryCacheSize, heapBudget, true);
   }
 
+  /**
+   * Slot relief (MEM-103): one unguarded frame of {@code classIdx}, in tier order (combined record
+   * pages, then HOT leaves, then fragments); only entries that can recycle that class qualify.
+   */
+  private void relieveSlotShortfall(final int classIdx) {
+    if (recordPageCache.evictOneFrameOfClass(classIdx) || hotLeafPageCache.evictOneFrameOfClass(classIdx)
+        || recordPageFragmentCache.evictOneFrameOfClass(classIdx)) {
+      return;
+    }
+    hotLeafFragmentCache.nativeImages().evictOneFrameOfClass(classIdx);
+  }
+
+  /** The frame-holding tiers' current weights, for the bytes each freed (MEM-402). */
+  private long[] frameTierWeights() {
+    return new long[] {recordPageCache.getCurrentWeightBytes(), recordPageFragmentCache.getCurrentWeightBytes(),
+        hotLeafPageCache.getCurrentWeightBytes(), hotLeafFragmentCache.nativeImages().getCurrentWeightBytes()};
+  }
+
+  /**
+   * The pressure log of MEM-402: the shortfall kind, its amount, the requesting frame class and the
+   * bytes each frame tier freed since {@code before}.
+   */
+  private void logPressure(final FrameSlotAllocator.ShortfallKind kind, final long amount, final int requestingClass,
+      final long[] before) {
+    if (LOGGER.isDebugEnabled()) {
+      final long[] after = frameTierWeights();
+      LOGGER.debug(
+          "Allocator pressure relieved: {} shortfall of {} for frame class {}; freed recordPage {} B, "
+              + "fragment {} B, hotLeaf {} B, hotFragment {} B",
+          kind, amount, requestingClass, before[0] - after[0], before[1] - after[1], before[2] - after[2],
+          before[3] - after[3]);
+    }
+  }
+
   public static BufferManagerImpl forVerification() {
     return new BufferManagerImpl(1 << 20, 1 << 20, 1 << 20, 16, 16, 16, HeapCacheBudget.global(), false);
   }
@@ -348,7 +382,16 @@ public final class BufferManagerImpl implements BufferManager {
     // exhaustion. Synchronous eviction avoids the 500 ms ClockSweeper cadence
     // under hot-scan pressure that otherwise surfaces as OutOfMemoryError
     // in MemorySegmentAllocator.allocate.
-    final FrameSlotAllocator.PressureListener pressureListener = () -> {
+    // A byte shortfall sheds every frame-holding cache; the allocator then moves the freed frames'
+    // budget to the requesting class (MEM-103). A slot shortfall evicts one frame of the requesting
+    // class only.
+    final FrameSlotAllocator.PressureListener pressureListener = (kind, amount, requestingClass) -> {
+      final long[] before = frameTierWeights();
+      if (kind == FrameSlotAllocator.ShortfallKind.SLOTS && requestingClass >= 0) {
+        relieveSlotShortfall(requestingClass);
+        logPressure(kind, amount, requestingClass, before);
+        return;
+      }
       // Held-vs-budget for every cache backed by the exhausted arena. Without it, an arena OOM is
       // uninterpretable: the caches can be nowhere near their own budgets and still be pinning every
       // frame, and nothing else reports the two numbers side by side.
@@ -367,6 +410,7 @@ public final class BufferManagerImpl implements BufferManager {
       hotMiniPageCache.evictUnderPressure();
       projectionBlobCache.clear();
       pageCache.clear();
+      logPressure(kind, amount, requestingClass, before);
     };
     if (registerPressureListener) {
       FrameSlotAllocator.setPressureListener(pressureListener);

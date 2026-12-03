@@ -1392,6 +1392,51 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     failures.logIfPresent("evictUnderPressure");
   }
 
+  /**
+   * Slot relief (MEM-103): evict one unguarded page holding a frame of size class {@code classIdx},
+   * in this cache's clock order with its second-chance reprieve, so that one slot of that class is
+   * recycled. Pages without a recyclable frame of the requested class are skipped; an eligible page
+   * may also release secondary frames of other classes. A first pass may only clear the hot bits of
+   * recently used candidates; the second then evicts one of them. Eviction holds the eviction lock
+   * and evicts with one atomic {@code map.compute}, as {@link #evictUnderPressure()} does.
+   *
+   * @return whether a page was evicted
+   */
+  // The first pass clears hot bits, so the second call can evict after the first returns false.
+  @SuppressWarnings("IdentityBinaryExpression")
+  public boolean evictOneFrameOfClass(final int classIdx) {
+    final RetirementFailures failures = new RetirementFailures();
+    final boolean evicted;
+    evictionLock.lock();
+    try {
+      evicted = evictOneFrameOfClassPass(classIdx, failures) || evictOneFrameOfClassPass(classIdx, failures);
+    } finally {
+      evictionLock.unlock();
+    }
+    failures.logIfPresent("evictOneFrameOfClass");
+    return evicted;
+  }
+
+  private boolean evictOneFrameOfClassPass(final int classIdx, final RetirementFailures failures) {
+    final boolean[] evicted = new boolean[1];
+    final var iterator = map.entrySet().iterator();
+    while (!evicted[0] && iterator.hasNext()) {
+      map.compute(iterator.next().getKey(), (key, page) -> {
+        if (page == null || page.getGuardCount() > 0 || !page.holdsFrameOfClass(classIdx)) {
+          return page;
+        }
+        if (page.isHot()) {
+          page.clearHot();
+          return page;
+        }
+        retireAndUnchargeEvictedPage(key, page, failures);
+        evicted[0] = true;
+        return null;
+      });
+    }
+    return evicted[0];
+  }
+
   private void logGuardedPagesSample() {
     int logged = 0;
     for (V page : map.values()) {
