@@ -19,6 +19,8 @@
 
 - Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
   (all requirements are proposed, and no product behaviour changes with this entry):
+- Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
+  (all requirements are proposed or open, and no product behaviour changes with this entry):
   - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
     the existing read with full metadata, its refusals, the `diff` member and the unchanged flat
     `/diff`.
@@ -57,6 +59,19 @@
   contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and
   FMT-214 evidence entries now reference the applicable measurement contract.
 
+    entries defined by the two revisions alone; the replacement pairing is open.
+  - [REST-303 to REST-305](REST-api.md#rest-303--aggregated-tree-records-order-and-values): the
+    aggregated tree with ghosts at their old position, per-record change type, counts, sizes from
+    stored descendant counts or stated lower bounds, and the old side.
+  - [REST-306 and REST-307](REST-api.md#rest-306--depth-cap-change-budget-and-unchanged-runs):
+    `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
+    `nodeId` with `rootSide`, and child ranges through `startNodeKey` and `lastChildKey`.
+  - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): recorded, accumulated
+    and computed sources with byte-identical responses; the source header and the accumulation
+    default are open.
+  - [REST-309 to REST-311](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
+    work, response-size and allocation budgets, concurrency and cancellation of diff computations,
+    and the timed acceptance, whose server gate is open.
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.
 - Add FMT-212 for separate u8 key and value lengths and their slot bounds.
