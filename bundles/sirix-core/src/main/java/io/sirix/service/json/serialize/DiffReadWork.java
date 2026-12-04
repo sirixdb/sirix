@@ -11,12 +11,22 @@ import java.util.function.BooleanSupplier;
  * every 1024 cursor positionings, including during sibling and ancestor walks.
  */
 public final class DiffReadWork {
+  public enum Purpose {
+    CLASSIFICATION, CHILD_COUNT_RECOVERY, SIBLING_ORDER, SIZING, SERIALIZATION
+  }
+
   public interface Observer {
     default void workerStarted() {}
 
     default void workerFinished() {}
 
     default void recordRead(long key) {}
+
+    default void recordRead(long key, Purpose purpose) {
+      recordRead(key);
+    }
+
+    default void plainSerializationStarted() {}
 
     default void comparisonStarted() {}
 
@@ -51,11 +61,15 @@ public final class DiffReadWork {
   }
 
   public void position(final long key) {
+    position(key, Purpose.CLASSIFICATION);
+  }
+
+  public void position(final long key, final Purpose purpose) {
     if ((positions++ & 1023) == 0) {
       check();
     }
     if (observer != null) {
-      observer.recordRead(key);
+      observer.recordRead(key, purpose);
     }
   }
 
@@ -100,7 +114,12 @@ public final class DiffReadWork {
 
   /** Own an existing reader and observe the positionings made by a flat diff serializer. */
   public JsonNodeReadOnlyTrx track(final JsonNodeReadOnlyTrx reader) {
-    return new DiffReadCursor(Objects.requireNonNull(reader), this);
+    return track(reader, Purpose.CLASSIFICATION);
+  }
+
+  /** Observe actual cursor motion for one explicitly requested read purpose. */
+  public JsonNodeReadOnlyTrx track(final JsonNodeReadOnlyTrx reader, final Purpose purpose) {
+    return new DiffReadCursor(Objects.requireNonNull(reader), this, Objects.requireNonNull(purpose));
   }
 
   public boolean isCancelled() {

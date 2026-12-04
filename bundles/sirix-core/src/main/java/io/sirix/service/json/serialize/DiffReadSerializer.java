@@ -331,21 +331,25 @@ public final class DiffReadSerializer {
       return stored;
     }
     if (reader.getNodeKey() != parent) {
-      position(reader, parent);
+      position(reader, parent, DiffReadWork.Purpose.CHILD_COUNT_RECOVERY);
     }
     long count = 0;
     long child = reader.getFirstChildKey();
     while (child >= 0) {
-      position(reader, child);
+      position(reader, child, DiffReadWork.Purpose.CHILD_COUNT_RECOVERY);
       count++;
       child = reader.getRightSiblingKey();
     }
-    position(reader, parent);
+    position(reader, parent, DiffReadWork.Purpose.CHILD_COUNT_RECOVERY);
     return count;
   }
 
   private void position(final JsonNodeReadOnlyTrx reader, final long key) {
-    work.position(key);
+    position(reader, key, DiffReadWork.Purpose.SERIALIZATION);
+  }
+
+  private void position(final JsonNodeReadOnlyTrx reader, final long key, final DiffReadWork.Purpose purpose) {
+    work.position(key, purpose);
     if (!reader.moveTo(key)) {
       throw new IllegalStateException("Missing planned record " + key);
     }

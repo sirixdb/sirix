@@ -16,6 +16,8 @@ import io.sirix.service.json.serialize.JsonRecordSerializer
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.query.JsonDBSerializer
 import io.sirix.rest.crud.AbstractGetHandler
+import io.sirix.rest.crud.DiffReadObservers
+import io.sirix.service.json.serialize.DiffReadWork
 import io.sirix.rest.crud.OutputWrapper
 import io.sirix.query.SirixQueryContext
 import io.sirix.query.json.JsonDBCollection
@@ -207,31 +209,50 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
             // string values bulk-copy from storage), so the body never round-trips through a
             // String before hitting the wire.
             val out = ByteArrayOutputStream()
-            val serializerBuilder = JsonSerializer.newBuilder(manager, out).revisions(revisions)
-
-            nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
-
-            withMetaData?.let {
-                when (it) {
-                    "nodeKeyAndChildCount" -> serializerBuilder.withNodeKeyAndChildCountMetaData(true)
-                    "nodeKey" -> serializerBuilder.withNodeKeyMetaData(true)
-                    else -> serializerBuilder.withMetaData(true)
+            // A process-local registered observer may measure an actual plain read as
+            // a positive control. Unobserved requests retain the original builder and
+            // execute no diff code per cursor positioning.
+            val observer = DiffReadObservers.lookup(ctx)?.takeIf { revisions.size == 1 && revisions[0] > 0 }
+            var tracked: JsonNodeReadOnlyTrx? = null
+            observer?.plainSerializationStarted()
+            observer?.workerStarted()
+            try {
+                val serializerBuilder = if (observer == null) {
+                    JsonSerializer.newBuilder(manager, out).revisions(revisions)
+                } else {
+                    val reader = DiffReadWork({ false }, observer)
+                        .track(manager.beginNodeReadOnlyTrx(revisions[0]), DiffReadWork.Purpose.SERIALIZATION)
+                    tracked = reader
+                    JsonSerializer.newBuilder(reader, out)
                 }
+
+                nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
+
+                withMetaData?.let {
+                    when (it) {
+                        "nodeKeyAndChildCount" -> serializerBuilder.withNodeKeyAndChildCountMetaData(true)
+                        "nodeKey" -> serializerBuilder.withNodeKeyMetaData(true)
+                        else -> serializerBuilder.withMetaData(true)
+                    }
+                }
+
+                maxLevel?.let { serializerBuilder.maxLevel(it.toLong()) }
+
+                maxChildren?.let { serializerBuilder.maxChildren(it) }
+
+                if (prettyPrint != null) {
+                    serializerBuilder.prettyPrint()
+                }
+
+                numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
+
+                val serializer = serializerBuilder.build()
+
+                return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
+            } finally {
+                tracked?.close()
+                observer?.workerFinished()
             }
-
-            maxLevel?.let { serializerBuilder.maxLevel(it.toLong()) }
-
-            maxChildren?.let { serializerBuilder.maxChildren(it) }
-
-            if (prettyPrint != null) {
-                serializerBuilder.prettyPrint()
-            }
-
-            numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
-
-            val serializer = serializerBuilder.build()
-
-            return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
         } else {
             // Byte pipeline (like the non-paginated branch): the record serializer and its inner
             // per-record serializers share one UTF-8 sink straight into the stream.

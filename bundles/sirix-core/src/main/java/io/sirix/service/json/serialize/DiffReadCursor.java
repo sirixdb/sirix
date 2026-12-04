@@ -11,11 +11,13 @@ import io.sirix.node.SirixDeweyID;
 final class DiffReadCursor implements ForwardingJsonNodeReadOnlyTrx {
   private final JsonNodeReadOnlyTrx reader;
   private final DiffReadWork work;
+  private final DiffReadWork.Purpose purpose;
   private boolean closed;
 
-  DiffReadCursor(final JsonNodeReadOnlyTrx reader, final DiffReadWork work) {
+  DiffReadCursor(final JsonNodeReadOnlyTrx reader, final DiffReadWork work, final DiffReadWork.Purpose purpose) {
     this.reader = reader;
     this.work = work;
+    this.purpose = purpose;
     work.readerOpened();
   }
 
@@ -31,37 +33,37 @@ final class DiffReadCursor implements ForwardingJsonNodeReadOnlyTrx {
 
   @Override
   public boolean moveTo(final long key) {
-    work.position(key);
+    work.position(key, purpose);
     return reader.moveTo(key);
   }
 
   @Override
   public boolean moveToDocumentRoot() {
-    work.position(0);
+    work.position(0, purpose);
     return reader.moveToDocumentRoot();
   }
 
   @Override
   public boolean moveToFirstChild() {
-    work.position(reader.getFirstChildKey());
+    work.position(reader.getFirstChildKey(), purpose);
     return reader.moveToFirstChild();
   }
 
   @Override
   public boolean moveToRightSibling() {
-    work.position(reader.getRightSiblingKey());
+    work.position(reader.getRightSiblingKey(), purpose);
     return reader.moveToRightSibling();
   }
 
   @Override
   public boolean moveToLeftSibling() {
-    work.position(reader.getLeftSiblingKey());
+    work.position(reader.getLeftSiblingKey(), purpose);
     return reader.moveToLeftSibling();
   }
 
   @Override
   public boolean moveToParent() {
-    work.position(reader.getParentKey());
+    work.position(reader.getParentKey(), purpose);
     return reader.moveToParent();
   }
 

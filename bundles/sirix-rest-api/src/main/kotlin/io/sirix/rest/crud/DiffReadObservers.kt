@@ -7,7 +7,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Optional request-local work probes. No probe is selected from an HTTP
  * header unless a process-local observer has explicitly been registered.
- * The ordinary read serializer never receives a diff probe.
+ * Only an explicitly registered plain-read control borrows an observed cursor;
+ * ordinary requests execute the unobserved serializer.
  */
 internal object DiffReadObservers {
     private val observers = ConcurrentHashMap<String, DiffReadWork.Observer>()
