@@ -12,10 +12,13 @@
     replacement by position between their unchanged neighbours.
   - [REST-303 to REST-305](REST-api.md#rest-303--aggregated-tree-records-order-and-values): the
     aggregated tree with ghosts at their old position, per-record change type, counts, sizes from
-    stored descendant counts or stated lower bounds, and the old side.
+    stored descendant counts or stated lower bounds, and the old side; hidden ghost children count
+    towards collapse even when the new container has no children.
   - [REST-306 and REST-307](REST-api.md#rest-306--depth-cap-change-budget-and-unchanged-runs):
     `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
-    `nodeId` with `rootSide`, and child ranges through `startNodeKey` and `lastChildKey`.
+    `nodeId` with `rootSide` (expanding a previously collapsed scope root recomputes the
+    shape-dependent lower bounds but preserves classification and change counts), and child
+    ranges through `startNodeKey` and `lastChildKey`.
   - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): recorded, accumulated
     and computed sources with byte-identical responses, named by the `Sirix-Diff-Source` header;
     pruning requires evidence of ordered subtree equality, not merely equal ROLLING hashes.
