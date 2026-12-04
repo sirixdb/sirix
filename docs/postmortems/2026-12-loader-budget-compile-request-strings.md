@@ -40,8 +40,9 @@
   ([CONV-306](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)).
   `allocationBudgetsRunWithoutATopTierCompiler` fails in the lane's former configuration and passes
   in the new one; the two budgets now assert every measured window. Evidence below.
-- Lesson: an exact-zero allocation budget runs without a top-tier compiler, checks that, and
-  asserts every window it measures. See [Lessons](../LESSONS.md)
+- Lesson: the loader's exact-zero allocation budgets run without a top-tier compiler, check that,
+  and assert every window they measure. This approach is recommended for other exact-zero suites;
+  a repository-wide requirement would be a separate proposal. See [Lessons](../LESSONS.md)
   (see the [fragment convention](../../changelog.d/README.md)).
 
 ## The allocation, object by object
@@ -155,5 +156,6 @@ default thresholds.
   the macOS query lane of its own pull request.
 - The 208 bytes that separate the CI figure from the local one were not attributed literal by
   literal.
-- The other suites that assert an exact zero on the thread allocation counter still run with a top
-  tier and depend on their warm-up in the same way; CONV-306 records that as its gap.
+- Other exact-zero allocation suites are outside CONV-306's scope. Reviewing their exposure to
+  top-tier compile requests and adopting this approach is recommended; it is not a migration
+  obligation under this loader-specific requirement.

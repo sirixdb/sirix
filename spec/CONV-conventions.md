@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), and the measurement of exact-zero allocation budgets (CONV-306). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), and the benchmark loader's exact-zero allocation budgets (CONV-306). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
@@ -626,12 +626,13 @@ from I/O.
 - **Since:** 1.0
 - **Code:** [build.gradle](../bundles/sirix-query/build.gradle) `bitemporalLoaderAllocationTest`; [BitemporalLoaderBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/bench/bitemporal/BitemporalLoaderBudgetTest.java) `hasTopTierCompiler`, `requireNoTopTierCompiler`, `replaceRepeatedly`, `assertMeasuredWindowsAllocateNothing`, `assertReplacementAllocationBudget`
 - **Verified by:** [BitemporalLoaderBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/bench/bitemporal/BitemporalLoaderBudgetTest.java): `allocationBudgetsRunWithoutATopTierCompiler` and `topTierCompilerDetectionRejectsDefaultAndUntieredJvms` (clauses 1 and 2), `scratchAndNativeSlotsAreReusedAndFailureClosesOwner` (clauses 3 to 5), `parserHasOneRecordWindowAndNoPerEventAllocation` and `everyMeasuredWindowIsAssertedAndNoControlWindowIs` (clause 3), `replacementAllocationBudgetRequiresZeroInBothWindows` (clause 6).
-- **Evidence class:** code+test for the benchmark loader's budget; doc-only for every other exact-zero suite
-- **Gap/note:** Added on 2026-12-04 from a diagnosed failure: a cross-platform lane measured 1,360 bytes in one window of a path that allocates nothing ([write-up](../docs/postmortems/2026-12-loader-budget-compile-request-strings.md)). Only the benchmark loader's budget is measured this way so far. The other suites that assert an exact zero on the thread allocation counter still run in JVMs with a top-tier compiler and rely on their warm-up finishing every compile request first; moving them is follow-up work, and naming them here does not make them conformant.
+- **Evidence class:** code+test for the benchmark loader's budgets
+- **Gap/note:** Added on 2026-12-04 from a diagnosed failure: a cross-platform lane measured 1,360 bytes in one window of a path that allocates nothing ([write-up](../docs/postmortems/2026-12-loader-budget-compile-request-strings.md)). Applying this measurement approach to other exact-zero suites is a recommendation; a repository-wide requirement would be a separate proposal.
 
-This requirement governs a budget that requires a path to allocate **exactly zero bytes** and
-reads the measuring thread's allocated-bytes counter around it. A budget with a tolerance or a
-slope (CONV-302's allocation legs, a bound in bytes) is outside it.
+This requirement governs only the exact-zero allocation budgets in `BitemporalLoaderBudgetTest`:
+canonical input parsing and the interval replacement/read/write cycle, measured with the thread's
+allocated-bytes counter. Other suites and budgets with a tolerance or a slope (CONV-302's
+allocation legs, a bound in bytes) are outside its scope.
 
 1. **No top-tier compiler.** The measuring JVM MUST run with its top compilation tier disabled
    (HotSpot: tiered compilation on and `-XX:TieredStopAtLevel` at most 3; the lane uses 1). Two
@@ -735,4 +736,4 @@ and a weekly/RC crash lane are required follow-up work, not completed by Markdow
 | CONV-303 | [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): capture, fingerprint, hosted runner class (`RunnerTest`), CPU leg (`CpuLegTest`), conditions record, row schema, append-only file, run directory, importers; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py). | partial |
 | CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series; [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule, publisher, issues, dashboard. | partial |
 | CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the document-read benchmark's setup checks; a smoke run of each added entry, recorded in its pull request. | partial |
-| CONV-306 | [BitemporalLoaderBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/bench/bitemporal/BitemporalLoaderBudgetTest.java): the JVM precondition and its rejection control, every measured window of the interval and parser budgets, the single-object and per-operation controls, the rejection of equal non-zero windows. The other exact-zero suites are not measured this way yet. | partial |
+| CONV-306 | [BitemporalLoaderBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/bench/bitemporal/BitemporalLoaderBudgetTest.java): the JVM precondition and its rejection control, every measured window of the interval and parser budgets, the single-object and per-operation controls, the rejection of equal non-zero windows. Applies only to this loader suite. | partial |
