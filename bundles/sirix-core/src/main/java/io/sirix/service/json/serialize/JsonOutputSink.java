@@ -19,12 +19,13 @@ import java.util.Arrays;
 interface JsonOutputSink extends Appendable {
 
   /**
-   * Chunk-growth policy shared by both ordinary-read pipelines' buffers ({@link BufferedAppendable} chars,
-   * {@link Utf8OutputSink} bytes): start at {@link #INITIAL_CAPACITY}, double up to
+   * Chunk-growth policy shared by both ordinary-read pipelines' buffers ({@link BufferedAppendable}
+   * chars, {@link Utf8OutputSink} bytes): start at {@link #INITIAL_CAPACITY}, double up to
    * {@link #MAX_CAPACITY}, then flush downstream instead of growing. One tuning decision, one place —
    * 256 was measured against 1 KiB / 2 KiB / 4 KiB starts and won (see
-   * {@code docs/HANDOFF_COMMIT_READ_PATH.md}); a retune must move both ordinary pipelines together. The diff read supplies the maximum chunk
-   * size up front to make its scratch independent of emitted-record count (REST-309).
+   * {@code docs/HANDOFF_COMMIT_READ_PATH.md}); a retune must move both ordinary pipelines together.
+   * The diff read supplies the maximum chunk size up front to make its scratch independent of
+   * emitted-record count (REST-309).
    */
   int INITIAL_CAPACITY = 1 << 8;
 

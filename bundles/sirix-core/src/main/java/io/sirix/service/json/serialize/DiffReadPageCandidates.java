@@ -2,27 +2,33 @@ package io.sirix.service.json.serialize;
 
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.cache.IndexLogKey;
+import io.sirix.index.IndexType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
 import io.sirix.page.IndirectPage;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageLayout;
 import io.sirix.page.PageReference;
 import io.sirix.settings.Constants;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+
+import java.lang.foreign.MemorySegment;
 
 
 /**
  * Order-covering evidence for the computed source (REST-308). Compare the immutable document tries,
  * then compare records on differing leaves. Shared page addresses and fragment chains cover the
- * stored structural links and payload, not just the commutative ROLLING sum. The bounded sparse
- * path avoids a document comparison when only a few pages changed; all other requests use the
- * endpoint traversal.
+ * stored structural links and payload, not just the commutative ROLLING sum. Compare only differing
+ * page images and position on changed or unresolved slots. A dense comparison with no shared page
+ * evidence can use the endpoint traversal instead.
  */
 final class DiffReadPageCandidates {
-  private static final int MAX_DIRTY_PAGES = 64;
   private final StorageEngineReader oldStorage;
   private final StorageEngineReader newStorage;
   private final DiffReadWork work;
   private final LongArrayList dirty = new LongArrayList();
+  private boolean sharedPageEvidence;
   private final DiffReadValues values = new DiffReadValues();
 
   private DiffReadPageCandidates(final StorageEngineReader oldStorage, final StorageEngineReader newStorage,
@@ -34,11 +40,8 @@ final class DiffReadPageCandidates {
 
   static DiffReadCandidates tryBuild(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,
       final DiffReadWork work) {
-    // This sparse-page optimization is only used for whole-document reads
-    // with exact stored sizes. A narrow/range scope never walks unrelated pages.
-    if (newReader.getResourceSession().getResourceConfig().hashType != HashType.ROLLING) {
-      return null;
-    }
+    // A narrow/range scope never walks unrelated pages. On whole-document
+    // reads physical identity works regardless of the resource's hash mode.
     final StorageEngineReader oldStorage = oldReader.getStorageEngineReader();
     final StorageEngineReader newStorage = newReader.getStorageEngineReader();
     final var oldRoot = oldStorage.getActualRevisionRootPage();
@@ -55,14 +58,27 @@ final class DiffReadPageCandidates {
     if (comparison.dirty.isEmpty()) {
       return new DiffReadCandidates();
     }
-    final long oldSize = documentSize(oldReader, work);
-    final long newSize = documentSize(newReader, work);
-    // Bound the cursor work of comparing the dirty slots by a fraction of
-    // ordinary endpoint traversal even when key allocation is sparse.
-    if ((long) comparison.dirty.size() * Constants.INP_REFERENCE_COUNT > Math.min(oldSize, newSize) / 4) {
+    final boolean namesSame = sameReference(oldRoot.getNamePageReference(), newRoot.getNamePageReference());
+    final LongArrayList keys =
+        comparison.dirtyKeys(oldReader.getRevisionNumber(), newReader.getRevisionNumber(), namesSame);
+    if (keys.isEmpty()) {
+      return new DiffReadCandidates();
+    }
+    // The sparse path performs a candidate comparison and one ancestor
+    // closure. Prefer a direct traversal for dense changes. Without counts,
+    // the maximum key is only an upper bound; all candidates below are real
+    // or conservatively unresolved endpoint records, not arbitrary empty slots.
+    final boolean counts = newReader.getResourceSession().getResourceConfig().hashType == HashType.ROLLING;
+    final long oldSize = counts
+        ? documentSize(oldReader, work)
+        : oldReader.getMaxNodeKey() + 1;
+    final long newSize = counts
+        ? documentSize(newReader, work)
+        : newReader.getMaxNodeKey() + 1;
+    if (!comparison.sharedPageEvidence && (long) keys.size() > Math.min(oldSize, newSize) / 4) {
       return null;
     }
-    return comparison.changedRecords(oldReader, newReader);
+    return comparison.changedRecords(oldReader, newReader, keys);
   }
 
   private static long documentSize(final JsonNodeReadOnlyTrx reader, final DiffReadWork work) {
@@ -83,15 +99,13 @@ final class DiffReadPageCandidates {
       final long prefix) {
     work.check();
     if (sameReference(before, after)) {
+      sharedPageEvidence |= before != null;
       return true;
     }
     if (!durable(before) || !durable(after)) {
       return false;
     }
     if (height == 0) {
-      if (dirty.size() == MAX_DIRTY_PAGES) {
-        return false;
-      }
       dirty.add(prefix);
       return true;
     }
@@ -130,33 +144,111 @@ final class DiffReadPageCandidates {
         && left.getPageFragments().equals(right.getPageFragments());
   }
 
-  private DiffReadCandidates changedRecords(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader) {
+  /** Compare pinned page images before spending a single cursor read on unchanged slots. */
+  private LongArrayList dirtyKeys(final int oldRevision, final int newRevision, final boolean namesSame) {
+    final LongArrayList keys = new LongArrayList();
+    final IndexLogKey oldKey = new IndexLogKey(IndexType.DOCUMENT, 0, 0, oldRevision);
+    final IndexLogKey newKey = new IndexLogKey(IndexType.DOCUMENT, 0, 0, newRevision);
+    try (var oldGuard = oldStorage.preserveRecordPageGuard(); var newGuard = newStorage.preserveRecordPageGuard()) {
+      for (int i = 0; i < dirty.size(); i++) {
+        work.check();
+        final long pageKey = dirty.getLong(i);
+        final long base = pageKey << Constants.NDP_NODE_COUNT_EXPONENT;
+        final KeyValueLeafPage before = leaf(oldStorage, oldKey.setRecordPageKey(pageKey));
+        final KeyValueLeafPage after = leaf(newStorage, newKey.setRecordPageKey(pageKey));
+        for (int word = 0; word < Constants.NDP_NODE_COUNT / Long.SIZE; word++) {
+          final long previous = before == null
+              ? 0
+              : before.logicalSlotBitmapWord(word);
+          final long current = after == null
+              ? 0
+              : after.logicalSlotBitmapWord(word);
+          long union = previous | current;
+          while (union != 0) {
+            final int bit = Long.numberOfTrailingZeros(union);
+            union &= union - 1;
+            final int slot = word * Long.SIZE + bit;
+            final long mask = 1L << bit;
+            final boolean oldPresent = (previous & mask) != 0;
+            final boolean newPresent = (current & mask) != 0;
+            if (oldPresent && newPresent && identicalSlot(before, after, slot, namesSame)) {
+              continue;
+            }
+            // Tombstones are absent from both endpoint trees regardless of their bytes.
+            final boolean oldLive = oldPresent && before.getSlotNodeKindId(slot) != NodeKind.DELETE.getId();
+            final boolean newLive = newPresent && after.getSlotNodeKindId(slot) != NodeKind.DELETE.getId();
+            if (oldLive || newLive) {
+              keys.add(base + slot);
+            }
+          }
+        }
+      }
+    }
+    return keys;
+  }
+
+  private static KeyValueLeafPage leaf(final StorageEngineReader reader, final IndexLogKey key) {
+    final var result = reader.getRecordPage(key);
+    if (result == null) {
+      return null;
+    }
+    return (KeyValueLeafPage) result.page();
+  }
+
+  private static boolean identicalSlot(final KeyValueLeafPage before, final KeyValueLeafPage after, final int slot,
+      final boolean namesSame) {
+    // Overflow and legacy shapes lack a complete inline image. Strings may
+    // depend on a page's compression dictionary, so raw bytes alone do not
+    // prove their values. Named records also need immutable name-page identity.
+    if (!before.isSlotSet(slot) || !after.isSlotSet(slot)) {
+      return false;
+    }
+    final int kindId = before.getSlotNodeKindId(slot);
+    if (kindId <= 0 || kindId != after.getSlotNodeKindId(slot)) {
+      return false;
+    }
+    final NodeKind kind = NodeKind.getKind((byte) kindId);
+    if (kind == null || kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING
+        || (!namesSame && kind.isFusedAnyNamed())) {
+      return false;
+    }
+    before.ensureChunkFor(slot);
+    after.ensureChunkFor(slot);
+    final MemorySegment oldPage = before.getSlottedPage();
+    final MemorySegment newPage = after.getSlottedPage();
+    final int length = PageLayout.getDirDataLength(oldPage, slot);
+    if (length <= 0 || length != PageLayout.getDirDataLength(newPage, slot)) {
+      return false;
+    }
+    final long oldOffset = PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(oldPage, slot);
+    final long newOffset = PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(newPage, slot);
+    // Range mismatch avoids allocating MemorySegment slices for each slot.
+    return MemorySegment.mismatch(oldPage, oldOffset, oldOffset + length, newPage, newOffset, newOffset + length) == -1;
+  }
+
+  private DiffReadCandidates changedRecords(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,
+      final LongArrayList keys) {
     final DiffReadCandidates candidates = new DiffReadCandidates();
-    final long maxKey = Math.max(oldReader.getMaxNodeKey(), newReader.getMaxNodeKey());
     final long oldMax = oldReader.getMaxNodeKey();
     final long newMax = newReader.getMaxNodeKey();
-    for (int i = 0; i < dirty.size(); i++) {
-      final long base = dirty.getLong(i) << Constants.INP_REFERENCE_COUNT_EXPONENT;
-      final int slots = (int) (Math.min(Constants.INP_REFERENCE_COUNT - 1L, maxKey - base) + 1);
-      for (int slot = 0; slot < slots; slot++) {
-        final long key = base + slot;
-        final boolean oldExists = seek(oldReader, key, oldMax);
-        final boolean newExists = seek(newReader, key, newMax);
-        if (oldExists != newExists) {
+    for (int i = 0; i < keys.size(); i++) {
+      final long key = keys.getLong(i);
+      final boolean oldExists = seek(oldReader, key, oldMax);
+      final boolean newExists = seek(newReader, key, newMax);
+      if (oldExists != newExists) {
+        candidates.structural(key);
+      } else if (oldExists) {
+        final NodeKind kind = oldReader.getKind();
+        if (kind != newReader.getKind() || oldReader.getParentKey() != newReader.getParentKey()
+            || oldReader.getLeftSiblingKey() != newReader.getLeftSiblingKey()
+            || oldReader.getRightSiblingKey() != newReader.getRightSiblingKey()) {
           candidates.structural(key);
-        } else if (oldExists) {
-          final NodeKind kind = oldReader.getKind();
-          if (kind != newReader.getKind() || oldReader.getParentKey() != newReader.getParentKey()
-              || oldReader.getLeftSiblingKey() != newReader.getLeftSiblingKey()
-              || oldReader.getRightSiblingKey() != newReader.getRightSiblingKey()) {
-            candidates.structural(key);
-          }
-          if (oldReader.getFirstChildKey() != newReader.getFirstChildKey()) {
-            candidates.childListChanged(key);
-          }
-          if (values.changed(kind, oldReader, newReader)) {
-            candidates.updated(key);
-          }
+        }
+        if (oldReader.getFirstChildKey() != newReader.getFirstChildKey()) {
+          candidates.childListChanged(key);
+        }
+        if (values.changed(kind, oldReader, newReader)) {
+          candidates.updated(key);
         }
       }
     }
