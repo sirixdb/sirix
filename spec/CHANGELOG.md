@@ -17,9 +17,11 @@
     `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
     `nodeId` with `rootSide`, and child ranges through `startNodeKey` and `lastChildKey`.
   - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): recorded, accumulated
-    and computed sources with byte-identical responses, named by the `Sirix-Diff-Source` header.
+    and computed sources with byte-identical responses, named by the `Sirix-Diff-Source` header;
+    pruning requires evidence of ordered subtree equality, not merely equal ROLLING hashes.
   - [REST-309 to REST-311](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
-    work, response-size and allocation budgets, concurrency and cancellation of diff computations,
+    work, response-size and allocation budgets (computed pruning bounds require sufficient evidence;
+    width bounds exclude expanded non-retained scopes), concurrency and cancellation of diff computations,
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes.
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
