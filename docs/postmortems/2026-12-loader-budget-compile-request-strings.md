@@ -39,10 +39,12 @@
   with `-XX:TieredStopAtLevel=1`
   ([CONV-306](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)).
   `allocationBudgetsRunWithoutATopTierCompiler` fails in the lane's former configuration and passes
-  in the new one; the two budgets now assert every measured window. Evidence below.
-- Lesson: the loader's exact-zero allocation budgets run without a top-tier compiler, check that,
-  and assert every window they measure. This approach is recommended for other exact-zero suites;
-  a repository-wide requirement would be a separate proposal. See [Lessons](../LESSONS.md)
+  in the new one; the two budgets now assert every post-warm-up window. The
+  [CONV-306 gap note](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)
+  tracks the remaining parser requirements. Evidence below.
+- Lesson: attribute failing allocations with stacks before changing warm-up; follow the
+  loader-specific [CONV-306 measurement contract](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets).
+  See [Lessons](../LESSONS.md)
   (see the [fragment convention](../../changelog.d/README.md)).
 
 ## The allocation, object by object
