@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
@@ -24,8 +25,12 @@ import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -146,6 +151,71 @@ final class IncarnationIdTruncateCrashOrderTest {
       assertEquals(observed[1], persistedId(state),
           "opening crash state '" + snapshot.getKey() + "' MUST NOT change the published id");
       dropRegistryEntries(state);
+    }
+  }
+
+  @Test
+  @DisplayName("FMT-218: truncate excludes diff admission until frontier and cache maintenance finish")
+  void truncateExcludesDiffAdmissionAndMaintainsCachesLast() throws Exception {
+    final PowerLossRecorder recorder = new PowerLossRecorder();
+    final Path databasePath = workRoot.toRealPath().resolve("publication-db");
+    PowerLossRecordingStorage.install(databasePath, recorder);
+    try {
+      Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
+      try (final var database = Databases.openJsonDatabase(databasePath)) {
+        database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
+        try (final var session = database.beginResourceSession(RESOURCE);
+            final var contender = Executors.newSingleThreadExecutor()) {
+          try (final var writer = session.beginNodeTrx()) {
+            writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1]"), JsonNodeTrx.Commit.NO);
+            writer.commit();
+          }
+          try (final var writer = session.beginNodeTrx()) {
+            writer.moveTo(2);
+            writer.setNumberValue(2);
+            writer.commit();
+          }
+          final Path cache = session.getResourceConfig().getResource()
+                                    .resolve("update-operations/diffFromRev1toRev2-enriched.json");
+          Files.writeString(cache, "{\"incarnation-id\":\""
+              + ResourceConfiguration.formatIncarnationId(session.getResourceConfig().getIncarnationId()) + "\"}");
+          final long ending = session.getResourceConfig().getIncarnationId();
+          final var commitLock = ((InternalResourceSession<?, ?>) session).getCommitLock();
+          final var reached = new AtomicBoolean();
+          try (final var writer = session.beginNodeTrx()) {
+            recorder.setOpListener(op -> {
+              if (session.getResourceConfig().getIncarnationId() != ending) {
+                try {
+                  final boolean admitted = contender.submit(() -> {
+                    if (!commitLock.tryLock()) {
+                      return false;
+                    }
+                    commitLock.unlock();
+                    return true;
+                  }).get(10, TimeUnit.SECONDS);
+                  assertFalse(admitted, "FMT-218 cannot admit a diff while a fresh id still names old storage");
+                } catch (final Exception failure) {
+                  throw new IllegalStateException(failure);
+                }
+                if (op.kind == PowerLossRecorder.OpKind.TRUNCATE) {
+                  reached.set(true);
+                  assertTrue(Files.exists(cache), "cache maintenance must follow physical frontier installation");
+                }
+              }
+            });
+            try {
+              writer.truncateTo(1);
+            } finally {
+              recorder.setOpListener(null);
+            }
+          }
+          assertTrue(reached.get(), "the test must cross the fresh-id/physical-truncate boundary");
+          assertFalse(Files.exists(cache));
+          assertEquals(1, session.getMostRecentRevisionNumber());
+        }
+      }
+    } finally {
+      PowerLossRecordingStorage.uninstall();
     }
   }
 

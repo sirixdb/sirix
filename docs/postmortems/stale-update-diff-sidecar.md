@@ -36,6 +36,12 @@
   publication, restamps require the ending incarnation, and directory iteration failures are
   best-effort alongside file I/O failures. HTTP regressions exercise truncate/reissue and surviving
   enriched caches; retained-history work counters distinguish reuse from recomputation.
+- Publication follow-up: capturing the id was insufficient while truncate exposed a fresh id
+  before replacing the old frontier. Diff admission and final validation now share the existing
+  commit lock with truncate; computation remains outside it and changed-incarnation results are
+  discarded before one recomputation. Cleanup runs last, and cache stamping streams the member
+  instead of building a second DOM. A deterministic computation seam crosses truncate/reissue
+  before publication, including compact, filtered and missing-pair results.
 - Why tests missed it: the sidecar suites all worked on an append-only history, and the truncate
   suites asserted on pages, beacons, catalogues and the incarnation id but never on the diff a later
   reissued revision serves. No test crossed the two. The existing reader *did* validate identity,

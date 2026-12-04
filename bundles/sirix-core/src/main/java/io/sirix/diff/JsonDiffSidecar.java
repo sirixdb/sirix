@@ -20,6 +20,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 import org.slf4j.LoggerFactory;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -361,12 +362,40 @@ public final class JsonDiffSidecar {
   }
 
   public static void writeAtomically(final Path target, final String content) throws IOException {
+    writeAtomically(target, content, null);
+  }
+
+  public static void writeAtomically(final Path target, final String content, final long incarnationId)
+      throws IOException {
+    requireNonNull(content);
+    if (content.length() < 2 || content.charAt(0) != '{' || content.charAt(content.length() - 1) != '}') {
+      throw new IllegalArgumentException("An enriched diff must be a JSON object");
+    }
+    writeAtomically(target, content, ResourceConfiguration.formatIncarnationId(incarnationId));
+  }
+
+  private static void writeAtomically(final Path target, final String content, final @Nullable String incarnationId)
+      throws IOException {
     requireNonNull(target);
     requireNonNull(content);
     final Path temporary = target.resolveSibling(
         target.getFileName() + ".tmp" + Long.toUnsignedString(ThreadLocalRandom.current().nextLong()));
     try {
-      Files.writeString(temporary, content, CREATE_NEW);
+      try (final var writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8, CREATE_NEW)) {
+        if (incarnationId == null) {
+          writer.write(content);
+        } else {
+          writer.write(content, 0, content.length() - 1);
+          if (content.length() > 2) {
+            writer.write(',');
+          }
+          writer.write('"');
+          writer.write(INCARNATION_ID_FIELD);
+          writer.write("\":\"");
+          writer.write(incarnationId);
+          writer.write("\"}");
+        }
+      }
       try {
         Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING);
       } catch (final AtomicMoveNotSupportedException e) {

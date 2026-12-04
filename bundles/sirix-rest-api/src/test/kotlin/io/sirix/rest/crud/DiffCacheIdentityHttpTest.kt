@@ -8,6 +8,8 @@ import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.trx.node.InternalNodeTrx
 import io.sirix.api.json.JsonNodeTrx
+import io.sirix.service.json.BasicJsonDiff
+import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.sirix.diff.JsonDiffSidecar
 import io.sirix.io.StorageType
 import io.sirix.service.json.shredder.JsonShredder
@@ -19,6 +21,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.mockito.Mockito.mock
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -35,27 +41,7 @@ class DiffCacheIdentityHttpTest {
     @Test
     fun enrichedAndCompactDiffsFollowTheLiveTimelineAfterTruncate() = runBlocking {
         val databasePath = directory.resolve("sirix-data/database")
-        Files.createDirectories(databasePath.parent)
-        Databases.createJsonDatabase(DatabaseConfiguration(databasePath))
-        Databases.openJsonDatabase(databasePath).use { database ->
-            database.createResource(
-                ResourceConfiguration.newBuilder("resource")
-                    .storageType(StorageType.FILE_CHANNEL).useDeweyIDs(true).build()
-            )
-            database.beginResourceSession("resource").use { session ->
-                session.beginNodeTrx().use { writer ->
-                    writer.insertSubtreeAsFirstChild(
-                        JsonShredder.createStringReader("[\"bar\",\"baz\"]"), JsonNodeTrx.Commit.NO
-                    )
-                    writer.commit()
-                }
-                session.beginNodeTrx().use { writer ->
-                    assertTrue(writer.moveTo(2))
-                    writer.setStringValue("ORIGINAL-TIMELINE")
-                    writer.commit()
-                }
-            }
-        }
+        createTwoRevisions(databasePath)
 
         OfflineRestServer.withHttp(directory) { client, port ->
             val original = diff(client, port, true)
@@ -123,6 +109,84 @@ class DiffCacheIdentityHttpTest {
                 assertNewTimeline(diff(client, port, true))
             }
             assertEquals(computed, diff(client, port, true))
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource("true,true,true", "false,true,true", "true,false,true", "false,false,true",
+        "true,true,false", "false,true,false", "true,false,false", "false,false,false")
+    fun aResultCrossingTruncateIsNeverServedOrPublished(includeData: Boolean, cacheable: Boolean, reissue: Boolean) {
+        val databasePath = directory.resolve("database")
+        createTwoRevisions(databasePath)
+        Databases.openJsonDatabase(databasePath).use { database ->
+            database.beginResourceSession("resource").use { session ->
+                val handler = DiffHandler(directory, mock(AuthorizationProvider::class.java))
+                val cache = session.resourceConfig.resource.resolve("update-operations/diffFromRev1toRev2-enriched.json")
+                Files.deleteIfExists(cache.resolveSibling("diffFromRev1toRev2.json"))
+                var computations = 0
+                val resolve = {
+                    handler.diffForCurrentIncarnation(session, "database", "resource", 1, 2, includeData, cacheable) {
+                        val body = BasicJsonDiff("database").generateDiff(session, 1, 2, 0, Long.MAX_VALUE, includeData)
+                        computations++
+                        if (computations == 1) {
+                            assertTrue(body.contains("ORIGINAL-TIMELINE"))
+                            session.beginNodeTrx().use { writer -> writer.truncateTo(1) }
+                            if (reissue) {
+                                session.beginNodeTrx().use { writer ->
+                                    val internal = writer as InternalNodeTrx<*>
+                                    internal.setBulkInsertion(true)
+                                    assertTrue(writer.moveTo(2))
+                                    writer.setStringValue("NEW-TIMELINE")
+                                    writer.commit()
+                                    internal.setBulkInsertion(false)
+                                }
+                            }
+                        }
+                        body
+                    }
+                }
+                if (reissue) {
+                    assertNewTimeline(JsonObject(resolve()))
+                    assertEquals(2, computations, "FMT-218 discards the old result and recomputes once")
+                    if (includeData && cacheable) {
+                        val persisted = JsonObject(Files.readString(cache))
+                        assertTrue(persisted.toString().contains("NEW-TIMELINE"))
+                        assertFalse(persisted.toString().contains("ORIGINAL-TIMELINE"))
+                        assertEquals(ResourceConfiguration.formatIncarnationId(session.resourceConfig.incarnationId),
+                            persisted.getString("incarnation-id"))
+                    } else {
+                        assertFalse(Files.exists(cache))
+                    }
+                } else {
+                    assertThrows(RuntimeException::class.java) { resolve() }
+                    assertEquals(1, computations, "a removed revision pair must fail before recomputation")
+                    assertFalse(Files.exists(cache))
+                }
+            }
+        }
+    }
+
+    private fun createTwoRevisions(databasePath: Path) {
+        Files.createDirectories(databasePath.parent)
+        Databases.createJsonDatabase(DatabaseConfiguration(databasePath))
+        Databases.openJsonDatabase(databasePath).use { database ->
+            database.createResource(
+                ResourceConfiguration.newBuilder("resource")
+                    .storageType(StorageType.FILE_CHANNEL).useDeweyIDs(true).build()
+            )
+            database.beginResourceSession("resource").use { session ->
+                session.beginNodeTrx().use { writer ->
+                    writer.insertSubtreeAsFirstChild(
+                        JsonShredder.createStringReader("[\"bar\",\"baz\"]"), JsonNodeTrx.Commit.NO
+                    )
+                    writer.commit()
+                }
+                session.beginNodeTrx().use { writer ->
+                    assertTrue(writer.moveTo(2))
+                    writer.setStringValue("ORIGINAL-TIMELINE")
+                    writer.commit()
+                }
+            }
         }
     }
 

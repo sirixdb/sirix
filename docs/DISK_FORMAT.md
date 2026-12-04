@@ -757,6 +757,12 @@ Both rules also cover REST's `diffFromRev<old>toRev<new>-enriched.json` cache, w
 `incarnation-id` without the three integrity fields. REST validates its incarnation before reuse
 and strips the id from both compact and enriched responses. Temporary files remain untouched.
 Maintenance I/O failures, including directory iteration failures, never fail truncate or restore.
+Truncate installs its frontier and clears resource page caches before diff-cache maintenance.
+Diff admission and final publication use the existing resource commit lock, excluding the interval
+where the fresh id already exists but old data remains. Computation runs outside the lock; a changed
+id discards the result and permits one recomputation, failing if the pair no longer exists. This
+also covers cached, compact, filtered and shared results. Enriched publication streams the id into
+the temporary file without parsing the public response into a second operation tree.
 The removal is a cache
 invalidation only — a sidecar surviving a crash between the frontier publication and the removal is
 refused by its id.

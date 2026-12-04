@@ -18,6 +18,7 @@ import io.sirix.access.Databases.openJsonDatabase
 import io.sirix.access.Databases.openXmlDatabase
 import io.sirix.access.DatabasesInternals
 import io.sirix.access.ResourceConfiguration
+import io.sirix.access.trx.node.InternalResourceSession
 import io.sirix.api.Database
 import io.sirix.api.json.JsonNodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
@@ -35,6 +36,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import kotlin.concurrent.withLock
 
 /**
  * [LogWrapper] reference.
@@ -52,7 +54,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
          * as a computation completes, so the map only ever holds in-flight work (revisions are
          * immutable; the durable caching is done by the diff files themselves).
          */
-        private val inFlightDiffComputations = ConcurrentHashMap<String, CompletableFuture<String>>()
+        private val inFlightDiffComputations = ConcurrentHashMap<String, CompletableFuture<String?>>()
     }
 
     suspend fun handle(ctx: RoutingContext): Route {
@@ -121,95 +123,59 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                             .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.path)
                             .resolve("diffFromRev${firstRevisionNumber}toRev${secondRevisionNumber}.json")
 
-                        if (isConsecutive && !isFiltered) {
-                            // Pre-computed/cached diff files apply here. Concurrent identical
-                            // first-hits compute once instead of stampeding the recomputation.
-                            val incarnationId = resourceSession.resourceConfig.incarnationId
-                            val cacheKey =
-                                "$location/$databaseName/$resourceName/$incarnationId/$firstRevisionNumber/$secondRevisionNumber/$includeData"
-                            diffString = computeOncePerKey(cacheKey) {
+                        diffString = diffForCurrentIncarnation(
+                            resourceSession, databaseName, resourceName, firstRevisionNumber, secondRevisionNumber,
+                            includeData, isConsecutive && !isFiltered
+                        ) {
+                            if (isConsecutive && !isFiltered) {
                                 if (includeData) {
-                                    val enrichedDiffPath = diffPath.resolveSibling(
-                                        "diffFromRev${firstRevisionNumber}toRev${secondRevisionNumber}-enriched.json"
-                                    )
-                                    readValidPublicDiffFile(
-                                        enrichedDiffPath,
-                                        databaseName,
-                                        resourceName,
-                                        incarnationId,
-                                        firstRevisionNumber,
-                                        secondRevisionNumber
-                                    ) ?: run {
-                                        val enrichedDiff = computeEnrichedDiff(
+                                    computeEnrichedDiff(resourceSession, databaseName, resourceName,
+                                        firstRevisionNumber, secondRevisionNumber, diffPath)
+                                } else {
+                                    BasicJsonDiff(databaseName).generateDiff(resourceSession, firstRevisionNumber,
+                                        secondRevisionNumber, startNodeKeyAsLong, maxDepthAsLong, false)
+                                }
+                            } else if (isConsecutive && resourceSession.resourceConfig.areDeweyIDsStored
+                                && readValidSidecar(
+                                    diffPath,
+                                    resourceSession,
+                                    databaseName,
+                                    resourceName,
+                                    firstRevisionNumber,
+                                    secondRevisionNumber
+                                ) != null
+                            ) {
+                                // Consecutive revisions with filtering — filter the pre-computed
+                                // update operations (only usable if the diff file is intact).
+                                try {
+                                    resourceSession.beginNodeReadOnlyTrx(secondRevisionNumber).use { rtx ->
+                                        useUpdateOperations(
+                                            rtx,
                                             resourceSession,
+                                            startNodeKeyAsLong,
                                             databaseName,
                                             resourceName,
                                             firstRevisionNumber,
                                             secondRevisionNumber,
-                                            diffPath
-                                        )
-                                        writeDiffFileAtomically(enrichedDiffPath, enrichedDiff,
-                                            incarnationId)
-                                        enrichedDiff
-                                    }
-                                } else {
-                                    readPublicCompactSidecar(
-                                        diffPath,
-                                        resourceSession,
-                                        databaseName,
-                                        resourceName,
-                                        firstRevisionNumber,
-                                        secondRevisionNumber
-                                    ) ?: run {
-                                        // Missing (resource doesn't store diffs, or a crash hit
-                                        // before the file was written) or torn — recompute
-                                        // instead of failing the request.
-                                        // The commit sidecar has a stronger internal contract
-                                        // than this public diff. Do not replace a corrupt sidecar
-                                        // here with an integrity-less public document: the
-                                        // sidecar remains visibly invalid and rebuildable by its
-                                        // owning storage path.
-                                        BasicJsonDiff(databaseName).generateDiff(
-                                            resourceSession,
-                                            firstRevisionNumber,
-                                            secondRevisionNumber,
-                                            startNodeKeyAsLong,
                                             maxDepthAsLong,
-                                            false
+                                            includeData
                                         )
                                     }
-                                }
-                            }
-                        } else if (isConsecutive && resourceSession.resourceConfig.areDeweyIDsStored
-                            && readValidSidecar(
-                                diffPath,
-                                resourceSession,
-                                databaseName,
-                                resourceName,
-                                firstRevisionNumber,
-                                secondRevisionNumber
-                            ) != null
-                        ) {
-                            // Consecutive revisions with filtering — filter the pre-computed
-                            // update operations (only usable if the diff file is intact).
-                            diffString = try {
-                                resourceSession.beginNodeReadOnlyTrx(secondRevisionNumber).use { rtx ->
-                                    useUpdateOperations(
-                                        rtx,
+                                } catch (e: RuntimeException) {
+                                    // The sidecar is a rebuildable cache. It may have changed after
+                                    // validation, or a referenced fragment may no longer resolve.
+                                    logger.warn("Could not use internal diff sidecar $diffPath — recomputing.", e)
+                                    BasicJsonDiff(databaseName).generateDiff(
                                         resourceSession,
-                                        startNodeKeyAsLong,
-                                        databaseName,
-                                        resourceName,
                                         firstRevisionNumber,
                                         secondRevisionNumber,
+                                        startNodeKeyAsLong,
                                         maxDepthAsLong,
                                         includeData
                                     )
                                 }
-                            } catch (e: RuntimeException) {
-                                // The sidecar is a rebuildable cache. It may have changed after
-                                // validation, or a referenced fragment may no longer resolve.
-                                logger.warn("Could not use internal diff sidecar $diffPath — recomputing.", e)
+                            } else {
+                                // Non-consecutive revisions, or no (intact) pre-computed diff file.
                                 BasicJsonDiff(databaseName).generateDiff(
                                     resourceSession,
                                     firstRevisionNumber,
@@ -219,16 +185,6 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                                     includeData
                                 )
                             }
-                        } else {
-                            // Non-consecutive revisions, or no (intact) pre-computed diff file.
-                            diffString = BasicJsonDiff(databaseName).generateDiff(
-                                resourceSession,
-                                firstRevisionNumber,
-                                secondRevisionNumber,
-                                startNodeKeyAsLong,
-                                maxDepthAsLong,
-                                includeData
-                            )
                         }
                     } else {
                         // Diff is only implemented for JSON resources. Without this the XML branch
@@ -256,13 +212,68 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         return ctx.currentRoute()!!
     }
 
+    internal fun diffForCurrentIncarnation(
+        resourceSession: JsonResourceSession,
+        databaseName: String,
+        resourceName: String,
+        firstRevision: Int,
+        secondRevision: Int,
+        includeData: Boolean,
+        cacheable: Boolean,
+        compute: () -> String
+    ): String {
+        val session = resourceSession as InternalResourceSession<*, *>
+        val commitLock = session.commitLock
+        val diffPath = resourceSession.resourceConfig.resource
+            .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.path)
+            .resolve("diffFromRev${firstRevision}toRev${secondRevision}.json")
+        val enrichedPath = diffPath.resolveSibling("diffFromRev${firstRevision}toRev${secondRevision}-enriched.json")
+        for (attempt in 0..1) {
+            val incarnationId = commitLock.withLock {
+                session.assertAccess(firstRevision)
+                session.assertAccess(secondRevision)
+                resourceSession.resourceConfig.incarnationId
+            }
+            val resolve: () -> String? = {
+                val cached = if (!cacheable) null else if (includeData) {
+                    readValidPublicDiffFile(enrichedPath, databaseName, resourceName, incarnationId,
+                        firstRevision, secondRevision)
+                } else {
+                    readPublicCompactSidecar(diffPath, resourceSession, databaseName, resourceName,
+                        firstRevision, secondRevision)
+                }
+                val result = cached ?: compute()
+                commitLock.withLock {
+                    if (resourceSession.resourceConfig.incarnationId != incarnationId) {
+                        null
+                    } else {
+                        if (cacheable && includeData && cached == null) {
+                            writeDiffFileAtomically(enrichedPath, result, incarnationId)
+                        }
+                        result
+                    }
+                }
+            }
+            val result = if (cacheable) {
+                val key = "$location/$databaseName/$resourceName/$incarnationId/$firstRevision/$secondRevision/$includeData"
+                computeOncePerKey(key, resolve)
+            } else {
+                resolve()
+            }
+            if (result != null) {
+                return result
+            }
+        }
+        throw IllegalStateException("Resource history changed repeatedly while computing the diff")
+    }
+
     /**
      * Computes the diff for [key] once across concurrent identical requests: the first request
      * computes, the rest await its result. The entry is removed when the computation completes
      * (successfully or not), so the map cannot leak.
      */
-    private fun computeOncePerKey(key: String, compute: () -> String): String {
-        val future = CompletableFuture<String>()
+    private fun computeOncePerKey(key: String, compute: () -> String?): String? {
+        val future = CompletableFuture<String?>()
         val inFlight = inFlightDiffComputations.putIfAbsent(key, future)
         if (inFlight != null) {
             return try {
@@ -475,10 +486,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
      */
     private fun writeDiffFileAtomically(target: Path, content: String, incarnationId: Long) {
         try {
-            val document = JsonParser.parseString(content).asJsonObject
-            document.addProperty(JsonDiffSidecar.INCARNATION_ID_FIELD,
-                ResourceConfiguration.formatIncarnationId(incarnationId))
-            JsonDiffSidecar.writeAtomically(target, document.toString())
+            JsonDiffSidecar.writeAtomically(target, content, incarnationId)
         } catch (e: IOException) {
             logger.warn("Could not persist diff file $target — serving the computed diff anyway.", e)
         }
