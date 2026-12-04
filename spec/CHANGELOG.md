@@ -75,8 +75,9 @@
     requires evidence of ordered subtree equality, not merely equal ROLLING hashes.
   - [REST-309 to REST-311](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
     work, response-size and allocation budgets (computed pruning bounds require sufficient evidence;
-    work bounds include emitted records; necessary classification reads are allowed below capped
-    or collapsed records but sizing/serialization traversal is forbidden; width bounds exclude
+    work bounds include emitted records, necessary direct sibling-order comparisons and recovery
+    of omitted immediate-child counts; classification reads are allowed below capped or collapsed
+    records but traversal for descendant sizes is forbidden; width bounds exclude
     expanded non-retained scopes),
     concurrency and cancellation of diff computations,
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
