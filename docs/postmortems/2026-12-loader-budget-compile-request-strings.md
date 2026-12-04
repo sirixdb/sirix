@@ -129,8 +129,9 @@ default thresholds.
   what escape analysis removes in one compilation and not in another.
 - The class reads the JVM's `TieredCompilation` and `TieredStopAtLevel` and fails in a JVM that has
   a top tier, instead of measuring something else there.
-- Both budgets warm up without reading the counter and then assert every window: six for the
-  interval cycle (three at N, three at 2N), five passes for the parser.
+- The interval cycle warms up without reading the counter. The parser runs its measured helper
+  once and discards that warm-up figure. After warm-up, both budgets assert every window: six for
+  the interval cycle (three at N, three at 2N), five passes for the parser.
 - A control allocates one escaping object in a whole 2N window and requires the counter to show it,
   alone, and the budget to reject it.
 

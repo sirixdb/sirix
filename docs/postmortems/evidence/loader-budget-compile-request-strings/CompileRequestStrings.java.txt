@@ -8,7 +8,7 @@ import java.lang.management.ManagementFactory;
 public final class CompileRequestStrings {
   static volatile long sink;
 
-  // Never executed unless "resolve" is passed: 8 literals of 40 Latin-1 characters each.
+  // Never executed unless "resolve" is passed: 8 literals of 41 Latin-1 characters each.
   static String[] literals() {
     return new String[] {"literal-0000-aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "literal-0001-aaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "literal-0002-aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "literal-0003-aaaaaaaaaaaaaaaaaaaaaaaaaaaa",

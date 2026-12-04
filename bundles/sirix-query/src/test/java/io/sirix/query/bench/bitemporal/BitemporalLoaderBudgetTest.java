@@ -23,8 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The benchmark loader's budgets. The two that require exactly zero allocated bytes follow
- * CONV-306: they run in a JVM without a top-tier compiler, which
- * {@code :sirix-query:bitemporalLoaderAllocationTest} provides, and fail anywhere else.
+ * CONV-306: they require a JVM without a top-tier compiler, which
+ * {@code :sirix-query:bitemporalLoaderAllocationTest} provides.
  */
 final class BitemporalLoaderBudgetTest {
   private static final int REPLACEMENT_OPERATIONS = 40_000;
@@ -32,7 +32,7 @@ final class BitemporalLoaderBudgetTest {
   private static final int PARSER_PASSES = 5;
   /** HotSpot's top compilation tier: C2, or the JVMCI compiler in its place. */
   private static final int TOP_COMPILATION_TIER = 4;
-  /** No object is smaller on a 64-bit HotSpot JVM, whatever its header layout. */
+  /** A minimal object uses at most 16 bytes with the tested 64-bit HotSpot header layouts. */
   private static final long LARGEST_MINIMAL_OBJECT_BYTES = 16;
   private static volatile Object allocationSink;
 
