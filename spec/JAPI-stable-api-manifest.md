@@ -1285,9 +1285,8 @@ Source: [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/
 ```text
 [stable] public enum HashType
 [stable] enum ROLLING
-[stable] enum POSTORDER
 [stable] enum NONE
-[stable] public static HashType fromString(String string);
+[stable] public static HashType fromString(final String string);
 ```
 
 ### io.sirix.exception.SirixException

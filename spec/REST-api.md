@@ -289,12 +289,12 @@ from the stored counts when the resource has counts, and MUST NOT traverse to re
 ### REST-216 — Supported hash-kind creation parameter
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonCreate.kt); [XmlCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlCreate.kt); [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`components.parameters.hashType`
-- **Verified by:** [RestHashKindParameterConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestHashKindParameterConformanceTest.kt):`supportedKindIsPersisted` (omitted, NONE and ROLLING on both creation routes, enabled); the POSTORDER-removal cases of the same class are written ahead of the implementation and disabled until descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). **Planned:** RestHashKindParameterConformance. POSTORDER and an unknown value must return 400 naming `hashType`, the rejected value and both supported values. Run refusals with counts true, false and omitted, against absent and existing targets, including replacement and multipart creation. Assert no database, resource or temporary upload is created or changed, and that an existing target's content, history and settings remain unchanged after cold reopen. A subsequent supported request must succeed. The served and bundled OpenAPI schemas must declare exactly NONE and ROLLING, default NONE.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (CONF-111). The handlers and OpenAPI enum still accept POSTORDER at this baseline. Implementation and the schema edit are deferred to the implementation PR.
+- **Verified by:** [RestHashKindParameterConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestHashKindParameterConformanceTest.kt):`supportedKindIsPersisted` (omitted, NONE and ROLLING on both creation routes), `unsupportedKindAgainstAnAbsentTargetLeavesNothingBehind`, `unsupportedKindAgainstAnExistingTargetChangesNothing`, `bundledSchemaDomain`, `servedSchemaDomain`; the refusal and schema cases are enabled since descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). POSTORDER and an unknown value return 400 naming `hashType`, the rejected value and both supported values, with counts true, false and omitted, against absent and existing targets, including replacement and multipart creation. No database, resource or temporary upload is created or changed, and an existing target's content, history and settings are unchanged after cold reopen. A subsequent supported request succeeds. The served and bundled OpenAPI schemas declare exactly NONE and ROLLING, default NONE.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (CONF-111). The value is matched without regard to letter case, as before. The `descendantCounts` values exercised by the refusal cases are ignored by the server until REST-214 lands.
 
 Every resource-creation route accepting `hashType` MUST accept only NONE and ROLLING, defaulting
 to NONE. A request carrying `hashType=POSTORDER` or any other unsupported value MUST return 400
@@ -1062,7 +1062,6 @@ mechanism rather than the retired hash form:
 - A response-validation filter, final schema version and immutable 1.0 baseline are planned.
 - REST-214/215: the `descendantCounts` creation parameter, the counts-gated metadata field and their schema descriptions are decided and unimplemented.
 - REST-301 to REST-311: the diff-annotated read is specified and unimplemented. Exact sizes wait for CONF-110, the recorded and accumulated sources wait for the stale update-operations file fix (REST-308 note), and the default of `diffAccumulationMaxOperations` waits for the measurement of REST-311.
-- REST-216/CONF-111: POSTORDER refusal before creation side effects and the OpenAPI `hashType` enum `[NONE, ROLLING]` are decided; handlers and schema remain to be changed in the implementation PR.
 
 ## Traceability
 

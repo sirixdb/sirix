@@ -42,8 +42,7 @@ final class HashDefaultOffTest {
   void explicitHashKindStillWins() {
     assertSame(HashType.ROLLING,
         ResourceConfiguration.newBuilder("resource").hashKind(HashType.ROLLING).build().hashType);
-    assertSame(HashType.POSTORDER,
-        ResourceConfiguration.newBuilder("resource").hashKind(HashType.POSTORDER).build().hashType);
+    assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").hashKind(HashType.NONE).build().hashType);
   }
 
   /**
@@ -56,9 +55,9 @@ final class HashDefaultOffTest {
     assertSame(HashType.NONE, ResourceConfiguration.defaultHashType(null));
     assertSame(HashType.ROLLING, ResourceConfiguration.defaultHashType("ROLLING"));
     assertSame(HashType.ROLLING, ResourceConfiguration.defaultHashType("rolling"));
-    assertSame(HashType.POSTORDER, ResourceConfiguration.defaultHashType("POSTORDER"));
     assertSame(HashType.NONE, ResourceConfiguration.defaultHashType("NONE"));
     assertThrows(IllegalArgumentException.class, () -> ResourceConfiguration.defaultHashType("bogus"));
+    assertThrows(IllegalArgumentException.class, () -> ResourceConfiguration.defaultHashType("POSTORDER"));
     assertThrows(IllegalArgumentException.class, () -> ResourceConfiguration.defaultHashType(""));
     assertEquals("sirix.hashType", ResourceConfiguration.HASH_TYPE_PROPERTY);
   }

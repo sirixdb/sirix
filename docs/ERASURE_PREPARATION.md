@@ -26,10 +26,10 @@ the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
 also accept the legacy `-DhashType` override, which takes precedence over `sirix.hashType` there.
 REST still defaults to `NONE` unless its creation request explicitly supplies `hashType`.
 
-**Specified, implementation pending:** POSTORDER is removed for 1.0, by the maintainer's decision of
-2026-11-28. The supported kinds and refusal rules belong to
-[CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds); the enum and parser
-removal follows in a separate implementation PR.
+POSTORDER is removed for 1.0, by the maintainer's decision of 2026-11-28: the supported kinds are
+NONE and ROLLING. Every creation surface refuses any other value before it creates or changes
+anything, and resource settings that carry one are refused on read
+([CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds)).
 
 An **existing** resource with NONE or ROLLING is not affected and needs no migration. The hash kind
 is persisted in the resource settings and read back on open, so a store created with rolling hashes keeps them and keeps

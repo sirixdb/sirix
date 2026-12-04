@@ -206,8 +206,9 @@ public final class ResourceConfiguration {
   /**
    * Default node-hash kind for a newly created resource: {@link HashType#NONE}. Hashing is an
    * explicit choice — call {@link Builder#hashKind(HashType)} to maintain an incremental Merkle-tree
-   * hash ({@link HashType#ROLLING}) or a postorder hash. Override the default for a whole JVM with
-   * {@code -Dsirix.hashType=ROLLING}.
+   * hash ({@link HashType#ROLLING}), the only other supported kind (CONF-111). Override the default
+   * for a whole JVM with {@code -Dsirix.hashType=ROLLING}; an unsupported value fails this class's
+   * initialization, so no resource is created with a substituted default.
    *
    * <p>
    * An <em>existing</em> resource is unaffected: its hash kind is persisted in the resource settings
@@ -226,7 +227,8 @@ public final class ResourceConfiguration {
    *
    * @param property the property's value, or {@code null} when it is unset
    * @return {@link HashType#NONE} when the property is unset, else the named hash type
-   * @throws IllegalArgumentException if the property names no hash type
+   * @throws IllegalArgumentException if the property names no supported hash type; the message names
+   *         the rejected value and the supported kinds
    */
   static HashType defaultHashType(final String property) {
     return property == null
@@ -273,7 +275,7 @@ public final class ResourceConfiguration {
   public final VersioningType versioningType;
 
   /**
-   * Kind of integrity hash (rolling, postorder).
+   * Kind of node hash: {@link HashType#NONE} or {@link HashType#ROLLING} (CONF-111).
    */
   public final HashType hashType;
 
@@ -1058,7 +1060,7 @@ public final class ResourceConfiguration {
       final StorageType storage = StorageType.valueOf(jsonReader.nextString());
       // Hashing type.
       expectField(jsonReader, JSONNAMES[6], configFile);
-      final HashType hashing = HashType.valueOf(jsonReader.nextString());
+      final HashType hashing = parseHashKind(jsonReader.nextString(), configFile);
       // Hashing function identity — validated so a future function change is detectable. Legacy
       // configs stored LongHashFunction.xx3().toString(); both spellings mean XXH3.
       expectField(jsonReader, JSONNAMES[7], configFile);
@@ -1220,6 +1222,22 @@ public final class ResourceConfiguration {
         | IllegalAccessException | InvocationTargetException e) {
       throw new SirixIOException(e);
     }
+  }
+
+  /**
+   * Resolves the persisted hash kind. Its domain is exactly NONE and ROLLING (CONF-111): any other
+   * value, including a kind an earlier build wrote, is refused by name instead of being replaced by a
+   * default, and the document is left as it is.
+   */
+  private static HashType parseHashKind(final String name, final Path configFile) {
+    if (HashType.NONE.name().equals(name)) {
+      return HashType.NONE;
+    }
+    if (HashType.ROLLING.name().equals(name)) {
+      return HashType.ROLLING;
+    }
+    throw new SirixIOException(configFile + ": unsupported " + JSONNAMES[6] + " '" + name
+        + "' in the resource settings; the supported kinds are NONE and ROLLING");
   }
 
   public static void requireSupportedBinaryEncoding(final Path resource) {

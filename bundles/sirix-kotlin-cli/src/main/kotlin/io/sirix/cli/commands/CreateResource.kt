@@ -6,6 +6,7 @@ import io.sirix.access.User
 class CreateResource(options: io.sirix.cli.CliOptions, private val resourceNames: List<String>, private val user: User?) : CliCommand(options) {
 
     override fun execute() {
+        requireSupportedHashKind()
 
         val database = openDatabase(user)
 

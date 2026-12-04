@@ -181,12 +181,12 @@ stable signature; its documented contract changes from "0 when unavailable" to t
 ### JAPI-113 — Hash-kind API domain
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java):`fromString`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder.hashKind`
-- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [HashKindApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/HashKindApiConformanceTest.java). No enabled test is mapped yet. **Planned:** HashKindApiConformance. The public enum values must be exactly NONE and ROLLING. Compile and run a client that selects each through `Builder.hashKind`, creates JSON and XML resources and reads the persisted choice after cold reopen. `HashType.fromString` must return each supported kind and throw `IllegalArgumentException` for POSTORDER and an unknown name, naming the rejected input and both supported kinds. Parsing refusals must leave an existing resource unchanged and allow a subsequent supported creation. The frozen stable manifest must expose only the two supported constants.
-- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** CONF-111 records the maintainer's decision of 2026-11-28. POSTORDER remains in the enum and candidate manifest at this baseline. Their removal is pending implementation before the 1.0 API freeze.
+- **Verified by:** [HashKindApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/HashKindApiConformanceTest.java):`enumValuesAreExactlyNoneAndRolling`, `clientsCreateAndReopenWithEachKind`, `fromStringReturnsSupportedKinds`, `fromStringRefusesUnsupportedNames`, `refusalChangesNothingAndASupportedRetrySucceeds`, `manifestExposesOnlySupportedConstants`, enabled since descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). The public enum values are exactly NONE and ROLLING. A client selects each through `Builder.hashKind`, creates JSON and XML resources and reads the persisted choice after cold reopen. `HashType.fromString` returns each supported kind and throws `IllegalArgumentException` for POSTORDER and an unknown name, naming the rejected input and both supported kinds. Parsing refusals leave an existing resource unchanged and allow a subsequent supported creation. The stable manifest exposes only the two supported constants.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** CONF-111 records the maintainer's decision of 2026-11-28. POSTORDER is removed from the enum, its parser and the candidate manifest. The manifest itself is still a draft inventory (JAPI-101), so the frozen-artifact check of this requirement waits for that freeze.
 
 `HashType` MUST expose exactly NONE and ROLLING. `ResourceConfiguration.Builder.hashKind` MUST
 accept only these kinds and MUST NOT offer POSTORDER. `HashType.fromString("POSTORDER")` and
@@ -247,7 +247,6 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 - Conditional-write precondition method, precondition value type (incarnation id, revision) and precondition-failure exception for JAPI-111/TXN-311; the single-method shape, the three target kinds, the hash-independence and the error separation are decided, the descriptors are not.
 - Dispatcher registration/removal/resume signatures and timeout/queue configuration keys/ranges; view ownership, replay, exception/no-retry policy and 5-second/10,000 defaults are decided.
 - JAPI-112: add `ResourceConfiguration.Builder.descendantCounts(boolean)` and `ResourceConfiguration.hasDescendantCounts()` to the stable manifest with the implementation; the refusal behaviour of `getDescendantCount()` is decided.
-- JAPI-113/CONF-111: remove POSTORDER from `HashType` and its parsers, and drop `[stable] enum POSTORDER` from [the candidate manifest](JAPI-stable-api-manifest.md#iosirixaccesstrxnodehashtype) when the implementation lands, before the 1.0 API freeze.
 - Pin externally exposed query-library signatures and complete the expert support/deprecation window. Low-level page/storage/index/cursor internals are decided internal; no JPMS export lockdown is planned for 1.0.
 
 ## Traceability

@@ -133,11 +133,23 @@ public final class BasicXmlDBStore implements XmlDBStore {
      * {@link ResourceConfiguration#DEFAULT_HASH_TYPE} ({@link HashType#NONE} unless overridden with
      * {@code -Dsirix.hashType}), so node hashing is an explicit choice here as well — see that field
      * for why hashes are off by default. The {@code -DhashType} property keeps overriding it for this
-     * store only.
+     * store only. Both properties accept only NONE and ROLLING (CONF-111): an unsupported value in
+     * either one fails the builder, even where the other property would have decided the kind.
      */
-    private HashType hashType = System.getProperty("hashType") != null
-        ? HashType.fromString(System.getProperty("hashType"))
-        : ResourceConfiguration.DEFAULT_HASH_TYPE;
+    private HashType hashType = processHashType();
+
+    /**
+     * The hash kind the process properties select. The engine default is read first, so an unsupported
+     * {@code sirix.hashType} is refused here, before this store creates a database, instead of when the
+     * first resource configuration is built.
+     */
+    private static HashType processHashType() {
+      final HashType engineDefault = ResourceConfiguration.DEFAULT_HASH_TYPE;
+      final String override = System.getProperty("hashType");
+      return override == null
+          ? engineDefault
+          : HashType.fromString(override);
+    }
 
     /**
      * Determines the versioning type.

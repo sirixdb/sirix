@@ -51,7 +51,7 @@ public final class CountSteps {
   public static final int STREAMING = 3;
 
   /** Whether step 1 has landed: CONF-111, JAPI-113, REST-216. */
-  static final boolean STEP_1_LANDED = false;
+  static final boolean STEP_1_LANDED = true;
 
   /**
    * Whether step 2 has landed: CONF-110, FMT-501, JAPI-112, TXN-901, TXN-902, TXN-906, REST-214/215,

@@ -246,11 +246,23 @@ public final class BasicJsonDBStore implements JsonDBStore {
      * {@link ResourceConfiguration#DEFAULT_HASH_TYPE} ({@link HashType#NONE} unless overridden with
      * {@code -Dsirix.hashType}), so node hashing is an explicit choice here as well — see that field
      * for why hashes are off by default. The {@code -DhashType} property keeps overriding it for this
-     * store only.
+     * store only. Both properties accept only NONE and ROLLING (CONF-111): an unsupported value in
+     * either one fails the builder, even where the other property would have decided the kind.
      */
-    private HashType hashType = System.getProperty("hashType") != null
-        ? HashType.fromString(System.getProperty("hashType"))
-        : ResourceConfiguration.DEFAULT_HASH_TYPE;
+    private HashType hashType = processHashType();
+
+    /**
+     * The hash kind the process properties select. The engine default is read first, so an unsupported
+     * {@code sirix.hashType} is refused here, before this store creates a database, instead of when the
+     * first resource configuration is built.
+     */
+    private static HashType processHashType() {
+      final HashType engineDefault = ResourceConfiguration.DEFAULT_HASH_TYPE;
+      final String override = System.getProperty("hashType");
+      return override == null
+          ? engineDefault
+          : HashType.fromString(override);
+    }
 
     /**
      * Determines the versioning type.
@@ -734,6 +746,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
   private JsonDBCollection createCollectionWithLoader(final String collName,
       final @Nullable String optionalResourceName, final @Nullable InitialJsonLoader loader, final Object options,
       final @Nullable ProjectionSpec projection) {
+    // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
+    final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     try (var gate = MutationGate.acquireDatabase(dbPath)) {
@@ -760,7 +774,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         resourceName = "resource" + (database.listResources().size() + 1);
       }
 
-      final var resourceOptions = createResource(collName, options, database, resourceName);
+      createResource(collName, resourceOptions, database, resourceName);
 
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
@@ -848,13 +862,11 @@ public final class BasicJsonDBStore implements JsonDBStore {
     throw (T) failure;
   }
 
-  private Options createResource(final String collName, final Object options,
+  private void createResource(final String collName, final Options resourceOptions,
       final Database<JsonResourceSession> database, final String resourceName) {
-    final Options resourceOptions = OptionsFactory.createOptions(options, options());
     if (!database.createResource(ResourceConfigurations.create(resourceName, resourceOptions))) {
       MutationAuthorization.requireStore(collName, resourceName, true);
     }
-    return resourceOptions;
   }
 
   /**
@@ -930,13 +942,14 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   private JsonDBCollection createCollection(final String collName,
       final List<? extends Callable<JsonReader>> partitions, final Object options) {
+    // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
+    final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     try (var gate = MutationGate.acquireDatabase(dbPath)) {
       createDatabase(collName, dbConf);
       final var database = Databases.openJsonDatabase(dbConf.getDatabaseFile());
       databases.add(database);
-      final Options resourceOptions = OptionsFactory.createOptions(options, options());
       int numberOfResources = database.listResources().size();
       final var resourceNames = new ArrayList<String>(partitions.size());
       for (int i = 0; i < partitions.size(); i++) {
@@ -1038,14 +1051,15 @@ public final class BasicJsonDBStore implements JsonDBStore {
       return null;
     }
 
+    // Resolve the options ONCE for all resources of this call, and before the first side effect:
+    // a refused option creates nothing (CONF-111).
+    final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     try (var gate = MutationGate.acquireDatabase(dbPath)) {
       createDatabase(collName, dbConf);
       final var database = Databases.openJsonDatabase(dbConf.getDatabaseFile());
       databases.add(database);
-      // Resolve the options ONCE for all resources of this call.
-      final Options resourceOptions = OptionsFactory.createOptions(options, options());
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
       int i = database.listResources().size() + 1;

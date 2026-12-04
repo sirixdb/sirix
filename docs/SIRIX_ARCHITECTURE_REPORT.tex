@@ -1103,14 +1103,13 @@ On mutation the node's hash is recomputed and the change propagates up the ances
 to the root, forming a Merkle tree whose root digests the whole document. The payoff is
 \textbf{hash-guided diffing}: two revisions are compared by descending only into subtrees
 whose hashes differ, never deserialising unchanged nodes. This is the basis of the
-sub-millisecond semantic diff measured in Ch.~\ref{ch:eval}. The three modes differ in how
-much work the recompute does. \code{ROLLING} is a Horner-rule polynomial updated up the
+sub-millisecond semantic diff measured in Ch.~\ref{ch:eval}. There are two modes.
+\code{ROLLING} is a Horner-rule polynomial updated up the
 ancestor chain alone: each ancestor folds in the delta as
 $\text{hash} - \text{old}\cdot\textsc{prime} + \text{new}\cdot\textsc{prime}$
 (\textsc{prime} $= 77081$) and bumps its descendant count in the same pass, so a node's hash digests
 its own record and the aggregated hashes of its children.
-\code{POSTORDER} is heavier, re-reading every child on the path to the root (and, for XML, folding
-in attribute and namespace hashes). \code{NONE} disables hashing and additionally omits the hash and
+\code{NONE} disables hashing and additionally omits the hash and
 descendant-count fields from the record, trading hash-based change detection for about 13\,\% more
 commit throughput (measured, \S\ref{sec:w1}).
 
@@ -5566,7 +5565,7 @@ scalar inserts (\code{insertStringValueAs\ldots}, \code{insertNumberValueAs\ldot
 positions, bulk \code{insertSubtreeAsFirstChild(\ldots)}, \code{setStringValue}/\allowbreak\code{setObjectKeyName},
 \code{remove()}, and genuine \code{moveSubtreeTo\ldots}/\allowbreak\code{copySubtreeAs\ldots}. A resource's
 behaviour is fixed at creation by the \code{ResourceConfiguration} builder: \code{hashKind}
-(\code{ROLLING}/\allowbreak\code{POSTORDER}/\allowbreak\code{NONE}), \code{useDeweyIDs}, \code{versioningApproach} (default
+(\code{ROLLING}/\allowbreak\code{NONE}), \code{useDeweyIDs}, \code{versioningApproach} (default
 \code{SLIDING\_SNAPSHOT}), \code{maxNumberOfRevisionsToRestore}, \code{storageType},
 \code{byteHandlerPipeline}, \code{buildPathSummary}, \code{storeDiffs}, and \code{storeNodeHistory} (the
 change-tracking index of \S\ref{sec:changetracking}).
@@ -7775,7 +7774,7 @@ that matter for this report:
 storageType                   FILE_CHANNEL (default) · MEMORY_MAPPED · FILE · IN_MEMORY · IO_URING · S3
 versioningApproach            SLIDING_SNAPSHOT (default) · INCREMENTAL · DIFFERENTIAL · FULL
 maxNumberOfRevisionsToRestore the reconstruction window R for the snapshot strategies
-hashKind                      NONE (default) · ROLLING · POSTORDER
+hashKind                      NONE (default) · ROLLING
 useDeweyIDs                   store DeweyID labels                            (default off)
 buildPathSummary              maintain the path summary                       (default on)
 storeDiffs                    enable JSON revision-diff sidecars              (default on)
@@ -7934,7 +7933,7 @@ commitMessage, commitTimestamp         metadata attached to a write
 \begin{diagramS}
 nodeId                       the target node key
 insert                       ASFIRSTCHILD | ASRIGHTSIBLING | ASLEFTSIBLING   (XML adds REPLACE)
-hashType                     NONE | ROLLING | POSTORDER   (at creation; REST default NONE)
+hashType                     NONE | ROLLING               (at creation; REST default NONE)
 useDeweyIDs                  store DeweyID labels                            (at creation)
 maxNodes                     auto-commit threshold for a large load
 validFromPath, validToPath   the document paths carrying valid-time bounds
