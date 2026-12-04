@@ -74,6 +74,12 @@ public final class DiffReadWork {
     check();
   }
 
+  public void fileWritten() {
+    if (observer != null) {
+      observer.fileWritten();
+    }
+  }
+
   public void absentOperation(final int reads) {
     if (observer != null) {
       observer.absentOperation(reads);

@@ -11,7 +11,9 @@
   the REST handler also used ordered worker dispatch and coalesced identical requests behind a
   shared future. The comparison owned two immutable cursors, but closed them only on its normal
   completion path. Neither the worker nor the cursor traversal received a request cancellation
-  token. These mechanisms erroneously coupled independent read-only requests and their lifetimes.
+  token. Filtered/enriched commit-sidecar reads also validated and reopened the file, then
+  serialized fragments with untracked transactions. These mechanisms erroneously coupled
+  independent read-only requests and their lifetimes.
 - Why tests missed it: serial diff tests checked the flat response and cursor traversal cost,
   not independent simultaneous progress or the connection's lifetime; the hash skip could
   conceal long-running comparisons on small fixtures.
@@ -19,7 +21,9 @@
   completes other requests of both forms while one comparison remains held. Its cancellation
   case observes the close event, the remaining record-read budget and released readers; the
   accumulated arm also observes remaining sidecar file reads. Both cases passed with the feature condition enabled, including the accumulated-source
-  cancellation arm and the existing FMT-218 cache identity and reader-release cases.
+  cancellation arm and the existing FMT-218 cache identity and reader-release cases. The flat
+  sidecar path consumes one validated document and borrows its tracked reader for fragments;
+  cache publication occurs only after successful HTTP completion.
 - Lesson: a diff is a read-only request-owned computation. Never guard the comparison with a
   process- or resource-wide monitor or await another request's result; check cancellation on
   bounded cursor steps, including serialization, and release readers on every exit.
