@@ -39,9 +39,8 @@
   with `-XX:TieredStopAtLevel=1`
   ([CONV-306](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)).
   `allocationBudgetsRunWithoutATopTierCompiler` fails in the lane's former configuration and passes
-  in the new one; the two budgets now assert every post-warm-up window. The
-  [CONV-306 gap note](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)
-  tracks the remaining parser requirements. Evidence below.
+  in the new one; the two budgets now assert every post-warm-up window at N and 2N, with
+  unmeasured warm-up and same-helper allocation controls. Evidence below.
 - Lesson: attribute failing allocations with stacks before changing warm-up; follow the
   loader-specific [CONV-306 measurement contract](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets).
   See [Lessons](../LESSONS.md)
@@ -131,11 +130,42 @@ default thresholds.
   what escape analysis removes in one compilation and not in another.
 - The class reads the JVM's `TieredCompilation` and `TieredStopAtLevel` and fails in a JVM that has
   a top tier, instead of measuring something else there.
-- The interval cycle warms up without reading the counter. The parser runs its measured helper
-  once and discards that warm-up figure. After warm-up, both budgets assert every window: six for
-  the interval cycle (three at N, three at 2N), five passes for the parser.
-- A control allocates one escaping object in a whole 2N window and requires the counter to show it,
-  alone, and the budget to reject it.
+- Both budgets warm up without reading the counter and then assert every window: six for the
+  interval cycle (three at N, three at 2N), ten for the parser (five pairs at N and 2N). Parsing N
+  consumes one complete 4,776-event stream; 2N consumes two independent complete streams, both
+  prepared outside the measured window. Concatenating two inputs into one stream would violate
+  the ordering and cardinality contract.
+- Both helpers have a control that allocates one escaping object in a whole 2N window and requires
+  the counter to show it, alone, and the budget to reject it; their per-operation controls must
+  show a positive slope.
+
+## Parser follow-up: complete CONV-306 evidence
+
+The first repair asserted five parser passes of a single size, but discarded its warm-up
+counter reading and lacked parser-specific positive controls. The follow-up explicitly runs
+the same helper without either counter read, then measures five pairs of complete canonical
+streams. The two-stream window does not include fixture construction, assertions or closing
+the readers. Every stream's cardinality, final table, reusable payload and end-of-input are checked.
+
+The isolated Gradle task passed all nine tests, both with and without coverage: all ten parser
+windows read zero, the single-object control read 16 bytes and the per-event controls read 76,416
+and 152,832 bytes at N and 2N. JUnit executions on G1 with compile thresholds at 25 times and
+0.05 times (the latter without TLABs), and with compact object headers, also passed. In a disposable copy of the actual reader, an escaping `new byte[1]` on the
+33,440th invocation of `advance` passes the earlier parser test (which ends before that call)
+and fails the extended parser test at 2N with 24 bytes. Separately planting a one-byte array on
+the first event of the second stream in the test helper fails the 2N assertion (24 bytes).
+Neither plant is in the shipped code.
+
+There is no changed production code for PIT. Seven manual mutations of the parser harness
+were all rejected by its behavior assertions:
+
+| Mutation | Observable failure |
+|---|---|
+| Single-object control plants zero or two objects | control reads 0 or 32 bytes, not one minimal object |
+| 2N per-event control plants only one object | control reads 16 bytes against 76,416 at N; slope fails |
+| Second stream omitted | expected 9,552 parsed events, got 4,776 |
+| N or 2N zero assertion removed | `parserAllocationBudgetRequiresZeroInBothWindows` rejects the missing assertion |
+| Equal nonzero windows accepted | `parserAllocationBudgetRequiresZeroInBothWindows` rejects the equal nonzero pair |
 
 ## Reproduction
 

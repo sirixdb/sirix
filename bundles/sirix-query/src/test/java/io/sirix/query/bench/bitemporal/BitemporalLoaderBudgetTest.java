@@ -30,6 +30,7 @@ final class BitemporalLoaderBudgetTest {
   private static final int REPLACEMENT_OPERATIONS = 40_000;
   private static final int WINDOWS_PER_CONTROL = 6;
   private static final int PARSER_PASSES = 5;
+  private static final int PARSER_EVENTS = 4_776;
   /** HotSpot's top compilation tier: C2, or the JVMCI compiler in its place. */
   private static final int TOP_COMPILATION_TIER = 4;
   /** A minimal object uses at most 16 bytes with the tested 64-bit HotSpot header layouts. */
@@ -61,13 +62,40 @@ final class BitemporalLoaderBudgetTest {
     final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     bean.setThreadAllocatedMemoryEnabled(true);
     final long thread = Thread.currentThread().threadId();
-    // The declared warm-up: the measured helper over the same input, and its figure is not kept.
-    parseCanonicalInput(input, bean, thread);
+    // CONV-306 clauses 3–5: one full stream is N, two independent streams are 2N.
+    // Run the very same helper before opening any measurement window.
+    parseCanonicalInput(input, 2, 0, bean, thread, false);
     for (int pass = 0; pass < PARSER_PASSES; pass++) {
-      final long bytes = parseCanonicalInput(input, bean, thread);
-      System.out.println("BITEMPORAL_ALLOCATION parser pass=" + pass + " bytes=" + bytes);
-      assertEquals(0, bytes, "canonical parsing must not allocate per event");
+      final long bytesN = parseCanonicalInput(input, 1, 0, bean, thread, true);
+      final long bytes2N = parseCanonicalInput(input, 2, 0, bean, thread, true);
+      System.out.println(
+          "BITEMPORAL_ALLOCATION parser pass=" + pass + " operations=" + PARSER_EVENTS + " bytes=" + bytesN);
+      System.out.println(
+          "BITEMPORAL_ALLOCATION parser pass=" + pass + " operations=" + 2 * PARSER_EVENTS + " bytes=" + bytes2N);
+      assertParserAllocationBudget(bytesN, bytes2N);
     }
+    final long singleObjectBytes = parseCanonicalInput(input, 2, 1, bean, thread, true);
+    System.out.println("BITEMPORAL_ALLOCATION parser single-object control operations=" + 2 * PARSER_EVENTS + " bytes="
+        + singleObjectBytes);
+    assertTrue(singleObjectBytes > 0 && singleObjectBytes <= LARGEST_MINIMAL_OBJECT_BYTES,
+        "one escaping object must be counted alone in the 2N parser window");
+    assertThrows(AssertionError.class, () -> assertParserAllocationBudget(0, singleObjectBytes));
+
+    final long controlBytesN = parseCanonicalInput(input, 1, PARSER_EVENTS, bean, thread, true);
+    final long controlBytes2N = parseCanonicalInput(input, 2, 2 * PARSER_EVENTS, bean, thread, true);
+    System.out.println("BITEMPORAL_ALLOCATION parser per-event controls N=" + controlBytesN + " 2N=" + controlBytes2N);
+    assertTrue(controlBytes2N - controlBytesN >= PARSER_EVENTS,
+        "one escaping object per parsed event must produce a positive allocation slope");
+    assertNotNull(allocationSink, "the parser allocation control must publish its result");
+    assertThrows(AssertionError.class, () -> assertParserAllocationBudget(controlBytesN, controlBytes2N));
+  }
+
+  @Test
+  void parserAllocationBudgetRequiresZeroInBothWindows() {
+    assertParserAllocationBudget(0, 0);
+    assertThrows(AssertionError.class, () -> assertParserAllocationBudget(1, 1));
+    assertThrows(AssertionError.class, () -> assertParserAllocationBudget(1, 0));
+    assertThrows(AssertionError.class, () -> assertParserAllocationBudget(0, 1));
   }
 
   @Test
@@ -229,29 +257,63 @@ final class BitemporalLoaderBudgetTest {
   }
 
   /**
-   * Parses the whole input through one reader, checks its record window, and returns the bytes
-   * allocated.
+   * Prepare the input readers outside the window, run the parser helper, then check each complete
+   * stream. The warm-up runs that helper with neither counter read.
    */
-  private static long parseCanonicalInput(final String input, final ThreadMXBean bean, final long thread)
-      throws IOException {
-    try (BitemporalEventReader reader = new BitemporalEventReader(new StringReader(input), Tier.DEVELOPMENT)) {
-      final int[] payload = reader.payload;
-      final long bytes = parsingAllocatedBytes(reader, bean, thread);
-      assertSame(payload, reader.payload);
-      assertSame(BitemporalSchema.SUPPLIERS, reader.table);
-      assertEquals(4_776, reader.count());
-      reader.requireEnd();
+  private static long parseCanonicalInput(final String input, final int streams, final int escapingObjects,
+      final ThreadMXBean bean, final long thread, final boolean measured) throws IOException {
+    // Each stream must be a complete, valid SH1 stream; concatenating two would violate ordering
+    // and whole-stream cardinality. Prepare both readers outside the allocation window.
+    try (BitemporalEventReader first = new BitemporalEventReader(new StringReader(input), Tier.DEVELOPMENT);
+        BitemporalEventReader second = new BitemporalEventReader(new StringReader(input), Tier.DEVELOPMENT)) {
+      final BitemporalEventReader[] readers = streams == 1
+          ? new BitemporalEventReader[] {first}
+          : new BitemporalEventReader[] {first, second};
+      final int[] firstPayload = first.payload;
+      final int[] secondPayload = second.payload;
+      final long before = measured
+          ? bean.getThreadAllocatedBytes(thread)
+          : 0;
+      final int parsed = parseReaders(readers, escapingObjects);
+      final long bytes = measured
+          ? bean.getThreadAllocatedBytes(thread) - before
+          : 0;
+
+      assertEquals(streams * PARSER_EVENTS, parsed);
+      assertParsedStream(first, firstPayload);
+      if (streams == 2) {
+        assertParsedStream(second, secondPayload);
+      }
       return bytes;
     }
   }
 
-  private static long parsingAllocatedBytes(final BitemporalEventReader reader, final ThreadMXBean bean,
-      final long thread) throws IOException {
-    final long before = bean.getThreadAllocatedBytes(thread);
-    while (reader.advance()) {
-      // No Event, DOM, field-name, or table-name objects are created in this loop.
+  private static void assertParsedStream(final BitemporalEventReader reader, final int[] payload) {
+    assertSame(payload, reader.payload);
+    assertSame(BitemporalSchema.SUPPLIERS, reader.table);
+    assertEquals(PARSER_EVENTS, reader.count());
+    reader.requireEnd();
+  }
+
+  /**
+   * Parse all prepared streams; each of the first escapingObjects events also publishes an object.
+   */
+  private static int parseReaders(final BitemporalEventReader[] readers, final int escapingObjects) throws IOException {
+    int parsed = 0;
+    for (final BitemporalEventReader reader : readers) {
+      while (reader.advance()) {
+        if (parsed < escapingObjects) {
+          allocationSink = new Object();
+        }
+        parsed++;
+      }
     }
-    return bean.getThreadAllocatedBytes(thread) - before;
+    return parsed;
+  }
+
+  private static void assertParserAllocationBudget(final long bytesN, final long bytes2N) {
+    assertEquals(0, bytesN, "canonical parsing must allocate nothing at N events");
+    assertEquals(0, bytes2N, "canonical parsing must allocate nothing at 2N events");
   }
 
   /** The windows before the controls alternate N and 2N operations; CONV-306 asserts each of them. */
