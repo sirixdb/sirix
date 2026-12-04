@@ -18,9 +18,8 @@
 - Regression test: independent REST-310 `DiffReadConcurrencyTest`. Its held-comparison case
   completes other requests of both forms while one comparison remains held. Its cancellation
   case observes the close event, the remaining record-read budget and released readers; the
-  accumulated arm also observes remaining sidecar file reads. The held-comparison case passed
-  locally with the feature condition enabled for that selected method. Complete cancellation
-  acceptance, including its accumulated arm, depends on the recorded-source prerequisite.
+  accumulated arm also observes remaining sidecar file reads. Both cases passed with the feature condition enabled, including the accumulated-source
+  cancellation arm and the existing FMT-218 cache identity and reader-release cases.
 - Lesson: a diff is a read-only request-owned computation. Never guard the comparison with a
   process- or resource-wide monitor or await another request's result; check cancellation on
   bounded cursor steps, including serialization, and release readers on every exit.

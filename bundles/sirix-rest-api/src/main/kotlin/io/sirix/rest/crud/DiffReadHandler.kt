@@ -13,7 +13,7 @@ import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.withLock
@@ -92,6 +92,17 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
 
     private data class Result(val buffer: Buffer, val source: String)
 
+    /** Write the serializer's chunks into the actual HTTP response buffer, with no full-body copy. */
+    private class ResponseOutput : OutputStream() {
+        val buffer: Buffer = Buffer.buffer(8192)
+
+        override fun write(value: Int) { buffer.appendByte(value.toByte()) }
+
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            buffer.appendBytes(bytes, offset, length)
+        }
+    }
+
     private fun read(
         database: String, resource: String, nodeId: Long, rootSide: String, oldRevision: Int,
         newRevision: String?, newTimestamp: String?, first: Long?, firstOld: Boolean, last: Long?, lastOld: Boolean, maxLevel: Long,
@@ -122,13 +133,13 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
                             }
                             val source = DiffReadSource.select(session.resourceConfig, database, resource,
                                 incarnation, oldRevision, revision, accumulationLimit, work)
-                            val output = ByteArrayOutputStream()
+                            val output = ResponseOutput()
                             DiffReadSerializer(
                                 old, new, database, resource, nodeId, rootSide == "old",
                                 first ?: -1, firstOld, last ?: -1, lastOld,
                                 maxLevel, budget, runMin, pretty, output, work, source?.candidates
                             ).serialize()
-                            Result(Buffer.buffer(output.toByteArray()), source?.name ?: "computed")
+                            Result(output.buffer, source?.name ?: "computed")
                         } finally {
                             new.close()
                             work.readerClosed()

@@ -16,7 +16,7 @@ final class DiffReadJsonWriter {
   private boolean named;
 
   DiffReadJsonWriter(final OutputStream output, final boolean pretty) {
-    out = new JsonOutputSink.Utf8OutputSink(output);
+    out = new JsonOutputSink.Utf8OutputSink(output, JsonOutputSink.MAX_CAPACITY);
     this.pretty = pretty;
   }
 
