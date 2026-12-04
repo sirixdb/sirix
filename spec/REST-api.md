@@ -502,9 +502,9 @@ Subject to the cap and the budget of REST-306:
 
 - the scope root MUST be expanded;
 - any other retained node with at least one change entry strictly below it MUST be expanded;
-- any other retained node with no change entry strictly below it MUST NOT be expanded, and no
-  record strictly inside its subtree may be read to produce the response, except as REST-309
-  allows for a comparison without sufficient subtree-pruning evidence;
+- any other retained node with no change entry strictly below it MUST NOT be expanded; records
+  strictly inside its subtree MUST NOT be read solely for sizing or serialization. Reads required
+  to establish classification are governed by REST-309 clause 3;
 - the node of an `inserted` or `deleted` entry and both nodes of a `replaced` entry MUST NOT be
   expanded, unless the node is the scope root. Below a scope root that is not retained, no child
   record is expanded.
@@ -797,11 +797,16 @@ REST-308 establishes equality without descending. A matching ROLLING hash alone 
    accumulated sources and `8 × (E × (h + 1) + K + M) + 16` for the computed source when all
    unchanged subtrees collapsed by REST-303 are prunable. The `8 × M` allowance is for emitting
    the response records, not traversing their collapsed subtrees.
-3. **No read below a collapsed record.** No source reads a record strictly inside the subtree of
-   a collapsed record of the response. The one exception is the computed source,
-   which may read the subtree of a collapsed `unchanged` record when it lacks sufficient pruning
-   evidence under REST-308, whether or not hashes are stored. Sizes never justify a read: they come
-   from stored counts or are the lower bounds of REST-304.
+3. **No unnecessary read below a collapsed record.** No source reads a record strictly inside
+   the subtree of a collapsed response record solely for sizing or serialization. Reads necessary
+   to establish the exact endpoint classification and counts of REST-302 and REST-304 are
+   permitted within the applicable bounds of clauses 1, 2 and 4: these include computed endpoint
+   comparison and recorded-key and ancestor-path reads for the recorded and accumulated sources,
+   even when the depth cap or budget hides the resulting entries or the net effect is unchanged.
+   The computed source MUST still prune unchanged subtrees for which sufficient order-covering
+   evidence exists (REST-308); the recorded and accumulated sources MUST NOT traverse unrelated
+   subtrees. Sizes never justify a read: they come from stored counts or are the lower bounds
+   of REST-304.
 4. **Computed, without sufficient pruning evidence.** When the computed source cannot meet the
    prerequisites of clause 2, including on ROLLING resources, record reads MUST NOT exceed
    `4 × (n_old + n_new + M) + 16`, with `n_old` and `n_new` the numbers of records of the scope in
