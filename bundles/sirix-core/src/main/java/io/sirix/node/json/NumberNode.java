@@ -34,6 +34,7 @@ import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.api.visitor.JsonNodeVisitor;
 import io.sirix.api.visitor.VisitResult;
 import io.sirix.node.Bytes;
@@ -811,6 +812,54 @@ public final class NumberNode extends AbstractFlyweightNode
 
   public void setDescendantCount(final long descendantCount) {
     // Value nodes are leaf nodes - no-op
+  }
+
+  /** Copy a stored integral payload to caller-owned scratch without boxing. */
+  public byte readPrimitiveNumber(final long[] valueOut, final int index) {
+    Objects.checkIndex(index, valueOut.length);
+    if (page != null) {
+      final int payloadFieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NUMVAL_PAYLOAD) & 0xFF;
+      final long payloadStart = dataRegionStart + payloadFieldOff;
+      final byte tag = page.get(ValueLayout.JAVA_BYTE, payloadStart);
+      if (tag == INTEGER_WIRE_TAG) {
+        valueOut[index] = DeltaVarIntCodec.decodeSignedFromSegment(page, payloadStart + 1);
+        return PrimitiveNumberValue.INT;
+      }
+      if (tag == LONG_WIRE_TAG) {
+        valueOut[index] = DeltaVarIntCodec.decodeSignedLongFromSegment(page, payloadStart + 1);
+        return PrimitiveNumberValue.LONG;
+      }
+      return PrimitiveNumberValue.NONE;
+    }
+    if (!valueParsed) {
+      if (!metadataParsed) {
+        parseMetadataFields();
+      }
+      if (lazySource == null) {
+        return PrimitiveNumberValue.NONE;
+      }
+      final BytesIn<?> bytes = createBytesIn(valueOffset);
+      final byte tag = bytes.readByte();
+      if (tag == INTEGER_WIRE_TAG) {
+        valueOut[index] = DeltaVarIntCodec.decodeSigned(bytes);
+        return PrimitiveNumberValue.INT;
+      }
+      if (tag == LONG_WIRE_TAG) {
+        valueOut[index] = DeltaVarIntCodec.decodeSignedLong(bytes);
+        return PrimitiveNumberValue.LONG;
+      }
+      return PrimitiveNumberValue.NONE;
+    }
+    if (value instanceof Integer integerValue) {
+      valueOut[index] = integerValue.intValue();
+      return PrimitiveNumberValue.INT;
+    }
+    if (value instanceof Long longValue) {
+      valueOut[index] = longValue.longValue();
+      return PrimitiveNumberValue.LONG;
+    }
+    return PrimitiveNumberValue.NONE;
   }
 
   public Number getValue() {

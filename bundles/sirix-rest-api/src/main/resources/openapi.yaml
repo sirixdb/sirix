@@ -526,7 +526,8 @@ paths:
         of two JSON revisions, including deleted ghosts, endpoint change counts,
         collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
         is the depth cap from the scope root (1 returns only that root), and
-        `startNodeKey` and `lastChildKey` select an inclusive aggregated child range.
+        `startNodeKey`/`startNodeSide` and `lastChildKey`/`lastChildSide` select
+        an inclusive, side-qualified aggregated child range.
         The ordinary `maxChildren`, `numberOfNodes` and `nextTopLevelNodes` are refused.
       operationId: getResource
       parameters:
@@ -538,10 +539,18 @@ paths:
           in: query
           description: Revision in which nodeId is resolved; retained nodes are always returned from the new revision. Requires diffAgainst.
           schema: { type: string, enum: [old, new], default: new }
+        - name: startNodeSide
+          in: query
+          description: Side of the first aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise. On an ordinary read, defaults to new (the selected revision).
+          schema: { type: string, enum: [old, new] }
         - name: lastChildKey
           in: query
-          description: Inclusive last aggregated child for a diff read; requires startNodeKey and diffAgainst.
+          description: Inclusive last aggregated child for a diff read; requires startNodeKey and both bound sides.
           schema: { type: integer, format: int64, minimum: 0 }
+        - name: lastChildSide
+          in: query
+          description: Side of the last aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise.
+          schema: { type: string, enum: [old, new] }
         - name: changeBudget
           in: query
           description: Maximum number of change records in the diff response; hidden changes are counted in groups.
@@ -1366,10 +1375,14 @@ components:
         replacedBy: { type: integer, format: int64 }
         groupedChanges: { type: integer, format: int64, minimum: 1 }
         groupFirst: { type: integer, format: int64 }
+        groupFirstSide: { type: string, enum: [old, new] }
         groupLast: { type: integer, format: int64 }
+        groupLastSide: { type: string, enum: [old, new] }
         runLength: { type: integer, format: int64, minimum: 1 }
         runFirstKey: { type: integer, format: int64 }
+        runFirstSide: { type: string, enum: [new] }
         runLastKey: { type: integer, format: int64 }
+        runLastSide: { type: string, enum: [new] }
 
     DiffChangeCounts:
       type: object
@@ -1393,10 +1406,12 @@ components:
         new-revision: { type: integer, minimum: 2 }
         childRange:
           type: object
-          required: [firstChildKey, lastChildKey]
+          required: [firstChildKey, firstChildSide, lastChildKey, lastChildSide]
           properties:
             firstChildKey: { type: integer, format: int64 }
+            firstChildSide: { type: string, enum: [old, new] }
             lastChildKey: { type: integer, format: int64 }
+            lastChildSide: { type: string, enum: [old, new] }
         totalChanges: { type: integer, format: int64, minimum: 0 }
         totalChangeCounts:
           $ref: '#/components/schemas/DiffChangeCounts'

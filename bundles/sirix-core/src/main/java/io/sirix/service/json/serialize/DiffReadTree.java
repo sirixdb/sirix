@@ -3,12 +3,10 @@ package io.sirix.service.json.serialize;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
-import io.sirix.utils.ChildCounts;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Objects;
 
 /**
  * Endpoint oracle for REST-302 to REST-307. One compact preorder table owns the changed paths and
@@ -33,30 +31,43 @@ final class DiffReadTree {
   private final DiffReadWork work;
   private final DiffReadCandidates candidates;
   private final long maxLevel;
+  private final int runMin;
+  long rootRunLength;
+  long rootRunFirst;
+  long rootRunLast;
   private final ArrayList<DiffReadChildren> frames = new ArrayList<>();
+  private final DiffReadValues values = new DiffReadValues();
   final boolean withCounts;
+  private final boolean withChildCounts;
   private long[] rows = new long[STRIDE * 32];
   private int used;
   private boolean childRange;
   private long firstKey;
   private long lastKey;
+  private boolean firstOld;
+  private boolean lastOld;
 
   DiffReadTree(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final DiffReadWork work,
-      final DiffReadCandidates candidates, final long maxLevel) {
+      final DiffReadCandidates candidates, final long maxLevel, final int runMin) {
     this.oldReader = oldReader;
     this.newReader = newReader;
     this.work = work;
     this.candidates = candidates;
     this.maxLevel = maxLevel;
+    this.runMin = runMin;
     // At this format baseline a resource stores descendant counts exactly when
     // hashing is enabled. CONF-110 will decouple these settings.
     withCounts = newReader.getResourceSession().getResourceConfig().hashType != HashType.NONE;
+    withChildCounts = newReader.getResourceSession().getResourceConfig().storeChildCount();
   }
 
-  void build(final long nodeId, final boolean oldSide, final long firstChild, final long lastChild) {
+  void build(final long nodeId, final boolean oldSide, final long firstChild, final boolean firstOld,
+      final long lastChild, final boolean lastOld) {
     childRange = firstChild >= 0;
     firstKey = firstChild;
     lastKey = lastChild;
+    this.firstOld = firstOld;
+    this.lastOld = lastOld;
     final JsonNodeReadOnlyTrx side = oldSide
         ? oldReader
         : newReader;
@@ -157,11 +168,11 @@ final class DiffReadTree {
     position(reader, key);
     final NodeKind kind = reader.getKind();
     set(row, KIND, kind.ordinal());
-    final long childCount = container(kind)
-        ? ChildCounts.get(reader)
-        : 0;
+    final long childCount = childCount(reader, kind);
     set(row, CHILD_COUNT, childCount);
-    set(row, AGGREGATED_CHILDREN, childCount);
+    set(row, AGGREGATED_CHILDREN, childCount == 0
+        ? 0
+        : 1);
     if (withCounts) {
       final long size = container(kind)
           ? reader.getDescendantCount() + 1
@@ -177,11 +188,11 @@ final class DiffReadTree {
     long previousChildren = 0;
     if (retained) {
       position(oldReader, key);
-      previousChildren = container(kind)
-          ? ChildCounts.get(oldReader)
-          : 0;
+      previousChildren = childCount(oldReader, kind);
       set(row, OLD_CHILD_COUNT, previousChildren);
-      set(row, AGGREGATED_CHILDREN, Math.max(childCount, previousChildren));
+      set(row, AGGREGATED_CHILDREN, childCount == 0 && previousChildren == 0
+          ? 0
+          : 1);
       if (withCounts) {
         set(row, OLD_SIZE, container(kind)
             ? oldReader.getDescendantCount() + 1
@@ -196,16 +207,36 @@ final class DiffReadTree {
     // The only possible child-change evidence in the computed source is the
     // endpoint comparison. ROLLING equality is intentionally not a shortcut.
     // Recorded sources can supply the complete affected ancestor set instead.
-    final boolean mayHaveChanges = candidates == null || candidates.touches(key);
+    final boolean mayHaveChanges = candidates == null || candidates.affectsDescendants(key);
     final boolean needRootChildren = root && (maxLevel > 1 || childRange);
-    if ((childCount > 0 || previousChildren > 0) && (needRootChildren || retained && mayHaveChanges)) {
+    if (needRootChildren && !childRange && retained && !mayHaveChanges && childCount > runMin) {
+      // The entire unchanged child list is one run. Stored counts and its
+      // endpoint links give the record without enumerating the list.
+      rootRunLength = childCount;
+      rootRunFirst = newReader.getFirstChildKey();
+      rootRunLast = newReader.getLastChildKey();
+      // getLastChildKey currently moves to the last child and back.
+      work.position(rootRunLast);
+      work.position(key);
+    } else if ((childCount != 0 || previousChildren != 0) && (needRootChildren || retained && mayHaveChanges)) {
       final DiffReadChildren children = frame(depth);
       if (retained) {
-        children.match(oldReader, newReader, key, work);
+        if (candidates != null && !candidates.changesChildren(key)) {
+          children.same(newReader, key, work);
+        } else {
+          children.match(oldReader, newReader, key, work);
+        }
+        if (!withChildCounts) {
+          set(row, CHILD_COUNT, children.newCount());
+          set(row, OLD_CHILD_COUNT, children.oldCount());
+        }
       } else {
         children.inherited(reader, key, ghost
             ? DELETED
             : INSERTED, work);
+        if (!withChildCounts) {
+          set(row, CHILD_COUNT, children.newCount());
+        }
       }
       int first = 0;
       int last = children.size() - 1;
@@ -213,15 +244,16 @@ final class DiffReadTree {
         first = -1;
         last = -1;
         for (int i = 0; i < children.size(); i++) {
-          if (first < 0 && children.key(i) == firstKey) {
+          final boolean childOld = ghost(children.type(i));
+          if (children.key(i) == firstKey && childOld == firstOld) {
             first = i;
           }
-          if (children.key(i) == lastKey) {
+          if (children.key(i) == lastKey && childOld == lastOld) {
             last = i;
           }
         }
         if (first < 0 || last < first || children.type(first) == REPLACED_NEW || children.type(last) == REPLACED_OLD) {
-          throw new IllegalArgumentException("Invalid startNodeKey/lastChildKey range");
+          throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
         }
       }
       set(row, AGGREGATED_CHILDREN, last - first + 1);
@@ -256,13 +288,25 @@ final class DiffReadTree {
         used = row + 1;
       }
     } else if (root && childRange) {
-      throw new IllegalArgumentException("Invalid startNodeKey/lastChildKey range");
+      throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
     }
     if (retained && withCounts && !(root && childRange)) {
       set(row, DESCS, get(row, SIZE) - 1 + get(row, OLD_DESCENDANTS));
     }
     set(row, END, used);
     return row;
+  }
+
+  // A negative count is a nonempty container whose immediate count was
+  // omitted. Defer recovery until a record actually needs that metadata;
+  // matching already recovers it for any child list compared.
+  private long childCount(final JsonNodeReadOnlyTrx reader, final NodeKind kind) {
+    if (!container(kind) || !reader.hasFirstChild()) {
+      return 0;
+    }
+    return withChildCounts
+        ? reader.getChildCount()
+        : -1;
   }
 
   private void accumulate(final int row, final int child, final boolean retained) {
@@ -296,15 +340,7 @@ final class DiffReadTree {
   }
 
   private boolean changed(final NodeKind kind) {
-    if (kind.isFusedAnyNamed() && !Arrays.equals(oldReader.getNameBytes(), newReader.getNameBytes())) {
-      return true;
-    }
-    return switch (kind) {
-      case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> !Objects.equals(oldReader.getNumberValue(), newReader.getNumberValue());
-      case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> oldReader.getBooleanValue() != newReader.getBooleanValue();
-      case STRING_VALUE, OBJECT_NAMED_STRING -> !Arrays.equals(oldReader.getValueBytes(), newReader.getValueBytes());
-      default -> false;
-    };
+    return values.changed(kind, oldReader, newReader);
   }
 
   private void position(final JsonNodeReadOnlyTrx reader, final long key) {

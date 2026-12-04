@@ -36,8 +36,15 @@ internal class DiffReadHandler(private val location: Path) {
         require(rootSide == "old" || rootSide == "new") { "rootSide must be old or new" }
         val first = ctx.queryParam("startNodeKey").firstOrNull()?.let { requireLongParam("startNodeKey", it) }
         val last = ctx.queryParam("lastChildKey").firstOrNull()?.let { requireLongParam("lastChildKey", it) }
-        require((first == null) == (last == null) && (first == null || first >= 0 && last!! >= 0)) {
-            "startNodeKey and lastChildKey must specify a non-negative child range together"
+        val firstSide = ctx.queryParam("startNodeSide").firstOrNull()
+        val lastSide = ctx.queryParam("lastChildSide").firstOrNull()
+        val hasRange = first != null || last != null || firstSide != null || lastSide != null
+        if (hasRange) {
+            require(first != null && first >= 0 && last != null && last >= 0) {
+                "startNodeKey and lastChildKey must specify a non-negative child range together"
+            }
+            require(firstSide == "old" || firstSide == "new") { "startNodeSide must be old or new" }
+            require(lastSide == "old" || lastSide == "new") { "lastChildSide must be old or new" }
         }
         val maxLevel = ctx.queryParam("maxLevel").firstOrNull()?.let { requireLongParam("maxLevel", it) }
             ?: Long.MAX_VALUE
@@ -63,7 +70,7 @@ internal class DiffReadHandler(private val location: Path) {
                 observer?.workerStarted()
                 try {
                     read(database, resource, nodeId, rootSide, oldRevision, newRevision, newTimestamp,
-                        first, last, maxLevel, budget, runMin, pretty, work)
+                        first, firstSide == "old", last, lastSide == "old", maxLevel, budget, runMin, pretty, work)
                 } finally {
                     observer?.workerFinished()
                 }
@@ -83,7 +90,7 @@ internal class DiffReadHandler(private val location: Path) {
 
     private fun read(
         database: String, resource: String, nodeId: Long, rootSide: String, oldRevision: Int,
-        newRevision: String?, newTimestamp: String?, first: Long?, last: Long?, maxLevel: Long,
+        newRevision: String?, newTimestamp: String?, first: Long?, firstOld: Boolean, last: Long?, lastOld: Boolean, maxLevel: Long,
         budget: Int, runMin: Int, pretty: Boolean, work: DiffReadWork
     ): Buffer {
         val path = location.resolve(database)
@@ -108,7 +115,7 @@ internal class DiffReadHandler(private val location: Path) {
                         }
                         val output = ByteArrayOutputStream()
                         DiffReadSerializer(
-                            old, new, database, resource, nodeId, rootSide == "old", first ?: -1, last ?: -1,
+                            old, new, database, resource, nodeId, rootSide == "old", first ?: -1, firstOld, last ?: -1, lastOld,
                             maxLevel, budget, runMin, pretty, output, work
                         ).serialize()
                         Buffer.buffer(output.toByteArray())
@@ -129,11 +136,16 @@ internal class DiffReadHandler(private val location: Path) {
             "query", "maxChildren", "numberOfNodes", "nextTopLevelNodes",
             "start-revision", "end-revision", "start-revision-timestamp", "end-revision-timestamp"
         )
-        private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "changeBudget", "runMin")
+        private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", "changeBudget", "runMin")
 
         fun rejectWithoutDiff(ctx: RoutingContext) {
             for (parameter in DIFF_ONLY) {
                 require(ctx.queryParam(parameter).isEmpty()) { "$parameter requires diffAgainst" }
+            }
+            ctx.queryParam("startNodeSide").firstOrNull()?.let {
+                require(it == "new" && ctx.queryParam("startNodeKey").isNotEmpty()) {
+                    "startNodeSide on a plain read must be new and accompany startNodeKey"
+                }
             }
         }
     }

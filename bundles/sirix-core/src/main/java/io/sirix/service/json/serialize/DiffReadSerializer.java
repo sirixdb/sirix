@@ -37,22 +37,26 @@ public final class DiffReadSerializer {
   private final String resource;
   private final long first;
   private final long last;
+  private final boolean firstOld;
+  private final boolean lastOld;
   private final DiffReadTree tree;
   private final DiffReadDisplay display;
   private final DiffReadJsonWriter writer;
+  private final DiffReadValues values = new DiffReadValues();
 
   public DiffReadSerializer(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,
       final String database, final String resource, final long nodeId, final boolean oldSide, final long first,
-      final long last, final long maxLevel, final int budget, final int runMin, final boolean pretty,
-      final OutputStream output, final DiffReadWork work) {
-    this(oldReader, newReader, database, resource, nodeId, oldSide, first, last, maxLevel, budget, runMin, pretty,
-        output, work, null);
+      final boolean firstOld, final long last, final boolean lastOld, final long maxLevel, final int budget,
+      final int runMin, final boolean pretty, final OutputStream output, final DiffReadWork work) {
+    this(oldReader, newReader, database, resource, nodeId, oldSide, first, firstOld, last, lastOld, maxLevel, budget,
+        runMin, pretty, output, work, null);
   }
 
   public DiffReadSerializer(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,
       final String database, final String resource, final long nodeId, final boolean oldSide, final long first,
-      final long last, final long maxLevel, final int budget, final int runMin, final boolean pretty,
-      final OutputStream output, final DiffReadWork work, final DiffReadCandidates candidates) {
+      final boolean firstOld, final long last, final boolean lastOld, final long maxLevel, final int budget,
+      final int runMin, final boolean pretty, final OutputStream output, final DiffReadWork work,
+      final DiffReadCandidates candidates) {
     this.oldReader = Objects.requireNonNull(oldReader);
     this.newReader = Objects.requireNonNull(newReader);
     this.database = Objects.requireNonNull(database);
@@ -65,14 +69,21 @@ public final class DiffReadSerializer {
     }
     this.first = first;
     this.last = last;
+    this.firstOld = firstOld;
+    this.lastOld = lastOld;
     this.work = Objects.requireNonNull(work);
-    if (candidates == null) {
+    DiffReadCandidates affected = candidates;
+    if (affected == null) {
       work.comparison();
-    } else {
-      candidates.resolve(oldReader, newReader, work);
+      if (nodeId == 0 && first < 0) {
+        affected = DiffReadPageCandidates.tryBuild(oldReader, newReader, work);
+      }
     }
-    tree = new DiffReadTree(oldReader, newReader, work, candidates, maxLevel);
-    tree.build(nodeId, oldSide, first, last);
+    if (affected != null) {
+      affected.resolve(oldReader, newReader, work);
+    }
+    tree = new DiffReadTree(oldReader, newReader, work, affected, maxLevel, runMin);
+    tree.build(nodeId, oldSide, first, firstOld, last, lastOld);
     display = new DiffReadDisplay(tree, maxLevel, budget, runMin, work);
     writer = new DiffReadJsonWriter(Objects.requireNonNull(output), pretty);
   }
@@ -99,11 +110,15 @@ public final class DiffReadSerializer {
       if (type == DiffReadDisplay.RUN) {
         writer.field("runLength", display.get(row, DiffReadDisplay.LENGTH));
         writer.field("runFirstKey", display.get(row, DiffReadDisplay.FIRST));
+        writer.field("runFirstSide", "new");
         writer.field("runLastKey", display.get(row, DiffReadDisplay.LAST));
+        writer.field("runLastSide", "new");
       } else {
         writer.field("groupedChanges", display.changes(row));
         writer.field("groupFirst", display.get(row, DiffReadDisplay.FIRST));
+        writer.field("groupFirstSide", side(display.get(row, DiffReadDisplay.FIRST_OLD) != 0));
         writer.field("groupLast", display.get(row, DiffReadDisplay.LAST));
+        writer.field("groupLastSide", side(display.get(row, DiffReadDisplay.LAST_OLD) != 0));
       }
       writer.field("size", display.get(row, DiffReadDisplay.SIZE));
       writer.endObject();
@@ -141,7 +156,7 @@ public final class DiffReadSerializer {
       if (hash != 0) {
         writer.field("descendantCount", reader.getDescendantCount());
       }
-      writer.field("childCount", tree.get(source, CHILD_COUNT));
+      writer.field("childCount", childCount(reader, key, tree.get(source, CHILD_COUNT)));
     }
     common(row, type, change, tree.withCounts || !container);
     if (!ghost || contextRoot) {
@@ -151,7 +166,7 @@ public final class DiffReadSerializer {
       writer.field("oldSize", display.get(row, DiffReadDisplay.OLD_SIZE));
     }
     if (retained && container) {
-      writer.field("oldChildCount", tree.get(source, OLD_CHILD_COUNT));
+      writer.field("oldChildCount", childCount(oldReader, key, tree.get(source, OLD_CHILD_COUNT)));
     }
     if (display.get(row, DiffReadDisplay.COLLAPSED) != 0 && display.changes(row) > 0) {
       writer.field("groupedChanges", display.changes(row));
@@ -247,7 +262,7 @@ public final class DiffReadSerializer {
   private void value(final JsonNodeReadOnlyTrx reader, final NodeKind kind) throws IOException {
     switch (kind) {
       case STRING_VALUE, OBJECT_NAMED_STRING -> writer.string(reader.getValueBytes());
-      case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> writer.number(reader.getNumberValue());
+      case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> values.number(reader, writer);
       case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> writer.literal(reader.getBooleanValue()
           ? "true"
           : "false");
@@ -282,7 +297,9 @@ public final class DiffReadSerializer {
       writer.name("childRange");
       writer.object();
       writer.field("firstChildKey", first);
+      writer.field("firstChildSide", side(firstOld));
       writer.field("lastChildKey", last);
+      writer.field("lastChildSide", side(lastOld));
       writer.endObject();
     }
     writer.field("totalChanges", inserted + updated + deleted + replaced);
@@ -293,6 +310,12 @@ public final class DiffReadSerializer {
     writer.endObject();
   }
 
+  private static String side(final boolean old) {
+    return old
+        ? "old"
+        : "new";
+  }
+
   private void counts(final long inserted, final long updated, final long deleted, final long replaced)
       throws IOException {
     writer.object();
@@ -301,6 +324,24 @@ public final class DiffReadSerializer {
     writer.field("deleted", deleted);
     writer.field("replaced", replaced);
     writer.endObject();
+  }
+
+  private long childCount(final JsonNodeReadOnlyTrx reader, final long parent, final long stored) {
+    if (stored >= 0) {
+      return stored;
+    }
+    if (reader.getNodeKey() != parent) {
+      position(reader, parent);
+    }
+    long count = 0;
+    long child = reader.getFirstChildKey();
+    while (child >= 0) {
+      position(reader, child);
+      count++;
+      child = reader.getRightSiblingKey();
+    }
+    position(reader, parent);
+    return count;
   }
 
   private void position(final JsonNodeReadOnlyTrx reader, final long key) {

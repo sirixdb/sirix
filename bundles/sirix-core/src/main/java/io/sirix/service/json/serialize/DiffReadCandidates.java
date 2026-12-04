@@ -16,6 +16,7 @@ public final class DiffReadCandidates {
   private final LongOpenHashSet structuralKeys = new LongOpenHashSet();
   private final LongOpenHashSet touched = new LongOpenHashSet();
   private final LongOpenHashSet changedParents = new LongOpenHashSet();
+  private final LongOpenHashSet affectedAncestors = new LongOpenHashSet();
 
   /** Consume a validated step; callers must establish its identity and integrity first. */
   public void addStep(final JsonArray operations, final DiffReadWork work) {
@@ -48,9 +49,18 @@ public final class DiffReadCandidates {
     }
   }
 
-  private void structural(final long key) {
+  void structural(final long key) {
     keys.add(key);
     structuralKeys.add(key);
+  }
+
+  void childListChanged(final long parent) {
+    keys.add(parent);
+    changedParents.add(parent);
+  }
+
+  void updated(final long key) {
+    keys.add(key);
   }
 
   void resolve(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final DiffReadWork work) {
@@ -85,6 +95,7 @@ public final class DiffReadCandidates {
           break;
         }
         current = reader.getParentKey();
+        affectedAncestors.add(current);
         if (visited.contains(current)) {
           break;
         }
@@ -98,6 +109,10 @@ public final class DiffReadCandidates {
 
   boolean touches(final long key) {
     return touched.contains(key);
+  }
+
+  boolean affectsDescendants(final long key) {
+    return affectedAncestors.contains(key) || changedParents.contains(key);
   }
 
   boolean changesChildren(final long key) {

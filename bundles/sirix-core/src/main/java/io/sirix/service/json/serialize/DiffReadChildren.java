@@ -30,6 +30,7 @@ final class DiffReadChildren {
   private long[] replacements = new long[0];
   private byte[] types = new byte[0];
   private int size;
+  private boolean identicalOrder;
 
   DiffReadChildren() {
     oldPositions.defaultReturnValue(-1);
@@ -43,6 +44,16 @@ final class DiffReadChildren {
     return keys[index];
   }
 
+  int oldCount() {
+    return identicalOrder
+        ? newKeys.size()
+        : oldKeys.size();
+  }
+
+  int newCount() {
+    return newKeys.size();
+  }
+
   long replacement(final int index) {
     return replacements[index];
   }
@@ -53,12 +64,25 @@ final class DiffReadChildren {
 
   void match(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final long parent,
       final DiffReadWork work) {
+    identicalOrder = false;
     collect(oldReader, parent, oldKeys, work);
     collect(newReader, parent, newKeys, work);
     matchCollected(work);
   }
 
+  /** Recorded-key or page evidence establishes identical child order. */
+  void same(final JsonNodeReadOnlyTrx reader, final long parent, final DiffReadWork work) {
+    identicalOrder = true;
+    collect(reader, parent, newKeys, work);
+    ensureOutput(newKeys.size());
+    size = 0;
+    for (int i = 0; i < newKeys.size(); i++) {
+      append(newKeys.getLong(i), RETAINED, -1);
+    }
+  }
+
   void inherited(final JsonNodeReadOnlyTrx reader, final long parent, final byte type, final DiffReadWork work) {
+    identicalOrder = false;
     collect(reader, parent, newKeys, work);
     ensureOutput(newKeys.size());
     size = 0;

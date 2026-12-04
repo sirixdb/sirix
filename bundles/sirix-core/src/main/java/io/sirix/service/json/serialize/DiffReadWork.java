@@ -1,5 +1,7 @@
 package io.sirix.service.json.serialize;
 
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
@@ -88,6 +90,11 @@ public final class DiffReadWork {
     if (observer != null) {
       observer.readerClosed();
     }
+  }
+
+  /** Own an existing reader and observe the positionings made by a flat diff serializer. */
+  public JsonNodeReadOnlyTrx track(final JsonNodeReadOnlyTrx reader) {
+    return new DiffReadCursor(Objects.requireNonNull(reader), this);
   }
 
   public boolean isCancelled() {
