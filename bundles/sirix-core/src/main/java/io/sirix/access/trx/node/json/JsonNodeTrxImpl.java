@@ -3917,12 +3917,15 @@ final class JsonNodeTrxImpl extends
 
       final int newNameKey = storageEngineWriter.createNameKey(key, nameNamespaceKind);
 
+      // Install the stable cursor record in the modified page before touching its fields.
+      // On a sparse page it can still be bound to the complete page. setRecord detaches that
+      // read binding and retains this instance across the path-summary traversal below.
+      persistUpdatedRecord(node);
       nameNode.setLocalNameKey(newNameKey);
       nameNode.setName(renamed);
       nameNode.setPreviousRevision(storageEngineWriter.getRevisionToRepresent());
       if (container) {
         nodeReadOnlyTrx.setCurrentNode(node);
-        persistUpdatedRecord((DataRecord) node);
       }
 
       // Adapt path summary.
