@@ -54,7 +54,8 @@ final class JsonDiffSidecarRemovalTest {
     final Path updateOperations = updateOperations();
     for (int revision = 1; revision <= 4; revision++) {
       Files.writeString(updateOperations.resolve("diffFromRev" + revision + "toRev" + (revision + 1) + ".json"), "{}");
-      Files.writeString(updateOperations.resolve("diffFromRev" + revision + "toRev" + (revision + 1) + "-enriched.json"), "{}");
+      Files.writeString(
+          updateOperations.resolve("diffFromRev" + revision + "toRev" + (revision + 1) + "-enriched.json"), "{}");
     }
 
     JsonDiffSidecar.removeAbove(resource, 2);
@@ -80,11 +81,11 @@ final class JsonDiffSidecarRemovalTest {
   @DisplayName("FMT-218: an entry that is not a sidecar of this resource is left alone")
   void anEntryThatIsNotASidecarIsLeftAlone() throws IOException {
     final Path updateOperations = updateOperations();
-    final List<String> foreign = List.of("README.txt", "diffFromRev1toRev2.json.tmp", "diffFromRev1toRevX.json",
-        "diffFromRev1toRev.json", "diffFromRev1toRev9223372036854775808.json", "diffFromRev1.json", "toRev9.json",
-        "diffFromRev1toRev2.jsonx", "diffFromRev1toRev2-enriched.json.tmp",
-        "diffFromRev1toRev2-other.json", "diffFromRev1toRevX-enriched.json",
-        "diffFromRevXtoRev2.json", "diffFromRevtoRev2-enriched.json", "diffFromRev1toRev+2.json");
+    final List<String> foreign =
+        List.of("README.txt", "diffFromRev1toRev2.json.tmp", "diffFromRev1toRevX.json", "diffFromRev1toRev.json",
+            "diffFromRev1toRev9223372036854775808.json", "diffFromRev1.json", "toRev9.json", "diffFromRev1toRev2.jsonx",
+            "diffFromRev1toRev2-enriched.json.tmp", "diffFromRev1toRev2-other.json", "diffFromRev1toRevX-enriched.json",
+            "diffFromRevXtoRev2.json", "diffFromRevtoRev2-enriched.json", "diffFromRev1toRev+2.json");
     for (final String name : foreign) {
       Files.writeString(updateOperations.resolve(name), "{}");
     }
@@ -182,7 +183,9 @@ final class JsonDiffSidecarRemovalTest {
     for (final String suffix : List.of(".json", "-enriched.json")) {
       for (int revision = 1; revision <= 3; revision++) {
         final var document = new JsonObject();
-        document.addProperty("incarnation-id", revision == 1 ? "0000000000000001" : "0000000000000009");
+        document.addProperty("incarnation-id", revision == 1
+            ? "0000000000000001"
+            : "0000000000000009");
         document.addProperty("payload", "retained operations");
         Files.writeString(updateOperations.resolve("diffFromRev0toRev" + revision + suffix), document.toString());
       }
@@ -193,12 +196,14 @@ final class JsonDiffSidecarRemovalTest {
     JsonDiffSidecar.removeAbove(resource, 2, 1L, 2L);
 
     for (final String suffix : List.of(".json", "-enriched.json")) {
-      final JsonObject retained = JsonParser.parseString(
-          Files.readString(updateOperations.resolve("diffFromRev0toRev1" + suffix))).getAsJsonObject();
+      final JsonObject retained =
+          JsonParser.parseString(Files.readString(updateOperations.resolve("diffFromRev0toRev1" + suffix)))
+                    .getAsJsonObject();
       assertEquals("0000000000000002", retained.get("incarnation-id").getAsString());
       assertEquals("retained operations", retained.get("payload").getAsString());
-      final JsonObject foreign = JsonParser.parseString(
-          Files.readString(updateOperations.resolve("diffFromRev0toRev2" + suffix))).getAsJsonObject();
+      final JsonObject foreign =
+          JsonParser.parseString(Files.readString(updateOperations.resolve("diffFromRev0toRev2" + suffix)))
+                    .getAsJsonObject();
       assertEquals("0000000000000009", foreign.get("incarnation-id").getAsString(),
           "a stale survivor of an earlier incarnation must never be blessed");
       assertFalse(Files.exists(updateOperations.resolve("diffFromRev0toRev3" + suffix)));
@@ -216,7 +221,7 @@ final class JsonDiffSidecarRemovalTest {
 
   private static boolean listingFails(final Path directory) {
     try (final var entries = Files.newDirectoryStream(directory)) {
-      entries.iterator().hasNext();
+      final boolean unused = entries.iterator().hasNext();
       return false;
     } catch (final IOException expected) {
       return true;

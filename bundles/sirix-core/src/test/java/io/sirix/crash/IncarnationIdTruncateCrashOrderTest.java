@@ -163,7 +163,8 @@ final class IncarnationIdTruncateCrashOrderTest {
     try {
       Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
       try (final var database = Databases.openJsonDatabase(databasePath)) {
-        database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
+        database.createResource(
+            ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
         try (final var session = database.beginResourceSession(RESOURCE);
             final var contender = Executors.newSingleThreadExecutor()) {
           try (final var writer = session.beginNodeTrx()) {
@@ -175,8 +176,8 @@ final class IncarnationIdTruncateCrashOrderTest {
             writer.setNumberValue(2);
             writer.commit();
           }
-          final Path cache = session.getResourceConfig().getResource()
-                                    .resolve("update-operations/diffFromRev1toRev2-enriched.json");
+          final Path cache =
+              session.getResourceConfig().getResource().resolve("update-operations/diffFromRev1toRev2-enriched.json");
           Files.writeString(cache, "{\"incarnation-id\":\""
               + ResourceConfiguration.formatIncarnationId(session.getResourceConfig().getIncarnationId()) + "\"}");
           final long ending = session.getResourceConfig().getIncarnationId();
