@@ -161,10 +161,9 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                                             includeData
                                         )
                                     }
-                                } catch (e: RuntimeException) {
+                                } catch (_: RuntimeException) {
                                     // The sidecar is a rebuildable cache. It may have changed after
                                     // validation, or a referenced fragment may no longer resolve.
-                                    logger.warn("Could not use internal diff sidecar $diffPath — recomputing.", e)
                                     BasicJsonDiff(databaseName).generateDiff(
                                         resourceSession,
                                         firstRevisionNumber,

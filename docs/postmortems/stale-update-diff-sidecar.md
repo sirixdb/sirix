@@ -46,6 +46,24 @@
   suites asserted on pages, beacons, catalogues and the incarnation id but never on the diff a later
   reissued revision serves. No test crossed the two. The existing reader *did* validate identity,
   which made the gap easy to overlook: the check was complete for the identity it knew about.
+- CI follow-up: the changed-source PIT lane could not select the offline REST regression because
+  `DiffCacheIdentityHttpTest` does not match `DiffHandler` by name and the package exceeds the
+  bounded fallback. Core analysis completed, but REST was unmapped. An explicit CONV-204
+  association now selects that existing behavior suite for every class emitted by `DiffHandler.kt`.
+  `AssociationTest.test_diff_handler_selects_the_offline_cache_identity_contract` asserts the
+  emitted PIT test scope against that FMT-218 contract. Run it with `python3 -B -m unittest
+  discover -s .github/scripts/tests -p 'test_pr_mutation_dispositions.py' -k
+  test_diff_handler_selects_the_offline_cache_identity_contract`: it fails without the association
+  and passes with it. The first complete REST PIT report then exposed missing FMT-218 assertions:
+  filtered cache eligibility and fallback, separate concurrent filters, bounded retry, readable
+  revision admission, cross-thread writer progress and reader release before session retirement.
+  These now run in the same offline suite; its no-Dewey subtree work bound uses the existing
+  replay diagnostics, enabled in the REST test forks. The retention-refusal case injects the
+  engine's documented exception at the session boundary while retaining the real cache and handler.
+  Run `./gradlew :sirix-rest-api:offlineTest --tests io.sirix.rest.crud.DiffCacheIdentityHttpTest`.
+  The optional filtered-fallback warning was removed; fallback still returns the computed diff.
+  Nine remaining compiler-generated null assertions have exact CONV-201 dispositions naming their
+  non-null JDK or engine producers, rather than tests for impossible null results.
 - Regression test: `io.sirix.diff.JsonDiffSidecarIdentityTest` (14 cases),
   `io.sirix.budget.JsonDiffSidecarIdentityWorkBudgetTest` and
   `io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest`; the review follow-ups above are

@@ -2005,3 +2005,104 @@ JsonDiffSidecarRemovalTest#aDirectoryTheRemovalCannotReadDoesNotFailTheOperation
 update-operations unreadable through POSIX permissions, assumes the listing really fails so the
 case cannot pass vacuously, and requires that the sidecar survive and the caller not be failed. No
 result, error, persisted state, allocation, IO or traversal differs."""
+
+# FMT-218: exact Kotlin-generated assertions with non-null JDK/engine producers.
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "diffForCurrentIncarnation$io_sirix_sirix_rest_api"
+descriptor = "(Lio/sirix/api/json/JsonResourceSession;Ljava/lang/String;Ljava/lang/String;IIZZLkotlin/jvm/functions/Function0;)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [64]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 admission: InternalResourceSession.getCommitLock returns the initialized shared resource lock, never null. This compiler-generated check only asserts that existing non-null reference before Lock.lock. Removing it changes no admitted result, exception, lock ownership, allocation, storage/cache IO or traversal."
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "diffForCurrentIncarnation$lambda$1"
+descriptor = "(ZZLio/sirix/rest/crud/DiffHandler;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;JIILjava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Lkotlin/jvm/functions/Function0;Ljava/util/concurrent/locks/Lock;)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [15]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 enriched-cache read: enrichedPath is the result of Path.resolveSibling on the non-null configured resource path with a literal filename. The JDK returns a Path or throws, never null. Removing this generated assertion changes no cache selection, identity validation, result, failure, allocation, IO or traversal."
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "diffForCurrentIncarnation$lambda$1"
+descriptor = "(ZZLio/sirix/rest/crud/DiffHandler;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;JIILjava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Lkotlin/jvm/functions/Function0;Ljava/util/concurrent/locks/Lock;)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [33]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 compact-cache read: diffPath comes from Path.resolve on the resource path and a literal revision-pair filename. Path.resolve returns a non-null Path or throws. This assertion cannot reject an admitted request; removing it changes no cache validation, result, error, allocation, IO or traversal."
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "diffForCurrentIncarnation$lambda$1"
+descriptor = "(ZZLio/sirix/rest/crud/DiffHandler;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;JIILjava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Lkotlin/jvm/functions/Function0;Ljava/util/concurrent/locks/Lock;)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [64]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 publication: the captured commitLock is the initialized shared resource lock already acquired and released during admission. It is an immutable non-null reference. This generated assertion has no failing admitted input; removing it changes no lock ownership, publication, result, exception, allocation, IO or traversal."
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "diffForCurrentIncarnation$lambda$1"
+descriptor = "(ZZLio/sirix/rest/crud/DiffHandler;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;JIILjava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Lkotlin/jvm/functions/Function0;Ljava/util/concurrent/locks/Lock;)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [99]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 enriched-cache publication: enrichedPath is the same immutable non-null Path.resolveSibling result used for the cache probe. The JDK path factory cannot return null. Removing this generated assertion changes no temporary-file publication, identity stamp, public result, failure, allocation, IO or traversal."
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "handle$lambda$0$0$0$2"
+descriptor = "(ZZZLio/sirix/rest/crud/DiffHandler;Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;IILjava/nio/file/Path;JJ)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [23]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 enriched computation: the captured diffPath is the non-null Path.resolve result constructed before invoking diffForCurrentIncarnation. That JDK producer returns a Path or throws. This generated assertion cannot fail for an admitted request; omitting it changes no enrichment, fallback, result, error, allocation, IO or traversal."
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "handle$lambda$0$0$0$2"
+descriptor = "(ZZZLio/sirix/rest/crud/DiffHandler;Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;IILjava/nio/file/Path;JJ)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [54]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 compact computation: BasicJsonDiff.generateDiff returns JsonDiffSerializer.serialize, which returns its constructed JSON document string or throws. No successful call returns null. Removing this generated result assertion preserves the same diff bytes, exception, cache behavior, allocation, IO and traversal."
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "handle$lambda$0$0$0$2"
+descriptor = "(ZZZLio/sirix/rest/crud/DiffHandler;Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;IILjava/nio/file/Path;JJ)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [73]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 filtered-cache validation: this is another use of the immutable diffPath produced by Path.resolve before the callback was created. The JDK producer returns a non-null Path or throws. Removing the generated assertion changes no validation, fallback, filtered result, error, allocation, IO or traversal."
+
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "handle$lambda$0$0$0$2"
+descriptor = "(ZZZLio/sirix/rest/crud/DiffHandler;Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;IILjava/nio/file/Path;JJ)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [122]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
+justification = "FMT-218 filtered-cache reader: JsonResourceSession.beginNodeReadOnlyTrx returns a newly constructed reader or throws an admission/construction exception. It never successfully returns null. This generated assertion checks that exact Java result before useUpdateOperations. Omitting it changes no reader ownership or release, filtering, response, error, allocation, IO or traversal."
