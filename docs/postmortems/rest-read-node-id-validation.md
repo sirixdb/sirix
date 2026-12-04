@@ -45,7 +45,8 @@
   revision; the first failure is a 404, so nothing is serialized and no ETag is written.
 - `moveToOrNotFound` throws `HttpException(404)`. This also turns the query path's and the
   update and delete paths' unknown-key 500 into the documented 404. The missing `If-Match`
-  half of [#1386](https://github.com/sirixdb/sirix/issues/1386) is unchanged.
+  half of [#1386](https://github.com/sirixdb/sirix/issues/1386) was fixed separately; see
+  [Missing If-Match answered 500](missing-if-match-server-error.md).
 - The ETag helpers use `moveToOrNotFound` instead of an unchecked `moveTo`, so they can never
   hash another position even if a future caller skips the pre-check.
 - `HEAD` checks the key whether or not the resource keeps hashes.

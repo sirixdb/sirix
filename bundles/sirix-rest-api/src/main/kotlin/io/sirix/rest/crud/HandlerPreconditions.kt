@@ -8,7 +8,7 @@ import io.vertx.ext.web.handler.HttpException
 
 /**
  * Shared parse-and-precondition helpers for the REST handlers. Error status mapping belongs
- * to RequestFailureHandling; REST-204 records the missing-header mapping gap.
+ * to RequestFailureHandling; REST-218 states the missing-header mapping.
  */
 
 /** Parse-or-400 for integer params. */
@@ -36,6 +36,13 @@ fun requireSubtreeNodeId(ctx: RoutingContext): Long? {
 }
 
 /**
+ * A request omitted the precondition header its target requires (REST-218). A dedicated type so
+ * the failure mapping can answer 400 for exactly this client error and leave every other
+ * IllegalStateException a 500.
+ */
+class MissingPreconditionException(message: String) : RuntimeException(message)
+
+/**
  * Optimistic-concurrency precondition shared by the update and delete paths: the standard
  * "If-Match" header (preferred) or the legacy request-"ETag" header must carry the node hash
  * (RFC 7232 quotes are stripped). Callers gate on hashType/document-root themselves — see the
@@ -44,7 +51,7 @@ fun requireSubtreeNodeId(ctx: RoutingContext): Long? {
 fun checkNodeHashPrecondition(ctx: RoutingContext, actualHash: Long) {
     val rawHash = ctx.request().getHeader("If-Match")
         ?: ctx.request().getHeader(HttpHeaders.ETAG)
-        ?: throw IllegalStateException("Hash code is missing in If-Match (or legacy ETag) HTTP-Header.")
+        ?: throw MissingPreconditionException("Hash code is missing in If-Match (or legacy ETag) HTTP-Header.")
     val hashCode = rawHash.trim().removeSurrounding("\"")
 
     if (actualHash != (hashCode.toLongOrNull()
