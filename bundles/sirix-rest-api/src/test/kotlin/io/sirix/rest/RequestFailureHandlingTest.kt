@@ -2,6 +2,7 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.brackit.query.atomic.QNm
+import io.sirix.rest.crud.MissingPreconditionException
 import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.params.ParameterizedTest
@@ -155,6 +156,50 @@ class RequestFailureHandlingTest {
                         "database names must not contain path separators",
                         response.bodyAsJsonObject().getString("message")
                     )
+                    testContext.completeNow()
+                }
+            } catch (t: Throwable) {
+                testContext.failNow(t)
+            }
+        }
+    }
+
+    /**
+     * REST-218 maps exactly one dedicated type to 400. A plain IllegalStateException — the type
+     * the missing-header failure used to be — is an internal failure and stays a 500 with the
+     * generic message, so the mapping does not turn genuine server errors into client errors.
+     */
+    @Test
+    @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
+    @DisplayName("Only the dedicated precondition type is a 400: IllegalStateException stays a 500")
+    fun missingPreconditionIs400WhileIllegalStateStays500(vertx: Vertx, testContext: VertxTestContext) {
+        val router = Router.router(vertx)
+        val scope = CoroutineScope(vertx.dispatcher())
+        router.get("/missing").coroutineHandler(scope) {
+            throw MissingPreconditionException("Hash code is missing in If-Match (or legacy ETag) HTTP-Header.")
+        }
+        router.get("/internal").coroutineHandler(scope) {
+            throw IllegalStateException("Hash code is missing in If-Match (or legacy ETag) HTTP-Header.")
+        }
+        router.route().failureHandler(routerFailureHandler())
+
+        GlobalScope.launch(vertx.dispatcher()) {
+            try {
+                val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
+                val client = WebClient.create(vertx)
+
+                val missing = client.get(server.actualPort(), "localhost", "/missing").send().coAwait()
+                val internal = client.get(server.actualPort(), "localhost", "/internal").send().coAwait()
+                testContext.verify {
+                    assertEquals(400, missing.statusCode())
+                    assertEquals(400, missing.bodyAsJsonObject().getInteger("statusCode"))
+                    assertEquals(
+                        "Hash code is missing in If-Match (or legacy ETag) HTTP-Header.",
+                        missing.bodyAsJsonObject().getString("message")
+                    )
+                    assertEquals(500, internal.statusCode())
+                    assertEquals(500, internal.bodyAsJsonObject().getInteger("statusCode"))
+                    assertEquals("Internal server error", internal.bodyAsJsonObject().getString("message"))
                     testContext.completeNow()
                 }
             } catch (t: Throwable) {
