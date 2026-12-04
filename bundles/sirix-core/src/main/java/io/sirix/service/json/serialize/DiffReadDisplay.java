@@ -207,7 +207,7 @@ final class DiffReadDisplay {
       final int first = source;
       long length = 0;
       do {
-        length++;
+        length += Math.max(1, tree.get(source, DiffReadTree.RUN_LENGTH));
         source = tree.end(source);
       } while (source < end && unchanged(source));
       if (length > runMin) {
@@ -236,9 +236,13 @@ final class DiffReadDisplay {
       if ((child & 1023) == 0) {
         work.check();
       }
-      set(row, LAST, tree.get(child, KEY));
+      final long compressedLength = tree.get(child, DiffReadTree.RUN_LENGTH);
+      final long length = Math.max(1, compressedLength);
+      set(row, LAST, compressedLength == 0
+          ? tree.get(child, KEY)
+          : tree.get(child, DiffReadTree.RUN_LAST));
       set(row, LAST_OLD, tree.get(child, DiffReadTree.GHOST));
-      increment(row, LENGTH, 1);
+      increment(row, LENGTH, length);
       final byte change = tree.change(child);
       final boolean ghost = DiffReadTree.ghost(change);
       increment(row, COUNT_INSERTED, tree.get(child, INSERTS) + (change == INSERTED
@@ -263,8 +267,8 @@ final class DiffReadDisplay {
             ? 0
             : 1));
       } else {
-        increment(row, SIZE, 1);
-        increment(row, DESCS, 1);
+        increment(row, SIZE, length);
+        increment(row, DESCS, length);
         if (change != UNCHANGED) {
           increment(row, MODS, 1);
         }

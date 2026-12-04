@@ -22,7 +22,8 @@ final class DiffReadTree {
   static final byte UPDATED = 5;
   static final int KEY = 0, REPLACEMENT = 1, CHANGE = 2, END = 3, KIND = 4, CHILD_COUNT = 5, OLD_CHILD_COUNT = 6,
       SIZE = 7, OLD_SIZE = 8, DESCS = 9, MODS = 10, INSERTS = 11, UPDATES = 12, DELETES = 13, REPLACEMENTS = 14,
-      AGGREGATED_CHILDREN = 15, INHERITED = 16, OLD_DESCENDANTS = 17, GHOST = 18, RETAINED = 19, STRIDE = 20;
+      AGGREGATED_CHILDREN = 15, INHERITED = 16, OLD_DESCENDANTS = 17, GHOST = 18, RETAINED = 19, RUN_LENGTH = 20,
+      RUN_LAST = 21, STRIDE = 22;
 
   private static final NodeKind[] KINDS = NodeKind.values();
 
@@ -218,6 +219,12 @@ final class DiffReadTree {
       // getLastChildKey currently moves to the last child and back.
       work.position(rootRunLast);
       work.position(key);
+    } else if (retained && candidates != null && !candidates.changesChildren(key) && withChildCounts
+        && !(root && childRange) && childCount > runMin && (needRootChildren || mayHaveChanges)) {
+      buildStableChildren(row, key, childCount, depth);
+      if (!root && changes(row) == 0) {
+        used = row + 1;
+      }
     } else if ((childCount != 0 || previousChildren != 0) && (needRootChildren || retained && mayHaveChanges)) {
       final DiffReadChildren children = frame(depth);
       if (retained) {
@@ -295,6 +302,56 @@ final class DiffReadTree {
     }
     set(row, END, used);
     return row;
+  }
+
+  /**
+   * Once all affected direct children of a retained parent with identical ordered membership have
+   * been classified, the rest is one unchanged suffix. Its exact length is the remaining stored child
+   * count; its exact weight is the parent descendant total minus the already classified prefix. No
+   * uniform-subtree or node-key arithmetic assumption is involved.
+   */
+  private void buildStableChildren(final int row, final long parent, final long childCount, final int depth) {
+    position(newReader, parent);
+    long next = newReader.getFirstChildKey();
+    long remaining = childCount;
+    long remainingSize = withCounts
+        ? get(row, SIZE) - 1
+        : 0;
+    int affecting = candidates.affectedChildren(parent);
+    set(row, AGGREGATED_CHILDREN, childCount);
+    while (remaining != 0) {
+      work.check();
+      if (affecting == 0 && remaining > runMin) {
+        position(newReader, parent);
+        final long last = newReader.getLastChildKey();
+        work.position(last);
+        work.position(parent);
+        final int run = add();
+        set(run, KEY, next);
+        set(run, RUN_LAST, last);
+        set(run, RUN_LENGTH, remaining);
+        set(run, RETAINED, 1);
+        if (withCounts) {
+          set(run, SIZE, remainingSize);
+          set(run, OLD_SIZE, remainingSize);
+          set(run, DESCS, remainingSize - 1);
+        }
+        set(run, END, used);
+        return;
+      }
+      position(newReader, next);
+      final long right = newReader.getRightSiblingKey();
+      final int child = buildNode(next, UNCHANGED, -1, false, false, depth + 1);
+      accumulate(row, child, true);
+      if (withCounts) {
+        remainingSize -= get(child, SIZE);
+      }
+      if (candidates.touches(next)) {
+        affecting--;
+      }
+      next = right;
+      remaining--;
+    }
   }
 
   // A negative count is a nonempty container whose immediate count was
