@@ -415,6 +415,9 @@ public final class EngineWorkCounters {
       ReplayWorkDiagnostics::ancestorSteps);
   public static final WorkCounter REPLAY_SIDECAR_READS =
       replay("replay.sidecarReads", "one attempted presentation sidecar read", ReplayWorkDiagnostics::sidecarReads);
+  public static final WorkCounter REPLAY_SIDECAR_IDENTITY_REFUSALS = replay("replay.sidecarIdentityRefusals",
+      "one presentation sidecar refused for naming another resource incarnation",
+      ReplayWorkDiagnostics::sidecarIdentityRefusals);
   public static final WorkCounter REPLAY_FALLBACK_PAGES = replay("replay.fallbackPages",
       "one authoritative indirect-page or complete-leaf resolution, including guard retries",
       ReplayWorkDiagnostics::fallbackPages);
@@ -436,10 +439,11 @@ public final class EngineWorkCounters {
   public static final WorkCounter REPLAY_PROJECTION_RECORD_READS =
       replay("replay.projectionRecordReads", "one document record requested by the projection maintenance listener",
           ReplayWorkDiagnostics::projectionRecordReads);
-  public static final List<WorkCounter> REPLAY = List.of(REPLAY_RECORD_VISITS, REPLAY_PATH_STEPS,
-      REPLAY_CREATED_IDENTITIES, REPLAY_STAGED_RECORDS, REPLAY_ANCESTOR_STEPS, REPLAY_SIDECAR_READS,
-      REPLAY_FALLBACK_PAGES, DIFF_BOOKKEEPING, REPLAY_PROJECTION_ROWS, REPLAY_PROJECTION_LABEL_BYTES,
-      REPLAY_VALID_TIME_BOUND_FIELDS, REPLAY_PROJECTION_ORDER_SLOTS, REPLAY_PROJECTION_RECORD_READS);
+  public static final List<WorkCounter> REPLAY =
+      List.of(REPLAY_RECORD_VISITS, REPLAY_PATH_STEPS, REPLAY_CREATED_IDENTITIES, REPLAY_STAGED_RECORDS,
+          REPLAY_ANCESTOR_STEPS, REPLAY_SIDECAR_READS, REPLAY_SIDECAR_IDENTITY_REFUSALS, REPLAY_FALLBACK_PAGES,
+          DIFF_BOOKKEEPING, REPLAY_PROJECTION_ROWS, REPLAY_PROJECTION_LABEL_BYTES, REPLAY_VALID_TIME_BOUND_FIELDS,
+          REPLAY_PROJECTION_ORDER_SLOTS, REPLAY_PROJECTION_RECORD_READS);
 
   private static WorkCounter replay(final String name, final String unit, final LongSupplier read) {
     return WorkCounter.gated(name, unit, read, "-Dsirix.replay.workDiag=true", () -> ReplayWorkDiagnostics.ENABLED);
