@@ -5,11 +5,7 @@
 - Add [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) for the interim node-hash
   precondition: an update or node delete on a hashed resource without `If-Match` or `ETag` is a 400,
   not a 500. Update the REST-204 and REST-211 gap notes that recorded the 500.
-- FMT-218 coordinates diff admission and publication with the complete truncate transition,
-  moves cache maintenance after frontier/cache installation, and forbids a second DOM for stamping.
 
-- Extend FMT-218 to REST enriched caches, response metadata stripping, atomic restamping of
-  retained pairs from the ending incarnation, and best-effort iteration and file failures.
 - Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
   update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
 
