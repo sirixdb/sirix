@@ -25,6 +25,39 @@
   collapses records, and retain an independently checked total-work budget.
   See [LESSONS.md](../LESSONS.md).
 
+## Direct-list correction (REST-303/304/309)
+
+The earlier clarification still omitted necessary immediate-child count recovery and direct
+sibling comparisons. The tests always used stored child counts and did not scope a primitive
+inside a reordered array or undo structural candidates between nonconsecutive endpoints.
+Consequently their zero `P`/`C` examples could not detect the missing allowances or constrain
+how those allowances were spent. The original author-supplied spec-only commit was applied
+unchanged with `git am` after verifying its supplied SHA-256; tests were derived afterward.
+
+`omittedChildCountsRecoverOnlyDirectLists` enumerates both revisions independently, checks exact
+old/new widths (including unequal endpoints), varies deep sizes with direct widths fixed, and
+isolates count-recovery work when widths change. `primitiveInWideReorderUsesOnlyNecessaryAncestorLists`
+uses REST-302's `[a,b] -> [b,a]` tie oracle at both primitive sides, compares the full read,
+and forbids sibling-descendant visits. `undoneStructuralCandidatesDoNotTraverseSiblingSubtrees`
+checks identical endpoint lists, zero entries and direct-only order work. All retain backend,
+source, stored-count and evidence controls and the revised clause 2/4 formulas. Existing
+zero-allowance tests remain and now reject order scans of value-only recorded histories.
+
+The focused baseline exited zero with planned suites skipped: the reproduced defect was absent
+specification and conformance coverage, not an observed product failure. The post-change focused
+Gradle check compiles and discovers the nine budget methods, all gated, and runs the existing
+byte-compatibility check. The deterministic Python harness passes six tests. Commands:
+
+```sh
+./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :sirix-rest-api:offlineTest --tests 'io.sirix.rest.crud.DiffRead*' --tests 'io.sirix.budget.DiffReadWorkBudgetTest' --tests 'io.sirix.rest.AuthNegativeTest'
+python3 -m unittest discover -s bundles/sirix-query/bench/common -p test_diff_read_benchmark.py -v
+```
+
+Acceptance is **test-authoring-only**. The feature and rename-specific gates remain; no production
+logic changed, so no production mutation target changed. Feature behavior and timed acceptance
+remain unverified pending implementation and its real observation adapter. The outer executor
+must preserve this acceptance scope in the PR description.
+
 ## Vision check
 
 Contract class: restore (the authorized specification clarification).

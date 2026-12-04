@@ -32,14 +32,20 @@ generated histories and the two rename-specific tests after the named-node owner
 For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
 events. The tests fail if enabled without a binding.
 `positionsByPurpose` partitions every observed cursor positioning (including unsuccessful
-seeks) exactly once into classification, sizing or serialization. Attribute endpoint comparison,
-recorded-key resolution and necessary ancestor-path reads to classification, including when
-the response hides the entries or their net effect is zero. Attribute reads used solely to
-size or serialize to their respective purposes, based on the real request work rather than
-the emitted tree. The budget tests reconcile that partition with total positions and use a
-plain expanded read as a serialization counter control. Cap/group and net-zero cases keep
-exact endpoint counts and clauses 1/2/4 intact while forbidding sizing/serialization reads
-below collapsed records; unrelated traversal and order-covering pruning retain separate checks.
+seeks) exactly once into classification, child-count recovery, sibling order, sizing or
+serialization. Attribute endpoint comparison, recorded-key resolution and necessary ancestor-path
+reads to classification, including when the response hides the entries or their net effect is zero.
+Child-count recovery may visit only the required direct children and restore their parent;
+sibling-order work may compare only the required direct lists. Neither allowance permits
+unrelated descendant traversal. Attribute reads used solely to size or serialize to their
+respective purposes, based on the real request work rather than the emitted tree. The budget
+tests reconcile that partition with total positions and record reads and use a plain expanded
+read as a serialization counter control. Cap/group and net-zero cases keep exact endpoint counts
+and clauses 1/2/4 intact while forbidding descendant-size and serialization traversal below
+collapsed records. The direct-list cases independently enumerate endpoint links for `P` and `C`,
+check equal-width size independence and isolate the recovery work when widths differ. Stored
+child counts retain `C=0`; value-only recorded histories and sufficient order evidence forbid
+sibling-order scans. These remain planned conformance tests, not runtime acceptance evidence.
 
 | Requirement | Suite or protocol |
 |---|---|
