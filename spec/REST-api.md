@@ -362,7 +362,7 @@ Until REST-204's token replaces it, an update or delete of a non-root node on a 
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`getSerializedBody`; [JsonSerializeHelper.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSerializeHelper.kt); [AbstractHeadHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractHeadHandler.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`getResource`, `NodeMetadata`
-- **Verified by:** [DiffReadRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadRequestTest.kt) (plain-read/flat-diff compatibility enabled; diff request and schema cases gated) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`diffReadUsesPlainReadAuthorization` (gated). **Conformance plan:** RestDiffReadRequestConformance: a valid request on a hashed and on an unhashed resource (status, content type, root record shape, every `diff` member, no `ETag`); each refusal of the list below with its status, a message naming the parameter and no body record; numeric, timestamp and default selection of the new revision; a view-only user and an unauthorized one; an XML resource; HEAD; the four diff-only parameters without `diffAgainst`; a request without `diffAgainst` compared byte for byte with the same request on a build without this feature's parameters; `GET /{database}/{resource}/diff` unchanged; the OpenAPI declarations.
+- **Verified by:** [DiffReadRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadRequestTest.kt) (plain-read/flat-diff compatibility enabled; diff request and schema cases gated) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`diffReadUsesPlainReadAuthorization` (gated). **Conformance plan:** RestDiffReadRequestConformance: a valid request on a hashed and on an unhashed resource (status, content type, root record shape, every `diff` member, no `ETag`); each refusal of the list below with its status, a message naming the parameter and no body record; numeric, timestamp and default selection of the new revision; a view-only user and an unauthorized one; an XML resource; HEAD; the diff-only parameters without `diffAgainst`, including the last-bound side; ordinary read paging with an omitted side equals explicit `new`, while `old` is refused; a request without `diffAgainst` compared byte for byte with the same request on a build without this feature's parameters; `GET /{database}/{resource}/diff` unchanged; the OpenAPI declarations.
 - **Evidence class:** planned tests (authored; source inspection only; diff conformance gated and unverified); decided target has unverified implementation gaps
 - **Gap/note:** Decided by the maintainer on 2026-11-28 (the diff is served through the existing resource read with `withMetaData=all` and `diffAgainst`, not through a separate tree endpoint; the flat `/diff` stays). Server requirement SRV-1 of the web GUI's sunburst diff view ([#1516](https://github.com/sirixdb/sirix/issues/1516)). The diff-annotated read is not implemented at this baseline: the read ignores `diffAgainst`, which is how a client detects a server without it. Conformance tests and the REST-311 timing harness are authored ahead of the server implementation; they do not establish feature acceptance. The refusal of the diff-only parameters without `diffAgainst` and the absent `ETag` are choices of this draft, following REST-213 and REST-205.
 
@@ -386,7 +386,10 @@ is computed and without serializing a record, when:
 - the resource is not a JSON resource (the message says that diffs support JSON resources only).
 
 `HEAD` with `diffAgainst` MUST return 400. A request that carries `rootSide`, `lastChildKey`,
-`changeBudget` or `runMin` without `diffAgainst` MUST return 400 naming `diffAgainst`. A new
+`lastChildSide`, `changeBudget` or `runMin` without `diffAgainst` MUST return 400 naming
+`diffAgainst`. Without `diffAgainst`, `startNodeSide` defaults to `new`, which means the
+single selected revision; explicit `new` with `startNodeKey` has the same meaning, while any
+other value or `startNodeSide` without `startNodeKey` MUST return 400. A new
 revision that does not exist fails as REST-203 requires. The request needs the same authorization
 as the plain read (REST-201).
 
@@ -401,7 +404,7 @@ No revision envelope is used. `diff` MUST be an object with exactly these member
 | `version` | the integer `1` |
 | `database`, `resource` | the names from the request path |
 | `old-revision`, `new-revision` | the two revision numbers the response compares, as integers |
-| `childRange` | present exactly for a child-range request (REST-307): `{"firstChildKey": …, "lastChildKey": …}`, echoing the request's bounds |
+| `childRange` | present exactly for a child-range request (REST-307): `{"firstChildKey": …, "firstChildSide": …, "lastChildKey": …, "lastChildSide": …}`, echoing the request's bounds |
 | `totalChanges` | the number of change entries in the request's scope (REST-304) |
 | `totalChangeCounts` | their per-type counts (REST-304) |
 | `grouped` | `true` exactly when at least one record of the response carries `groupedChanges` (REST-306) |
@@ -414,8 +417,8 @@ revision identifies it (REST-205). `prettyPrint` keeps its meaning.
 
 A request without `diffAgainst` MUST produce the same bytes as before this requirement existed.
 `GET /{database}/{resource}/diff` and its flat response (REST-208) are unchanged. The OpenAPI
-schema (REST-101) MUST declare `diffAgainst`, `rootSide`, `lastChildKey`, `changeBudget` and
-`runMin` on `getResource`, MUST describe the `diff` member and the diff metadata, and MUST state
+schema (REST-101) MUST declare `diffAgainst`, `rootSide`, `startNodeSide`, `lastChildKey`,
+`lastChildSide`, `changeBudget` and `runMin` on `getResource`, MUST describe the `diff` member and the diff metadata, and MUST state
 that `startNodeKey` and `maxLevel` have the meanings of REST-306 and REST-307 on a diff read.
 
 ### REST-302 — Change entries are a function of the two revisions
@@ -662,13 +665,15 @@ one unit is serialized as that unit's node records. A chunk of several units is 
 first record of its first unit to the last record of its last unit, unchanged records between
 them included. A `group` record carries `groupedChanges`, the number of entries it hides (equal
 to its `changes`), and `groupFirst` and `groupLast`, the `nodeKey` of the first and of the last
-record it stands for. Child records outside every chunk stay records.
+record it stands for, together with `groupFirstSide` and `groupLastSide`, the corresponding
+`old` or `new` record sides of REST-307. Child records outside every chunk stay records.
 
 **Unchanged runs.** After grouping, at every expanded record, each maximal sequence of more than
 `runMin` consecutive child records that are node records with `change` `unchanged` and
 `changes` 0 MUST be replaced by one `unchanged-run` record carrying `runLength`, the number of
 records it stands for, and `runFirstKey` and `runLastKey`, the `nodeKey` of the first and the
-last. A run never extends over a record with a change, a ghost or a group.
+last, with `runFirstSide` and `runLastSide` both `new`. A run never extends over a record with a
+change, a ghost or a group.
 
 ### REST-307 — Scope: subtree root, root side and child range
 
@@ -676,9 +681,9 @@ last. A run never extends over a record with a change, a ghost or a group.
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`getSerializedBody`, `requireCursorInSubtree`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`nodeId`, `startNodeKey`
-- **Verified by:** [DiffReadTreeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadTreeTest.kt), [DiffReadHistoryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadHistoryTest.kt), [DiffReadGroupingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadGroupingTest.kt) and [DiffReadRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadRequestTest.kt) (gated). **Conformance plan:** DiffReadScopeConformance: no `nodeId` and `nodeId=0`; `nodeId` on a retained, an updated, an inserted and a replaced node and on a node inside an inserted subtree; `rootSide=old` on a deleted node, on a node inside a deleted subtree and on a retained node (same response as `new`); a key absent on the named side (404); the scoped response equals the corresponding subtree of the unscoped one where neither is grouped and the scope root is already expanded; select a previously collapsed unchanged node, inserted node and ghost as the scope root, with and without counts, asserting the expansion, the recomputed shape-dependent lower bounds where applicable and the invariant classification and per-type counts; a child range over present children, over ghosts, across a replacement, of one member and of a whole run; the context root's own update excluded, its counts and sizes restricted to the range; `childRange` echoed; each invalid range (one bound alone, a key that is not a child, reversed bounds, a split replacement, a key named on both sides after a move among siblings) returns 400 or resolves as stated; changes outside the range are absent from records and counts.
+- **Verified by:** [DiffReadTreeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadTreeTest.kt), [DiffReadHistoryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadHistoryTest.kt), [DiffReadGroupingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadGroupingTest.kt) and [DiffReadRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadRequestTest.kt) (gated). **Conformance plan:** DiffReadScopeConformance: no `nodeId` and `nodeId=0`; `nodeId` on a retained, an updated, an inserted and a replaced node and on a node inside an inserted subtree; `rootSide=old` on a deleted node, on a node inside a deleted subtree and on a retained node (same response as `new`); a key absent on the named side (404); the scoped response equals the corresponding subtree of the unscoped one where neither is grouped and the scope root is already expanded; select a previously collapsed unchanged node, inserted node and ghost as the scope root, with and without counts, asserting the expansion, the recomputed shape-dependent lower bounds where applicable and the invariant classification and per-type counts; a child range over present children, over ghosts, across a replacement, of one member and of a whole run; the context root's own update excluded, its counts and sizes restricted to the range; `childRange` echoed; each invalid range (missing key or side, invalid side, a key that is not a child on the requested side, reversed bounds, a split replacement) returns 400; the moved-key example below with both groups drilled separately, including the same key selected on both of its distinct sides; changes outside the range are absent from records and counts.
 - **Evidence class:** planned tests (authored; source inspection only; diff conformance gated and unverified); decided target has unverified implementation gaps
-- **Gap/note:** Server requirement SRV-6 ([#1521](https://github.com/sirixdb/sirix/issues/1521)); the maintainer decided on 2026-11-28 that the read's existing `nodeId`, `startNodeKey` and `maxLevel` scope and drill. Unlike the paginated plain read, where `startNodeKey` is the last loaded sibling and is excluded, a diff read includes it and ends at `lastChildKey` instead of after a count, because a group knows its first and last record but not how many it stands for.
+- **Gap/note:** Server requirement SRV-6 ([#1521](https://github.com/sirixdb/sirix/issues/1521)); the maintainer decided on 2026-11-28 that the read's existing `nodeId`, `startNodeKey` and `maxLevel` scope and drill. Unlike the paginated plain read, where `startNodeKey` is the last loaded sibling and is excluded, a diff read includes it and ends at `lastChildKey` instead of after a count, because a group knows its first and last record but not how many it stands for. The clarification of 2026-12-04 from the GUI review (SDV-64) makes both bounds side-qualified: a moved key occurs twice in the aggregated child sequence, so using only its key can reopen a larger range and repeatedly reproduce the same group.
 
 `nodeId` scopes the read to one subtree. `rootSide`, `old` or `new` with default `new`, names the
 revision in which the key is resolved; any other value MUST return 400. A key that is not a node
@@ -696,14 +701,31 @@ changes `collapsed` and can change any serialized-shape-dependent lower bound (`
 node records MUST remain invariant across subtree reads, including at the expanded scope root.
 The context root of a child range is governed by the following paragraphs instead.
 
-A *child range* restricts the read to consecutive child records of the scope root. It is requested
-by `startNodeKey`, its first member, together with `lastChildKey`, its last member; one without
-the other MUST return 400. Both name child records of the scope root by `nodeKey`, a ghost by its
-old key, in the aggregated order of REST-303 before any grouping or runs. A key that is the
-`nodeKey` of two child records, as after a move among siblings, resolves to the first of them as
-`startNodeKey` and to the last as `lastChildKey`. The request MUST return 400 when a bound is not
-such a child, when the last member precedes the first, or when the range would divide a
-replacement, that is when it starts at a `replaced-new` record or ends at a `replaced-old` one.
+A *child range* restricts the read to consecutive child records of the scope root. The inclusive
+first bound is the pair `(startNodeKey, startNodeSide)`, and the inclusive last bound is the pair
+`(lastChildKey, lastChildSide)`. A diff child-range request MUST supply all four parameters;
+a missing parameter or a side other than `old` or `new` MUST return 400. Both pairs name
+child records of the scope root in the aggregated order of REST-303 before any grouping or runs.
+A ghost is on the `old` side, and every record read from the new revision, including a retained
+node, is on the `new` side. A node key that appears twice after a move therefore names two
+distinct records, and the requested side selects exactly one of them. The server MUST NOT
+infer a side from the key or silently choose the first or last occurrence. The request MUST
+return 400 when a bound does not name such a child on its specified side, when the last member
+precedes the first, or when the range would divide a replacement, that is when it starts at a
+`replaced-new` record or ends at a `replaced-old` one. Without `diffAgainst` the ordinary
+paging cursor has implicit side `new` (the selected single revision), as REST-301 states;
+its existing exclusive-start semantics are unchanged.
+
+For example, from `[u,a,b,c,d]` to `[u,b,c,d,a]`, moving `a` to the end and updating the
+retained `u`, `b` and `c`, the aggregated order is
+`[u(new), a(old), b(new), c(new), d(new), a(new)]`. With `changeBudget=4`, REST-306 makes
+two groups: the first stands for `u(new), a(old)`, the second for
+`b(new), c(new), d(new), a(new)`. Drill the first with
+`startNodeKey=u&startNodeSide=new&lastChildKey=a&lastChildSide=old` (keys are symbolic here),
+and the second with
+`startNodeKey=b&startNodeSide=new&lastChildKey=a&lastChildSide=new`. Each returns exactly its
+own range, with totals 2 and 3 respectively. Key-only last bounds would select the wrong
+occurrence of `a` for the first group and could prevent drilling from making progress.
 
 For a child range the scope root is a *context root*: its record MUST be expanded, MUST have
 `change` `unchanged` and no old-side fields whatever its own entry, and MUST have as child records
@@ -712,7 +734,7 @@ context root as the scope root. Its `changes`, `changeCounts`, `mods` and `descs
 only; its `size` is one plus the sizes of the members that exist in the new revision and its
 `oldSize` one plus the old sizes of those that exist in the old one. The fields of the plain read
 (`childCount`, `descendantCount`, `hash`) keep their meaning. `diff.childRange` MUST echo the two
-bounds. Entries outside the range MUST NOT appear in any record or count, and the response MUST
+side-qualified bounds. Entries outside the range MUST NOT appear in any record or count, and the response MUST
 NOT be computed by building the full parent's tree (REST-309).
 
 ### REST-308 — Change sources and identical results
