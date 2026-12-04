@@ -61,7 +61,9 @@ and carry the commit metadata the JSON options object carries: their fourth argu
 `$commit-message` and their fifth is `$commit-timestamp`. For `xn:store` and `xn:load`,
 both parameters are declared `item()?` for the migration diagnostic; their accepted values
 and timestamp conversion are specified in
-[Removed `$create-new` and migration](#removed-create-new-and-migration).
+[Removed `$create-new` and migration](#removed-create-new-and-migration). The fourth
+argument of `xn:store` and `xn:load` MAY instead be an options object, specified in
+[XML creation options](#xml-creation-options).
 The XML replace functions declare these parameters as required `xs:string` and `xs:dateTime`,
 respectively, when supplied. The removed `$create-new as xs:boolean` argument MUST NOT appear
 in any signature; the fourth argument of `jn:store`, `jn:load` and the JSON replace functions
@@ -215,7 +217,8 @@ interpret only xn:replace-resource-from's source string as a validated inline XM
 function MUST NOT read a server-side URI or file.
 
 The XML fourth parameter is declared as item()? so its runtime kind reaches the function.
-A string remains the commit message, an empty value omits it, a boolean receives the migration
+A string remains the commit message, an empty value omits it, an object is the options object of
+[XML creation options](#xml-creation-options), a boolean receives the migration
 diagnostic, and every other kind is a type error before database or source access, for both
 four- and five-argument store/load forms. The fifth parameter is also declared as
 item()? to defer timestamp conversion until after this guard. A legacy fifth commit-message
@@ -226,6 +229,30 @@ before database or source access.
 
 A retired call MUST NOT be silently reinterpreted: it MUST NOT behave as an add, a
 replace or a no-op.
+
+### XML creation options
+
+`xn:store` and `xn:load` add resources, so they MUST let the caller choose the creation settings
+that the store builder otherwise fixes for every resource (CONF-111). When their fourth argument
+is an object, it is the options object:
+
+| Member | Value | Meaning |
+| --- | --- | --- |
+| `hashType` | a string naming `NONE` or `ROLLING` | hash kind of every resource the call creates |
+| `commitMessage` | a string | commit message, as the string fourth argument |
+| `commitTimestamp` | an `xs:dateTime` or its lexical form | commit timestamp, as the fifth argument |
+
+An absent member keeps the store's setting, or leaves the commit metadata out. The settings apply
+to this call only and to every resource it creates, in a new and in an existing database; they
+never change a resource that exists. Commit metadata is used exactly where the string and
+timestamp arguments are used.
+
+The whole object MUST be validated before any database, resource or source is touched. A member
+with another name, a `hashType` outside its domain, a value of the wrong kind and an invalid
+timestamp MUST be refused, naming the member; a refused `hashType` also names the rejected value
+and the supported kinds. Nothing is created and no default is substituted. With an options object
+the call has four arguments: a fifth argument MUST be refused the same way, because the timestamp
+belongs in the object.
 
 ## Error cases
 
@@ -269,6 +296,10 @@ MUST include at least:
 - each retired `$create-new` shape, asserting compile-time refusal (or pre-effect
   refusal for a dynamic boolean), the migration message content, and that nothing was
   written;
+- for `xn:store` and `xn:load`, each member of the options object, a call into a missing and
+  into an existing database, a sequence of inputs, and each refusal of
+  [XML creation options](#xml-creation-options), asserting that nothing was created
+  (`XmlStoreOptionsTest`);
 - the XML and JSON forms of every case above, since the two function families share the
   contract.
 

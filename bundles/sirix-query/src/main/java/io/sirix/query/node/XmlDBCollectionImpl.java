@@ -263,7 +263,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   public XmlDBNode add(final String resourceName, final NodeSubtreeParser parser, final String commitMessage,
       final Instant commitTimestamp) {
     try {
-      return createResource(parser, resourceName, commitMessage, commitTimestamp, false);
+      return createResource(parser, resourceName, resourceOptions, commitMessage, commitTimestamp, false);
     } catch (final SirixException e) {
       LOG_WRAPPER.error(e.getMessage(), e);
       return null;
@@ -273,13 +273,19 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   @Override
   public void importResource(final String resourceName, final NodeSubtreeParser parser, final String commitMessage,
       final Instant commitTimestamp) {
-    createResource(requireNonNull(parser), resourceName, commitMessage, commitTimestamp, true).getTrx().close();
+    importResource(resourceName, parser, XmlStoreOptions.ofCommit(commitMessage, commitTimestamp));
+  }
+
+  @Override
+  public void importResource(final String resourceName, final NodeSubtreeParser parser, final XmlStoreOptions options) {
+    createResource(requireNonNull(parser), resourceName, resourceOptions.with(options), options.commitMessage(),
+        options.commitTimestamp(), true).getTrx().close();
   }
 
   @Override
   public XmlDBNode add(NodeSubtreeParser parser) throws DocumentException {
     try {
-      return writeUnderFreeName(new int[] {database.listResources().size() + 1}, parser, false);
+      return writeUnderFreeName(new int[] {database.listResources().size() + 1}, parser, resourceOptions, false);
     } catch (final SirixException e) {
       LOG_WRAPPER.error(e.getMessage(), e);
       return null;
@@ -289,13 +295,19 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   /** Store each parser's document as a new resource under the next free automatic name (#1478). */
   @Override
   public void addAll(final List<NodeSubtreeParser> parsers) {
+    addAll(parsers, XmlStoreOptions.none());
+  }
+
+  @Override
+  public void addAll(final List<NodeSubtreeParser> parsers, final XmlStoreOptions options) {
     requireNonNull(parsers);
     for (final NodeSubtreeParser parser : parsers) {
       requireNonNull(parser);
     }
+    final XmlResourceOptions created = resourceOptions.with(options);
     final int[] next = {database.listResources().size() + 1};
     for (final NodeSubtreeParser parser : parsers) {
-      writeUnderFreeName(next, parser, true).getTrx().close();
+      writeUnderFreeName(next, parser, created, true).getTrx().close();
     }
   }
 
@@ -305,12 +317,13 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
    * it, which fails for a name that already exists - even one another caller created a moment ago -
    * so an automatic name never writes into an existing resource.
    */
-  private XmlDBNode writeUnderFreeName(final int[] next, final NodeSubtreeParser parser, final boolean bulkImport) {
+  private XmlDBNode writeUnderFreeName(final int[] next, final NodeSubtreeParser parser,
+      final XmlResourceOptions created, final boolean bulkImport) {
     while (true) {
       final String candidate = "resource" + next[0]++;
       try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), candidate)) {
         MutationAuthorization.requireStore(getName(), candidate, false);
-        if (database.createResource(resourceOptions.create(candidate, null))) {
+        if (database.createResource(created.create(candidate, null))) {
           return writeResource(parser, candidate, null, null, bulkImport);
         }
         if (!database.existsResource(candidate)) {
@@ -320,17 +333,19 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
   }
 
-  private void prepareResource(final String resourceName, final Instant commitTimestamp) {
+  private void prepareResource(final String resourceName, final XmlResourceOptions created,
+      final Instant commitTimestamp) {
     MutationAuthorization.requireStore(getName(), resourceName, database.existsResource(resourceName));
-    if (!database.createResource(resourceOptions.create(resourceName, commitTimestamp))) {
+    if (!database.createResource(created.create(resourceName, commitTimestamp))) {
       MutationAuthorization.requireStore(getName(), resourceName, true);
     }
   }
 
   private XmlDBNode createResource(final NodeSubtreeParser parser, final String resourceName,
-      final String commitMessage, final Instant commitTimestamp, final boolean bulkImport) {
+      final XmlResourceOptions created, final String commitMessage, final Instant commitTimestamp,
+      final boolean bulkImport) {
     try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resourceName)) {
-      prepareResource(resourceName, commitTimestamp);
+      prepareResource(resourceName, created, commitTimestamp);
       return writeResource(parser, resourceName, commitMessage, commitTimestamp, bulkImport);
     }
   }

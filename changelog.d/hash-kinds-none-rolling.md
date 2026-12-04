@@ -5,7 +5,7 @@ section: Removed
   default) and `ROLLING`. `HashType.POSTORDER` no longer exists, and `HashType.fromString` refuses
   the name like any unknown one, with a message naming the rejected value and the two supported
   kinds. Every creation surface refuses an unsupported kind before it creates or changes anything,
-  and never substitutes a default: the `hashType` option of `jn:store`/`jn:load`, the REST
+  and never substitutes a default: the `hashType` option of `jn:store`/`jn:load` and `xn:store`/`xn:load`, the REST
   `hashType` parameter (400 naming the parameter, the value and the supported values, on `PUT
   /{database}/{resource}` and the multipart `POST /{database}`), the `sirix.hashType` and legacy
   `hashType` process properties, and the CLI `create` and `create-resource` commands. Resource

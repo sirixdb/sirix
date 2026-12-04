@@ -102,13 +102,13 @@ final class StoreHashKindOptionsConformanceTest {
   void xmlStoreOptionRefusesUnsupportedKinds() {
     for (final String value : UNSUPPORTED) {
       final Path location = directory.resolve("xn-" + value);
-      final QueryException refused = assertThrows(QueryException.class, () -> runXml(location,
-          "xn:store('" + DATABASE + "','" + RESOURCE + "',<a/>,true(),{'hashType':'" + value + "'})"));
+      final QueryException refused = assertThrows(QueryException.class,
+          () -> runXml(location, "xn:store('" + DATABASE + "','" + RESOURCE + "',<a/>,{'hashType':'" + value + "'})"));
       assertNamesChoiceAndDomain(refused.getMessage(), value);
       assertFalse(Files.exists(location.resolve(DATABASE)), "CONF-111: no database is created for " + value);
     }
     final Path supported = directory.resolve("xn-supported");
-    runXml(supported, "xn:store('" + DATABASE + "','" + RESOURCE + "',<a/>,true(),{'hashType':'NONE'})");
+    runXml(supported, "xn:store('" + DATABASE + "','" + RESOURCE + "',<a/>,{'hashType':'NONE'})");
     assertEquals(HashType.NONE, persistedXml(supported, RESOURCE), "a supported retry succeeds");
   }
 

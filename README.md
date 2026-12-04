@@ -275,6 +275,13 @@ that still passes it fails with a message naming the replace and drop functions.
 argument is now the options object for JSON, or the commit message for XML (with the commit
 timestamp fifth). See the [migration table](docs/STORE_LOAD_FUNCTIONS_SPEC.md#removed-create-new-and-migration).
 
+`xn:store` and `xn:load` also take an options object in place of the commit message, to choose
+the hash kind of the resources the call creates:
+`xn:store('names', 'hashed', <root/>, {"hashType": "ROLLING", "commitMessage": "first"})`. Its
+members are `hashType`, `commitMessage` and `commitTimestamp`; an unknown member or an invalid
+value is refused before anything is created
+([XML creation options](docs/STORE_LOAD_FUNCTIONS_SPEC.md#xml-creation-options)).
+
 Several inputs use new automatic `resourceN` names regardless of `$res`.
 Automatic naming skips names already in use, including names claimed by concurrent callers.
 With `$res = ()`, `xn:store` uses `resource1` for a single node in a new database and `resource`
