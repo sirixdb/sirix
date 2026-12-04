@@ -1,0 +1,96 @@
+package io.sirix.service.json.serialize;
+
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
+
+/**
+ * Request-local cancellation and optional work observer (REST-309/310). Nothing is installed on a
+ * general read cursor or in the ordinary serializer. A request checks its cancellation flag at most
+ * every 1024 cursor positionings, including during sibling and ancestor walks.
+ */
+public final class DiffReadWork {
+  public interface Observer {
+    default void workerStarted() {}
+
+    default void workerFinished() {}
+
+    default void recordRead(long key) {}
+
+    default void comparisonStarted() {}
+
+    default void fileRead(String name) {}
+
+    default void absentOperation(int reads) {}
+
+    default void readerOpened() {}
+
+    default void readerClosed() {}
+
+    default void fileWritten() {}
+
+    default void httpClosed() {}
+
+    default void requestFinished() {}
+  }
+
+  private final BooleanSupplier cancelled;
+  private final Observer observer;
+  private int positions;
+
+  public DiffReadWork(final BooleanSupplier cancelled, final Observer observer) {
+    this.cancelled = Objects.requireNonNull(cancelled);
+    this.observer = observer;
+  }
+
+  public void check() {
+    if (cancelled.getAsBoolean()) {
+      throw new DiffReadCancelledException();
+    }
+  }
+
+  public void position(final long key) {
+    if ((positions++ & 1023) == 0) {
+      check();
+    }
+    if (observer != null) {
+      observer.recordRead(key);
+    }
+  }
+
+  public void comparison() {
+    check();
+    if (observer != null) {
+      observer.comparisonStarted();
+    }
+    check();
+  }
+
+  public void fileRead(final String name) {
+    if (observer != null) {
+      observer.fileRead(name);
+    }
+    check();
+  }
+
+  public void absentOperation(final int reads) {
+    if (observer != null) {
+      observer.absentOperation(reads);
+    }
+  }
+
+  public void readerOpened() {
+    if (observer != null) {
+      observer.readerOpened();
+    }
+  }
+
+  public void readerClosed() {
+    if (observer != null) {
+      observer.readerClosed();
+    }
+  }
+
+  public boolean isCancelled() {
+    return cancelled.getAsBoolean();
+  }
+}

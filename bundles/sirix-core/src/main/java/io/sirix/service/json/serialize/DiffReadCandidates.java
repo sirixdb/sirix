@@ -1,0 +1,106 @@
+package io.sirix.service.json.serialize;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
+/**
+ * Net-effect input for REST-308. Commit operations are hints of affected identities, not endpoint
+ * classifications. Both endpoint ancestor paths are included, so moves, cancellation of
+ * intermediate operations and descendants of new/deleted subtrees are resolved by the same oracle.
+ */
+public final class DiffReadCandidates {
+  private final LongOpenHashSet keys = new LongOpenHashSet();
+  private final LongOpenHashSet structuralKeys = new LongOpenHashSet();
+  private final LongOpenHashSet touched = new LongOpenHashSet();
+  private final LongOpenHashSet changedParents = new LongOpenHashSet();
+
+  /** Consume a validated step; callers must establish its identity and integrity first. */
+  public void addStep(final JsonArray operations, final DiffReadWork work) {
+    for (int i = 0; i < operations.size(); i++) {
+      if ((i & 1023) == 0) {
+        work.check();
+      }
+      final JsonObject operation = operations.get(i).getAsJsonObject();
+      final JsonObject update = operation.getAsJsonObject("update");
+      if (update != null) {
+        keys.add(update.get("nodeKey").getAsLong());
+        continue;
+      }
+      final JsonObject insert = operation.getAsJsonObject("insert");
+      if (insert != null) {
+        structural(insert.get("nodeKey").getAsLong());
+        continue;
+      }
+      final JsonObject delete = operation.getAsJsonObject("delete");
+      if (delete != null) {
+        structural(delete.get("nodeKey").getAsLong());
+        continue;
+      }
+      final JsonObject replacement = operation.getAsJsonObject("replace");
+      if (replacement == null) {
+        throw new IllegalArgumentException("Unknown validated update operation");
+      }
+      structural(replacement.get("oldNodeKey").getAsLong());
+      structural(replacement.get("newNodeKey").getAsLong());
+    }
+  }
+
+  private void structural(final long key) {
+    keys.add(key);
+    structuralKeys.add(key);
+  }
+
+  void resolve(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final DiffReadWork work) {
+    resolveSide(oldReader, work);
+    resolveSide(newReader, work);
+  }
+
+  private void resolveSide(final JsonNodeReadOnlyTrx reader, final DiffReadWork work) {
+    // Separate side-local visited keys: a node present at both endpoints
+    // can have different ancestor paths after a move.
+    final LongOpenHashSet visited = new LongOpenHashSet(keys.size());
+    final LongIterator iterator = keys.iterator();
+    final long maxKey = reader.getMaxNodeKey();
+    while (iterator.hasNext()) {
+      final long key = iterator.nextLong();
+      if (key > maxKey) {
+        work.absentOperation(0);
+        continue;
+      }
+      work.position(key);
+      if (!reader.moveTo(key)) {
+        work.absentOperation(1);
+        continue;
+      }
+      if (structuralKeys.contains(key)) {
+        changedParents.add(reader.getParentKey());
+      }
+      long current = key;
+      while (visited.add(current)) {
+        touched.add(current);
+        if (current == 0) {
+          break;
+        }
+        current = reader.getParentKey();
+        if (visited.contains(current)) {
+          break;
+        }
+        work.position(current);
+        if (!reader.moveTo(current)) {
+          throw new IllegalStateException("Missing ancestor in committed revision");
+        }
+      }
+    }
+  }
+
+  boolean touches(final long key) {
+    return touched.contains(key);
+  }
+
+  boolean changesChildren(final long key) {
+    return changedParents.contains(key);
+  }
+}
