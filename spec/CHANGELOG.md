@@ -84,9 +84,12 @@
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
     favours accumulation only on a CONV-302 improvement verdict.
+    towards collapse even when the new container has no children.
   - [REST-306 and REST-307](REST-api.md#rest-306--depth-cap-change-budget-and-unchanged-runs):
     `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
-    `nodeId` with `rootSide`, and child ranges through `startNodeKey` and `lastChildKey`.
+    `nodeId` with `rootSide` (expanding a previously collapsed scope root recomputes the
+    shape-dependent lower bounds but preserves classification and change counts), and child
+    ranges through `startNodeKey` and `lastChildKey`.
   - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): recorded, accumulated
     and computed sources with byte-identical responses, named by the `Sirix-Diff-Source` header;
     pruning requires evidence of ordered subtree equality, not merely equal ROLLING hashes.
