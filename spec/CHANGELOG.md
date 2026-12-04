@@ -13,7 +13,8 @@
   - [REST-303 to REST-305](REST-api.md#rest-303--aggregated-tree-records-order-and-values): the
     aggregated tree with ghosts at their old position, per-record change type, counts, sizes from
     stored descendant counts or stated lower bounds, and the old side; hidden ghost children count
-    towards collapse even when the new container has no children.
+    towards collapse even when the new container has no children; only inserted, deleted and replaced
+    entries confer inherited changes, never updates.
   - [REST-306 and REST-307](REST-api.md#rest-306--depth-cap-change-budget-and-unchanged-runs):
     `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
     `nodeId` with `rootSide` (expanding a previously collapsed scope root recomputes the
