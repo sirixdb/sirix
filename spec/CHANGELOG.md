@@ -43,11 +43,6 @@
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
     favours accumulation only on a CONV-302 improvement verdict.
-- Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets): a budget that
-  requires exactly zero allocated bytes is measured in a JVM without a top-tier compiler, checks
-  that precondition, asserts every window after a declared warm-up at two sizes, and carries a
-  single-object and a per-operation control. The benchmark loader's budget is the first suite
-  under it.
 - Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for
   `BitemporalLoaderBudgetTest` only: its exact-zero budgets are measured in a JVM without a
   top-tier compiler, check that precondition, assert every window after a declared warm-up at
