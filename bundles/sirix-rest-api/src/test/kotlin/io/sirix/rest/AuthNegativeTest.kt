@@ -1,5 +1,6 @@
 package io.sirix.rest
 
+import io.sirix.rest.crud.PlannedDiffRead
 import io.vertx.core.DeploymentOptions
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
@@ -429,6 +430,35 @@ class AuthNegativeTest {
     @Nested
     @DisplayName("Insufficient permissions (viewer-only user)")
     inner class InsufficientPermissions {
+
+        @PlannedDiffRead
+        @Test
+        @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
+        @DisplayName("REST-301: diff read accepts the view role and requires authentication")
+        fun diffReadUsesPlainReadAuthorization(vertx: Vertx, testContext: VertxTestContext) {
+            GlobalScope.launch(vertx.dispatcher()) {
+                testContext.verifyCoroutine {
+                    adminAccessToken = obtainAccessToken("admin", "admin")
+                    val resource = "$server/database/resource"
+                    val auth = HttpHeaders.AUTHORIZATION.toString()
+                    val created = client.putAbs("$resource?hashType=NONE").putHeader(auth, "Bearer $adminAccessToken")
+                        .putHeader("content-type", "application/json").sendBuffer(Buffer.buffer("[0]")).coAwait()
+                    assertEquals(201, created.statusCode())
+                    val update = client.postAbs("$resource?nodeId=1&insert=asFirstChild")
+                        .putHeader(auth, "Bearer $adminAccessToken").putHeader("content-type", "application/json")
+                    val token: String? = created.getHeader("ETag")
+                    if (token != null) update.putHeader("If-Match", token)
+                    assertEquals(200, update.sendBuffer(Buffer.buffer("[1]")).coAwait().statusCode())
+                    val uri = "$resource?diffAgainst=1&revision=2&withMetaData=all"
+                    assertEquals(401, client.getAbs(uri).send().coAwait().statusCode())
+                    val viewer = obtainAccessToken("viewer", "viewer")
+                    val result = client.getAbs(uri).putHeader(auth, "Bearer $viewer").send().coAwait()
+                    assertEquals(200, result.statusCode())
+                    assertEquals(2, result.bodyAsJsonObject().getJsonObject("diff").getInteger("new-revision"))
+                    testContext.completeNow()
+                }
+            }
+        }
 
         @Test
         @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)

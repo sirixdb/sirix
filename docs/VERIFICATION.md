@@ -23,6 +23,29 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
+### Diff-annotated resource read (planned)
+
+The REST offline suite runs a pre-feature byte-compatibility check. The conformance cases compile
+in the same module. Set `DiffReadFeature.implemented()` to true when the diff read lands.
+`RetainedMemberRename.ownerPageFixLanded()` separately enables rename operations in the
+generated histories and the two rename-specific tests after the named-node owner-page fix.
+For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
+events. The tests fail if enabled without a binding.
+
+| Requirement | Suite or protocol |
+|---|---|
+| REST-301 | DiffReadRequestTest and the diff-read case in AuthNegativeTest |
+| REST-302 | DiffReadTreeTest and DiffReadHistoryTest |
+| REST-303 | DiffReadTreeTest, DiffReadHistoryTest and DiffReadGroupingTest |
+| REST-304 | DiffReadTreeTest, DiffReadHistoryTest and DiffReadGroupingTest |
+| REST-305 | DiffReadTreeTest and DiffReadHistoryTest |
+| REST-306 | DiffReadGroupingTest |
+| REST-307 | DiffReadTreeTest, DiffReadHistoryTest and DiffReadGroupingTest |
+| REST-308 | DiffReadSourceTest and DiffReadHistoryTest |
+| REST-309 | DiffReadWorkBudgetTest and DiffReadGroupingTest |
+| REST-310 | DiffReadConcurrencyTest |
+| REST-311 | [HTTP timing protocol](../bundles/sirix-benchmarks/src/test/python/DIFF_READ_PROTOCOL.md) and [synthetic verdict tests](../bundles/sirix-query/bench/common/test_diff_read_benchmark.py) |
+
 ## Why these layers, specifically
 
 **Property-based testing** states the invariant once ("any document shreds and serializes back to
