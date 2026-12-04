@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.InternalResourceSession
 import io.sirix.service.json.serialize.DiffReadCancelledException
 import io.sirix.service.json.serialize.DiffReadSerializer
 import io.sirix.service.json.serialize.DiffReadWork
@@ -15,9 +16,10 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.withLock
 
 /** REST-301: the opt-in diff metadata mode on the existing resource GET route. */
-internal class DiffReadHandler(private val location: Path) {
+internal class DiffReadHandler(private val location: Path, private val accumulationLimit: Long) {
     suspend fun handle(ctx: RoutingContext, database: String, resource: String, observer: DiffReadWork.Observer?) {
         require(ctx.request().method() == HttpMethod.GET) { "diffAgainst is supported on GET only" }
         val oldRevision = requireIntParam("diffAgainst", ctx.queryParam("diffAgainst").first())
@@ -78,8 +80,8 @@ internal class DiffReadHandler(private val location: Path) {
             if (!cancelled.get()) {
                 ctx.response().setStatusCode(200)
                     .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .putHeader("Sirix-Diff-Source", "computed")
-                    .end(body)
+                    .putHeader("Sirix-Diff-Source", body.source)
+                    .end(body.buffer)
             }
         } catch (e: DiffReadCancelledException) {
             // Connection already closed. Both read transactions were released
@@ -88,11 +90,13 @@ internal class DiffReadHandler(private val location: Path) {
         }
     }
 
+    private data class Result(val buffer: Buffer, val source: String)
+
     private fun read(
         database: String, resource: String, nodeId: Long, rootSide: String, oldRevision: Int,
         newRevision: String?, newTimestamp: String?, first: Long?, firstOld: Boolean, last: Long?, lastOld: Boolean, maxLevel: Long,
         budget: Int, runMin: Int, pretty: Boolean, work: DiffReadWork
-    ): Buffer {
+    ): Result {
         val path = location.resolve(database)
         if (!Databases.existsDatabase(path)) throw HttpException(404, "Database not found")
         require(Databases.getDatabaseType(path) == DatabaseType.JSON) {
@@ -100,33 +104,48 @@ internal class DiffReadHandler(private val location: Path) {
         }
         return Databases.openJsonDatabase(path).use { db ->
             if (!db.existsResource(resource)) throw HttpException(404, "Resource not found")
-            db.beginResourceSession(resource).use { session ->
-                val revision = Revisions.getRevisionNumber(newRevision, newTimestamp, session)[0]
-                require(oldRevision < revision) { "diffAgainst must be less than the new revision" }
-                val old = session.beginNodeReadOnlyTrx(oldRevision)
-                work.readerOpened()
-                try {
-                    val new = session.beginNodeReadOnlyTrx(revision)
+            db.beginResourceSession(resource).use sessionScope@ { session ->
+                val lock = (session as InternalResourceSession<*, *>).commitLock
+                for (attempt in 0..1) {
+                    val incarnation = lock.withLock { session.resourceConfig.incarnationId }
+                    val revision = Revisions.getRevisionNumber(newRevision, newTimestamp, session)[0]
+                    require(oldRevision < revision) { "diffAgainst must be less than the new revision" }
+                    val old = session.beginNodeReadOnlyTrx(oldRevision)
                     work.readerOpened()
-                    try {
-                        if (nodeId != 0L) {
-                            work.position(nodeId)
-                            (if (rootSide == "old") old else new).moveToOrNotFound(nodeId)
+                    val result = try {
+                        val new = session.beginNodeReadOnlyTrx(revision)
+                        work.readerOpened()
+                        try {
+                            if (nodeId != 0L) {
+                                work.position(nodeId)
+                                (if (rootSide == "old") old else new).moveToOrNotFound(nodeId)
+                            }
+                            val source = DiffReadSource.select(session.resourceConfig, database, resource,
+                                incarnation, oldRevision, revision, accumulationLimit, work)
+                            val output = ByteArrayOutputStream()
+                            DiffReadSerializer(
+                                old, new, database, resource, nodeId, rootSide == "old",
+                                first ?: -1, firstOld, last ?: -1, lastOld,
+                                maxLevel, budget, runMin, pretty, output, work, source?.candidates
+                            ).serialize()
+                            Result(Buffer.buffer(output.toByteArray()), source?.name ?: "computed")
+                        } finally {
+                            new.close()
+                            work.readerClosed()
                         }
-                        val output = ByteArrayOutputStream()
-                        DiffReadSerializer(
-                            old, new, database, resource, nodeId, rootSide == "old", first ?: -1, firstOld, last ?: -1, lastOld,
-                            maxLevel, budget, runMin, pretty, output, work
-                        ).serialize()
-                        Buffer.buffer(output.toByteArray())
                     } finally {
-                        new.close()
+                        old.close()
                         work.readerClosed()
                     }
-                } finally {
-                    old.close()
-                    work.readerClosed()
+                    // Do not hold the commit lock during reader admission or comparison:
+                    // history retirement fences readers before acquiring this lock.
+                    work.check()
+                    if (lock.withLock { session.resourceConfig.incarnationId == incarnation }) {
+                        return@sessionScope result
+                    }
                 }
+                throw IllegalStateException("Resource history changed repeatedly while computing the diff")
+
             }
         }
     }
