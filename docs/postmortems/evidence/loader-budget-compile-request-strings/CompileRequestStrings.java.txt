@@ -1,0 +1,49 @@
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
+
+/**
+ * Mechanism probe: does a top-tier compile request allocate, on the requesting thread, the
+ * holder class's string constants that no bytecode has resolved yet?
+ */
+public final class CompileRequestStrings {
+  static volatile long sink;
+
+  // Never executed unless "resolve" is passed: 8 literals of 40 Latin-1 characters each.
+  static String[] literals() {
+    return new String[] {"literal-0000-aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "literal-0001-aaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "literal-0002-aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "literal-0003-aaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "literal-0004-aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "literal-0005-aaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "literal-0006-aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "literal-0007-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+  }
+
+  static long work(final int operations) {
+    long sum = 0;
+    for (int i = 0; i < operations; i++) {
+      sum += i ^ (sum >>> 3);
+    }
+    return sum;
+  }
+
+  public static void main(final String[] args) {
+    final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    final long thread = Thread.currentThread().threadId();
+    if (args.length > 0 && args[0].equals("resolve")) {
+      sink += literals().length;
+    }
+    final long[] bytes = new long[400];
+    for (int window = 0; window < bytes.length; window++) {
+      final long before = bean.getThreadAllocatedBytes(thread);
+      sink += work(1_000);
+      bytes[window] = bean.getThreadAllocatedBytes(thread) - before;
+    }
+    final StringBuilder out = new StringBuilder("nonzero windows:");
+    long total = 0;
+    for (int window = 0; window < bytes.length; window++) {
+      if (bytes[window] != 0) {
+        out.append(' ').append(window).append('=').append(bytes[window]);
+        total += bytes[window];
+      }
+    }
+    System.out.println(out + " total=" + total);
+  }
+}

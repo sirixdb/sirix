@@ -1,0 +1,16 @@
+# Mechanism probe (CompileRequestStrings.java.txt), GraalVM JDK 25.0.3, Linux x86-64, default collector.
+# Each line: JVM flags, program argument, the loop windows that read non-zero allocated bytes.
+[-XX:-UseJVMCICompiler] [no argument] nonzero windows: 142=816 total=816
+[-XX:-UseJVMCICompiler] [resolve] nonzero windows: 101=112 total=112
+[-XX:-UseJVMCICompiler -Xbatch] [no argument] nonzero windows: 101=816 total=816
+[-XX:-UseJVMCICompiler -Xbatch] [resolve] nonzero windows: 101=112 total=112
+[-XX:+UseJVMCICompiler -Xbatch] [no argument] nonzero windows: 101=816 total=816
+[-XX:+UseJVMCICompiler -Xbatch] [resolve] nonzero windows: 101=112 total=112
+[-XX:-UseJVMCICompiler -XX:-TieredCompilation -XX:TieredStopAtLevel=1] [no argument] nonzero windows: 20=816 63=992 total=1808
+[-XX:-UseJVMCICompiler -XX:-TieredCompilation -XX:TieredStopAtLevel=1] [resolve] nonzero windows: 20=112 63=992 total=1104
+[-XX:TieredStopAtLevel=1] [no argument] nonzero windows: total=0
+[-XX:TieredStopAtLevel=1] [resolve] nonzero windows: total=0
+[-XX:TieredStopAtLevel=3] [no argument] nonzero windows: total=0
+[-XX:TieredStopAtLevel=3] [resolve] nonzero windows: total=0
+[-XX:+UseJVMCICompiler -XX:TieredStopAtLevel=1] [no argument] nonzero windows: total=0
+[-XX:+UseJVMCICompiler -XX:TieredStopAtLevel=1] [resolve] nonzero windows: total=0

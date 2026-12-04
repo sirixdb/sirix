@@ -306,11 +306,13 @@ test { queryTest ->
     jvmArgs = baseArgs
 }
 
-// Keep FFM allocation measurements independent of sibling suites' compilation profiles.
-// Blocking compilation completes warm-up work before the measured zero-byte windows.
+// CONV-306: an exact-zero allocation budget runs in a clean JVM without a top-tier compiler, so the
+// counter reads allocation as the code writes it. With a top tier the measuring thread allocates
+// too: HotSpot resolves the string constants of a method's class on the thread that requests its
+// C2 or JVMCI compilation, and that request can fall into any measured window.
 def bitemporalLoaderAllocationTest = tasks.register('bitemporalLoaderAllocationTest', Test) {
     group = 'verification'
-    description = 'Checks loader allocation budgets and their allocating controls in a clean JVM.'
+    description = 'Checks loader allocation budgets and their allocating controls in a clean JVM without a top-tier compiler.'
     onOutput { descriptor, output ->
         if (descriptor.className == 'io.sirix.query.bench.bitemporal.BitemporalLoaderBudgetTest') {
             logger.lifecycle(output.message.trim())
@@ -327,7 +329,7 @@ gradle.projectsEvaluated {
     bitemporalLoaderAllocationTest.configure { isolatedTest ->
         standardTest.copyTo(isolatedTest)
         isolatedTest.jvmArgs = standardTest.jvmArgs
-        isolatedTest.jvmArgs '-Xbatch'
+        isolatedTest.jvmArgs '-XX:TieredStopAtLevel=1'
     }
 }
 tasks.named('test', Test).configure {

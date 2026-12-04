@@ -1,5 +1,9 @@
 # Bug: allocation measurement warm-up and omitted feature lifecycle mutation tests
 
+> Superseded on 2026-12-04 for the allocation half. The 1,360 bytes are identified in the
+> [compile-request write-up](2026-12-loader-budget-compile-request-strings.md): string constants of
+> the test class, resolved on the measuring thread when it requests a top-tier compilation.
+
 - Fix / issue: PR #1426; CI run 43765735357, checks 132971517834 and 132971518020.
 - Symptom: macOS query allocation window four measured 1,360 bytes instead of zero. PIT completed but its changed-line verdict found six surviving and eight uncovered mutants.
 - Trigger: run the interval allocation test in the full query fork; run the bounded PR mutation selector against the feature-word change.

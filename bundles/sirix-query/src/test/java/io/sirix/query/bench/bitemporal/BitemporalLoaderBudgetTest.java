@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.management.HotSpotDiagnosticMXBean;
 import com.sun.management.ThreadMXBean;
 import io.sirix.query.bench.bitemporal.BitemporalIntervalStore.Intervals;
 import io.sirix.query.bench.bitemporal.BitemporalSchema.Tier;
@@ -20,34 +21,52 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+/**
+ * The benchmark loader's budgets. The two that require exactly zero allocated bytes follow
+ * CONV-306: they run in a JVM without a top-tier compiler, which
+ * {@code :sirix-query:bitemporalLoaderAllocationTest} provides, and fail anywhere else.
+ */
 final class BitemporalLoaderBudgetTest {
   private static final int REPLACEMENT_OPERATIONS = 40_000;
   private static final int WINDOWS_PER_CONTROL = 6;
+  private static final int PARSER_PASSES = 5;
+  /** HotSpot's top compilation tier: C2, or the JVMCI compiler in its place. */
+  private static final int TOP_COMPILATION_TIER = 4;
+  /** No object is smaller on a 64-bit HotSpot JVM, whatever its header layout. */
+  private static final long LARGEST_MINIMAL_OBJECT_BYTES = 16;
   private static volatile Object allocationSink;
 
   @TempDir
   Path directory;
 
   @Test
+  void allocationBudgetsRunWithoutATopTierCompiler() {
+    requireNoTopTierCompiler();
+  }
+
+  @Test
+  void topTierCompilerDetectionRejectsDefaultAndUntieredJvms() {
+    assertTrue(hasTopTierCompiler(true, TOP_COMPILATION_TIER), "HotSpot's default stops at the top tier");
+    assertFalse(hasTopTierCompiler(true, TOP_COMPILATION_TIER - 1), "the profiling tier is not the top tier");
+    assertFalse(hasTopTierCompiler(true, 1), "the allocation lane stops at the first tier");
+    assertTrue(hasTopTierCompiler(false, 1), "without tiered compilation the stop level is ignored");
+  }
+
+  @Test
   void parserHasOneRecordWindowAndNoPerEventAllocation() throws Exception {
+    requireNoTopTierCompiler();
     final Path path = directory.resolve("events.jsonl");
     BitemporalStorageEpochTest.generateEvents(path);
     final String input = Files.readString(path);
     final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     bean.setThreadAllocatedMemoryEnabled(true);
     final long thread = Thread.currentThread().threadId();
-    for (int pass = 0; pass < 6; pass++) {
-      try (BitemporalEventReader reader = new BitemporalEventReader(new StringReader(input), Tier.DEVELOPMENT)) {
-        final int[] payload = reader.payload;
-        final long bytes = parsingAllocatedBytes(reader, bean, thread);
-        if (pass >= 4) {
-          assertEquals(0, bytes, "warmed canonical parsing must not allocate per event");
-        }
-        assertSame(payload, reader.payload);
-        assertSame(BitemporalSchema.SUPPLIERS, reader.table);
-        assertEquals(4_776, reader.count());
-        reader.requireEnd();
-      }
+    // The declared warm-up: the measured helper over the same input, and its figure is not kept.
+    parseCanonicalInput(input, bean, thread);
+    for (int pass = 0; pass < PARSER_PASSES; pass++) {
+      final long bytes = parseCanonicalInput(input, bean, thread);
+      System.out.println("BITEMPORAL_ALLOCATION parser pass=" + pass + " bytes=" + bytes);
+      assertEquals(0, bytes, "canonical parsing must not allocate per event");
     }
   }
 
@@ -123,6 +142,7 @@ final class BitemporalLoaderBudgetTest {
 
   @Test
   void scratchAndNativeSlotsAreReusedAndFailureClosesOwner() throws Exception {
+    requireNoTopTierCompiler();
     final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     bean.setThreadAllocatedMemoryEnabled(true);
     final long thread = Thread.currentThread().threadId();
@@ -134,11 +154,11 @@ final class BitemporalLoaderBudgetTest {
       event.from = 0;
       event.to = 366;
       event.put = true;
-      // Warm the helper's normal entry, not just OSR in a few long calls: installing OSR code
-      // can allocate VM strings at a later loop backedge inside an otherwise allocation-free window.
+      // The declared warm-up: the measured helper runs, and nothing reads the counter. It creates
+      // the first slab and resolves what the helper's bytecodes resolve on first execution.
       long warmupInserted = 0;
       for (int invocation = 0; invocation < REPLACEMENT_OPERATIONS; invocation++) {
-        warmupInserted += replaceRepeatedly(relation, old, next, event, 2, false);
+        warmupInserted += replaceRepeatedly(relation, old, next, event, 2, 0);
       }
       assertEquals(REPLACEMENT_OPERATIONS, warmupInserted);
       final long[] allocated = new long[2 * WINDOWS_PER_CONTROL];
@@ -146,16 +166,28 @@ final class BitemporalLoaderBudgetTest {
       for (int window = 0; window < allocated.length; window++) {
         final int operations = REPLACEMENT_OPERATIONS * (1 + (window & 1));
         final long before = bean.getThreadAllocatedBytes(thread);
-        inserted[window] = replaceRepeatedly(relation, old, next, event, operations, window >= WINDOWS_PER_CONTROL);
+        inserted[window] = replaceRepeatedly(relation, old, next, event, operations, window >= WINDOWS_PER_CONTROL
+            ? operations
+            : 0);
         allocated[window] = bean.getThreadAllocatedBytes(thread) - before;
       }
+      final long beforeSingleObject = bean.getThreadAllocatedBytes(thread);
+      final long singleObjectInserted = replaceRepeatedly(relation, old, next, event, 2 * REPLACEMENT_OPERATIONS, 1);
+      final long singleObjectBytes = bean.getThreadAllocatedBytes(thread) - beforeSingleObject;
       for (int window = 0; window < allocated.length; window++) {
         final int operations = REPLACEMENT_OPERATIONS * (1 + (window & 1));
         System.out.println("BITEMPORAL_ALLOCATION window=" + window + " operations=" + operations + " control="
             + (window >= WINDOWS_PER_CONTROL) + " bytes=" + allocated[window]);
         assertEquals(operations / 2, inserted[window], "each PUT must publish one interval");
       }
-      assertReplacementAllocationBudget(allocated[WINDOWS_PER_CONTROL - 2], allocated[WINDOWS_PER_CONTROL - 1]);
+      System.out.println("BITEMPORAL_ALLOCATION single-object control operations=" + 2 * REPLACEMENT_OPERATIONS
+          + " bytes=" + singleObjectBytes);
+      assertMeasuredWindowsAllocateNothing(allocated);
+      assertEquals(REPLACEMENT_OPERATIONS, singleObjectInserted, "the single-object control must do the measured work");
+      assertTrue(singleObjectBytes > 0, "one escaping object in a whole window must be counted");
+      assertTrue(singleObjectBytes <= LARGEST_MINIMAL_OBJECT_BYTES,
+          "one escaping object must be all its window allocates, but it read " + singleObjectBytes + " bytes");
+      assertThrows(AssertionError.class, () -> assertReplacementAllocationBudget(0, singleObjectBytes));
       final long controlBytesN = allocated[allocated.length - 2];
       final long controlBytes2N = allocated[allocated.length - 1];
       assertTrue(controlBytes2N - controlBytesN >= REPLACEMENT_OPERATIONS,
@@ -183,6 +215,36 @@ final class BitemporalLoaderBudgetTest {
     assertThrows(AssertionError.class, () -> assertReplacementAllocationBudget(0, 1));
   }
 
+  @Test
+  void everyMeasuredWindowIsAssertedAndNoControlWindowIs() {
+    final long[] controlsOnly = new long[2 * WINDOWS_PER_CONTROL];
+    Arrays.fill(controlsOnly, WINDOWS_PER_CONTROL, controlsOnly.length, 1);
+    assertMeasuredWindowsAllocateNothing(controlsOnly);
+    for (int window = 0; window < WINDOWS_PER_CONTROL; window++) {
+      final long[] allocated = new long[2 * WINDOWS_PER_CONTROL];
+      allocated[window] = 1;
+      assertThrows(AssertionError.class, () -> assertMeasuredWindowsAllocateNothing(allocated),
+          "window " + window + " is measured, so it must be asserted");
+    }
+  }
+
+  /**
+   * Parses the whole input through one reader, checks its record window, and returns the bytes
+   * allocated.
+   */
+  private static long parseCanonicalInput(final String input, final ThreadMXBean bean, final long thread)
+      throws IOException {
+    try (BitemporalEventReader reader = new BitemporalEventReader(new StringReader(input), Tier.DEVELOPMENT)) {
+      final int[] payload = reader.payload;
+      final long bytes = parsingAllocatedBytes(reader, bean, thread);
+      assertSame(payload, reader.payload);
+      assertSame(BitemporalSchema.SUPPLIERS, reader.table);
+      assertEquals(4_776, reader.count());
+      reader.requireEnd();
+      return bytes;
+    }
+  }
+
   private static long parsingAllocatedBytes(final BitemporalEventReader reader, final ThreadMXBean bean,
       final long thread) throws IOException {
     final long before = bean.getThreadAllocatedBytes(thread);
@@ -192,14 +254,43 @@ final class BitemporalLoaderBudgetTest {
     return bean.getThreadAllocatedBytes(thread) - before;
   }
 
-  private static void assertReplacementAllocationBudget(final long bytesN, final long bytes2N) {
-    assertEquals(0, bytesN, "warmed interval replacement/read/write must allocate nothing at N operations");
-    assertEquals(0, bytes2N, "warmed interval replacement/read/write must allocate nothing at 2N operations");
+  /** The windows before the controls alternate N and 2N operations; CONV-306 asserts each of them. */
+  private static void assertMeasuredWindowsAllocateNothing(final long[] allocated) {
+    for (int window = 0; window < WINDOWS_PER_CONTROL; window += 2) {
+      assertReplacementAllocationBudget(allocated[window], allocated[window + 1]);
+    }
   }
 
+  private static void assertReplacementAllocationBudget(final long bytesN, final long bytes2N) {
+    assertEquals(0, bytesN, "interval replacement/read/write must allocate nothing at N operations");
+    assertEquals(0, bytes2N, "interval replacement/read/write must allocate nothing at 2N operations");
+  }
+
+  /**
+   * CONV-306 clause 1. With a top tier the measuring thread itself allocates: before HotSpot queues a
+   * C2 or JVMCI compilation it resolves, on the requesting thread, every string constant of the class
+   * that declares the method, and that request can fall into any window.
+   */
+  private static void requireNoTopTierCompiler() {
+    final HotSpotDiagnosticMXBean vm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+    final String tiered = vm.getVMOption("TieredCompilation").getValue();
+    final String stopAtLevel = vm.getVMOption("TieredStopAtLevel").getValue();
+    assertFalse(hasTopTierCompiler(Boolean.parseBoolean(tiered), Integer.parseInt(stopAtLevel)),
+        "an exact-zero allocation budget must run without a top-tier compiler (CONV-306): run"
+            + " :sirix-query:bitemporalLoaderAllocationTest, or pass -XX:TieredStopAtLevel=1; this JVM has"
+            + " TieredCompilation=" + tiered + " and TieredStopAtLevel=" + stopAtLevel);
+  }
+
+  private static boolean hasTopTierCompiler(final boolean tieredCompilation, final int stopAtLevel) {
+    return !tieredCompilation || stopAtLevel >= TOP_COMPILATION_TIER;
+  }
+
+  /**
+   * Runs the measured cycle {@code operations} times; each of the first {@code escapingObjects}
+   * operations also publishes one new object, which is how the controls plant an allocation.
+   */
   private static long replaceRepeatedly(final BitemporalIntervalStore.Relation relation, final Intervals old,
-      final Intervals next, final BitemporalEventReader event, final int operations,
-      final boolean allocatePerOperation) {
+      final Intervals next, final BitemporalEventReader event, final int operations, final int escapingObjects) {
     long inserted = 0;
     for (int operation = 0; operation < operations; operation++) {
       event.put = (operation & 1) == 0;
@@ -207,7 +298,7 @@ final class BitemporalLoaderBudgetTest {
       old.replace(event, next);
       relation.write(1, next);
       inserted += next.size;
-      if (allocatePerOperation) {
+      if (operation < escapingObjects) {
         allocationSink = new Object();
       }
     }

@@ -1,5 +1,10 @@
 # Bug: interval allocation budget measures transient JVM work
 
+> Superseded on 2026-12-04. The 23 strings are the test class's own string constants, which
+> HotSpot resolves on the thread that requests a top-tier compilation; on-stack replacement is not
+> the cause, and the warm-up below moved that request rather than removing it. See the
+> [compile-request write-up](2026-12-loader-budget-compile-request-strings.md).
+
 - Fix / issue: correctness-gate test finding T1 for PR #1352.
 - Symptom: `scratchAndNativeSlotsAreReusedAndFailureClosesOwner` intermittently reports
   nonzero allocation in its checked N or 2N window, despite other identical windows allocating zero.
