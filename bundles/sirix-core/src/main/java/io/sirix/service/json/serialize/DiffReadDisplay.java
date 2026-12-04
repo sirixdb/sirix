@@ -21,7 +21,7 @@ final class DiffReadDisplay {
   static final int NODE = 0, RUN = 1, GROUP = 2;
   static final int SOURCE = 0, TYPE = 1, END = 2, COLLAPSED = 3, FIRST = 4, LAST = 5, LENGTH = 6, SIZE = 7,
       OLD_SIZE = 8, DESCS = 9, MODS = 10, COUNT_INSERTED = 11, COUNT_UPDATED = 12, COUNT_DELETED = 13,
-      COUNT_REPLACED = 14, STRIDE = 15;
+      COUNT_REPLACED = 14, FIRST_OLD = 15, LAST_OLD = 16, STRIDE = 17;
 
   private final DiffReadTree tree;
   private final int runMin;
@@ -108,8 +108,9 @@ final class DiffReadDisplay {
     }
     final int row = add();
     set(row, SOURCE, source);
-    final boolean collapsed =
-        tree.get(source, AGGREGATED_CHILDREN) > 0 && (depth >= selectedDepth || tree.end(source) == source + 1);
+    final boolean wholeRun = source == 0 && tree.rootRunLength > 0;
+    final boolean collapsed = !wholeRun && tree.get(source, AGGREGATED_CHILDREN) > 0
+        && (depth >= selectedDepth || tree.end(source) == source + 1);
     set(row, COLLAPSED, collapsed
         ? 1
         : 0);
@@ -121,7 +122,9 @@ final class DiffReadDisplay {
     set(row, COUNT_DELETED, tree.get(source, DELETES));
     set(row, COUNT_REPLACED, tree.get(source, REPLACEMENTS));
     if (!collapsed) {
-      if (source == 0 && rangeGroups) {
+      if (wholeRun) {
+        wholeRootRun();
+      } else if (source == 0 && rangeGroups) {
         emitChunks(depth + 1);
       } else {
         emitChildren(source + 1, tree.end(source), depth + 1);
@@ -137,6 +140,21 @@ final class DiffReadDisplay {
     }
     set(row, END, used);
     return row;
+  }
+
+  private void wholeRootRun() {
+    final int row = add();
+    final long size = tree.withCounts
+        ? tree.get(0, DiffReadTree.SIZE) - 1
+        : tree.rootRunLength;
+    set(row, TYPE, RUN);
+    set(row, COLLAPSED, 1);
+    set(row, FIRST, tree.rootRunFirst);
+    set(row, LAST, tree.rootRunLast);
+    set(row, LENGTH, tree.rootRunLength);
+    set(row, SIZE, size);
+    set(row, DESCS, size);
+    set(row, END, used);
   }
 
   private void emitChunks(final int depth) {
@@ -213,11 +231,13 @@ final class DiffReadDisplay {
     set(row, TYPE, type);
     set(row, COLLAPSED, 1);
     set(row, FIRST, tree.get(first, KEY));
+    set(row, FIRST_OLD, tree.get(first, DiffReadTree.GHOST));
     for (int child = first; child < end; child = tree.end(child)) {
       if ((child & 1023) == 0) {
         work.check();
       }
       set(row, LAST, tree.get(child, KEY));
+      set(row, LAST_OLD, tree.get(child, DiffReadTree.GHOST));
       increment(row, LENGTH, 1);
       final byte change = tree.change(child);
       final boolean ghost = DiffReadTree.ghost(change);

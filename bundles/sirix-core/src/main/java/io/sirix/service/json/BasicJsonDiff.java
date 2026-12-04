@@ -93,8 +93,8 @@ public final class BasicJsonDiff implements DiffObserver, JsonDiff {
     if (requestWork != null) {
       requestWork.check();
     }
-    return new JsonDiffSerializer(this.databaseName, session, oldRevisionNumber, newRevisionNumber, diffs).serialize(
-        includeData);
+    return new JsonDiffSerializer(this.databaseName, session, oldRevisionNumber, newRevisionNumber, diffs,
+        requestWork).serialize(includeData);
   }
 
   /**
