@@ -39,7 +39,7 @@ import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static java.util.Objects.requireNonNull;
 
-/** Strict single-read decoder and validator for internal JSON diff sidecars. */
+/** Strict single-read validation and lifecycle maintenance for JSON diff caches. */
 public final class JsonDiffSidecar {
 
   /**
@@ -51,7 +51,7 @@ public final class JsonDiffSidecar {
   /** CONF-102: the encoded length of an incarnation id. */
   private static final int INCARNATION_ID_DIGITS = 16;
 
-  /** The three literal parts of a sidecar file name: {@code diffFromRev<old>toRev<new>.json}. */
+  /** File-name framing shared by compact sidecars and enriched caches. */
   private static final String NAME_PREFIX = "diffFromRev";
 
   private static final String NAME_INFIX = "toRev";

@@ -6776,9 +6776,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   private StorageEngineWriter truncateStorageTo(final int revision) {
-    // FMT-218: diff computation and sidecar publication take this same commit lock, so a
-    // computation that started before the truncate can never publish a result into the frontier
-    // this one leaves behind. Acquiring it here keeps the ordered body below exactly as it was.
+    // FMT-218: REST diff admission and final result validation/publication take this same lock.
+    // Computation runs outside it; final validation discards results from an ended incarnation.
+    // Hold it through frontier installation and cache maintenance so admission sees neither half.
     final var commitLock = storageEngineReader.resourceSession.getCommitLock();
     commitLock.lock();
     try {

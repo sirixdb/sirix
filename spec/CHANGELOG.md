@@ -10,6 +10,8 @@
 
 - Extend FMT-218 to REST enriched caches, response metadata stripping, atomic restamping of
   retained pairs from the ending incarnation, and best-effort iteration and file failures.
+- Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
+  update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
 
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.
@@ -19,10 +21,6 @@
 - Add FMT-217 for writer conformance: the 1.0 writer emits every kind-12 frame in mode zero, a
   packing policy is restricted to the bits it enables, and projection compression keeps its
   inclusive 20% acceptance.
-- Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for update-diff sidecar
-  identity: the sidecar carries the FMT-209 incarnation id of the commit that wrote it, a reader
-  refuses one from another incarnation and serves the computed diff instead, and publishing a
-  fresh incarnation id for an existing resource drops the sidecars the ending incarnation owns.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate) so truncate removes
   every update-diff sidecar above its frontier, and record that removal in TXN-616's crash model
   as needing no directory barrier. Found by the stale-sidecar defect of 26 November 2026: a
