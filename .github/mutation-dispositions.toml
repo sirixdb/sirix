@@ -1950,3 +1950,23 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "48df2139ebfe88c7d698af2aaa0f3175493657a8"
 justification = """MEM-103 wait loop: `totalWaitedNanos < MAX_WAIT_NANOS` versus `<=` differs only when the accumulated park time equals the 10 s bound exactly. The parks are 50 us doubling to the 5 ms cap (50, 100, 200, 400, 800, 1600, 3200 us, then 5000 us each), so the sum is 6.35 ms + k * 5 ms, and 6,350,000 + 5,000,000 * k = 10,000,000,000 ns has no integer solution (k = 1998.73). No execution reaches equality, so results, errors, allocation and the number of retries are identical."""
+
+# FMT-218: the removal's swallowed-IOException log line.
+[[mutant]]
+class = "io.sirix.diff.JsonDiffSidecar"
+method = "removeAbove"
+descriptor = "(Ljava/nio/file/Path;I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [127]
+description = "removed call to io/sirix/utils/LogWrapper::error"
+kind = "equivalent"
+checked_at = "f4ee49903e5af5d37ee8ccec46acd91343e27be1"
+justification = """FMT-218 requires that dropping update-diff sidecars never fail the operation
+that performs it, so an IOException other than an absent or non-directory path is swallowed. The
+specified behaviour of that arm is what the caller observes: the truncate or restore completes,
+nothing is removed, and the surviving sidecars are refused on read. This call only reports the
+swallowed cause to the log; removing it changes no result, error, persisted state, allocation, IO
+or iteration work, and no admitted behaviour distinguishes the two programs.
+JsonDiffSidecarRemovalTest.aDirectoryTheRemovalCannotReadDoesNotFailTheOperation covers this arm,
+asserting that the listing really failed, that removeAbove does not throw and that the sidecar
+survives; it kills the arm's other changed-line mutants and cannot see a missing log line."""
