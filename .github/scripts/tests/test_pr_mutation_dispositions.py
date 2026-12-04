@@ -1513,6 +1513,16 @@ class CounterfactualTest(unittest.TestCase):
 class AssociationTest(unittest.TestCase):
     """CONV-204: existing behaviour tests the lane must run for a changed class."""
 
+    def test_diff_handler_selects_the_offline_cache_identity_contract(self):
+        """CONV-204 / FMT-218: emitted PIT scope must run the REST cache contract."""
+        associations, errors = mutation.load_associations(REPOSITORY)
+        self.assertEqual(errors, [])
+        source = 'src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt'
+        patterns, unresolved, _ = mutation.test_scope(
+            REPOSITORY / 'bundles/sirix-rest-api', [source], associations)
+        self.assertEqual(unresolved, [])
+        self.assertIn('io.sirix.rest.crud.DiffCacheIdentityHttpTest*', patterns)
+
     def test_path_summary_reader_selects_its_timestamp_contract_without_package_fallback(self):
         """CONV-204 named-match precedence keeps the executable VER-201 contract focused."""
         module = REPOSITORY / 'bundles/sirix-core'

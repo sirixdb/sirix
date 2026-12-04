@@ -59,7 +59,8 @@ final class JsonAsyncCommitSidecarTest {
         for (int revision = 2; revision <= 5; revision++) {
           final Path sidecar = updates.resolve("diffFromRev" + (revision - 1) + "toRev" + revision + ".json");
           assertTrue(Files.exists(sidecar), "missing pipelined sidecar for revision " + revision);
-          final var diff = JsonDiffSidecar.read(sidecar, "resource", revision - 1, revision, dewey);
+          final var diff = JsonDiffSidecar.read(sidecar, "resource", session.getResourceConfig().getIncarnationId(),
+              revision - 1, revision, dewey);
           assertEquals(1, diff.getAsJsonArray("diffs").size());
           final var update = diff.getAsJsonArray("diffs").get(0).getAsJsonObject().getAsJsonObject("update");
           assertEquals(3, update.get("nodeKey").getAsLong());
@@ -102,7 +103,7 @@ final class JsonAsyncCommitSidecarTest {
         for (int revision = 2; revision <= 5; revision++) {
           final var diff =
               JsonDiffSidecar.read(updates.resolve("diffFromRev" + (revision - 1) + "toRev" + revision + ".json"),
-                  "resource", revision - 1, revision, dewey);
+                  "resource", session.getResourceConfig().getIncarnationId(), revision - 1, revision, dewey);
           assertEquals(1, diff.getAsJsonArray("diffs").size());
           final var insert = diff.getAsJsonArray("diffs").get(0).getAsJsonObject().getAsJsonObject("insert");
           assertEquals(revision + 1, insert.get("nodeKey").getAsLong());

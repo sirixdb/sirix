@@ -8,6 +8,9 @@
 - Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence) for JSON
   member renames after another edit in the same transaction, including identity and historical reads.
 
+- Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
+  update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
+
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.
 - Add FMT-212 for separate u8 key and value lengths and their slot bounds.
@@ -16,6 +19,11 @@
 - Add FMT-217 for writer conformance: the 1.0 writer emits every kind-12 frame in mode zero, a
   packing policy is restricted to the bits it enables, and projection compression keeps its
   inclusive 20% acceptance.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate) so truncate removes
+  every update-diff sidecar above its frontier, and record that removal in TXN-616's crash model
+  as needing no directory barrier. Found by the stale-sidecar defect of 26 November 2026: a
+  revision reissued after a truncate, by a commit that publishes no sidecar of its own, was
+  served the destroyed timeline's diff.
 - Retire the drafted FMT-213 (grouped key prefixes) and FMT-215 (same-frame value sharing) before
   adoption; body-mode bits `0x04` and `0x08` stay unassigned and fail at the envelope.
 - FMT-210 requires a cached leaf to be admitted in mode zero, so packed images are expanded once.

@@ -93,10 +93,12 @@ The regressions were checked by mutation:
 | Head insert into 100,000 elements, commit plus equivalent counted serialization | 0 sibling moves; 792 backing payload bytes; 2 cached entries across 4 revision caches | Eager preallocation alone still makes 0 moves and 2 entries, but sizes the cache from the array's length, overshooting the 1,024-byte ceiling by three orders of magnitude |
 | Diff whose emitted paths carry no array step | 0 backing payload bytes across 2 revision caches | Allocating the ordinal map with the cache reports 792 |
 
-Byte compatibility is checked by readable goldens only, so a break names the bytes that moved and
-can be re-derived by reading the fixture. `JsonDiffSerializerArrayPositionTest` asserts one literal
-whole-sidecar string for a document mixing a top-level array, a nested array, and an object-named
-array, then re-serializes the same tuples out of document order and asserts every resolved path is
+Byte compatibility is checked by readable goldens, so a break names the bytes that moved and
+can be re-derived by reading the fixture. `JsonDiffSerializerArrayPositionTest` asserts one
+whole-sidecar string with literal operations and integrity metadata, inserting the live resource's
+[incarnation id](../spec/FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) into the expected
+envelope. Its document mixes a top-level array, a nested array, and an object-named
+array; it then re-serializes the same tuples out of document order and asserts every resolved path is
 unchanged - the case where one cache serves several arrays. `BasicJsonDiffTest` holds the
 `serialize` mode against literal fixtures that already carry array paths (`/[0]`, `/[1]`,
 `/[0]/[0]`), and `positionsAreIsolatedBetweenRevisions` covers an ordinal that shifts between

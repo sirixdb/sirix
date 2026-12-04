@@ -735,13 +735,18 @@ explicitly decided; **nothing remains open**:
 ## JSON revision-diff sidecars
 
 `update-operations/diffFromRev<old>toRev<new>.json` is a rebuildable cache written after the
-authoritative storage commit. Version 1 sidecars add three top-level fields:
+authoritative storage commit. Version 1 sidecars add four top-level fields:
 
 ```text
+"incarnation-id": <16 lowercase hexadecimal characters>
 "sirix-diff-format": 1
 "operation-count": <number of entries in "diffs">
 "operations-sha256": <64 lowercase hexadecimal characters>
 ```
+
+The incarnation identity, truncate/restore lifecycle, retained-pair restamping, REST enriched-cache
+format and response boundaries, and concurrent publication contract are owned by
+[FMT-218](../spec/FMT-disk-format.md#fmt-218--update-diff-sidecar-identity).
 
 An ordinary subtree insertion is represented by its inserted root; descendants are carried by
 that fragment. When ingestion skips the input root, each inserted sibling subtree has its own
@@ -756,7 +761,7 @@ object-field order, names, values, and numeric lexical forms; it is computed inc
 Gson tree without creating another whole-file string or byte array. The writer first creates a
 unique sibling temp file and then publishes it by same-directory atomic move where supported.
 
-The core reader performs one strict JSON read and validates resource/revision identity, Unicode
+The core reader performs one strict JSON read and validates resource/revision/incarnation identity, Unicode
 scalar values, format version, count, digest, and the required schema of every operation before
 hydrating fragment data. Missing or invalid sidecars are cache misses: `jn:diff` computes the
 revision diff, while `getUpdateOperations()` uses the historically named
