@@ -31,6 +31,22 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         protected const val MAX_NODES_TO_SERIALIZE = 5000
 
         /**
+         * The `hashType` creation parameter (REST-216, CONF-111): NONE when omitted, otherwise NONE or
+         * ROLLING in any letter case. Every other value is a client error naming the parameter, the
+         * rejected value and the supported values; it is never replaced by the default.
+         */
+        internal fun requestedHashKind(ctx: RoutingContext): HashType {
+            val value = ctx.queryParam("hashType").getOrNull(0) ?: return HashType.NONE
+            return when {
+                value.equals(HashType.NONE.name, ignoreCase = true) -> HashType.NONE
+                value.equals(HashType.ROLLING.name, ignoreCase = true) -> HashType.ROLLING
+                else -> throw IllegalArgumentException(
+                    "Unsupported hashType '$value': the supported values are NONE and ROLLING"
+                )
+            }
+        }
+
+        /**
          * Create [resPathName], or replace it when it already exists. Creating needs only the CREATE
          * role the route checked. Replacing discards the resource's history, so it also needs MODIFY
          * and DELETE on [databaseName], both checked before anything is removed (REST-210, #1477).
@@ -187,22 +203,6 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
         ctx.response().setStatusCode(201).end()
         return ctx.currentRoute()!!
-    }
-
-    /**
-     * The `hashType` creation parameter (REST-216, CONF-111): NONE when omitted, otherwise NONE or
-     * ROLLING in any letter case. Every other value is a client error naming the parameter, the
-     * rejected value and the supported values; it is never replaced by the default.
-     */
-    protected fun requestedHashKind(ctx: RoutingContext): HashType {
-        val value = ctx.queryParam("hashType").getOrNull(0) ?: return HashType.NONE
-        return when {
-            value.equals(HashType.NONE.name, ignoreCase = true) -> HashType.NONE
-            value.equals(HashType.ROLLING.name, ignoreCase = true) -> HashType.ROLLING
-            else -> throw IllegalArgumentException(
-                "Unsupported hashType '$value': the supported values are NONE and ROLLING"
-            )
-        }
     }
 
     suspend fun prepareDatabasePath(dbFile: Path, context: Context): DatabaseConfiguration? {
