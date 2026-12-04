@@ -1950,3 +1950,58 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "48df2139ebfe88c7d698af2aaa0f3175493657a8"
 justification = """MEM-103 wait loop: `totalWaitedNanos < MAX_WAIT_NANOS` versus `<=` differs only when the accumulated park time equals the 10 s bound exactly. The parks are 50 us doubling to the 5 ms cap (50, 100, 200, 400, 800, 1600, 3200 us, then 5000 us each), so the sum is 6.35 ms + k * 5 ms, and 6,350,000 + 5,000,000 * k = 10,000,000,000 ns has no integer solution (k = 1998.73). No execution reaches equality, so results, errors, allocation and the number of retries are identical."""
+
+# FMT-218 cache maintenance: three catch arms of JsonDiffSidecar.removeAbove whose only statement
+# is a log call. Each arm's BEHAVIOUR — that the failure neither propagates to the durable
+# operation that called it nor touches another entry — is asserted by a named test; the log call
+# itself has no observable effect, so no behaviour test can distinguish its removal.
+[[mutant]]
+class = "io.sirix.diff.JsonDiffSidecar"
+method = "removeAbove"
+descriptor = "(Ljava/nio/file/Path;IJJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [132]
+description = "removed call to io/sirix/utils/LogWrapper::error"
+kind = "equivalent"
+checked_at = "3820f90d36428a060de82680e4b196471a85d0e0"
+justification = """Per-entry arm: one directory entry that cannot be read, parsed or republished is
+skipped so the loop continues with the rest. Removing the log leaves the catch empty, which is
+exactly the control flow the arm already has: it assigns nothing, returns nothing, throws nothing,
+deletes nothing and writes nothing. The behaviour is asserted by
+JsonDiffSidecarRemovalTest#aCacheEntryThatCannotBeReadDoesNotStopTheRest, which keeps an unparsable
+entry byte-identical while every other retained entry is still restamped and every entry above the
+frontier is still dropped. No result, error, persisted state, allocation, IO or traversal differs."""
+
+[[mutant]]
+class = "io.sirix.diff.JsonDiffSidecar"
+method = "removeAbove"
+descriptor = "(Ljava/nio/file/Path;IJJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [196]
+description = "removed call to io/sirix/utils/LogWrapper::error"
+kind = "equivalent"
+checked_at = "3820f90d36428a060de82680e4b196471a85d0e0"
+justification = """Directory-iteration arm: a DirectoryStream that opens and then fails while
+iterating must not fail the truncate, restore or replacement that asked for the maintenance.
+Removing the log leaves the catch empty and the method still returns normally, having kept whatever
+it processed before the failure. The behaviour is asserted by
+JsonDiffSidecarRemovalTest#aDirectoryIterationFailureDoesNotFailTheOperation, which injects the
+failure after the first entry and requires that entry's removal, the stream's close and a normal
+return. No result, error, persisted state, allocation, IO or traversal differs."""
+
+[[mutant]]
+class = "io.sirix.diff.JsonDiffSidecar"
+method = "removeAbove"
+descriptor = "(Ljava/nio/file/Path;IJJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [218]
+description = "removed call to io/sirix/utils/LogWrapper::error"
+kind = "equivalent"
+checked_at = "3820f90d36428a060de82680e4b196471a85d0e0"
+justification = """Directory-level arm: a directory that cannot be opened at all, other than by
+being absent, must not fail the operation either. Removing the log leaves the catch empty and the
+method returns normally without touching any file. The behaviour is asserted by
+JsonDiffSidecarRemovalTest#aDirectoryTheRemovalCannotReadDoesNotFailTheOperation, which makes
+update-operations unreadable through POSIX permissions, assumes the listing really fails so the
+case cannot pass vacuously, and requires that the sidecar survive and the caller not be failed. No
+result, error, persisted state, allocation, IO or traversal differs."""
