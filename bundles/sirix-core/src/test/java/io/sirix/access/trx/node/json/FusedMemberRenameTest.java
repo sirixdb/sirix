@@ -29,19 +29,23 @@ final class FusedMemberRenameTest {
   }
 
   private static Stream<Arguments> cases() {
-    final Stream<Arguments> matrix = Arrays.stream(VersioningType.values()).flatMap(versioning ->
-        Stream.of(NodeKind.OBJECT_NAMED_ARRAY, NodeKind.OBJECT_NAMED_OBJECT, NodeKind.OBJECT_NAMED_STRING,
-            NodeKind.OBJECT_NAMED_NUMBER, NodeKind.OBJECT_NAMED_BOOLEAN, NodeKind.OBJECT_NAMED_NULL)
-            .flatMap(kind -> Arrays.stream(Edits.values()).map(edits ->
-                Arguments.of(versioning, kind, edits, HashType.NONE))));
-    return Stream.concat(matrix, Stream.of(Arguments.of(VersioningType.SLIDING_SNAPSHOT,
-        NodeKind.OBJECT_NAMED_NUMBER, Edits.AFTER_SIBLING_EDIT, HashType.ROLLING)));
+    final Stream<Arguments> matrix =
+        Arrays.stream(VersioningType.values())
+              .flatMap(versioning -> Stream
+                                           .of(NodeKind.OBJECT_NAMED_ARRAY, NodeKind.OBJECT_NAMED_OBJECT,
+                                               NodeKind.OBJECT_NAMED_STRING, NodeKind.OBJECT_NAMED_NUMBER,
+                                               NodeKind.OBJECT_NAMED_BOOLEAN, NodeKind.OBJECT_NAMED_NULL)
+                                           .flatMap(kind -> Arrays.stream(Edits.values())
+                                                                  .map(edits -> Arguments.of(versioning, kind, edits,
+                                                                      HashType.NONE))));
+    return Stream.concat(matrix, Stream.of(Arguments.of(VersioningType.SLIDING_SNAPSHOT, NodeKind.OBJECT_NAMED_NUMBER,
+        Edits.AFTER_SIBLING_EDIT, HashType.ROLLING)));
   }
 
   @ParameterizedTest
   @MethodSource("cases")
-  void renamePreservesIdentityAndBothRevisions(final VersioningType versioning, final NodeKind kind,
-      final Edits edits, final HashType hash, @TempDir final Path directory) throws Exception {
+  void renamePreservesIdentityAndBothRevisions(final VersioningType versioning, final NodeKind kind, final Edits edits,
+      final HashType hash, @TempDir final Path directory) throws Exception {
     final String value = switch (kind) {
       case OBJECT_NAMED_ARRAY -> "[1]";
       case OBJECT_NAMED_OBJECT -> "{\"nested\":7}";
@@ -57,8 +61,12 @@ final class FusedMemberRenameTest {
     final long firstKey;
     final long secondKey;
     try (final var db = Databases.openJsonDatabase(path)) {
-      db.createResource(ResourceConfiguration.newBuilder("r").versioningApproach(versioning)
-          .hashKind(hash).storeChildCount(hash == HashType.ROLLING).buildPathSummary(true).build());
+      db.createResource(ResourceConfiguration.newBuilder("r")
+                                             .versioningApproach(versioning)
+                                             .hashKind(hash)
+                                             .storeChildCount(hash == HashType.ROLLING)
+                                             .buildPathSummary(true)
+                                             .build());
       try (final var session = db.beginResourceSession("r"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(before), JsonNodeTrx.Commit.NO);
         writer.commit();
@@ -92,12 +100,16 @@ final class FusedMemberRenameTest {
       }
     }
 
-    final String secondName = edits == Edits.TWO_RECORDS ? "labels" : "tags";
-    final String sibling = edits == Edits.AFTER_SIBLING_EDIT ? "9,0" : "0";
+    final String secondName = edits == Edits.TWO_RECORDS
+        ? "labels"
+        : "tags";
+    final String sibling = edits == Edits.AFTER_SIBLING_EDIT
+        ? "9,0"
+        : "0";
     try (final var db = Databases.openJsonDatabase(path); final var session = db.beginResourceSession("r")) {
       assertRevision(session, 1, before, kind, firstKey, "tags", secondKey, "tags");
-      assertRevision(session, 2, document(value, "labels", secondName, sibling), kind, firstKey,
-          "labels", secondKey, secondName);
+      assertRevision(session, 2, document(value, "labels", secondName, sibling), kind, firstKey, "labels", secondKey,
+          secondName);
     }
   }
 
