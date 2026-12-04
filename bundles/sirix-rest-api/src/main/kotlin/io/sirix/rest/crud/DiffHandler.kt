@@ -49,10 +49,10 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
     companion object {
         /**
          * In-flight computations of cacheable (consecutive, unfiltered) diffs, keyed by
-         * `database/resource/firstRevision/secondRevision/includeData`. Concurrent identical
+         * `location/database/resource/incarnationId/firstRevision/secondRevision/includeData`. Concurrent identical
          * first-hits compute once — the rest await the same result. Entries are removed as soon
-         * as a computation completes, so the map only ever holds in-flight work (revisions are
-         * immutable; the durable caching is done by the diff files themselves).
+         * as a computation completes, so the map only ever holds in-flight work. Revision pairs
+         * are immutable within an incarnation; durable caching is done by the diff files themselves.
          */
         private val inFlightDiffComputations = ConcurrentHashMap<String, CompletableFuture<String?>>()
     }
@@ -347,8 +347,8 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
 
     /**
      * Reads the internal commit sidecar with its full storage contract. Besides strict JSON, this
-     * verifies resource/revision identity, operation schema, optional Dewey metadata, operation
-     * count, and the semantic SHA-256 digest. A syntactically valid truncated sidecar therefore
+     * verifies resource/revision/incarnation identity, operation schema, optional Dewey metadata,
+     * operation count, and the semantic SHA-256 digest. A syntactically valid truncated sidecar therefore
      * cannot be served or used as the basis for filtering/enrichment.
      */
     private fun readValidSidecar(
@@ -412,9 +412,9 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
     }
 
     /**
-     * Reads the REST-owned enriched cache. It is a public diff, not an internal sidecar, so it has
-     * no integrity envelope. Still require exactly one strict JSON object, matching identity, and
-     * a diffs array before serving it. Internal sidecar fields are rejected rather than leaked.
+     * Reads the REST-owned enriched cache: a public diff plus internal incarnation identity, without
+     * the compact sidecar's integrity envelope. Require exactly one strict JSON object, matching
+     * identity, and a diffs array. Strip the incarnation id and reject integrity fields before serving.
      */
     private fun readValidPublicDiffFile(
         diffFilePath: Path,

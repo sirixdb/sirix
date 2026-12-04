@@ -121,7 +121,8 @@ restored to (must not exist yet or be empty). The restore:
 2. copies it to the target, excluding runtime files and IN_MEMORY leftovers under TXN-615,
 3. regenerates every restored resource's incarnation id before opening it, including copied
    hidden derived resources, while preserving history and last-revert metadata under
-   [FMT-209](../spec/FMT-disk-format.md#fmt-209--conditional-write-resource-metadata),
+   [FMT-209](../spec/FMT-disk-format.md#fmt-209--conditional-write-resource-metadata), and invalidates
+   copied diff caches under [FMT-218](../spec/FMT-disk-format.md#fmt-218--update-diff-sidecar-identity),
 4. **verifies** the result. The hidden derived resources go first: a derived resource is internal and
    has no user session, so each one is opened through the tool storage path — strict feature
    compatibility, directory structure, the uber beacon, the revision-root page and the durable

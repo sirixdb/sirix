@@ -744,28 +744,9 @@ authoritative storage commit. Version 1 sidecars add four top-level fields:
 "operations-sha256": <64 lowercase hexadecimal characters>
 ```
 
-`incarnation-id` is the resource's FMT-209 incarnation id at the commit that wrote the sidecar
-(spec: [FMT-218](../spec/FMT-disk-format.md#fmt-218--update-diff-sidecar-identity)). The file name
-and the `resource`/`old-revision`/`new-revision` members name a revision pair only, and a truncate
-reissues revision numbers over different content, so the id is what tells the two timelines apart.
-A reader refuses a sidecar whose id is absent, is not that encoding, or is not the resource's live
-id, and serves the computed diff instead. Publishing a fresh incarnation id for a resource that
-already exists drops the sidecars the ending incarnation owns: a truncate removes those above its
-frontier and atomically restamps retained pairs from the ending id to the fresh id; a backup
-restore removes all of a restored resource's. Foreign or malformed ids are never restamped.
-Both rules also cover REST's `diffFromRev<old>toRev<new>-enriched.json` cache, which persists
-`incarnation-id` without the three integrity fields. REST validates its incarnation before reuse
-and strips the id from both compact and enriched responses. Temporary files remain untouched.
-Maintenance I/O failures, including directory iteration failures, never fail truncate or restore.
-Truncate installs its frontier and clears resource page caches before diff-cache maintenance.
-Diff admission and final publication use the existing resource commit lock, excluding the interval
-where the fresh id already exists but old data remains. Computation runs outside the lock; a changed
-id discards the result and permits one recomputation, failing if the pair no longer exists. This
-also covers cached, compact, filtered and shared results. Enriched publication streams the id into
-the temporary file without parsing the public response into a second operation tree.
-The removal is a cache
-invalidation only — a sidecar surviving a crash between the frontier publication and the removal is
-refused by its id.
+The incarnation identity, truncate/restore lifecycle, retained-pair restamping, REST enriched-cache
+format and response boundaries, and concurrent publication contract are owned by
+[FMT-218](../spec/FMT-disk-format.md#fmt-218--update-diff-sidecar-identity).
 
 An ordinary subtree insertion is represented by its inserted root; descendants are carried by
 that fragment. When ingestion skips the input root, each inserted sibling subtree has its own

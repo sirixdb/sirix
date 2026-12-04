@@ -42,8 +42,8 @@ import static java.util.Objects.requireNonNull;
 public final class JsonDiffSidecar {
 
   /**
-   * FMT-218: the envelope member naming the resource incarnation whose commit wrote the sidecar,
-   * encoded as CONF-102 persists an incarnation id.
+   * FMT-218: the envelope member naming the resource incarnation whose revision pair the cache
+   * describes, encoded as CONF-102 persists an incarnation id.
    */
   public static final String INCARNATION_ID_FIELD = "incarnation-id";
 
@@ -323,7 +323,8 @@ public final class JsonDiffSidecar {
           } else if (newRevision >= 0 && endingIncarnationId != currentIncarnationId) {
             final JsonObject document = readDocument(entry);
             if (hasIncarnationId(document, endingIncarnationId)) {
-              document.addProperty(INCARNATION_ID_FIELD, ResourceConfiguration.formatIncarnationId(currentIncarnationId));
+              document.addProperty(INCARNATION_ID_FIELD,
+                  ResourceConfiguration.formatIncarnationId(currentIncarnationId));
               writeAtomically(entry, document.toString());
             }
           }
@@ -348,9 +349,9 @@ public final class JsonDiffSidecar {
         ? ENRICHED_NAME_SUFFIX.length()
         : NAME_SUFFIX.length());
     final int revisionStart = infix + NAME_INFIX.length();
-    if (infix <= NAME_PREFIX.length() || revisionStart >= revisionEnd
-        || fileName.charAt(NAME_PREFIX.length()) < '0' || fileName.charAt(NAME_PREFIX.length()) > '9'
-        || fileName.charAt(revisionStart) < '0' || fileName.charAt(revisionStart) > '9') {
+    if (infix <= NAME_PREFIX.length() || revisionStart >= revisionEnd || fileName.charAt(NAME_PREFIX.length()) < '0'
+        || fileName.charAt(NAME_PREFIX.length()) > '9' || fileName.charAt(revisionStart) < '0'
+        || fileName.charAt(revisionStart) > '9') {
       return -1;
     }
     try {
