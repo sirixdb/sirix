@@ -10,6 +10,7 @@ import java.util.ServiceLoader
  */
 internal interface DiffReadObservation {
     enum class Hold { NONE, COMPARISON, COMPOSITION }
+    enum class ReadPurpose { CLASSIFICATION, SIZING, SERIALIZATION }
 
     /**
      * Match one HTTP request by its X-Test-Observation header. Start counters at request dispatch.
@@ -37,6 +38,7 @@ internal interface DiffReadObservation {
     data class Counters(
         val recordReads: Long,
         val positions: Map<Long, Long>,
+        val positionsByPurpose: Map<ReadPurpose, Map<Long, Long>>,
         val fileReads: Map<String, Int>,
         val readsPerAbsentOperation: List<Int>,
         val diffNodesVisited: Long,

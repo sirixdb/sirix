@@ -31,6 +31,15 @@ in the same module. Set `DiffReadFeature.implemented()` to true when the diff re
 generated histories and the two rename-specific tests after the named-node owner-page fix.
 For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
 events. The tests fail if enabled without a binding.
+`positionsByPurpose` partitions every observed cursor positioning (including unsuccessful
+seeks) exactly once into classification, sizing or serialization. Attribute endpoint comparison,
+recorded-key resolution and necessary ancestor-path reads to classification, including when
+the response hides the entries or their net effect is zero. Attribute reads used solely to
+size or serialize to their respective purposes, based on the real request work rather than
+the emitted tree. The budget tests reconcile that partition with total positions and use a
+plain expanded read as a serialization counter control. Cap/group and net-zero cases keep
+exact endpoint counts and clauses 1/2/4 intact while forbidding sizing/serialization reads
+below collapsed records; unrelated traversal and order-covering pruning retain separate checks.
 
 | Requirement | Suite or protocol |
 |---|---|
