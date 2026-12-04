@@ -224,6 +224,37 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 .github/scripts/changelog_fragments.py check --base-sha "$BASE_SHA"
 
+  PrivateText:
+    name: Private text gate
+    # Refuse private text - absolute user directories, pooled worktree paths, new top-level
+    # data/ files, tooling vocabulary - in what this pull request adds, including its title and
+    # body. The rules are PTG-101 to PTG-109: docs/VERIFICATION.md#private-text-gate.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout PR merge revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history so the merge base of the pull request is resolvable.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse private text in the added content
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Through the environment and a file: the title and body are untrusted text and never
+          # reach a shell command line.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_TITLE" > "$RUNNER_TEMP/pr-title.txt"
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.txt"
+          python3 .github/scripts/private_text_gate.py check --base-sha "$BASE_SHA" \
+            --pr-title-file "$RUNNER_TEMP/pr-title.txt" \
+            --pr-body-file "$RUNNER_TEMP/pr-body.txt"
+
   BenchTooling:
     name: Benchmark protocol tooling
     # The timed acceptance verdict, the results ledger and the kits' run record (CONV-302 to
