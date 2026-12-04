@@ -701,12 +701,17 @@ NOT be computed by building the full parent's tree (REST-309).
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`read`; [JsonDiffIntegrity.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffIntegrity.java); [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java); [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`readValidSidecar`; [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt)
-- **Verified by:** No existing test mapped. **Planned:** DiffReadSourceEquivalenceProperty: generated revision histories of inserts, deletes, value updates, renames, type-changing replacements, subtree inserts and deletes and Java-API moves over many revisions, on hashed and unhashed resources each with and without counts; for consecutive and non-consecutive pairs, whole roots, subtree scopes on both sides, child ranges, depth caps and budgets, the recorded or accumulated response and the computed response are byte-identical, with the source forced through the setting and by removing a file. DiffReadSourceConformance: the source named for a consecutive pair with and without its file; for a span whose summed operations are one below, equal to and above the setting; with the setting 0 and with the setting absent; the header absent on a plain read, on a refused request and on the flat `/diff`; with one file of the span missing, truncated, failing its integrity check, belonging to another resource or written by a bulk insert spanning several revisions; with `storeDiffs` false; after a truncate that reissues a revision number, where the response describes the current history only; forced-computed comparisons on ROLLING resources with equal ancestor hashes after an array reorder and after a same-depth move, retaining the entries of REST-302, in particular the deleted and inserted entries for `a` in `[a, b] → [b, a]`.
+- **Verified by:** No existing test mapped. **Planned:** DiffReadSourceEquivalenceProperty: generated revision histories of inserts, deletes, value updates, renames, type-changing replacements, subtree inserts and deletes and Java-API moves over many revisions, on each of the three valid configurations (ROLLING with counts, NONE with counts, NONE without counts); ROLLING without counts is instead covered by the resource-creation refusal of CONF-110; for consecutive and non-consecutive pairs, whole roots, subtree scopes on both sides, child ranges, depth caps and budgets, the recorded or accumulated response and the computed response are byte-identical, with the source forced through the setting and by removing a file. DiffReadSourceConformance: the source named for a consecutive pair with and without its file; for a span whose summed operations are one below, equal to and above the setting; with the setting 0 and with the setting absent; the header absent on a plain read, on a refused request and on the flat `/diff`; with one file of the span missing, truncated, failing its integrity check, belonging to another resource or written by a bulk insert spanning several revisions; with `storeDiffs` false; after a truncate that reissues a revision number, where the response describes the current history only; forced-computed comparisons on ROLLING resources with equal ancestor hashes after an array reorder and after a same-depth move, retaining the entries of REST-302, in particular the deleted and inserted entries for `a` in `[a, b] → [b, a]`.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Server requirements SRV-2 and SRV-6 ([#1517](https://github.com/sirixdb/sirix/issues/1517), [#1521](https://github.com/sirixdb/sirix/issues/1521)). Maintainer decisions of 2026-11-28: consecutive pairs are served from the commit-time update-operations file, non-consecutive pairs accumulate those files when the summed operation count is below a measured bound, the computed diff is the fallback, and the paths return identical results. Maintainer decision of 2026-12-04: the response names its source in the `Sirix-Diff-Source` header, because identical bodies cannot show it. The default of `diffAccumulationMaxOperations` is the crossover REST-311 measures; it is not yet measured, so the default stated below is 0 until this requirement records the figure. The recorded sources depend on the stale-file defect being fixed: at this baseline a file's identity does not include the resource's incarnation id (FMT-209), so a file left by a truncated revision could be served; that fix is a separate change, and until it lands every pair uses the computed diff. As clarified on 2026-12-04, REST-302 takes precedence over pruning by equal ROLLING hashes: the hash ignores child order and can also miss same-depth moves (TXN-311). Without independent order-sensitive evidence the computed source may have to examine the entire scope, including on hashed resources. Hashing alone therefore does not guarantee change-proportional computation or the scaling target of REST-311.
 
 A diff read takes its change entries from one of three sources, and the response body MUST be
-byte-identical whichever one serves a given request:
+byte-identical whichever one serves a given request. This holds on all three resource
+configurations allowed by CONF-110: ROLLING with counts, NONE with counts and NONE without
+counts. ROLLING without counts MUST be refused at creation under CONF-110, not treated as a
+fourth configuration in the diff equivalence matrix.
+
+The three sources are:
 
 - **recorded**: for `diffAgainst = new revision − 1`, the commit-time file
   `update-operations/diffFromRev{N}toRev{N+1}.json` of that step;
@@ -755,15 +760,18 @@ a file left by the discarded revision MUST NOT influence any response.
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [README.md](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md); [BasicJsonDiffWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/BasicJsonDiffWorkBudgetTest.java) (the existing flat-diff budget)
-- **Verified by:** No existing test mapped. **Planned:** DiffReadWorkBudgetTest and DiffReadAllocationBudgetTest in the work-budget package (CONV-301), with no wall-clock assertion: clauses 1 to 7 below on lane-scale fixtures, each for the sources it names, on FILE_CHANNEL and MEMORY_MAPPED; a control per counter showing it is nonzero for a read that does descend; the size pair of clause 1 at 1,000 and 100,000 records. A fixture of 1,000,000 records for clause 1 may run as a recorded `heavy` measurement beside the lane-scale one. For the computed source, exercise the pruning bounds where the evidence of REST-308 exists and the comparison bound where it does not, including on ROLLING resources. For clause 7, read an inserted array and a deleted array, each with nine primitive children, by its own `nodeId` with default `runMin`: all nine inherited children are records, not a run; reading a child range restricts them to the chosen range.
+- **Verified by:** No existing test mapped. **Planned:** DiffReadWorkBudgetTest and DiffReadAllocationBudgetTest in the work-budget package (CONV-301), with no wall-clock assertion: clauses 1 to 7 below on lane-scale fixtures, each for the sources it names, on FILE_CHANNEL and MEMORY_MAPPED; a control per counter showing it is nonzero for a read that does descend; the size pair of clause 1 at 1,000 and 100,000 records. A fixture of 1,000,000 records for clause 1 may run as a recorded `heavy` measurement beside the lane-scale one. For the computed source, exercise the pruning bounds where the evidence of REST-308 exists and the comparison bound where it does not, including on ROLLING resources. For clause 7, read an inserted array and a deleted array, each with nine primitive children, by its own `nodeId` with default `runMin`: all nine inherited children are records, not a run; reading a child range restricts them to the chosen range. For clause 2, exercise zero scoped entries (including a scope root expanded inside an inserted or deleted subtree), varying emitted-record counts with no changed-entry paths; count the emitted records and check the output term.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Server requirement SRV-2 ([#1517](https://github.com/sirixdb/sirix/issues/1517)) and the deterministic half of the web GUI's performance acceptance SDV-120 to SDV-123, which the maintainer approved on 2026-11-28 ("The view must scale of course and it must be very fast"); the timed half is REST-311. The constants 4, 8 and 16 are allowances for cursor positioning and both-side reads; they have no term in resource size, which is the property the bounds exist for. A *record read* is one positioning of a cursor on a document record of either revision, as the engine's work counters count it.
+- **Gap/note:** Server requirement SRV-2 ([#1517](https://github.com/sirixdb/sirix/issues/1517)) and the deterministic half of the web GUI's performance acceptance SDV-120 to SDV-123, which the maintainer approved on 2026-11-28 ("The view must scale of course and it must be very fast"); the timed half is REST-311. The constants 4, 8 and 16 are allowances for cursor positioning, both-side reads and reading the records to be emitted; the change-proportional bounds include the emitted record count but no term in resource size, which is the property they exist for. A *record read* is one positioning of a cursor on a document record of either revision, as the engine's work counters count it.
 
 Let `E` be the number of change entries of the request's scope, `h` the greatest depth of one
-below the scope root, and `K` the sum, over the retained nodes on a path from the scope root to an
-entry, of their child counts in both revisions. Let `R` be the summed number of operations in the
-files a recorded or accumulated read uses, and `d` the greatest depth, below the document node, of
-a node one of those operations names.
+below the scope root (0 when `E = 0`), and `K` the sum, over the retained nodes on a path from
+the scope root to an entry, of their child counts in both revisions. Let `R` be the summed number
+of operations in the files a recorded or accumulated read uses, and `d` the greatest depth,
+below the document node, of a node one of those operations names (0 when `R = 0`). Let `M` be
+the number of records emitted by the response, including the scope root, every emitted child
+record and every synthetic record. The children of an expanded scope root need not have any
+change entries; the emitted-record term accounts for that work even with `E = 0` or `K = 0`.
 
 For the computed source, *prunable* below means an unchanged subtree for which the evidence of
 REST-308 establishes equality without descending. A matching ROLLING hash alone never qualifies.
@@ -773,9 +781,10 @@ REST-308 establishes equality without descending. A matching ROLLING hash alone 
    the same number of record reads, read the same update-operations files and return the same
    number of records. This holds for the recorded and accumulated sources on every resource and
    for the computed source when the unchanged subtrees whose sizes differ are prunable.
-2. **Bound.** Record reads MUST NOT exceed `8 × (R × (d + 1) + K) + 16` for the recorded and
-   accumulated sources and `8 × (E × (h + 1) + K) + 16` for the computed source when all
-   unchanged subtrees collapsed by REST-303 are prunable.
+2. **Bound.** Record reads MUST NOT exceed `8 × (R × (d + 1) + K + M) + 16` for the recorded and
+   accumulated sources and `8 × (E × (h + 1) + K + M) + 16` for the computed source when all
+   unchanged subtrees collapsed by REST-303 are prunable. The `8 × M` allowance is for emitting
+   the response records, not traversing their collapsed subtrees.
 3. **No read below a collapsed record.** No source reads a record strictly inside the subtree of
    a collapsed record of the response. The one exception is the computed source,
    which may read the subtree of a collapsed `unchanged` record when it lacks sufficient pruning
@@ -783,8 +792,9 @@ REST-308 establishes equality without descending. A matching ROLLING hash alone 
    from stored counts or are the lower bounds of REST-304.
 4. **Computed, without sufficient pruning evidence.** When the computed source cannot meet the
    prerequisites of clause 2, including on ROLLING resources, record reads MUST NOT exceed
-   `4 × (n_old + n_new) + 16`, with `n_old` and `n_new` the numbers of records of the scope in
-   the two revisions: one comparison traversal, and no traversal for sizes.
+   `4 × (n_old + n_new + M) + 16`, with `n_old` and `n_new` the numbers of records of the scope in
+   the two revisions: one comparison traversal and the emitted records, and no traversal for
+   sizes.
 5. **Files.** A request reads each update-operations file at most once, and an operation whose
    node does not exist at the end it would be read from costs at most one record read.
 6. **Child range.** For a child-range request, `E` and `h` count the range's entries only, and
@@ -836,7 +846,7 @@ request MUST leave no state that changes a later response.
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [CONV-conventions.md](CONV-conventions.md) (CONV-302, CONV-303); [timed_gate.py](../bundles/sirix-query/bench/common/timed_gate.py); [bench_ledger.py](../bundles/sirix-query/bench/common/bench_ledger.py); `bundles/sirix-benchmarks` (benchmark to be added)
-- **Verified by:** No existing test mapped. **Planned:** DiffReadBenchmark in `bundles/sirix-benchmarks` with its driver, run in a granted timing slot on a dedicated machine under a conditions entry of CONV-303, never in the ordinary suites: the three figures below, with every measured process in the results ledger and the report attached to the implementation PR. Unit tests of the scaling verdict beside the existing gate tests: a ratio below, at and above 2 with small and with large spread, fewer than 10 and more than 20 rounds, a missing size in a round.
+- **Verified by:** No existing test mapped. **Planned:** DiffReadBenchmark in `bundles/sirix-benchmarks` with its driver, run in a granted timing slot on a dedicated machine under a conditions entry of CONV-303, never in the ordinary suites: the three figures below, with every measured process in the results ledger and the report attached to the implementation PR. Unit tests of the scaling and crossover verdicts beside the existing gate tests: for the crossover, an improvement, equal performance, a regression, an unstable result and equality at either strict improvement boundary; for scaling, a ratio below, at and above 2 with small and with large spread, fewer than 10 and more than 20 rounds, a missing size in a round.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Decided by the maintainer on 2026-12-04: the server has its own timed gate, an absolute 200 ms for the consecutive pair of F1 and the scaling ratio of F2, measured in a timing slot only and judged run by run in pairs as CONV-302 judges a change. The 200 ms are what the web GUI's approved end-to-end targets of 2026-11-28 leave the server: timeline release at most 500 ms including the server (SDV-122) less first render at most 300 ms from the response (SDV-120). The ratio is SDV-123's. The fixtures are the web GUI spec's F1 and F2. No timed run has been made for this requirement.
 
@@ -863,9 +873,15 @@ a measured figure.
    and without counts.
 3. **Crossover.** On a resource with many revisions the benchmark measures the accumulated and
    the computed source over spans of growing summed operation count, in rounds that hold both
-   sources for one span. The smallest measured count at which the computed source is the faster
-   one by CONV-302's paired difference is recorded in REST-308 as the default of
-   `diffAccumulationMaxOperations`.
+   sources for one span. For each measured operation count the computed source is arm `a` and
+   the accumulated source arm `b`; calculate `d` and `T` from `ln(bᵢ / aᵢ)` under CONV-302,
+   including its admission and stop rules. The accumulated source MUST be preferred at that
+   count only for an `improvement` verdict, that is, both `−d > T` and `−d > F` with
+   `F = ln 1.04`. For every other verdict (including `unstable` or `unchanged`) the computed
+   source is preferred. The first measured count in increasing order at which this improvement
+   criterion is not met is the crossover, recorded in REST-308 as the default of
+   `diffAccumulationMaxOperations` (an exclusive upper bound). If no such count has been
+   measured, the crossover is not established and the unmeasured default of REST-308 remains 0.
 
 A later change to the diff read is judged against its baseline by CONV-302 unchanged, with this
 benchmark's figures as judged benchmarks. A timed figure MUST NOT be asserted in an ordinary test
