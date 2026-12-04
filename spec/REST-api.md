@@ -503,8 +503,9 @@ Subject to the cap and the budget of REST-306:
 - the scope root MUST be expanded;
 - any other retained node with at least one change entry strictly below it MUST be expanded;
 - any other retained node with no change entry strictly below it MUST NOT be expanded; records
-  strictly inside its subtree MUST NOT be read solely for sizing or serialization. Reads required
-  to establish classification are governed by REST-309 clause 3;
+  strictly inside its subtree MUST NOT be read solely for sizing or serialization, except for
+  the immediate-child count recovery permitted by REST-309 clause 3. Reads required to establish
+  classification are also governed by that clause;
 - the node of an `inserted` or `deleted` entry and both nodes of a `replaced` entry MUST NOT be
   expanded, unless the node is the scope root. Below a scope root that is not retained, no child
   record is expanded.
@@ -561,11 +562,17 @@ rename neither marks `a` as changed nor suppresses the update of `v`.
 
 `changes` and `changeCounts` MUST always be exact and complete, whatever the cap and the budget
 hide, including when every child of a retained container is a ghost. On a resource that has
-counts, `size` and `oldSize` MUST equal the stored descendant count plus one, `mods` and `descs` MUST be the exact values defined above, `exact` MUST be `true` on
-every record, and no record MAY be read only to count it (REST-215, REST-309).
+counts, `size` and `oldSize` MUST equal the stored descendant count plus one, `mods` and `descs`
+MUST be the exact values defined above, `exact` MUST be `true` on every record, and no record MAY
+be read only to count descendants (REST-215, REST-309).
 
-On a resource without counts the server MUST NOT traverse to count. A primitive node record has
-`size` or `oldSize` 1, `mods` and `descs` 0, and `exact` `true`. Every other record MUST have
+A resource that omits stored child counts (`storeChildCount=false`, CONF-104) still MUST report
+the exact `childCount` and `oldChildCount` wherever the fields apply. Only an immediate-child
+list walk may recover such a count (REST-309 clause 3); this exception does not permit traversal
+to compute descendant counts, sizes, `mods` or `descs`.
+
+On a resource without descendant counts the server MUST NOT traverse to count descendants. A
+primitive node record has `size` or `oldSize` 1, `mods` and `descs` 0, and `exact` `true`. Every other record MUST have
 `exact` `false` and these lower bounds. For a node record, `size` is one plus the number of node
 records read from the new revision that the response serializes below it, plus the `runLength` of
 every run below it; `oldSize` is the same over retained node records and ghosts; `descs` is the
@@ -772,7 +779,7 @@ a file left by the discarded revision MUST NOT influence any response.
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [README.md](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md); [BasicJsonDiffWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/BasicJsonDiffWorkBudgetTest.java) (the existing flat-diff budget)
-- **Verified by:** No existing test mapped. **Planned:** DiffReadWorkBudgetTest and DiffReadAllocationBudgetTest in the work-budget package (CONV-301), with no wall-clock assertion: clauses 1 to 7 below on lane-scale fixtures, each for the sources it names, on FILE_CHANNEL and MEMORY_MAPPED; a control per counter showing it is nonzero for a read that does descend; the size pair of clause 1 at 1,000 and 100,000 records. A fixture of 1,000,000 records for clause 1 may run as a recorded `heavy` measurement beside the lane-scale one. For the computed source, exercise the pruning bounds where the evidence of REST-308 exists and the comparison bound where it does not, including on ROLLING resources. For clause 7, read an inserted array and a deleted array, each with nine primitive children, by its own `nodeId` with default `runMin`: all nine inherited children are records, not a run; reading a child range restricts them to the chosen range. For clause 2, exercise zero scoped entries (including a scope root expanded inside an inserted or deleted subtree), varying emitted-record counts with no changed-entry paths; count the emitted records and check the output term.
+- **Verified by:** No existing test mapped. **Planned:** DiffReadWorkBudgetTest and DiffReadAllocationBudgetTest in the work-budget package (CONV-301), with no wall-clock assertion: clauses 1 to 7 below on lane-scale fixtures, each for the sources it names, on FILE_CHANNEL and MEMORY_MAPPED; a control per counter showing it is nonzero for a read that does descend; the size pair of clause 1 at 1,000 and 100,000 records. A fixture of 1,000,000 records for clause 1 may run as a recorded `heavy` measurement beside the lane-scale one. For the computed source, exercise the pruning bounds where the evidence of REST-308 exists and the comparison bound where it does not, including on ROLLING resources. For clause 7, read an inserted array and a deleted array, each with nine primitive children, by its own `nodeId` with default `runMin`: all nine inherited children are records, not a run; reading a child range restricts them to the chosen range. For clause 2, exercise zero scoped entries (including a scope root expanded inside an inserted or deleted subtree), varying emitted-record counts with no changed-entry paths; count the emitted records and check the output term. For the direct-child count allowance, request a retained collapsed container on a resource with `storeChildCount=false`, with immediate children leading to deep subtrees: compare both child counts to independent counts and establish that only the direct children, not their descendants, are read for this purpose. For the sibling-order allowance, scope a primitive in a wide reordered array and compare its classification with an unscoped read; compare non-consecutive revisions with structural operations undone at the endpoints, checking the net-zero entries and that unrelated sibling subtrees are not traversed.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Server requirement SRV-2 ([#1517](https://github.com/sirixdb/sirix/issues/1517)) and the deterministic half of the web GUI's performance acceptance SDV-120 to SDV-123, which the maintainer approved on 2026-11-28 ("The view must scale of course and it must be very fast"); the timed half is REST-311. The constants 4, 8 and 16 are allowances for cursor positioning, both-side reads and reading the records to be emitted; the change-proportional bounds include the emitted record count but no term in resource size, which is the property they exist for. A *record read* is one positioning of a cursor on a document record of either revision, as the engine's work counters count it.
 
@@ -785,32 +792,53 @@ the number of records emitted by the response, including the scope root, every e
 record and every synthetic record. The children of an expanded scope root need not have any
 change entries; the emitted-record term accounts for that work even with `E = 0` or `K = 0`.
 
+Let `C` be the number of immediate child-list positions in the two revisions needed to recover
+required `childCount` and `oldChildCount` fields whose stored values are omitted
+(`storeChildCount=false`). Count each required list once; `C = 0` when child counts are stored.
+Let `P` be the sum of the child-list lengths in both revisions of retained ancestor parents
+whose sibling order must be compared to classify the scope root, and of retained parents of
+structural candidate keys whose sibling order must be compared to determine the net effect,
+including parents at which no net entry survives. Count each such parent once. A parent for
+which sufficient order-covering evidence establishes its in-place set, or for which the recorded
+or accumulated source establishes the absence of structural candidates, MUST NOT be scanned for
+classification and contributes zero to `P`. These terms account only for the required
+direct-child and direct-sibling work, not for traversing unrelated descendant subtrees.
+
 For the computed source, *prunable* below means an unchanged subtree for which the evidence of
 REST-308 establishes equality without descending. A matching ROLLING hash alone never qualifies.
 
 1. **Independence of unchanged size.** For two resources and revision pairs that differ only in
    records strictly below unchanged records the response collapses, the same request MUST perform
    the same number of record reads, read the same update-operations files and return the same
-   number of records. This holds for the recorded and accumulated sources on every resource and
-   for the computed source when the unchanged subtrees whose sizes differ are prunable.
-2. **Bound.** Record reads MUST NOT exceed `8 × (R × (d + 1) + K + M) + 16` for the recorded and
-   accumulated sources and `8 × (E × (h + 1) + K + M) + 16` for the computed source when all
-   unchanged subtrees collapsed by REST-303 are prunable. The `8 × M` allowance is for emitting
-   the response records, not traversing their collapsed subtrees.
+   number of records. This holds for the recorded and accumulated sources and for the computed
+   source when the unchanged subtrees whose sizes differ are prunable. If child counts are
+   omitted, the assertion applies when the widths of the child lists required for count
+   recovery are also identical; otherwise only the additional direct-child recovery work
+   allowed by `C` may differ.
+2. **Bound.** Record reads MUST NOT exceed `8 × (R × (d + 1) + K + P + C + M) + 16` for the
+   recorded and accumulated sources and `8 × (E × (h + 1) + K + P + C + M) + 16` for the computed
+   source when all unchanged subtrees collapsed by REST-303 are prunable. The `8 × M` allowance is
+   for emitting the response records, not traversing their collapsed subtrees. The `P` and `C`
+   allowances may be spent only on the necessary direct-list work defined above.
 3. **No unnecessary read below a collapsed record.** No source reads a record strictly inside
-   the subtree of a collapsed response record solely for sizing or serialization. Reads necessary
-   to establish the exact endpoint classification and counts of REST-302 and REST-304 are
-   permitted within the applicable bounds of clauses 1, 2 and 4: these include computed endpoint
+   the subtree of a collapsed response record solely for sizing or serialization, except to
+   recover a required immediate-child count when `storeChildCount=false`. That exception permits
+   positioning on the direct children, and restoring the parent cursor, but never on descendants
+   of those children for count recovery. Reads necessary to establish the exact endpoint
+   classification and counts of REST-302 and REST-304 are permitted within the applicable bounds of clauses 1, 2 and 4: these include computed endpoint
    comparison and recorded-key and ancestor-path reads for the recorded and accumulated sources,
    even when the depth cap or budget hides the resulting entries or the net effect is unchanged.
    The computed source MUST still prune unchanged subtrees for which sufficient order-covering
    evidence exists (REST-308); the recorded and accumulated sources MUST NOT traverse unrelated
-   subtrees. Sizes never justify a read: they come from stored counts or are the lower bounds
+   subtrees. Every source MUST avoid unnecessary sibling-order comparisons as specified for
+   `P` and MUST NOT descend into unrelated sibling subtrees to establish sibling order. Descendant
+   sizes never justify a read: they come from stored descendant counts or are the lower bounds
    of REST-304.
 4. **Computed, without sufficient pruning evidence.** When the computed source cannot meet the
    prerequisites of clause 2, including on ROLLING resources, record reads MUST NOT exceed
-   `4 × (n_old + n_new + M) + 16`, with `n_old` and `n_new` the numbers of records of the scope in
-   the two revisions: one comparison traversal and the emitted records, and no traversal for
+   `4 × (n_old + n_new + P + C + M) + 16`, with `n_old` and `n_new` the numbers of records of
+   the scope in the two revisions: one comparison traversal, the necessary direct-list
+   comparisons and child-count recovery, and the emitted records. No traversal for descendant
    sizes.
 5. **Files.** A request reads each update-operations file at most once, and an operation whose
    node does not exist at the end it would be read from costs at most one record read.
