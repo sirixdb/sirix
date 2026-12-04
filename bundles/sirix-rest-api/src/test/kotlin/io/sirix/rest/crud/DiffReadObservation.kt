@@ -10,6 +10,8 @@ import java.util.ServiceLoader
  */
 internal interface DiffReadObservation {
     enum class Hold { NONE, COMPARISON, COMPOSITION }
+    /** Count recovery and sibling-order comparison are disjoint from all other purposes. */
+    enum class ReadPurpose { CLASSIFICATION, CHILD_COUNT_RECOVERY, SIBLING_ORDER, SIZING, SERIALIZATION }
 
     /**
      * Match one HTTP request by its X-Test-Observation header. Start counters at request dispatch.
@@ -19,6 +21,13 @@ internal interface DiffReadObservation {
 
     /** Independent fixture inspection of immutable storage spanning all ordered links, excluding root-only hashes. */
     fun hasOrderedSubtreeEvidence(database: Path, resource: String, old: Int, new: Int, key: Long): Boolean
+
+    /**
+     * Inspect immutable storage for sufficient REST-308 evidence establishing this parent's
+     * in-place set without a request-time child-list scan. Equal root-only ROLLING hashes do
+     * not qualify; comparing the fixture lists is not itself stored order-covering evidence.
+     */
+    fun hasSiblingOrderEvidence(database: Path, resource: String, old: Int, new: Int, key: Long): Boolean
 
     interface Observation : AutoCloseable {
         fun awaitHeld()
@@ -30,6 +39,9 @@ internal interface DiffReadObservation {
 
     /**
      * File keys are file names. Positionings include both revisions and unsuccessful seeks.
+     * CHILD_COUNT_RECOVERY includes direct-child positions and parent restoration only; it must
+     * never include descendant-size work. SIBLING_ORDER includes positions solely to compare a
+     * parent's direct child lists, including ancestor parents outside a primitive request's scope.
      * Count allocation on the server workers for this request, including serialization and output
      * buffers. Exclude client decoding and the observer's own accounting. If the binding allocates
      * to trace cursor positions, collect allocation on an equivalent pass with that trace disabled.
@@ -37,6 +49,7 @@ internal interface DiffReadObservation {
     data class Counters(
         val recordReads: Long,
         val positions: Map<Long, Long>,
+        val positionsByPurpose: Map<ReadPurpose, Map<Long, Long>>,
         val fileReads: Map<String, Int>,
         val readsPerAbsentOperation: List<Int>,
         val diffNodesVisited: Long,

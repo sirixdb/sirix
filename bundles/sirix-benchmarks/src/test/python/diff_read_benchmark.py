@@ -53,7 +53,7 @@ def preferred_source(difference, threshold):
     return "computed"
 
 
-def measurement(case):
+def measurement(case, record_timing):
     """One foreground server process, one measured GET, consume the whole body before stopping the clock."""
     process = subprocess.Popen(case["argv"], cwd=case.get("cwd"))
     try:
@@ -73,11 +73,15 @@ def measurement(case):
         query = urlencode(dict(withMetaData="all", changeBudget=5000, runMin=8,
                                revision=case["new"], diffAgainst=case["old"]))
         uri = case["origin"] + case["resource"] + "?" + query
+        elapsed_ms = None
         start = time.perf_counter_ns()
-        with urlopen(uri, timeout=300) as response:
-            payload = response.read()
-            elapsed_ms = (time.perf_counter_ns() - start) / 1e6
-            source = response.headers.get("Sirix-Diff-Source")
+        try:
+            with urlopen(uri, timeout=300) as response:
+                payload = response.read()
+                elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+                source = response.headers.get("Sirix-Diff-Source")
+        finally:
+            record_timing(elapsed_ms if elapsed_ms is not None else (time.perf_counter_ns() - start) / 1e6)
         if source != case["source"]:
             raise ValueError(f"{uri} returned {source}, expected {case['source']}")
         diff = json.loads(payload)["diff"]
@@ -85,7 +89,6 @@ def measurement(case):
             raise ValueError("wrong revision pair")
         if "counts" in case and diff["totalChangeCounts"] != case["counts"]:
             raise ValueError("fixture change counts differ from the plan")
-        return elapsed_ms
     finally:
         if process.poll() is None:
             process.terminate()
@@ -105,21 +108,29 @@ def run_series(plan, run_dir, ledger, family, name, cases):
         row = {}
         order = labels if attempt % 2 else labels[::-1]
         # The admission probe inspects external load only. A nonzero exit rejects the whole round.
-        quiet_before = subprocess.run(plan["admit"], check=False).returncode == 0
-        for label in order:
-            row[label] = measurement(cases[label])
-        quiet_after = subprocess.run(plan["admit"], check=False).returncode == 0
-        admit = quiet_before and quiet_after
-        for position, label in enumerate(order, 1):
-            entry = dict(benchmark="DiffRead" + family, arm="head", metric="http", unit="ms",
-                         params=dict(series=name, case=str(label), round=str(attempt),
-                                     order=str(position), source=cases[label]["source"]),
-                         pair=None, position=None, process=(attempt - 1) * len(order) + position,
-                         value=row[label], accepted=admit)
-            if not admit:
-                entry["reject_reason"] = "outside-load admission probe rejected the round"
-            bench_ledger.record(run_dir, [entry])
-        bench_ledger.commit(run_dir, ledger)
+        admit = False
+        reject_reason = "round interrupted before admission completed"
+        try:
+            quiet_before = subprocess.run(plan["admit"], check=False).returncode == 0
+            for label in order:
+                measurement(cases[label], lambda elapsed: row.__setitem__(label, elapsed))
+            quiet_after = subprocess.run(plan["admit"], check=False).returncode == 0
+            admit = quiet_before and quiet_after
+            reject_reason = "outside-load admission probe rejected the round"
+        finally:
+            for position, label in enumerate(order, 1):
+                if label not in row:
+                    continue
+                entry = dict(benchmark="DiffRead" + family, arm="head", metric="http", unit="ms",
+                             params=dict(series=name, case=str(label), round=str(attempt),
+                                         order=str(position), source=cases[label]["source"]),
+                             pair=None, position=None, process=(attempt - 1) * len(order) + position,
+                             value=row[label], accepted=admit)
+                if not admit:
+                    entry["reject_reason"] = reject_reason
+                bench_ledger.record(run_dir, [entry])
+            if row:
+                bench_ledger.commit(run_dir, ledger)
         if admit:
             accepted.append(row)
         if family == "F1" and len(accepted) == 10:

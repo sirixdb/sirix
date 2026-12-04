@@ -42,6 +42,38 @@
 - Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
   update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
 
+- Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
+  (all requirements are proposed, and no product behaviour changes with this entry):
+  - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
+    the existing read with full metadata, its refusals, the `diff` member and the unchanged flat
+    `/diff`.
+  - [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions): change
+    entries defined by the two revisions alone, with a deleted and an inserted child paired as a
+    replacement by position between their unchanged neighbours.
+  - [REST-303 to REST-305](REST-api.md#rest-303--aggregated-tree-records-order-and-values): the
+    aggregated tree with ghosts at their old position, per-record change type, counts, sizes from
+    stored descendant counts or stated lower bounds, and the old side; hidden ghost children count
+    towards collapse even when the new container has no children; only inserted, deleted and replaced
+    entries confer inherited changes, never updates.
+  - [REST-306 and REST-307](REST-api.md#rest-306--depth-cap-change-budget-and-unchanged-runs):
+    `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
+    `nodeId` with `rootSide` (expanding a previously collapsed scope root recomputes the
+    shape-dependent lower bounds but preserves classification and change counts), and child
+    ranges through `startNodeKey` and `lastChildKey`.
+  - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): recorded, accumulated
+    and computed sources with byte-identical responses, named by the `Sirix-Diff-Source` header;
+    the equivalence matrix covers the three configurations allowed by CONF-110, and pruning
+    requires evidence of ordered subtree equality, not merely equal ROLLING hashes.
+  - [REST-309 to REST-311](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
+    work, response-size and allocation budgets (computed pruning bounds require sufficient evidence;
+    work bounds include emitted records, necessary direct sibling-order comparisons and recovery
+    of omitted immediate-child counts; classification reads are allowed below capped or collapsed
+    records but traversal for descendant sizes is forbidden; width bounds exclude
+    expanded non-retained scopes),
+    concurrency and cancellation of diff computations,
+    and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
+    paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
+    favours accumulation only on a CONV-302 improvement verdict.
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.
 - Add FMT-212 for separate u8 key and value lengths and their slot bounds.
