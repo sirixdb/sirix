@@ -79,5 +79,4 @@
   16 pass, so the reader check alone already keeps the wrong diff out and the removal is cache
   hygiene; with only the reader check reverted, 9 fail, including the surviving-sidecar case, so the
   check is what covers the crash window the removal cannot.
-- Lesson: a cache file whose name is derived from reissuable identifiers must carry the identity of
-  the epoch that produced it; see [LESSONS.md](../LESSONS.md).
+- Lesson: see [cache identity across destructive transitions](../lessons.d/stale-update-diff-sidecar.md).
