@@ -6,7 +6,7 @@
   and sent without `If-Match` or `ETag` returned `500 Internal server error`. The OpenAPI schema
   documents 400 for that request, and a stale hash already returned 400. A client could not tell
   its own omission from a server fault, and the error was logged as a server failure.
-- Trigger: any JSON or XML update of a non-root node, or any node delete, on a `hashType=ROLLING`
+- Trigger: any JSON or XML update or delete of a non-root node on a `hashType=ROLLING`
   resource with neither header.
 - Root cause: `checkNodeHashPrecondition` signalled the missing header with
   `IllegalStateException`. `routerFailureHandler` maps `IllegalArgumentException`, `QueryException`

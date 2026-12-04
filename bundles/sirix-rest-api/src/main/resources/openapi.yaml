@@ -697,9 +697,10 @@ paths:
         Updates commit a new revision. Optimistic concurrency: when the
         resource stores hashes (`hashType` ≠ `NONE`) and the target is not the
         document root, the request **must** carry the node's current hash in
-        `If-Match` (legacy: a request `ETag` header); a missing header or
-        stale hash fails with 400 (`"Someone might have changed the resource
-        in the meantime."`).
+        `If-Match` (legacy: a request `ETag` header). Either omission or a
+        stale hash fails with 400 without committing a revision. The missing-header
+        message names `If-Match`; a stale hash reports `"Someone might have
+        changed the resource in the meantime."`.
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeId'
