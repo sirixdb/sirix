@@ -1,5 +1,7 @@
 package io.sirix.diff;
 
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.utils.LogWrapper;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -17,16 +19,48 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
+import org.slf4j.LoggerFactory;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
+import java.util.OptionalInt;
+import java.util.concurrent.ThreadLocalRandom;
 
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static java.util.Objects.requireNonNull;
 
-/** Strict single-read decoder and validator for internal JSON diff sidecars. */
+/** Strict single-read validation and lifecycle maintenance for JSON diff caches. */
 public final class JsonDiffSidecar {
+
+  /**
+   * FMT-218: the envelope member naming the resource incarnation whose revision pair the cache
+   * describes, encoded as CONF-102 persists an incarnation id.
+   */
+  public static final String INCARNATION_ID_FIELD = "incarnation-id";
+
+  /** CONF-102: the encoded length of an incarnation id. */
+  private static final int INCARNATION_ID_DIGITS = 16;
+
+  /** File-name framing shared by compact sidecars and enriched caches. */
+  private static final String NAME_PREFIX = "diffFromRev";
+
+  private static final String NAME_INFIX = "toRev";
+
+  private static final String NAME_SUFFIX = ".json";
+
+  private static final String ENRICHED_NAME_SUFFIX = "-enriched.json";
+
+  private static final LogWrapper LOGGER = new LogWrapper(LoggerFactory.getLogger(JsonDiffSidecar.class));
 
   private JsonDiffSidecar() {
     throw new AssertionError("No instances");
@@ -176,6 +210,8 @@ public final class JsonDiffSidecar {
    *
    * @param path sidecar path
    * @param expectedResource resource name encoded in the sidecar
+   * @param expectedIncarnationId the resource's live FMT-209 incarnation id; a sidecar naming another
+   *        one belongs to a timeline this resource no longer has (FMT-218)
    * @param expectedOldRevision old revision encoded in the sidecar
    * @param expectedNewRevision new revision encoded in the sidecar
    * @param requireDeweyMetadata whether every operation must carry a Dewey ID and matching depth
@@ -184,9 +220,21 @@ public final class JsonDiffSidecar {
    * @throws IllegalStateException if strict JSON, identity, integrity, Unicode, or operation schema
    *         validation fails
    */
-  public static JsonObject read(final Path path, final String expectedResource, final int expectedOldRevision,
-      final int expectedNewRevision, final boolean requireDeweyMetadata) throws IOException {
+  public static JsonObject read(final Path path, final String expectedResource, final long expectedIncarnationId,
+      final int expectedOldRevision, final int expectedNewRevision, final boolean requireDeweyMetadata)
+      throws IOException {
     ReplayWorkDiagnostics.sidecarRead();
+    final JsonObject document = readDocument(path);
+    validateUnicodeScalarValues(document);
+    validateIdentity(document, expectedResource, expectedIncarnationId, expectedOldRevision, expectedNewRevision);
+    JsonDiffIntegrity.validate(document);
+    for (final JsonElement operation : document.getAsJsonArray("diffs")) {
+      validateOperation(operation, requireDeweyMetadata);
+    }
+    return document;
+  }
+
+  private static JsonObject readDocument(final Path path) throws IOException {
     final JsonElement root;
     try (final var bufferedReader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
         final var reader = new JsonReader(bufferedReader)) {
@@ -205,22 +253,197 @@ public final class JsonDiffSidecar {
     if (!root.isJsonObject()) {
       throw new IllegalStateException("JSON diff sidecar root is not an object");
     }
-    final JsonObject document = root.getAsJsonObject();
-    validateUnicodeScalarValues(document);
-    validateIdentity(document, expectedResource, expectedOldRevision, expectedNewRevision);
-    JsonDiffIntegrity.validate(document);
-    for (final JsonElement operation : document.getAsJsonArray("diffs")) {
-      validateOperation(operation, requireDeweyMetadata);
-    }
-    return document;
+    return root.getAsJsonObject();
   }
 
   private static void validateIdentity(final JsonObject document, final String expectedResource,
-      final int expectedOldRevision, final int expectedNewRevision) {
+      final long expectedIncarnationId, final int expectedOldRevision, final int expectedNewRevision) {
     if (!hasString(document, "database") || !hasStringValue(document, "resource", expectedResource)
         || !hasIntValue(document, "old-revision", expectedOldRevision)
         || !hasIntValue(document, "new-revision", expectedNewRevision)) {
       throw new IllegalStateException("JSON diff sidecar identity does not match its resource/revisions");
+    }
+    // FMT-218: the file name and these three members name a revision pair of a resource, and
+    // truncate (TXN-404) reissues revision numbers over different content. Only the incarnation id
+    // says which timeline the operations below describe.
+    if (!hasIncarnationId(document, expectedIncarnationId)) {
+      ReplayWorkDiagnostics.sidecarIdentityRefused();
+      throw new IllegalStateException(
+          "JSON diff sidecar belongs to another incarnation of this resource; expected incarnation id "
+              + ResourceConfiguration.formatIncarnationId(expectedIncarnationId));
+    }
+  }
+
+  /**
+   * Whether the sidecar names {@code expected} in the CONF-102 encoding: exactly 16 lowercase
+   * hexadecimal digits. Decoded in place rather than compared against a formatted expectation, so the
+   * check an accepted sidecar pays on every diff read allocates nothing.
+   */
+  public static boolean hasIncarnationId(final JsonObject document, final long expected) {
+    if (!hasString(document, INCARNATION_ID_FIELD)) {
+      return false;
+    }
+    final String encoded = document.get(INCARNATION_ID_FIELD).getAsString();
+    if (encoded.length() != INCARNATION_ID_DIGITS) {
+      return false;
+    }
+    long value = 0L;
+    for (int index = 0; index < INCARNATION_ID_DIGITS; index++) {
+      final char digit = encoded.charAt(index);
+      final int nibble;
+      if (digit >= '0' && digit <= '9') {
+        nibble = digit - '0';
+      } else if (digit >= 'a' && digit <= 'f') {
+        nibble = digit - 'a' + 10;
+      } else {
+        return false;
+      }
+      value = value << 4 | nibble;
+    }
+    return value == expected;
+  }
+
+  public static void removeAbove(final Path resourceDirectory, final int frontierRevision) {
+    removeAbove(resourceDirectory, frontierRevision, 0L, 0L);
+  }
+
+  public static void removeAbove(final Path resourceDirectory, final int frontierRevision,
+      final long endingIncarnationId, final long currentIncarnationId) {
+    requireNonNull(resourceDirectory);
+    if (frontierRevision < 0) {
+      throw new IllegalArgumentException("Frontier revision must not be negative, but was " + frontierRevision);
+    }
+    final Path updateOperations =
+        resourceDirectory.resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath());
+    try (final DirectoryStream<Path> entries = Files.newDirectoryStream(updateOperations)) {
+      for (final Path entry : entries) {
+        final OptionalInt newRevision = sidecarNewRevision(entry.getFileName().toString());
+        if (newRevision.isEmpty()) {
+          // Not a cache of this resource's update diffs: never read, rewritten or deleted.
+          continue;
+        }
+        try {
+          if (newRevision.getAsInt() > frontierRevision) {
+            Files.deleteIfExists(entry);
+          } else if (endingIncarnationId != currentIncarnationId) {
+            final JsonObject document = readDocument(entry);
+            if (hasIncarnationId(document, endingIncarnationId)) {
+              document.addProperty(INCARNATION_ID_FIELD,
+                  ResourceConfiguration.formatIncarnationId(currentIncarnationId));
+              writeAtomically(entry, document.toString());
+            }
+          }
+        } catch (final IOException | JsonParseException | IllegalStateException e) {
+          LOGGER.error("Could not maintain update-diff cache {}.", entry, e);
+        }
+      }
+    } catch (final NoSuchFileException | NotDirectoryException absent) {
+    } catch (final DirectoryIteratorException e) {
+      LOGGER.error("Could not list update-diff caches in {}.", updateOperations, e.getCause());
+    } catch (final IOException e) {
+      LOGGER.error("Could not maintain update-diff caches in {}.", updateOperations, e);
+    }
+  }
+
+  /**
+   * The new revision of a name that is a cache of this resource's update diffs, empty for every other
+   * name. A present value answers both of the removal's questions, so the caller needs no sentinel:
+   * an earlier form returned {@code -1} and compared it against the frontier, which made "not a
+   * sidecar" and "revision 0" indistinguishable.
+   *
+   * <p>
+   * Not a hot path: this runs once per directory entry when a truncate, a restore or a replacement
+   * publishes a new frontier, so the {@link OptionalInt} costs nothing that matters.
+   *
+   * @param fileName one entry of {@code update-operations/}
+   * @return the new revision the name encodes, or empty if the name is not this resource's cache
+   */
+  private static OptionalInt sidecarNewRevision(final String fileName) {
+    if (!fileName.startsWith(NAME_PREFIX) || !fileName.endsWith(NAME_SUFFIX)) {
+      return OptionalInt.empty();
+    }
+    final int infix = fileName.indexOf(NAME_INFIX, NAME_PREFIX.length());
+    if (infix == -1) {
+      return OptionalInt.empty();
+    }
+    final int revisionStart = infix + NAME_INFIX.length();
+    final int revisionEnd = fileName.length() - (fileName.endsWith(ENRICHED_NAME_SUFFIX)
+        ? ENRICHED_NAME_SUFFIX.length()
+        : NAME_SUFFIX.length());
+    if (!isDecimalRun(fileName, NAME_PREFIX.length(), infix) || !isDecimalRun(fileName, revisionStart, revisionEnd)) {
+      return OptionalInt.empty();
+    }
+    try {
+      return OptionalInt.of(Integer.parseInt(fileName, revisionStart, revisionEnd, 10));
+    } catch (final NumberFormatException outOfRange) {
+      // A decimal run too long for an int cannot be a revision this resource ever published.
+      return OptionalInt.empty();
+    }
+  }
+
+  /**
+   * Whether {@code [from, to)} is a non-empty run of decimal digits.
+   */
+  private static boolean isDecimalRun(final String fileName, final int from, final int to) {
+    if (from >= to) {
+      return false;
+    }
+    for (int index = from; index < to; index++) {
+      final char digit = fileName.charAt(index);
+      if (digit < '0' || digit > '9') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  public static void writeAtomically(final Path target, final String content) throws IOException {
+    writeAtomically(target, content, null);
+  }
+
+  public static void writeAtomically(final Path target, final String content, final long incarnationId)
+      throws IOException {
+    requireNonNull(content);
+    if (content.length() < 2 || content.charAt(0) != '{' || content.charAt(content.length() - 1) != '}') {
+      throw new IllegalArgumentException("An enriched diff must be a JSON object");
+    }
+    writeAtomically(target, content, ResourceConfiguration.formatIncarnationId(incarnationId));
+  }
+
+  private static void writeAtomically(final Path target, final String content, final @Nullable String incarnationId)
+      throws IOException {
+    requireNonNull(target);
+    requireNonNull(content);
+    final Path temporary = target.resolveSibling(
+        target.getFileName() + ".tmp" + Long.toUnsignedString(ThreadLocalRandom.current().nextLong()));
+    try {
+      try (final var writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8, CREATE_NEW)) {
+        if (incarnationId == null) {
+          writer.write(content);
+        } else {
+          writer.write(content, 0, content.length() - 1);
+          if (content.length() > 2) {
+            writer.write(',');
+          }
+          writer.write('"');
+          writer.write(INCARNATION_ID_FIELD);
+          writer.write("\":\"");
+          writer.write(incarnationId);
+          writer.write("\"}");
+        }
+      }
+      try {
+        Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING);
+      } catch (final AtomicMoveNotSupportedException e) {
+        Files.move(temporary, target, REPLACE_EXISTING);
+      }
+    } catch (final IOException e) {
+      try {
+        Files.deleteIfExists(temporary);
+      } catch (final IOException cleanupFailure) {
+        e.addSuppressed(cleanupFailure);
+      }
+      throw e;
     }
   }
 

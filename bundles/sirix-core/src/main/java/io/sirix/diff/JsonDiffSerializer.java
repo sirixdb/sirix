@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -399,8 +400,14 @@ public final class JsonDiffSerializer {
     return anchor;
   }
 
-  private static String finish(final JsonObject document, final boolean includeIntegrityMetadata) {
+  private String finish(final JsonObject document, final boolean includeIntegrityMetadata) {
     if (includeIntegrityMetadata) {
+      // FMT-218: a sidecar's name identifies only a revision pair of this resource, and truncate
+      // reissues those numbers in a new incarnation. Stamp the incarnation these operations belong
+      // to. One 16-character string per published sidecar, so per commit that stores diffs, beside a
+      // document this method is about to serialize in full; nothing per operation.
+      document.addProperty(JsonDiffSidecar.INCARNATION_ID_FIELD,
+          ResourceConfiguration.formatIncarnationId(resourceSession.getResourceConfig().getIncarnationId()));
       JsonDiffIntegrity.add(document);
     }
     return document.toString();

@@ -2639,7 +2639,8 @@ final class JsonBulkInsertDiffRegressionTest {
       throws Exception {
     return JsonDiffSidecar.read(
         diffDirectory(session).resolve("diffFromRev" + oldRevision + "toRev" + newRevision + ".json"),
-        JsonTestHelper.RESOURCE, oldRevision, newRevision, session.getResourceConfig().areDeweyIDsStored);
+        JsonTestHelper.RESOURCE, session.getResourceConfig().getIncarnationId(), oldRevision, newRevision,
+        session.getResourceConfig().areDeweyIDsStored);
   }
 
   private static void insertSkipped(final JsonNodeTrx wtx, final InsertPosition position, final String json) {

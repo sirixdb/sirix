@@ -9,6 +9,7 @@ buildscript {
 }
 
 test {
+    systemProperty 'sirix.replay.workDiag', System.getProperty('sirix.replay.workDiag', 'true')
   useJUnitPlatform()
 }
 
@@ -114,6 +115,7 @@ dockerCompose {
 // REST session stores). These need neither Docker nor Keycloak, so unlike the main `test` task
 // they do not depend on composeUp and can run in isolation.
 tasks.register('offlineTest', Test) {
+    systemProperty 'sirix.replay.workDiag', System.getProperty('sirix.replay.workDiag', 'true')
     description = 'Run offline unit tests that need neither Docker nor Keycloak'
     group = 'verification'
     testClassesDirs = sourceSets.test.output.classesDirs

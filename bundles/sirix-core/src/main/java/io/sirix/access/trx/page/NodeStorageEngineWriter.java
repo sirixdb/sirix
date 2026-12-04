@@ -46,6 +46,7 @@ import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.ScratchUse;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.index.path.json.JsonPCRCollector;
@@ -6775,6 +6776,19 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   private StorageEngineWriter truncateStorageTo(final int revision) {
+    // FMT-218: REST diff admission and final result validation/publication take this same lock.
+    // Computation runs outside it; final validation discards results from an ended incarnation.
+    // Hold it through frontier installation and cache maintenance so admission sees neither half.
+    final var commitLock = storageEngineReader.resourceSession.getCommitLock();
+    commitLock.lock();
+    try {
+      return truncateStorageToUnderCommitLock(revision);
+    } finally {
+      commitLock.unlock();
+    }
+  }
+
+  private StorageEngineWriter truncateStorageToUnderCommitLock(final int revision) {
     // Refuse an unsupported backend while NOTHING has been mutated yet. Everything below is
     // ordered so the resource is at either the original or the target revision at any instant;
     // a storage that throws from its own truncateTo lands outside that set — the beacons and
@@ -6792,6 +6806,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // tokens that would otherwise have been accepted; the opposite order could accept a token from
     // the destroyed timeline once later commits reissue its revision numbers. The publication is
     // durable on return on every platform (TXN-616).
+    final long endingIncarnationId = getResourceSession().getResourceConfig().getIncarnationId();
     getResourceSession().getResourceConfig().publishFreshIncarnationId();
 
     // Rollback semantics: any buffered (uncommitted) page writes refer to the world being
@@ -6835,6 +6850,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
     // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
     JsonPCRCollector.invalidateCache();
+    JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
+        resourceSession.getResourceConfig().getIncarnationId());
     return this;
   }
 

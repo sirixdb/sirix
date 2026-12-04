@@ -102,22 +102,24 @@ public final class JsonNodeReadOnlyTrxImpl extends
     final var revisionNumber = storageEngineReader instanceof StorageEngineWriter
         ? getRevisionNumber() - 1
         : getRevisionNumber();
+    final var resourceConfig = resourceSession.getResourceConfig();
     final var updateOperationsFile =
-        resourceSession.getResourceConfig()
-                       .getResource()
-                       .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())
-                       .resolve("diffFromRev" + (revisionNumber - 1) + "toRev" + revisionNumber + ".json");
+        resourceConfig.getResource()
+                      .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())
+                      .resolve("diffFromRev" + (revisionNumber - 1) + "toRev" + revisionNumber + ".json");
 
     final var diffTuples = new ArrayList<JsonObject>();
 
     JsonObject jsonObject;
     try {
-      jsonObject = JsonDiffSidecar.read(updateOperationsFile, resourceSession.getResourceConfig().getName(),
-          revisionNumber - 1, revisionNumber, resourceSession.getResourceConfig().areDeweyIDsStored);
+      jsonObject = JsonDiffSidecar.read(updateOperationsFile, resourceConfig.getName(),
+          resourceConfig.getIncarnationId(), revisionNumber - 1, revisionNumber, resourceConfig.areDeweyIDsStored);
     } catch (final IOException | RuntimeException e) {
       // Sidecars are durable per-resource state; one written before the integrity envelope (or
       // damaged since) must not brick this API. The sidecar is only a CACHE of the diff, so
-      // recompute identity-preserving update operations from the two committed revisions.
+      // recompute identity-preserving update operations from the two committed revisions. A sidecar
+      // of another incarnation of this resource (FMT-218) lands here too: after a truncate the
+      // reissued revision numbers name different content, and only the computed diff describes it.
       jsonObject = recomputeUpdateOperations(revisionNumber);
     }
     jsonObject.getAsJsonArray("diffs").forEach(serializeJsonFragmentIfNeeded(diffTuples));

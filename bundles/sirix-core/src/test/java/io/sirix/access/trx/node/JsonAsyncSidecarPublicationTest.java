@@ -70,7 +70,8 @@ final class JsonAsyncSidecarPublicationTest {
           }
           writer.awaitPendingAsyncCommit();
           assertEquals(2, session.getMostRecentRevisionNumber());
-          final var diff = JsonDiffSidecar.read(sidecar, "resource", 1, 2, false);
+          final var diff =
+              JsonDiffSidecar.read(sidecar, "resource", session.getResourceConfig().getIncarnationId(), 1, 2, false);
           assertEquals(1,
               diff.getAsJsonArray("diffs").get(0).getAsJsonObject().getAsJsonObject("update").get("value").getAsInt(),
               "the callback must not read the mutable successor epoch's value");

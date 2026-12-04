@@ -119,6 +119,11 @@ tests = ["io.sirix.mcp.CommitTimestampOutputTest"]
 class = "io.sirix.rest.crud.HistoryHandler"
 tests = ["io.sirix.rest.CommitTimestampOutputTest"]
 
+# FMT-218 spans compact/enriched cache reads and publication across truncate/reissue.
+[[association]]
+class = "io.sirix.rest.crud.DiffHandler"
+tests = ["io.sirix.rest.crud.DiffCacheIdentityHttpTest"]
+
 # CONV-301: distinguish document ownership work from XML name-dictionary initialization.
 [[association]]
 class = "io.sirix.utils.ReplayWorkDiagnostics"

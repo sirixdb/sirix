@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -86,7 +87,9 @@ public final class NodeStorageEngineWriterTruncateToRevisionIntegrationTest {
   @Test
   public void test_when_sirix_is_setup_with_3_revisions_truncate_to_first_revision() throws IOException {
     try (final var storageEngineWriter = resourceSession.createStorageEngineWriter()) {
-      storageEngineWriter.truncateTo(1);
+      // StorageEngineWriter.truncateTo documents "this storage engine writer instance" as its
+      // result, so a caller may chain on it.
+      assertSame(storageEngineWriter, storageEngineWriter.truncateTo(1), "truncateTo returns itself");
     }
 
     // Truncation physically reclaims the removed revisions' bytes — assert it per mode. Legacy
@@ -108,11 +111,11 @@ public final class NodeStorageEngineWriterTruncateToRevisionIntegrationTest {
   }
 
   /**
-   * The unbounded crash window after an explicit rollback: truncation removes the revision both
-   * uber beacons advertise, so dying before the next commit used to leave the resource
-   * unopenable (beacons referencing truncated offsets — "Truncated revisions record").
-   * truncateTo now rewrites the beacons with the rolled-back uber page; a cold reopen with no
-   * intervening commit must succeed and the resource must keep working.
+   * The unbounded crash window after an explicit rollback: truncation removes the revision both uber
+   * beacons advertise, so dying before the next commit used to leave the resource unopenable (beacons
+   * referencing truncated offsets — "Truncated revisions record"). truncateTo now rewrites the
+   * beacons with the rolled-back uber page; a cold reopen with no intervening commit must succeed and
+   * the resource must keep working.
    */
   @Test
   public void test_truncate_survives_process_death_before_next_commit() {
@@ -133,8 +136,7 @@ public final class NodeStorageEngineWriterTruncateToRevisionIntegrationTest {
 
     try (final var rtx = resourceSession.beginNodeReadOnlyTrx()) {
       assertEquals(1, rtx.getRevisionNumber());
-      assertTrue(rtx.moveToDocumentRoot() && rtx.moveToFirstChild(),
-          "the surviving revision's data must be readable");
+      assertTrue(rtx.moveToDocumentRoot() && rtx.moveToFirstChild(), "the surviving revision's data must be readable");
     }
 
     // The resource must accept new commits after the rollback (offsets are reused cleanly).
@@ -145,8 +147,8 @@ public final class NodeStorageEngineWriterTruncateToRevisionIntegrationTest {
   }
 
   /**
-   * NodeTrx.truncateTo was a silent no-op TODO — TransactionImpl's cross-resource atomicity
-   * undo did nothing. It now performs the full rollback.
+   * NodeTrx.truncateTo was a silent no-op TODO — TransactionImpl's cross-resource atomicity undo did
+   * nothing. It now performs the full rollback.
    */
   @Test
   public void test_nodeTrx_truncateTo_rolls_back_the_resource() {

@@ -57,6 +57,7 @@ import io.sirix.diff.DiffDepth;
 import io.sirix.diff.DiffFactory;
 import io.sirix.diff.DiffTuple;
 import io.sirix.diff.JsonDiffSerializer;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
@@ -109,8 +110,6 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.math.BigInteger;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -127,12 +126,8 @@ import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.interval.json.JsonValidTimeIndexListener;
 import io.sirix.service.json.replay.JsonReplayTransitionValidator;
 import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.ThreadLocalRandom;
 import io.sirix.access.trx.node.TransactionExecutionLock;
 
-import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
-import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
-import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -4522,21 +4517,9 @@ final class JsonNodeTrxImpl extends
   }
 
   private static void publishUpdateDiff(final Path diff, final String jsonDiff) {
-    final Path diffTmp = diff.resolveSibling(
-        diff.getFileName() + ".tmp" + Long.toUnsignedString(ThreadLocalRandom.current().nextLong()));
     try {
-      Files.writeString(diffTmp, jsonDiff, CREATE_NEW);
-      try {
-        Files.move(diffTmp, diff, ATOMIC_MOVE, REPLACE_EXISTING);
-      } catch (final AtomicMoveNotSupportedException e) {
-        Files.move(diffTmp, diff, REPLACE_EXISTING);
-      }
+      JsonDiffSidecar.writeAtomically(diff, jsonDiff);
     } catch (final IOException e) {
-      try {
-        Files.deleteIfExists(diffTmp);
-      } catch (final IOException removeTmpFileException) {
-        e.addSuppressed(removeTmpFileException);
-      }
       throw new UncheckedIOException(e);
     }
   }
