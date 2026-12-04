@@ -274,7 +274,7 @@ class DiffCacheIdentityHttpTest {
                 val route = mock(Route::class.java)
                 Mockito.`when`(ctx.vertx()).thenReturn(vertx)
                 Mockito.`when`(vertx.orCreateContext).thenReturn(context)
-                Mockito.`when`(context.executeBlocking(Mockito.any<Callable<String?>>())).thenAnswer { call ->
+                Mockito.`when`(context.executeBlocking(Mockito.any<Callable<String?>>(), Mockito.eq(false))).thenAnswer { call ->
                     try {
                         Future.succeededFuture(call.getArgument<Callable<String?>>(0).call())
                     } catch (failure: Exception) {

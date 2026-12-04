@@ -38,6 +38,7 @@ import kotlin.concurrent.withLock
 import java.io.IOException
 import io.sirix.access.trx.node.InternalResourceSession
 import io.vertx.kotlin.coroutines.coAwait
+import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -73,20 +74,22 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         }
         try {
             var pendingCache: PendingCache? = null
-            val diff = withContext(Dispatchers.IO) {
+            val diff = ctx.vertx().orCreateContext.executeBlocking(Callable {
                 observer?.workerStarted()
                 try {
                     compute(ctx, databaseName, resourceName, work) { pendingCache = it }
                 } finally {
                     observer?.workerFinished()
                 }
-            }
+            }, false).coAwait()
             if (!cancelled.get()) {
                 val res = ctx.response().setStatusCode(200)
                     .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .putHeader(HttpHeaders.CONTENT_LENGTH, diff.toByteArray(StandardCharsets.UTF_8).size.toString())
-                res.end(diff).coAwait()
+                res.write(diff)
+                val completion = res.end()
                 pendingCache?.let { cache ->
+                    completion.coAwait()
                     withContext(Dispatchers.IO) { publishCache(databaseName, resourceName, cache, work) }
                 }
             }

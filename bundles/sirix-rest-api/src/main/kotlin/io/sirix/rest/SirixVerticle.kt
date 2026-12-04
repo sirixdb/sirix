@@ -67,6 +67,8 @@ class SirixVerticle : CoroutineVerticle() {
     /** Reference to the HTTP server for graceful shutdown. */
     private var httpServer: HttpServer? = null
 
+    private var diffAccumulationMaxOperations = 0L
+
     override suspend fun start() {
         // Auto-load config from sirix-docker-conf.json when no config is passed
         // (needed for native image where picocli -conf flag doesn't work)
@@ -78,6 +80,13 @@ class SirixVerticle : CoroutineVerticle() {
                 fileConfig.forEach { (key, value) -> config.put(key, value) }
             }
         }
+
+        val accumulationLimit = config.getValue("diffAccumulationMaxOperations", 0)
+        require(accumulationLimit is Int || accumulationLimit is Long) {
+            "diffAccumulationMaxOperations must be a non-negative integer"
+        }
+        diffAccumulationMaxOperations = (accumulationLimit as Number).toLong()
+        require(diffAccumulationMaxOperations >= 0) { "diffAccumulationMaxOperations must be non-negative" }
 
         val router = createRouter()
 
@@ -375,14 +384,14 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.VIEW).handle(it)
                 it.next()
             }.coroutineHandler {
-                GetHandler(location, keycloak, authz).handle(it)
+                GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
             }
 
         get("/").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz).handle(it)
+            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
         }
 
         delete("/").coroutineHandler {
@@ -409,7 +418,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz).handle(it)
+            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
         }
 
         put("/:database")
@@ -477,14 +486,14 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.VIEW).handle(it)
                 it.next()
             }.coroutineHandler {
-                GetHandler(location, keycloak, authz).handle(it)
+                GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
             }
 
         get("/:database/:resource").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz).handle(it)
+            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
         }
 
         put("/:database/:resource").consumes("application/xml").coroutineHandler {
