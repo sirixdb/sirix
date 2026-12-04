@@ -41,6 +41,21 @@ class GetHandler(
             PathValidation.validatePathParam(resourceName, "resource")
         }
 
+        if (databaseName != null && resourceName != null) {
+            val observer = DiffReadObservers.lookup(ctx)
+            try {
+                if (ctx.queryParam("diffAgainst").isNotEmpty()) {
+                    DiffReadHandler(location).handle(ctx, databaseName, resourceName, observer)
+                } else {
+                    DiffReadHandler.rejectWithoutDiff(ctx)
+                    dispatchByAcceptHeader(ctx.request().getHeader(HttpHeaders.ACCEPT) ?: "application/json", ctx)
+                }
+                return ctx.currentRoute()!!
+            } finally {
+                observer?.requestFinished()
+            }
+        }
+
         val jsonBody = ctx.body().asJsonObject()
         val query: String? = ctx.queryParam("query").getOrElse(0) {
             jsonBody?.getString("query")

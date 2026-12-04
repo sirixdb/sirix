@@ -28,6 +28,8 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
 
+        require(ctx.queryParam("diffAgainst").isEmpty()) { "HEAD does not support diffAgainst" }
+        DiffReadHandler.rejectWithoutDiff(ctx)
         ctx.vertx().executeBlocking<Unit> {
             head(databaseName, ctx, resource)
         }.coAwait()
