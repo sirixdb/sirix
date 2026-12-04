@@ -20,8 +20,8 @@
   (`CompileBroker::compile_method` calls `ConstantPool::resolve_string_constants` when the compiler
   is C2 or JVMCI; C1 requests skip it). Each constant not yet interned becomes a `String` and its
   byte array, allocated by the requesting thread and counted by its allocated-bytes counter. The
-  test class carries 24 string constants, most of them assertion messages no bytecode had executed
-  yet. The request is made when a counter overflow is noticed, after the lower tier's code is
+  failing test class carried 24 string constants, most of them assertion messages no bytecode had
+  executed yet. The request is made when a counter overflow is noticed, after the lower tier's code is
   installed and with thresholds that scale with the length of the compile queue, so its position
   among the windows follows compiler load: window 1 on the Windows runners, window 3 or 4 on the
   three-core macOS runners. The loader allocates nothing: the read/replace/write cycle and the
@@ -97,9 +97,9 @@ allocations are in disposable copies of `BitemporalIntervalStore.Intervals.repla
 `BitemporalEventReader.advance`; no production source changes in this repair. The raw lines are in
 [arms.txt](evidence/loader-budget-compile-request-strings/arms.txt).
 
-The same fork through Gradle: `:sirix-query:bitemporalLoaderAllocationTest` passes its eight tests;
-with the lane's former flags restored (`-Xbatch`, top tier on) the three tests under CONV-306 fail on
-the precondition.
+Before the parser follow-up below, the same fork through Gradle
+(`:sirix-query:bitemporalLoaderAllocationTest`) passed its eight tests; with the lane's former
+flags restored (`-Xbatch`, top tier on) the three tests under CONV-306 failed on the precondition.
 
 ## Mutations of the test's own logic
 
