@@ -6776,75 +6776,83 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   private StorageEngineWriter truncateStorageTo(final int revision) {
+    // FMT-218: diff computation and sidecar publication take this same commit lock, so a
+    // computation that started before the truncate can never publish a result into the frontier
+    // this one leaves behind. Acquiring it here keeps the ordered body below exactly as it was.
     final var commitLock = storageEngineReader.resourceSession.getCommitLock();
     commitLock.lock();
     try {
-      // Refuse an unsupported backend while NOTHING has been mutated yet. Everything below is
-      // ordered so the resource is at either the original or the target revision at any instant;
-      // a storage that throws from its own truncateTo lands outside that set — the beacons and
-      // the session's last-committed uber page already downgraded, the pages never discarded, and
-      // the cache never cleared, because the throw jumps past clearCachesForDatabase.
-      if (!storagePageReaderWriter.supportsTruncateTo()) {
-        throw new UnsupportedOperationException(
-            "Storage backend " + storagePageReaderWriter.getClass().getSimpleName() + " cannot truncate to revision "
-                + revision + " — rollback and crash recovery need a persistent StorageType.");
-      }
-      storagePageReaderWriter.requireCompatibleRevisionRoots(revision);
-      storagePageReaderWriter.readRevisionRootPage(revision, getResourceSession().getResourceConfig());
-      // FMT-209 / TXN-404: publish a fresh incarnation id BEFORE removing anything. A crash
-      // between the two leaves the new id with the old data, which only rejects conditional-write
-      // tokens that would otherwise have been accepted; the opposite order could accept a token from
-      // the destroyed timeline once later commits reissue its revision numbers. The publication is
-      // durable on return on every platform (TXN-616).
-      final long endingIncarnationId = getResourceSession().getResourceConfig().getIncarnationId();
-      getResourceSession().getResourceConfig().publishFreshIncarnationId();
-      // Rollback semantics: any buffered (uncommitted) page writes refer to the world being
-      // truncated away — discard them before touching the files.
-      bufferBytes.clear();
-
-      // An explicit rollback truncates AWAY the revision both uber beacons advertise — unlike
-      // crash recovery, where one slot still matches the target and the io-layer repairs the
-      // other. The rolled-back uber page retains the store feature words and is written
-      // through the regular dual-beacon
-      // protocol. ORDER MATTERS: the beacons must be downgraded durably BEFORE the files are
-      // truncated — truncating first opened a crash window in which a (still checksum-valid)
-      // beacon advertised the truncated-away revision, so recovery dereferenced truncated
-      // offsets and the resource was unopenable ("Truncated revisions record"). With
-      // beacons-first, a crash at any instant leaves the resource at either the original or
-      // the target revision: the target's revision record and pages lie BELOW the truncation
-      // point, so they satisfy pre-written beacons even when the truncates themselves are lost.
-      final var resourceSession = getResourceSession();
-      final var rolledBackUberPage = readUberPage().withRevisionCount(revision + 1);
-      storagePageReaderWriter.writeUberPageReference(resourceSession.getResourceConfig(), new PageReference(),
-          rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
-      ((InternalResourceSession<?, ?>) resourceSession).setLastCommittedUberPage(rolledBackUberPage);
-
-      storageEngineReader.resourceSession.invalidateIndexCataloguesAfter(revision);
-      storagePageReaderWriter.truncateTo(revision);
-
-      // The truncated range's offsets are reused by the next commit — drop THIS RESOURCE's cached
-      // pages so nothing pre-truncation can be served. Resource-scoped, not database-scoped: a
-      // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
-      // that the "run this before opening anything that reads the file" precondition never covered.
-      Databases.clearCachesForResource(resourceSession.getResourceConfig().getDatabaseId(),
-          storageEngineReader.getResourceId());
-      hasUncommittedReclaimableWrites = false;
-      firstUncommittedPageOffset = Long.MAX_VALUE;
-      clearRecordSnapshot();
-      storagePageReaderWriter.discardSpilledWrites();
-      closeDurableReadPages();
-      // Path-class records are cached per (resource, revision), and truncateTo RE-ISSUES the
-      // truncated revision numbers over different content -- the same offset-reuse hazard the page
-      // caches are dropped for above. Without this a PathFilter/CASFilter at a re-issued revision is
-      // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
-      // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
-      JsonPCRCollector.invalidateCache();
-      JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
-          resourceSession.getResourceConfig().getIncarnationId());
-      return this;
+      return truncateStorageToUnderCommitLock(revision);
     } finally {
       commitLock.unlock();
     }
+  }
+
+  private StorageEngineWriter truncateStorageToUnderCommitLock(final int revision) {
+    // Refuse an unsupported backend while NOTHING has been mutated yet. Everything below is
+    // ordered so the resource is at either the original or the target revision at any instant;
+    // a storage that throws from its own truncateTo lands outside that set — the beacons and
+    // the session's last-committed uber page already downgraded, the pages never discarded, and
+    // the cache never cleared, because the throw jumps past clearCachesForDatabase.
+    if (!storagePageReaderWriter.supportsTruncateTo()) {
+      throw new UnsupportedOperationException(
+          "Storage backend " + storagePageReaderWriter.getClass().getSimpleName() + " cannot truncate to revision "
+              + revision + " — rollback and crash recovery need a persistent StorageType.");
+    }
+    storagePageReaderWriter.requireCompatibleRevisionRoots(revision);
+    storagePageReaderWriter.readRevisionRootPage(revision, getResourceSession().getResourceConfig());
+    // FMT-209 / TXN-404: publish a fresh incarnation id BEFORE removing anything. A crash
+    // between the two leaves the new id with the old data, which only rejects conditional-write
+    // tokens that would otherwise have been accepted; the opposite order could accept a token from
+    // the destroyed timeline once later commits reissue its revision numbers. The publication is
+    // durable on return on every platform (TXN-616).
+    final long endingIncarnationId = getResourceSession().getResourceConfig().getIncarnationId();
+    getResourceSession().getResourceConfig().publishFreshIncarnationId();
+
+    // Rollback semantics: any buffered (uncommitted) page writes refer to the world being
+    // truncated away — discard them before touching the files.
+    bufferBytes.clear();
+
+    // An explicit rollback truncates AWAY the revision both uber beacons advertise — unlike
+    // crash recovery, where one slot still matches the target and the io-layer repairs the
+    // other. The rolled-back uber page retains the store feature words and is written
+    // through the regular dual-beacon
+    // protocol. ORDER MATTERS: the beacons must be downgraded durably BEFORE the files are
+    // truncated — truncating first opened a crash window in which a (still checksum-valid)
+    // beacon advertised the truncated-away revision, so recovery dereferenced truncated
+    // offsets and the resource was unopenable ("Truncated revisions record"). With
+    // beacons-first, a crash at any instant leaves the resource at either the original or
+    // the target revision: the target's revision record and pages lie BELOW the truncation
+    // point, so they satisfy pre-written beacons even when the truncates themselves are lost.
+    final var resourceSession = getResourceSession();
+    final var rolledBackUberPage = readUberPage().withRevisionCount(revision + 1);
+    storagePageReaderWriter.writeUberPageReference(resourceSession.getResourceConfig(), new PageReference(),
+        rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
+    ((InternalResourceSession<?, ?>) resourceSession).setLastCommittedUberPage(rolledBackUberPage);
+
+    storageEngineReader.resourceSession.invalidateIndexCataloguesAfter(revision);
+    storagePageReaderWriter.truncateTo(revision);
+
+    // The truncated range's offsets are reused by the next commit — drop THIS RESOURCE's cached
+    // pages so nothing pre-truncation can be served. Resource-scoped, not database-scoped: a
+    // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
+    // that the "run this before opening anything that reads the file" precondition never covered.
+    Databases.clearCachesForResource(resourceSession.getResourceConfig().getDatabaseId(),
+        storageEngineReader.getResourceId());
+    hasUncommittedReclaimableWrites = false;
+    firstUncommittedPageOffset = Long.MAX_VALUE;
+    clearRecordSnapshot();
+    storagePageReaderWriter.discardSpilledWrites();
+    closeDurableReadPages();
+    // Path-class records are cached per (resource, revision), and truncateTo RE-ISSUES the
+    // truncated revision numbers over different content -- the same offset-reuse hazard the page
+    // caches are dropped for above. Without this a PathFilter/CASFilter at a re-issued revision is
+    // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
+    // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
+    JsonPCRCollector.invalidateCache();
+    JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
+        resourceSession.getResourceConfig().getIncarnationId());
+    return this;
   }
 
   @Override

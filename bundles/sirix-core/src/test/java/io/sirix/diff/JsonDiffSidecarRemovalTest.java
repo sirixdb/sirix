@@ -94,12 +94,42 @@ final class JsonDiffSidecarRemovalTest {
     Files.writeString(nested.resolve("kept.json"), "{}");
     Files.writeString(updateOperations.resolve("diffFromRev1toRev9.json"), "{}");
 
-    JsonDiffSidecar.removeAbove(resource, 0);
+    // A truncate that also restamps what it retains: a name this removal does not recognise must
+    // be left alone by BOTH arms, so neither its bytes nor its existence may depend on the ids.
+    JsonDiffSidecar.removeAbove(resource, 0, 1L, 2L);
 
     final List<String> remaining = names(updateOperations);
     assertFalse(remaining.contains("diffFromRev1toRev9.json"), "the one real sidecar must be gone");
     assertTrue(remaining.containsAll(foreign), "every entry that is not a sidecar name must survive: " + remaining);
+    for (final String name : foreign) {
+      assertEquals("{}", Files.readString(updateOperations.resolve(name)),
+          name + " is not a sidecar of this resource, so it must not be read or rewritten either");
+    }
     assertTrue(Files.exists(nested.resolve("kept.json")), "a directory is not a sidecar, and is not descended into");
+  }
+
+  @Test
+  @DisplayName("FMT-218: a cache entry that cannot be read does not stop the maintenance of the rest")
+  void aCacheEntryThatCannotBeReadDoesNotStopTheRest() throws IOException {
+    final Path updateOperations = updateOperations();
+    final Path unreadable = updateOperations.resolve("diffFromRev0toRev1.json");
+    Files.writeString(unreadable, "this is not a JSON document");
+    final var document = new JsonObject();
+    document.addProperty("incarnation-id", "0000000000000001");
+    document.addProperty("payload", "retained operations");
+    Files.writeString(updateOperations.resolve("diffFromRev0toRev2.json"), document.toString());
+    Files.writeString(updateOperations.resolve("diffFromRev0toRev3.json"), document.toString());
+
+    JsonDiffSidecar.removeAbove(resource, 2, 1L, 2L);
+
+    assertEquals("this is not a JSON document", Files.readString(unreadable),
+        "an entry the restamp cannot parse is left exactly as it was");
+    final JsonObject restamped =
+        JsonParser.parseString(Files.readString(updateOperations.resolve("diffFromRev0toRev2.json"))).getAsJsonObject();
+    assertEquals("0000000000000002", restamped.get("incarnation-id").getAsString(),
+        "every other retained entry is still restamped");
+    assertFalse(Files.exists(updateOperations.resolve("diffFromRev0toRev3.json")),
+        "and every entry above the frontier is still dropped");
   }
 
   @Test

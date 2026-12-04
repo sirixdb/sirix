@@ -31,6 +31,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
+import java.util.OptionalInt;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
@@ -316,11 +317,15 @@ public final class JsonDiffSidecar {
         resourceDirectory.resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath());
     try (final DirectoryStream<Path> entries = Files.newDirectoryStream(updateOperations)) {
       for (final Path entry : entries) {
-        final int newRevision = sidecarNewRevision(entry.getFileName().toString());
+        final OptionalInt newRevision = sidecarNewRevision(entry.getFileName().toString());
+        if (newRevision.isEmpty()) {
+          // Not a cache of this resource's update diffs: never read, rewritten or deleted.
+          continue;
+        }
         try {
-          if (newRevision > frontierRevision) {
+          if (newRevision.getAsInt() > frontierRevision) {
             Files.deleteIfExists(entry);
-          } else if (newRevision >= 0 && endingIncarnationId != currentIncarnationId) {
+          } else if (endingIncarnationId != currentIncarnationId) {
             final JsonObject document = readDocument(entry);
             if (hasIncarnationId(document, endingIncarnationId)) {
               document.addProperty(INCARNATION_ID_FIELD,
@@ -340,26 +345,56 @@ public final class JsonDiffSidecar {
     }
   }
 
-  private static int sidecarNewRevision(final String fileName) {
+  /**
+   * The new revision of a name that is a cache of this resource's update diffs, empty for every other
+   * name. A present value answers both of the removal's questions, so the caller needs no sentinel:
+   * an earlier form returned {@code -1} and compared it against the frontier, which made "not a
+   * sidecar" and "revision 0" indistinguishable.
+   *
+   * <p>
+   * Not a hot path: this runs once per directory entry when a truncate, a restore or a replacement
+   * publishes a new frontier, so the {@link OptionalInt} costs nothing that matters.
+   *
+   * @param fileName one entry of {@code update-operations/}
+   * @return the new revision the name encodes, or empty if the name is not this resource's cache
+   */
+  private static OptionalInt sidecarNewRevision(final String fileName) {
     if (!fileName.startsWith(NAME_PREFIX) || !fileName.endsWith(NAME_SUFFIX)) {
-      return -1;
+      return OptionalInt.empty();
     }
     final int infix = fileName.indexOf(NAME_INFIX, NAME_PREFIX.length());
+    if (infix == -1) {
+      return OptionalInt.empty();
+    }
+    final int revisionStart = infix + NAME_INFIX.length();
     final int revisionEnd = fileName.length() - (fileName.endsWith(ENRICHED_NAME_SUFFIX)
         ? ENRICHED_NAME_SUFFIX.length()
         : NAME_SUFFIX.length());
-    final int revisionStart = infix + NAME_INFIX.length();
-    if (infix <= NAME_PREFIX.length() || revisionStart >= revisionEnd || fileName.charAt(NAME_PREFIX.length()) < '0'
-        || fileName.charAt(NAME_PREFIX.length()) > '9' || fileName.charAt(revisionStart) < '0'
-        || fileName.charAt(revisionStart) > '9') {
-      return -1;
+    if (!isDecimalRun(fileName, NAME_PREFIX.length(), infix) || !isDecimalRun(fileName, revisionStart, revisionEnd)) {
+      return OptionalInt.empty();
     }
     try {
-      Integer.parseInt(fileName, NAME_PREFIX.length(), infix, 10);
-      return Integer.parseInt(fileName, revisionStart, revisionEnd, 10);
-    } catch (final NumberFormatException malformed) {
-      return -1;
+      return OptionalInt.of(Integer.parseInt(fileName, revisionStart, revisionEnd, 10));
+    } catch (final NumberFormatException outOfRange) {
+      // A decimal run too long for an int cannot be a revision this resource ever published.
+      return OptionalInt.empty();
     }
+  }
+
+  /**
+   * Whether {@code [from, to)} is a non-empty run of decimal digits.
+   */
+  private static boolean isDecimalRun(final String fileName, final int from, final int to) {
+    if (from >= to) {
+      return false;
+    }
+    for (int index = from; index < to; index++) {
+      final char digit = fileName.charAt(index);
+      if (digit < '0' || digit > '9') {
+        return false;
+      }
+    }
+    return true;
   }
 
   public static void writeAtomically(final Path target, final String content) throws IOException {

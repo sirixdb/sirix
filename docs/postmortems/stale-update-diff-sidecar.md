@@ -48,7 +48,11 @@
   which made the gap easy to overlook: the check was complete for the identity it knew about.
 - Regression test: `io.sirix.diff.JsonDiffSidecarIdentityTest` (14 cases),
   `io.sirix.budget.JsonDiffSidecarIdentityWorkBudgetTest` and
-  `io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest`. Run with
+  `io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest`; the review follow-ups above are
+  covered by `io.sirix.diff.JsonDiffSidecarRemovalTest`,
+  `io.sirix.diff.JsonDiffSidecarPublicationTest` (the atomic publication a restamp depends on) and
+  `io.sirix.diff.JsonDiffSidecarReadValidationTest` (what a read refuses besides a foreign
+  identity). Run with
   `./gradlew :sirix-core:test --tests 'io.sirix.diff.JsonDiffSidecarIdentity*' --tests
   'io.sirix.budget.JsonDiffSidecarIdentityWorkBudgetTest'`.
   Counterfactual arms, built from the fixed sources with one behaviour removed and every seam kept:
