@@ -6,6 +6,7 @@ import io.sirix.index.IndexType
 import io.sirix.service.json.serialize.DiffReadWork
 import java.lang.management.ManagementFactory
 import java.nio.file.Path
+import java.util.EnumMap
 import java.util.concurrent.CountDownLatch
 
 /** Binding of the independent REST-309/310 tests to actual request work events. */
@@ -44,6 +45,33 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
             }
         }
 
+    override fun hasSiblingOrderEvidence(database: Path, resource: String, old: Int, new: Int, key: Long): Boolean =
+        Databases.openJsonDatabase(database).use { db ->
+            db.beginResourceSession(resource).use { session ->
+                session.beginNodeReadOnlyTrx(old).use { before ->
+                    session.beginNodeReadOnlyTrx(new).use { after ->
+                        val lhs = before.storageEngineReader
+                        val rhs = after.storageEngineReader
+                        val checked = HashSet<Long>()
+                        fun sharedRecordPage(node: Long): Boolean {
+                            val page = lhs.pageKey(node, IndexType.DOCUMENT)
+                            if (!checked.add(page)) return true
+                            val a = lhs.getLeafPageReference(page, 0, IndexType.DOCUMENT) ?: return false
+                            val b = rhs.getLeafPageReference(page, 0, IndexType.DOCUMENT) ?: return false
+                            return a.key >= 0 && a.key == b.key && a.pageFragments == b.pageFragments
+                        }
+                        if (!before.moveTo(key) || !after.moveTo(key) || !sharedRecordPage(key)) return false
+                        if (before.moveToFirstChild()) {
+                            do {
+                                if (!sharedRecordPage(before.nodeKey)) return false
+                            } while (before.moveToRightSibling())
+                        }
+                        true
+                    }
+                }
+            }
+        }
+
     private class Capture(id: String, private val hold: DiffReadObservation.Hold) :
         DiffReadObservation.Observation, DiffReadWork.Observer {
         private val lock = Any()
@@ -58,6 +86,10 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
         private var allocated = 0L
         private var reads = 0L
         private val positions = HashMap<Long, Long>()
+        private val purposes = EnumMap<DiffReadObservation.ReadPurpose, MutableMap<Long, Long>>(
+            DiffReadObservation.ReadPurpose::class.java
+        ).apply { for (purpose in DiffReadObservation.ReadPurpose.entries) put(purpose, HashMap()) }
+        private var plain = false
         private val files = HashMap<String, Int>()
         private val absent = ArrayList<Int>()
         private var readers = 0
@@ -87,9 +119,15 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
             traceBytes += allocation.getThreadAllocatedBytes(worker) - before
         }
 
-        override fun recordRead(key: Long) = trace {
+        override fun plainSerializationStarted() {
+            plain = true
+        }
+
+        override fun recordRead(key: Long, purpose: DiffReadWork.Purpose) = trace {
             reads++
             positions[key] = (positions[key] ?: 0L) + 1
+            val attributed = purposes.getValue(DiffReadObservation.ReadPurpose.valueOf(purpose.name))
+            attributed[key] = (attributed[key] ?: 0L) + 1
         }
 
         override fun comparisonStarted() {
@@ -127,8 +165,8 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
         override fun awaitFinished() = finished.await()
 
         override fun snapshot(): DiffReadObservation.Counters = synchronized(lock) {
-            DiffReadObservation.Counters(reads, positions.toMap(), files.toMap(), absent.toList(), reads,
-                allocated, readers, writes, compared, atClose)
+            DiffReadObservation.Counters(reads, positions.toMap(), purposes.mapValues { it.value.toMap() },
+                files.toMap(), absent.toList(), if (plain) 0 else reads, allocated, readers, writes, compared, atClose)
         }
 
         override fun close() {

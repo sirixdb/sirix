@@ -63,17 +63,17 @@ final class DiffReadChildren {
   }
 
   void match(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final long parent,
-      final DiffReadWork work) {
+      final DiffReadWork work, final DiffReadWork.Purpose purpose) {
     identicalOrder = false;
-    collect(oldReader, parent, oldKeys, work);
-    collect(newReader, parent, newKeys, work);
+    collect(oldReader, parent, oldKeys, work, purpose);
+    collect(newReader, parent, newKeys, work, purpose);
     matchCollected(work);
   }
 
   /** Recorded-key or page evidence establishes identical child order. */
   void same(final JsonNodeReadOnlyTrx reader, final long parent, final DiffReadWork work) {
     identicalOrder = true;
-    collect(reader, parent, newKeys, work);
+    collect(reader, parent, newKeys, work, DiffReadWork.Purpose.CLASSIFICATION);
     ensureOutput(newKeys.size());
     size = 0;
     for (int i = 0; i < newKeys.size(); i++) {
@@ -83,7 +83,7 @@ final class DiffReadChildren {
 
   void inherited(final JsonNodeReadOnlyTrx reader, final long parent, final byte type, final DiffReadWork work) {
     identicalOrder = false;
-    collect(reader, parent, newKeys, work);
+    collect(reader, parent, newKeys, work, DiffReadWork.Purpose.CLASSIFICATION);
     ensureOutput(newKeys.size());
     size = 0;
     for (int i = 0; i < newKeys.size(); i++) {
@@ -92,15 +92,15 @@ final class DiffReadChildren {
   }
 
   private static void collect(final JsonNodeReadOnlyTrx reader, final long parent, final LongArrayList target,
-      final DiffReadWork work) {
+      final DiffReadWork work, final DiffReadWork.Purpose purpose) {
     target.clear();
-    work.position(parent);
+    work.position(parent, purpose);
     if (!reader.moveTo(parent)) {
       throw new IllegalStateException("Missing retained parent " + parent);
     }
     long key = reader.getFirstChildKey();
     while (key >= 0) {
-      work.position(key);
+      work.position(key, purpose);
       target.add(key);
       if (!reader.moveTo(key)) {
         throw new IllegalStateException("Missing child " + key);

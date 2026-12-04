@@ -104,6 +104,13 @@
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
     favours accumulation only on a CONV-302 improvement verdict.
+- Add [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) for the interim node-hash
+  precondition: an update or node delete on a hashed resource without `If-Match` or `ETag` is a 400,
+  not a 500. Update the REST-204 and REST-211 gap notes that recorded the 500.
+
+- Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
+  update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
+
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.
 - Add FMT-212 for separate u8 key and value lengths and their slot bounds.

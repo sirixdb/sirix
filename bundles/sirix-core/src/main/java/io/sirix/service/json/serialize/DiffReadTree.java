@@ -74,7 +74,13 @@ final class DiffReadTree {
         : newReader;
     if (nodeId == 0) {
       final DiffReadChildren children = frame(0);
-      children.match(oldReader, newReader, 0, work);
+      if (candidates != null && !candidates.changesChildren(0)) {
+        children.same(newReader, 0, work);
+      } else {
+        children.match(oldReader, newReader, 0, work, candidates == null
+            ? DiffReadWork.Purpose.CLASSIFICATION
+            : DiffReadWork.Purpose.SIBLING_ORDER);
+      }
       if (children.size() == 0) {
         buildNode(0, UNCHANGED, -1, false, true, 0);
         return;
@@ -119,7 +125,7 @@ final class DiffReadTree {
         parent = key;
         continue;
       }
-      children.match(oldReader, newReader, parent, work);
+      children.match(oldReader, newReader, parent, work, DiffReadWork.Purpose.SIBLING_ORDER);
       int index = -1;
       for (int j = 0; j < children.size(); j++) {
         final byte type = children.type(j);
@@ -231,7 +237,9 @@ final class DiffReadTree {
         if (candidates != null && !candidates.changesChildren(key)) {
           children.same(newReader, key, work);
         } else {
-          children.match(oldReader, newReader, key, work);
+          children.match(oldReader, newReader, key, work, candidates == null
+              ? DiffReadWork.Purpose.CLASSIFICATION
+              : DiffReadWork.Purpose.SIBLING_ORDER);
         }
         if (!withChildCounts) {
           set(row, CHILD_COUNT, children.newCount());
