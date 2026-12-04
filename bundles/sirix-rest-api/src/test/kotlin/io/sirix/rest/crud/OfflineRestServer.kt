@@ -26,7 +26,10 @@ internal object OfflineRestServer {
      * Run [block] against a started verticle whose storage root is [directory]; the resources land
      * under `<directory>/sirix-data`.
      */
-    suspend fun withHttp(directory: Path, block: suspend (WebClient, Int) -> Unit) {
+    suspend fun withHttp(directory: Path, block: suspend (WebClient, Int) -> Unit) =
+        withHttp(directory, JsonObject(), block)
+
+    suspend fun withHttp(directory: Path, configuration: JsonObject, block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
         // The server factory is the transport boundary: use a real ephemeral listener and retain
         // its public actualPort(), without exposing or reflecting on the verticle's private state.
@@ -42,7 +45,7 @@ internal object OfflineRestServer {
         val facade = Mockito.spy(vertx)
         Mockito.doReturn(server).`when`(facade).createHttpServer(Mockito.any(HttpServerOptions::class.java))
         val context = Mockito.spy(vertx.orCreateContext)
-        Mockito.doReturn(JsonObject().put("auth.mode", "none").put("use.http", true).put("port", 0))
+        Mockito.doReturn(JsonObject().put("auth.mode", "none").put("use.http", true).put("port", 0).mergeIn(configuration))
             .`when`(context).config()
         val previousHome = System.getProperty("user.home")
         val verticle = try {
