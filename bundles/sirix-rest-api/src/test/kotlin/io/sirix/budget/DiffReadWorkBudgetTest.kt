@@ -1,5 +1,6 @@
 package io.sirix.budget
 
+import io.sirix.access.Databases
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.io.StorageType
@@ -41,6 +42,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                 }
             }
             assertEquals(work.positions, positions, "every positioning must have one purpose")
+            assertEquals(work.recordReads, positions.values.sum(), "every record read must be observed")
             return Sample(work, records(root), response.body().length(), root)
         }
     }
@@ -51,6 +53,273 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
     }
 
     private val config = JsonObject().put("diffAccumulationMaxOperations", 99)
+
+    /** Endpoint oracle: enumerate physical links outside the measured HTTP request, never stored counts. */
+    private data class Endpoint(val document: Long, val root: Long, val lists: Map<Long, List<Long>>, val containers: Set<Long>) {
+        fun below(key: Long): Set<Long> = lists.getValue(key).flatMap { listOf(it) + below(it) }.toSet()
+    }
+
+    private fun endpoint(resource: String, revision: Int): Endpoint =
+        Databases.openJsonDatabase(databasePath).use { database ->
+            database.beginResourceSession(resource).use { session ->
+                session.beginNodeReadOnlyTrx(revision).use { reader ->
+                    val lists = mutableMapOf<Long, List<Long>>()
+                    val containers = mutableSetOf<Long>()
+                    fun visit() {
+                        val parent = reader.nodeKey
+                        if (reader.isArray || reader.isObject) containers.add(parent)
+                        val children = mutableListOf<Long>()
+                        if (reader.moveToFirstChild()) {
+                            do { children.add(reader.nodeKey) } while (reader.moveToRightSibling())
+                        }
+                        lists[parent] = children
+                        for (child in children) { check(reader.moveTo(child)); visit() }
+                        check(reader.moveTo(parent))
+                    }
+                    reader.moveToDocumentRoot()
+                    visit()
+                    Endpoint(reader.nodeKey, lists.getValue(reader.nodeKey).single(), lists, containers)
+                }
+            }
+        }
+
+    private fun listWork(parents: Set<Long>, old: Endpoint, new: Endpoint): Long =
+        parents.sumOf { old.lists.getValue(it).size.toLong() + new.lists.getValue(it).size }
+
+    private fun operations(resource: String, old: Int, new: Int): Int = (old until new).sumOf {
+        val file = steps.parent.parent.resolve("$resource/update-operations/diffFromRev${it}toRev${it + 1}.json")
+        JsonObject(Files.readString(file)).getJsonArray("diffs").size()
+    }
+
+    private fun Sample.assertFiles(old: Int, new: Int, source: String) {
+        if (source != "computed")
+            assertEquals((old until new).associate { "diffFromRev${it}toRev${it + 1}.json" to 1 }, work.fileReads)
+        assertTrue(work.fileReads.values.all { it == 1 })
+    }
+
+    /** REST-309.2/4, using independently enumerated endpoint lists for K, P, C and n. */
+    private fun Sample.assertBound(source: String, r: Int, d: Int, e: Int, h: Int, k: Long,
+                                   p: Long, c: Long, nOld: Int, nNew: Int, prunable: Boolean) {
+        val budget = if (source != "computed") 8L * (r * (d + 1) + k + p + c + records) + 16
+            else if (prunable) 8L * (e * (h + 1) + k + p + c + records) + 16
+            else 4L * (nOld.toLong() + nNew + p + c + records) + 16
+        assertTrue(work.recordReads <= budget, "$source reads=${work.recordReads} budget=$budget P=$p C=$c")
+    }
+
+    private fun Sample.assertDirectWork(purpose: ReadPurpose, parents: Set<Long>, old: Endpoint, new: Endpoint) {
+        val allowed = parents + parents.flatMap { old.lists.getValue(it) + new.lists.getValue(it) }
+        assertTrue(work.positionsByPurpose.getValue(purpose).keys.all { it in allowed },
+            "$purpose must stay on the required direct lists and parent restoration")
+    }
+
+    /** Assert exact old/new widths independently; return C with each emitted container counted once. */
+    private fun Sample.assertChildCounts(old: Endpoint, new: Endpoint, stored: Boolean): Long {
+        val parents = mutableSetOf<Long>()
+        fun visit(record: JsonObject) {
+            if (record.meta.getString("kind") == "node" && record.key in new.containers) {
+                parents.add(record.key)
+                record.meta.assertFields("childCount" to new.lists.getValue(record.key).size,
+                    "oldChildCount" to old.lists.getValue(record.key).size)
+            }
+            record.children.forEach(::visit)
+        }
+        visit(root)
+        assertDirectWork(ReadPurpose.CHILD_COUNT_RECOVERY, if (stored) emptySet() else parents, old, new)
+        return if (stored) 0 else listWork(parents, old, new)
+    }
+
+    /** REST-303/304/309: child widths are exact even when descendant sizes are unknown. */
+    @ParameterizedTest
+    @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    fun omittedChildCountsRecoverOnlyDirectLists(storage: StorageType) {
+        for ((hash, withCounts) in listOf(HashType.ROLLING to true, HashType.NONE to true, HashType.NONE to false)) {
+            for (storedChildren in listOf(false, true)) {
+                // First pair holds direct widths equal; third changes only the recovery width.
+                // Last case has unequal endpoint widths, rejecting an oldCount copied from newCount.
+                val shapes = listOf(Triple(3, 16, false), Triple(3, 128, false),
+                    Triple(5, 16, false), Triple(3, 16, true))
+                val resources = shapes.mapIndexed { index, (width, depthSize, insert) ->
+                    val resource = "counts${hash.name}${withCounts}${storedChildren}$index"
+                    val deep = (1..depthSize).joinToString(prefix = "[[", postfix = "]]")
+                    val children = List(width) { deep }.joinToString(prefix = "[", postfix = "]")
+                    history("[$children,0]", hash, resource = resource, storage = storage,
+                        withCounts = withCounts, storeChildCount = storedChildren) {
+                        if (insert) { at(0); insertSubtreeAsFirstChild(JsonShredder.createStringReader("[]"), JsonNodeTrx.Commit.NO) }
+                        at(1); setNumberValue(1); commit()
+                        at(1); setNumberValue(2); commit()
+                    }
+                    resource
+                }
+                val old = resources.associateWith { endpoint(it, 1) }
+                val latest = resources.associateWith { name -> (2..3).associateWith { endpoint(name, it) } }
+                val recorded = resources.associateWith { name -> (2..3).associateWith { operations(name, 1, it) } }
+                http(config) {
+                    for ((newRevision, source) in listOf(2 to "recorded", 3 to "accumulated", 3 to "computed")) {
+                        if (source == "computed") for (name in resources)
+                            Files.delete(steps.parent.parent.resolve("$name/update-operations/diffFromRev1toRev2.json"))
+                        val samples = mutableListOf<Sample>()
+                        val allowances = mutableListOf<Long>()
+                        val pruning = mutableListOf<Boolean>()
+                        for ((index, name) in resources.withIndex()) {
+                            val before = old.getValue(name)
+                            val after = latest.getValue(name).getValue(newRevision)
+                            val branch = before.lists.getValue(before.root).first()
+                            val inserted = shapes[index].third
+                            val unchangedRoots = if (inserted) before.lists.getValue(branch) else listOf(branch)
+                            val prunable = unchangedRoots.all { key ->
+                                DiffReadObservation.binding().hasOrderedSubtreeEvidence(databasePath, name, 1, newRevision, key)
+                            }
+                            val sample = measure("/db/$name?revision=$newRevision&diffAgainst=1&withMetaData=all&maxLevel=2", source)
+                            assertEquals(3, sample.records)
+                            sample.root.diff.assertFields("totalChanges" to if (inserted) 2 else 1,
+                                "totalChangeCounts" to counts(i = if (inserted) 1 else 0, u = 1))
+                            val collapsed = sample.root.children.first()
+                            collapsed.assertFields("value" to JsonArray())
+                            collapsed.meta.assertFields("collapsed" to true, "exact" to withCounts,
+                                "change" to "unchanged", "changes" to if (inserted) 1 else 0)
+                            if (!withCounts) collapsed.meta.assertFields("size" to 1, "oldSize" to 1, "mods" to 0, "descs" to 0)
+                            val c = sample.assertChildCounts(before, after, storedChildren)
+                            val deepKeys = before.below(branch) + after.below(branch)
+                            sample.assertNoRenderingReads(deepKeys)
+                            val recovery = sample.work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY)
+                            if (!storedChildren) assertTrue(recovery.keys.any { it in before.lists.getValue(branch) })
+                            val orderParents = if (inserted && !DiffReadObservation.binding().hasSiblingOrderEvidence(
+                                databasePath, name, 1, newRevision, branch)) setOf(branch) else emptySet()
+                            val p = listWork(orderParents, before, after)
+                            sample.assertDirectWork(ReadPurpose.SIBLING_ORDER, orderParents, before, after)
+                            val paths = if (inserted) setOf(before.root, branch) else setOf(before.root)
+                            sample.assertBound(source, recorded.getValue(name).getValue(newRevision), if (inserted) 3 else 2,
+                                if (inserted) 2 else 1, if (inserted) 2 else 1, listWork(paths, before, after), p, c,
+                                before.below(before.root).size + 1, after.below(after.root).size + 1, prunable)
+                            sample.assertFiles(1, newRevision, source)
+                            if (!inserted && (source != "computed" || prunable)) {
+                                val direct = if (storedChildren) emptySet() else before.lists.getValue(branch).toSet()
+                                assertTrue(sample.work.positions.keys.none { it in deepKeys - direct })
+                            }
+                            samples.add(sample); allowances.add(c); pruning.add(prunable)
+                        }
+                        if (source != "computed" || pruning.take(2).all { it }) {
+                            assertEquals(samples[0].work.recordReads, samples[1].work.recordReads, "equal direct widths")
+                            assertEquals(samples[0].records, samples[1].records)
+                            assertEquals(samples[0].work.fileReads, samples[1].work.fileReads)
+                        }
+                        if (!storedChildren && (source != "computed" || (pruning[0] && pruning[2]))) {
+                            val narrow = samples[0].work
+                            val wide = samples[2].work
+                            val recoveryDelta = wide.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY).values.sum() -
+                                narrow.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY).values.sum()
+                            assertTrue(recoveryDelta > 0 && recoveryDelta <= 8 * (allowances[2] - allowances[0]))
+                            assertEquals(recoveryDelta, wide.recordReads - narrow.recordReads,
+                                "only direct-child recovery may grow with the required width")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** REST-302/309: the [a,b] -> [b,a] tie is decided outside the primitive scope. */
+    @ParameterizedTest
+    @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    fun primitiveInWideReorderUsesOnlyNecessaryAncestorLists(storage: StorageType) {
+        for (hash in listOf(HashType.ROLLING, HashType.NONE)) {
+            val resource = "order${hash.name}"
+            val nested = (1..32).joinToString(prefix = "[", postfix = "]")
+            history((listOf("0", "1") + List(100) { nested }).joinToString(prefix = "[", postfix = "]"),
+                hash, resource = resource, storage = storage) {
+                val second = at(1)
+                at(); moveSubtreeToFirstChild(second); commit()
+                commit()
+            }
+            val old = endpoint(resource, 1)
+            val oldChildren = old.lists.getValue(old.root)
+            val a = oldChildren[0]
+            val r = (2..3).associateWith { operations(resource, 1, it) }
+            http(config) {
+                for ((revision, source) in listOf(2 to "recorded", 3 to "accumulated", 3 to "computed")) {
+                    if (source == "computed")
+                        Files.delete(steps.parent.parent.resolve("$resource/update-operations/diffFromRev1toRev2.json"))
+                    val new = endpoint(resource, revision)
+                    val base = "/db/$resource?revision=$revision&diffAgainst=1&withMetaData=all"
+                    // This full read is outside the scoped request's observation window.
+                    val full = read("&runMin=1000", new = revision, resource = resource)
+                    full.diff.assertFields("totalChanges" to 2, "totalChangeCounts" to counts(i = 1, d = 1))
+                    for ((side, change) in listOf("new" to "inserted", "old" to "deleted")) {
+                        val sample = measure("$base&nodeId=$a&rootSide=$side", source)
+                        assertEquals(1, sample.records)
+                        sample.root.meta.assertFields("change" to change)
+                        sample.root.diff.assertFields("totalChanges" to 1,
+                            "totalChangeCounts" to if (side == "new") counts(i = 1) else counts(d = 1))
+                        assertEquals(full.children.single { it.key == a && it.meta.getString("change") == change }.meta.getString("change"),
+                            sample.root.meta.getString("change"))
+                        // Document and array ancestors, each counted once, even though a has two entries.
+                        val ancestors = if (source == "computed") setOf(old.document, old.root) else setOf(old.root)
+                        val parents = ancestors.filterNot { key ->
+                            DiffReadObservation.binding().hasSiblingOrderEvidence(databasePath, resource, 1, revision, key)
+                        }.toSet()
+                        sample.assertDirectWork(ReadPurpose.SIBLING_ORDER, parents, old, new)
+                        if (old.root in parents)
+                            assertTrue(sample.work.positionsByPurpose.getValue(ReadPurpose.SIBLING_ORDER).keys.any { it in oldChildren })
+                        val unrelated = oldChildren.drop(2).flatMap { old.below(it) }.toSet()
+                        assertTrue(sample.work.positions.keys.none { it in unrelated }, "order never requires sibling descendants")
+                        assertTrue(sample.work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY).isEmpty())
+                        sample.assertBound(source, r.getValue(revision), 2, 1, 0, 0,
+                            listWork(parents, old, new), 0, 1, 1, true)
+                        sample.assertFiles(1, revision, source)
+                    }
+                }
+            }
+        }
+    }
+
+    /** REST-309: structural candidates undone at endpoints still require at most direct order work. */
+    @ParameterizedTest
+    @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    fun undoneStructuralCandidatesDoNotTraverseSiblingSubtrees(storage: StorageType) {
+        for (hash in listOf(HashType.ROLLING, HashType.NONE)) {
+            val resource = "undone${hash.name}"
+            val deep = (1..32).joinToString(prefix = "[", postfix = "]")
+            val branch = List(100) { deep }.joinToString(prefix = "[", postfix = "]")
+            history("[$branch,$deep]", hash, resource = resource, storage = storage) {
+                val first = at(0, 0)
+                val second = at(0, 1)
+                at(0); moveSubtreeToFirstChild(second); commit()
+                at(0); moveSubtreeToFirstChild(first); commit()
+            }
+            val old = endpoint(resource, 1)
+            val new = endpoint(resource, 3)
+            val parent = old.lists.getValue(old.root).first()
+            assertEquals(old.lists, new.lists, "all structural candidates are undone at the endpoints")
+            val r = operations(resource, 1, 3)
+            http(config) {
+                for (source in listOf("accumulated", "computed")) {
+                    if (source == "computed")
+                        Files.delete(steps.parent.parent.resolve("$resource/update-operations/diffFromRev1toRev2.json"))
+                    val sample = measure("/db/$resource?revision=3&diffAgainst=1&withMetaData=all", source)
+                    assertEquals(3, sample.records)
+                    sample.root.diff.assertFields("totalChanges" to 0, "totalChangeCounts" to counts())
+                    for (child in sample.root.children)
+                        child.meta.assertFields("change" to "unchanged", "collapsed" to true, "changes" to 0)
+                    val parents = if (DiffReadObservation.binding().hasSiblingOrderEvidence(
+                        databasePath, resource, 1, 3, parent)) emptySet() else setOf(parent)
+                    sample.assertDirectWork(ReadPurpose.SIBLING_ORDER, parents, old, new)
+                    sample.assertChildCounts(old, new, true)
+                    val hidden = old.lists.getValue(old.root).flatMap { old.below(it) }.toSet()
+                    sample.assertNoRenderingReads(hidden)
+                    val prunable = old.lists.getValue(old.root).all { key ->
+                        DiffReadObservation.binding().hasOrderedSubtreeEvidence(databasePath, resource, 1, 3, key)
+                    }
+                    if (source != "computed" || prunable) {
+                        val direct = old.lists.getValue(parent).toSet()
+                        assertTrue(sample.work.positions.keys.none { it in hidden - direct })
+                    }
+                    sample.assertBound(source, r, 3, 0, 0, 0, listWork(parents, old, new), 0,
+                        old.below(old.root).size + 1, new.below(new.root).size + 1, prunable)
+                    sample.assertFiles(1, 3, source)
+                }
+            }
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
@@ -154,6 +423,9 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                         assertEquals(3, sample.records)
                         sample.assertNoRenderingReads(hiddenKeys)
                         val work = sample.work
+                        if (source != "computed")
+                            assertTrue(work.positionsByPurpose.getValue(ReadPurpose.SIBLING_ORDER).isEmpty(),
+                                "value-only files rule out structural candidates")
                         val prunable = DiffReadObservation.binding().hasOrderedSubtreeEvidence(
                             databasePath, "${hash.name}$size", 1, new, innerRoot.getValue(size))
                         if (source != "computed" || prunable) {
@@ -249,6 +521,9 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             else -> unrelatedDescendants
                         }
                         sample.assertNoRenderingReads(hidden)
+                        if (source != "computed")
+                            assertTrue(sample.work.positionsByPurpose.getValue(ReadPurpose.SIBLING_ORDER).isEmpty(),
+                                "value-only files rule out structural candidates even under a cap or group")
                         if (query == "&maxLevel=1") {
                             root.assertFields("value" to JsonArray())
                             root.meta.assertFields("collapsed" to true, "groupedChanges" to 6)
@@ -338,6 +613,9 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                         assertTrue(!child.meta.containsKey("groupedChanges"))
                     }
                     sample.assertNoRenderingReads(hidden)
+                    if (source != "computed")
+                        assertTrue(sample.work.positionsByPurpose.getValue(ReadPurpose.SIBLING_ORDER).isEmpty(),
+                            "value-only history needs no sibling-order scan, even with no net entries")
                     if (source != "computed") {
                         assertTrue(sample.work.positions.keys.none { it in unrelated })
                         assertEquals(files.associateWith { 1 }, sample.work.fileReads)
