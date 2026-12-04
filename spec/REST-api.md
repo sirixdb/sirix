@@ -420,12 +420,12 @@ that `startNodeKey` and `maxLevel` have the meanings of REST-306 and REST-307 on
 ### REST-302 — Change entries are a function of the two revisions
 
 - **Level:** MUST
-- **Status:** open
+- **Status:** proposed
 - **Since:** 1.0
 - **Code:** [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java); [JsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiff.java); [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`normalizeReplacements`
 - **Verified by:** No existing test mapped. **Planned:** DiffReadClassificationConformance, on hashed and unhashed resources, asserting the entries (type, keys, pairing) each example below names and: an insert, delete, value update, rename and type-changing replacement of an object member and of an array element; a subtree insert and delete with further edits inside (one entry); `a → b → a` over three revisions (no entry for the outer pair); insert then delete inside the span (no entry); `P` in r1, `X` inserted in `P` in r2, `P` deleted in r3 (one deleted entry); a deletion inside a subtree inserted during the span; a replacement chain 5 → 9 → 13 (one replaced entry, old 5, new 13); replace 5 by 9 against delete 5 then insert 9 at the same position (identical entries); two adjacent replaced array elements; unequal numbers of deleted and inserted children in one gap; a move to another parent, a move among the siblings of one parent, and a tie between two longest in-place sets; a replaced document root value.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Open on clause 5 only, the replacement pairing; clauses 1 to 4 and 6 follow from the maintainer's decision of 2026-11-28 that the recorded-changes paths and the computed diff return identical results. That decision names the computed diff as the oracle. The existing computed diff (`AbstractDiff`) decides a replacement from the traversal's running state: the right siblings of the compared pair, or for a last child whether the preceding comparison, possibly deep inside the previous sibling's subtree, ended as unchanged. It therefore reports the type-changing replacement of a last member that follows an updated member as an insert and a delete, which JAPI-301 forbids, and no rule over the two revisions alone reproduces it. Alternatives: (A) the existing traversal's verdicts are canonical and the recorded paths reproduce them; (B, drafted below) a rule over the two revisions alone, which the read's computed diff applies itself, so the flat `/diff` may pair differently in the cases just named; (C) rule B with pairing in objects restricted to members of equal name. The in-place rule of clause 1 exists because the Java API can move a JSON subtree; no REST or query operation does.
+- **Gap/note:** Decided by the maintainer: on 2026-11-28 that the recorded-changes paths and the computed diff return identical results, and on 2026-12-04 that the replacement pairing is the rule of clause 5, defined over the two revisions alone. The existing computed diff (`AbstractDiff`) could not serve as the common rule: it decides a replacement from the traversal's running state, the right siblings of the compared pair or, for a last child, whether the preceding comparison, possibly deep inside the previous sibling's subtree, ended as unchanged. It therefore reports the type-changing replacement of a last member that follows an updated member as an insert and a delete, which JAPI-301 forbids, and no rule over the two revisions alone reproduces it. The read's computed source applies clause 5 itself. The flat `/diff` (REST-208) keeps its own pairing and may label such a pair differently from this read; both describe the same change. Rejected alternatives: making the existing traversal's verdicts canonical, and restricting pairing in objects to members of equal name. The in-place rule of clause 1 exists because the Java API can move a JSON subtree; no REST or query operation does.
 
 The change entries of a revision pair MUST be a function of the committed content of the two
 revisions alone. They MUST NOT depend on which source served the request (REST-308), on any
@@ -688,12 +688,12 @@ NOT be computed by building the full parent's tree (REST-309).
 ### REST-308 — Change sources and identical results
 
 - **Level:** MUST
-- **Status:** open
+- **Status:** proposed
 - **Since:** 1.0
 - **Code:** [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`read`; [JsonDiffIntegrity.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffIntegrity.java); [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java); [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`readValidSidecar`; [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt)
-- **Verified by:** No existing test mapped. **Planned:** DiffReadSourceEquivalenceProperty: generated revision histories of inserts, deletes, value updates, renames, type-changing replacements, subtree inserts and deletes and Java-API moves over many revisions, on hashed and unhashed resources each with and without counts; for consecutive and non-consecutive pairs, whole roots, subtree scopes on both sides, child ranges, depth caps and budgets, the recorded or accumulated response and the computed response are byte-identical, with the source forced through the setting and by removing a file. DiffReadSourceConformance: the source named for a consecutive pair with and without its file; for a span whose summed operations are one below, equal to and above the setting; with the setting 0; with one file of the span missing, truncated, failing its integrity check, belonging to another resource or written by a bulk insert spanning several revisions; with `storeDiffs` false; after a truncate that reissues a revision number, where the response describes the current history only.
+- **Verified by:** No existing test mapped. **Planned:** DiffReadSourceEquivalenceProperty: generated revision histories of inserts, deletes, value updates, renames, type-changing replacements, subtree inserts and deletes and Java-API moves over many revisions, on hashed and unhashed resources each with and without counts; for consecutive and non-consecutive pairs, whole roots, subtree scopes on both sides, child ranges, depth caps and budgets, the recorded or accumulated response and the computed response are byte-identical, with the source forced through the setting and by removing a file. DiffReadSourceConformance: the source named for a consecutive pair with and without its file; for a span whose summed operations are one below, equal to and above the setting; with the setting 0 and with the setting absent; the header absent on a plain read, on a refused request and on the flat `/diff`; with one file of the span missing, truncated, failing its integrity check, belonging to another resource or written by a bulk insert spanning several revisions; with `storeDiffs` false; after a truncate that reissues a revision number, where the response describes the current history only.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Server requirements SRV-2 and SRV-6 ([#1517](https://github.com/sirixdb/sirix/issues/1517), [#1521](https://github.com/sirixdb/sirix/issues/1521)); maintainer decisions of 2026-11-28: consecutive pairs are served from the commit-time update-operations file, non-consecutive pairs accumulate those files when the summed operation count is below a measured bound, the computed diff is the fallback, and the paths return identical results with the computed diff as the oracle. Open on two points. (1) The `Sirix-Diff-Source` response header is this draft's proposal for making the choice of source observable, since identical bodies cannot show it; the alternative is no HTTP exposure, with the choice visible only to tests inside the server. (2) The default of `diffAccumulationMaxOperations` is the measured crossover of REST-311 and is not yet measured; no default is claimed until then. The recorded sources depend on the stale-file defect being fixed: at this baseline a file's identity does not include the resource's incarnation id (FMT-209), so a file left by a truncated revision could be served; that fix is a separate change, and until it lands every pair uses the computed diff.
+- **Gap/note:** Server requirements SRV-2 and SRV-6 ([#1517](https://github.com/sirixdb/sirix/issues/1517), [#1521](https://github.com/sirixdb/sirix/issues/1521)). Maintainer decisions of 2026-11-28: consecutive pairs are served from the commit-time update-operations file, non-consecutive pairs accumulate those files when the summed operation count is below a measured bound, the computed diff is the fallback, and the paths return identical results. Maintainer decision of 2026-12-04: the response names its source in the `Sirix-Diff-Source` header, because identical bodies cannot show it. The default of `diffAccumulationMaxOperations` is the crossover REST-311 measures; it is not yet measured, so the default stated below is 0 until this requirement records the figure. The recorded sources depend on the stale-file defect being fixed: at this baseline a file's identity does not include the resource's incarnation id (FMT-209), so a file left by a truncated revision could be served; that fix is a separate change, and until it lands every pair uses the computed diff.
 
 A diff read takes its change entries from one of three sources, and the response body MUST be
 byte-identical whichever one serves a given request:
@@ -715,8 +715,11 @@ bulk insert for several revisions, a resource with `storeDiffs` false, or a sum 
 setting. An unusable file MUST NOT fail the request and MUST NOT be rewritten by it.
 
 `diffAccumulationMaxOperations` is a non-negative integer of the server configuration, beside
-`port`; 0 disables the accumulated source. The response MUST name its source in the header
-`Sirix-Diff-Source` with the value `recorded`, `accumulated` or `computed`.
+`port`; 0 disables the accumulated source. Its default MUST be the crossover that REST-311
+measures and this requirement records; until a figure is recorded here the default MUST be 0.
+Every successful diff read MUST name its source in the response header `Sirix-Diff-Source` with
+exactly one of the values `recorded`, `accumulated` and `computed`. The header is not part of the
+body comparison above, and no other response carries it.
 
 Recorded operations are inputs to REST-302, not results. Whatever the files record — operation
 labels, replacement links, operations later undone, operations on nodes that no longer exist at
@@ -798,30 +801,43 @@ request MUST leave no state that changes a later response.
 ### REST-311 — Timed acceptance of the diff read
 
 - **Level:** MUST
-- **Status:** open
+- **Status:** proposed
 - **Since:** 1.0
-- **Code:** [CONV-conventions.md](CONV-conventions.md) (CONV-302, CONV-303); `bundles/sirix-benchmarks` (benchmark to be added)
-- **Verified by:** No existing test mapped. **Planned:** DiffReadBenchmark in `bundles/sirix-benchmarks`, run in a granted timing slot on the machine and conditions CONV-303 records, never in the ordinary suites: the three figures below, each as a median over fresh server processes, with the report attached to the implementation PR and entered in the results ledger.
+- **Code:** [CONV-conventions.md](CONV-conventions.md) (CONV-302, CONV-303); [timed_gate.py](../bundles/sirix-query/bench/common/timed_gate.py); [bench_ledger.py](../bundles/sirix-query/bench/common/bench_ledger.py); `bundles/sirix-benchmarks` (benchmark to be added)
+- **Verified by:** No existing test mapped. **Planned:** DiffReadBenchmark in `bundles/sirix-benchmarks` with its driver, run in a granted timing slot on a dedicated machine under a conditions entry of CONV-303, never in the ordinary suites: the three figures below, with every measured process in the results ledger and the report attached to the implementation PR. Unit tests of the scaling verdict beside the existing gate tests: a ratio below, at and above 2 with small and with large spread, fewer than 10 and more than 20 rounds, a missing size in a round.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Open: the maintainer approved the web GUI's end-to-end targets on 2026-11-28 (first render at most 300 ms from the response, SDV-120; timeline release at most 500 ms including the server, SDV-122; cost scaling with the changes up to 10,000,000 nodes, SDV-123), not a server share of them. Alternatives: (A, drafted below) the server gates both the scaling ratio and an absolute 200 ms, the remainder of SDV-122 after SDV-120; (B) the server gates the ratio and only records the absolute figure; (C) no timed server gate, the web GUI's end-to-end gate alone. The fixtures are the web GUI spec's F1 and F2. No timed run has been made for this draft.
+- **Gap/note:** Decided by the maintainer on 2026-12-04: the server has its own timed gate, an absolute 200 ms for the consecutive pair of F1 and the scaling ratio of F2, measured in a timing slot only and judged run by run in pairs as CONV-302 judges a change. The 200 ms are what the web GUI's approved end-to-end targets of 2026-11-28 leave the server: timeline release at most 500 ms including the server (SDV-122) less first render at most 300 ms from the response (SDV-120). The ratio is SDV-123's. The fixtures are the web GUI spec's F1 and F2. No timed run has been made for this requirement.
 
-Measured at the HTTP interface, from the request to the last response byte, with the web GUI's
-request shape (`withMetaData=all`, `changeBudget=5000`, `runMin=8`, no `nodeId`):
+Every figure is measured at the HTTP interface, from the request to the last response byte, with
+the web GUI's request shape (`withMetaData=all`, `changeBudget=5000`, `runMin=8`, no `nodeId`),
+each measurement in its own fresh server process. Every measured process MUST be recorded in the
+results ledger under the conditions entry in force (CONV-303). Fixture creation is never part of
+a measured figure.
 
-1. **F1**, a resource with hashes and counts of 50,000 nodes and depth 12 with 5,000 changes (40 %
-   updates, 30 % inserts, 30 % deletes) over all depths between two consecutive revisions: the
-   median MUST NOT exceed 200 ms for the recorded source and for the computed source.
-2. **F2**, resources with hashes and counts of 100,000, 1,000,000 and 10,000,000 nodes with the
-   same 10 updates: the median at 1,000,000 and at 10,000,000 nodes MUST each be at most twice the
-   median at 100,000 nodes, for the recorded and for the computed source. The same MUST hold for
-   the recorded source on resources without hashes, with and without counts.
+1. **Absolute, F1.** F1 is a resource with hashes and counts of 50,000 nodes and depth 12 with
+   5,000 changes (40 % updates, 30 % inserts, 30 % deletes) over all depths between two
+   consecutive revisions. The median over at least 10 accepted processes MUST NOT exceed 200 ms,
+   for the recorded source and for the computed source separately.
+2. **Scaling, F2.** F2 is three resources with hashes and counts of 100,000, 1,000,000 and
+   10,000,000 nodes with the same 10 updates. A round holds one measurement at each size, in the
+   alternating order the plan states, and is accepted or rejected as a whole by the plan's
+   admission rule (CONV-302, Input). For each of the two larger sizes, with `aᵢ` the 100,000-node
+   measurement and `bᵢ` the larger one of accepted round `i`, the paired difference `d` and the
+   noise threshold `T` MUST be computed from `rᵢ = ln(bᵢ / aᵢ)` exactly as CONV-302 defines them,
+   over at least 10 and at most 20 accepted rounds ended by CONV-302's stop rule. The figure MUST
+   fail when `d − ln 2 > T`; otherwise it is `unstable`, reported as not judged, when
+   `T > ln 1.04`; otherwise it passes. Both sizes MUST pass for the recorded source and for the
+   computed source. The same MUST hold for the recorded source on resources without hashes, with
+   and without counts.
 3. **Crossover.** On a resource with many revisions the benchmark measures the accumulated and
-   the computed source over spans of growing summed operation count; the count at which the
-   computed source becomes faster is recorded and becomes the default of
-   `diffAccumulationMaxOperations` (REST-308).
+   the computed source over spans of growing summed operation count, in rounds that hold both
+   sources for one span. The smallest measured count at which the computed source is the faster
+   one by CONV-302's paired difference is recorded in REST-308 as the default of
+   `diffAccumulationMaxOperations`.
 
-Fixture creation is never part of a measured figure. A timed figure MUST NOT be asserted in an
-ordinary test (CONV-301); REST-309 is the part every CI machine checks.
+A later change to the diff read is judged against its baseline by CONV-302 unchanged, with this
+benchmark's figures as judged benchmarks. A timed figure MUST NOT be asserted in an ordinary test
+(CONV-301); REST-309 is the part every CI machine checks.
 
 ## Diff-annotated read example (informative)
 
@@ -952,7 +968,7 @@ mechanism rather than the retired hash form:
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.
 - A response-validation filter, final schema version and immutable 1.0 baseline are planned.
 - REST-214/215: the `descendantCounts` creation parameter, the counts-gated metadata field and their schema descriptions are decided and unimplemented.
-- REST-301 to REST-311: the diff-annotated read is specified and unimplemented. REST-302 (replacement pairing), REST-308 (source header, accumulation default) and REST-311 (timed server gate) carry open points. Exact sizes wait for CONF-110, and the recorded and accumulated sources wait for the stale update-operations file fix (REST-308 note).
+- REST-301 to REST-311: the diff-annotated read is specified and unimplemented. Exact sizes wait for CONF-110, the recorded and accumulated sources wait for the stale update-operations file fix (REST-308 note), and the default of `diffAccumulationMaxOperations` waits for the measurement of REST-311.
 - REST-216/CONF-111: POSTORDER refusal before creation side effects and the OpenAPI `hashType` enum `[NONE, ROLLING]` are decided; handlers and schema remain to be changed in the implementation PR.
 
 ## Traceability
@@ -980,13 +996,13 @@ mechanism rather than the retired hash form:
 | REST-215 | See [REST-215 verification](#rest-215--descendant-counts-in-serialized-metadata). | proposed |
 | REST-216 | See [REST-216 verification](#rest-216--supported-hash-kind-creation-parameter). | proposed |
 | REST-301 | See [REST-301 verification](#rest-301--diff-annotated-read-request-and-envelope). | proposed |
-| REST-302 | See [REST-302 verification](#rest-302--change-entries-are-a-function-of-the-two-revisions). | open |
+| REST-302 | See [REST-302 verification](#rest-302--change-entries-are-a-function-of-the-two-revisions). | proposed |
 | REST-303 | See [REST-303 verification](#rest-303--aggregated-tree-records-order-and-values). | proposed |
 | REST-304 | See [REST-304 verification](#rest-304--diff-metadata-change-type-counts-and-sizes). | proposed |
 | REST-305 | See [REST-305 verification](#rest-305--old-side). | proposed |
 | REST-306 | See [REST-306 verification](#rest-306--depth-cap-change-budget-and-unchanged-runs). | proposed |
 | REST-307 | See [REST-307 verification](#rest-307--scope-subtree-root-root-side-and-child-range). | proposed |
-| REST-308 | See [REST-308 verification](#rest-308--change-sources-and-identical-results). | open |
+| REST-308 | See [REST-308 verification](#rest-308--change-sources-and-identical-results). | proposed |
 | REST-309 | See [REST-309 verification](#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read). | proposed |
 | REST-310 | See [REST-310 verification](#rest-310--diff-concurrency-and-cancellation). | proposed |
-| REST-311 | See [REST-311 verification](#rest-311--timed-acceptance-of-the-diff-read). | open |
+| REST-311 | See [REST-311 verification](#rest-311--timed-acceptance-of-the-diff-read). | proposed |
