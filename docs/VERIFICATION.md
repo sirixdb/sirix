@@ -23,6 +23,35 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
+### Diff-annotated resource read (planned)
+
+The REST offline suite runs a pre-feature byte-compatibility check. The conformance cases compile
+in the same module. Set `DiffReadFeature.implemented()` to true when the diff read lands.
+`RetainedMemberRename.ownerPageFixLanded()` separately enables rename operations in the
+generated histories and the two rename-specific tests after the named-node owner-page fix.
+For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
+events. The tests fail if enabled without a binding.
+`positionsByPurpose` partitions every observed cursor positioning (including unsuccessful
+seeks) exactly once into classification, child-count recovery, sibling order, sizing or
+serialization. Attribute endpoint comparison, recorded-key resolution and necessary ancestor-path
+reads to classification, including when the response hides the entries or their net effect is zero.
+Child-count recovery may visit only the required direct children and restore their parent;
+sibling-order work may compare only the required direct lists. Neither allowance permits
+unrelated descendant traversal. Attribute reads used solely to size or serialize to their
+respective purposes, based on the real request work rather than the emitted tree. The budget
+tests reconcile that partition with total positions and record reads and use a plain expanded
+read as a serialization counter control. Cap/group and net-zero cases keep exact endpoint counts
+and clauses 1/2/4 intact while forbidding descendant-size and serialization traversal below
+collapsed records. The direct-list cases independently enumerate endpoint links for `P` and `C`,
+check equal-width size independence and isolate the recovery work when widths differ. Stored
+child counts retain `C=0`; value-only recorded histories and sufficient order evidence forbid
+sibling-order scans. These remain planned conformance tests, not runtime acceptance evidence.
+
+The authoritative requirement-to-test inventory and conformance plan are in
+[REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope).
+For the separate REST-311 harness and its dedicated timing-slot setup, follow the
+[HTTP timing protocol](../bundles/sirix-benchmarks/src/test/python/DIFF_READ_PROTOCOL.md).
+
 ## Why these layers, specifically
 
 **Property-based testing** states the invariant once ("any document shreds and serializes back to
