@@ -47,19 +47,10 @@ check equal-width size independence and isolate the recovery work when widths di
 child counts retain `C=0`; value-only recorded histories and sufficient order evidence forbid
 sibling-order scans. These remain planned conformance tests, not runtime acceptance evidence.
 
-| Requirement | Suite or protocol |
-|---|---|
-| REST-301 | DiffReadRequestTest and the diff-read case in AuthNegativeTest |
-| REST-302 | DiffReadTreeTest and DiffReadHistoryTest |
-| REST-303 | DiffReadTreeTest, DiffReadHistoryTest and DiffReadGroupingTest |
-| REST-304 | DiffReadTreeTest, DiffReadHistoryTest and DiffReadGroupingTest |
-| REST-305 | DiffReadTreeTest and DiffReadHistoryTest |
-| REST-306 | DiffReadGroupingTest |
-| REST-307 | DiffReadTreeTest, DiffReadHistoryTest and DiffReadGroupingTest |
-| REST-308 | DiffReadSourceTest and DiffReadHistoryTest |
-| REST-309 | DiffReadWorkBudgetTest and DiffReadGroupingTest |
-| REST-310 | DiffReadConcurrencyTest |
-| REST-311 | [HTTP timing protocol](../bundles/sirix-benchmarks/src/test/python/DIFF_READ_PROTOCOL.md) and [synthetic verdict tests](../bundles/sirix-query/bench/common/test_diff_read_benchmark.py) |
+The authoritative requirement-to-test inventory and conformance plan are in
+[REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope).
+For the separate REST-311 harness and its dedicated timing-slot setup, follow the
+[HTTP timing protocol](../bundles/sirix-benchmarks/src/test/python/DIFF_READ_PROTOCOL.md).
 
 ## Why these layers, specifically
 
