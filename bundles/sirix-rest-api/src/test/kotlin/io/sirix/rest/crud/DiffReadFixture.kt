@@ -38,7 +38,7 @@ internal annotation class PlannedDiffRead
 /** Remove the gate when the setNameKey/null owner-page defect on retained named nodes is fixed. */
 internal object RetainedMemberRename {
     @JvmStatic
-    fun ownerPageFixLanded(): Boolean = false
+    fun ownerPageFixLanded(): Boolean = true
 }
 
 @Target(AnnotationTarget.FUNCTION)
