@@ -493,9 +493,12 @@ order.
 
 **Which records.** The scope root is always a record. A node record is *expanded* when all its
 aggregated children are records of the response, each child either as its own node record or
-inside a synthetic record, and *collapsed* when it has at least one child in its own revision and
-none of them is a record. The response MUST contain the records of every expanded record's
-children and no other record. Subject to the cap and the budget of REST-306:
+inside a synthetic record, and *collapsed* when it has at least one aggregated child and none of
+its aggregated children is represented in the response. For a retained node, aggregated children
+include ghosts even when its own revision has no children. For a non-retained node they are its
+children in its own revision. A container with no aggregated children is not collapsed. The
+response MUST contain the records of every expanded record's children and no other record.
+Subject to the cap and the budget of REST-306:
 
 - the scope root MUST be expanded;
 - any other retained node with at least one change entry strictly below it MUST be expanded;
@@ -508,8 +511,8 @@ children and no other record. Subject to the cap and the budget of REST-306:
 
 **Values.** An expanded container's `value` MUST be what the plain metadata read serializes for
 that container, with its child records, ghosts and synthetic records included, in the order above.
-A collapsed container and a container without children MUST serialize the empty container of
-their own type, `{}` for an object and `[]` for an array, as document root, array element and
+A collapsed container and a container without aggregated children MUST serialize the empty
+container of their own type, `{}` for an object and `[]` for an array, as document root, array element and
 object member alike. A primitive MUST always serialize its value: the new value for a node of the
 new revision, the old value for a ghost, whatever its change type and also at the depth cap. An
 object member's `key` is its name in the revision its record is read from. A synthetic record is
@@ -546,13 +549,13 @@ and everything below them. *Its revision* is the old revision for a ghost and th
 | `oldSize` | retained node records and ghosts | the number of records of the node's old subtree, itself included. |
 | `oldChildCount` | retained container records | the node's child count in the old revision. |
 | `exact` | every record | whether `size`, `oldSize`, `mods` and `descs` are exact |
-| `collapsed` | every record | `true` for a collapsed node record (REST-303) and for every synthetic record, otherwise `false` |
+| `collapsed` | every record | `true` for a collapsed node record (REST-303), including one with hidden ghost children and no children in its own revision, and for every synthetic record; otherwise `false` |
 | `replaces` | `replaced-new` records | the node key of the entry's old side |
 | `replacedBy` | `replaced-old` records | the node key of the entry's new side |
 
 `changes` and `changeCounts` MUST always be exact and complete, whatever the cap and the budget
-hide. On a resource that has counts, `size` and `oldSize` MUST equal the stored descendant count
-plus one, `mods` and `descs` MUST be the exact values defined above, `exact` MUST be `true` on
+hide, including when every child of a retained container is a ghost. On a resource that has
+counts, `size` and `oldSize` MUST equal the stored descendant count plus one, `mods` and `descs` MUST be the exact values defined above, `exact` MUST be `true` on
 every record, and no record MAY be read only to count it (REST-215, REST-309).
 
 On a resource without counts the server MUST NOT traverse to count. A primitive node record has
@@ -564,7 +567,9 @@ number of node records below it plus those run lengths; `mods` is the number of 
 below it whose `change` is not `unchanged`. A `group` record below contributes nothing to these
 sums. A run's and a group's own `size` and `descs` are the number of records they stand for, a
 run's `mods` is 0 and a group's `mods` is the number of records it stands for whose `change` is
-not `unchanged`.
+not `unchanged`. The lower bounds depend on the records serialized in this response: expanding
+a formerly collapsed node as the scope root (REST-307) can change these bounds as defined above
+without changing the classification of any node or the number or types of change entries below it.
 
 `totalChanges` MUST be the number of change entries of the request's scope and
 `totalChangeCounts` their per-type counts, summing to it. For a subtree request the scope is the
@@ -601,7 +606,7 @@ omitted. Records with `change` `unchanged` or `inserted` carry none of these fie
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`getSerializedBody`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`maxLevel`
-- **Verified by:** No existing test mapped. **Planned:** DiffReadBudgetConformance: `maxLevel` 1, 2 and 3 on a tree with changes at depth 5 (records, collapsed capped records, complete counts, primitive values kept); budgets 4, 10, 50 and 5,000 on fixtures whose changes fit, fit at some depth only, and do not fit at depth 1; the number of change records never exceeds the budget; the chosen depth is the deepest that fits; the hidden entries of every group and capped record sum with the visible ones to `totalChanges`; 100,000 inserted and 10,000 updated children alternating with unchanged siblings under budget 5,000 (range groups in order, every change represented once, replacement pairs undivided, summed sizes preserved, no member also a record); the exact range boundaries for small unit counts; a single-unit chunk; a changed root; drilling a range group and a subtree group repeatedly reaches a single change; 8 unchanged siblings stay records and 9 form a run with `runMin` 8; runs never cross a changed, ghost or group record; `runMin` 0 and a large value; each malformed value returns 400.
+- **Verified by:** No existing test mapped. **Planned:** DiffReadBudgetConformance: `maxLevel` 1, 2 and 3 on a tree with changes at depth 5 (records, collapsed capped records, complete counts, primitive values kept); a retained object and a retained array that lose every child, scoped with `maxLevel=1` (empty value, `collapsed` true, all deletions counted in `groupedChanges` and `changeCounts`), and truly empty containers under the same cap (`collapsed` false, no `groupedChanges`); budgets 4, 10, 50 and 5,000 on fixtures whose changes fit, fit at some depth only, and do not fit at depth 1; the number of change records never exceeds the budget; the chosen depth is the deepest that fits; the hidden entries of every group and capped record sum with the visible ones to `totalChanges`; 100,000 inserted and 10,000 updated children alternating with unchanged siblings under budget 5,000 (range groups in order, every change represented once, replacement pairs undivided, summed sizes preserved, no member also a record); the exact range boundaries for small unit counts; a single-unit chunk; a changed root; drilling a range group and a subtree group repeatedly reaches a single change; 8 unchanged siblings stay records and 9 form a run with `runMin` 8; runs never cross a changed, ghost or group record; `runMin` 0 and a large value; each malformed value returns 400.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Server requirement SRV-5 ([#1520](https://github.com/sirixdb/sirix/issues/1520)); the maintainer decided on 2026-11-28 that `maxLevel` is the depth cap, that capped records carry their counts so that changes are grouped and never dropped, and that `changeBudget` bounds wide levels. The web GUI spec asks for balanced sibling ranges without fixing their boundaries; the split below fixes them. It spends two slots per range so that a range holding one replacement stays within the budget, and the minimum budget of 4 is what makes a range drill always split its range. The defaults 5,000 and 8 are the web GUI's `DIFF_CHANGE_BUDGET` and `UNCHANGED_RUN_MIN`; they are new defaults of this draft.
 
@@ -615,15 +620,20 @@ counts once. The response MUST contain at most `changeBudget` change records. No
 be dropped: every entry of the scope is either the entry of a node record or counted in exactly
 one record that carries `groupedChanges`.
 
-**Depth cap.** No record deeper than `maxLevel − 1` is serialized, and a container at that depth
-MUST be collapsed. With `maxLevel=1` the response is the root record alone.
+**Depth cap.** No record deeper than `maxLevel − 1` is serialized. A container at that depth
+MUST be collapsed if it has any aggregated children (REST-303), including when its own revision
+has none and its aggregated children are all ghosts. With `maxLevel=1` the response is the root
+record alone.
 
 A collapsed node record with `changes > 0`, whatever collapsed it, MUST carry `groupedChanges`,
-equal to its `changes`.
+equal to its `changes`, and its complete per-type `changeCounts` (REST-304). A truly empty
+container (no aggregated children, including no ghosts) at the cap MUST have `collapsed` false
+and MUST NOT carry `groupedChanges`.
 
 **Subtree grouping.** Let `tree(∞)` be the tree REST-303 and the depth cap give, and for a depth
-`G >= 1` let `tree(G)` be that tree with every record at depth `G` collapsed and nothing deeper
-serialized. When `tree(∞)` has at most `changeBudget` change records, it MUST be the response.
+`G >= 1` let `tree(G)` be that tree with no children represented at depth `G + 1` or deeper,
+and each node record at depth `G` collapsed exactly when REST-303 defines it to be. When
+`tree(∞)` has at most `changeBudget` change records, it MUST be the response.
 Otherwise the response MUST be `tree(G)` for the greatest `G >= 1` whose number of change records
 does not exceed the budget.
 
@@ -652,7 +662,7 @@ last. A run never extends over a record with a change, a ghost or a group.
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`getSerializedBody`, `requireCursorInSubtree`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`nodeId`, `startNodeKey`
-- **Verified by:** No existing test mapped. **Planned:** DiffReadScopeConformance: no `nodeId` and `nodeId=0`; `nodeId` on a retained, an updated, an inserted and a replaced node and on a node inside an inserted subtree; `rootSide=old` on a deleted node, on a node inside a deleted subtree and on a retained node (same response as `new`); a key absent on the named side (404); the scoped response equals the corresponding subtree of the unscoped one where neither is grouped; a child range over present children, over ghosts, across a replacement, of one member and of a whole run; the context root's own update excluded, its counts and sizes restricted to the range; `childRange` echoed; each invalid range (one bound alone, a key that is not a child, reversed bounds, a split replacement, a key named on both sides after a move among siblings) returns 400 or resolves as stated; changes outside the range are absent from records and counts.
+- **Verified by:** No existing test mapped. **Planned:** DiffReadScopeConformance: no `nodeId` and `nodeId=0`; `nodeId` on a retained, an updated, an inserted and a replaced node and on a node inside an inserted subtree; `rootSide=old` on a deleted node, on a node inside a deleted subtree and on a retained node (same response as `new`); a key absent on the named side (404); the scoped response equals the corresponding subtree of the unscoped one where neither is grouped and the scope root is already expanded; select a previously collapsed unchanged node, inserted node and ghost as the scope root, with and without counts, asserting the expansion, the recomputed shape-dependent lower bounds where applicable and the invariant classification and per-type counts; a child range over present children, over ghosts, across a replacement, of one member and of a whole run; the context root's own update excluded, its counts and sizes restricted to the range; `childRange` echoed; each invalid range (one bound alone, a key that is not a child, reversed bounds, a split replacement, a key named on both sides after a move among siblings) returns 400 or resolves as stated; changes outside the range are absent from records and counts.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** Server requirement SRV-6 ([#1521](https://github.com/sirixdb/sirix/issues/1521)); the maintainer decided on 2026-11-28 that the read's existing `nodeId`, `startNodeKey` and `maxLevel` scope and drill. Unlike the paginated plain read, where `startNodeKey` is the last loaded sibling and is excluded, a diff read includes it and ends at `lastChildKey` instead of after a count, because a group knows its first and last record but not how many it stands for.
 
@@ -662,9 +672,15 @@ of that revision MUST return 404 without a body record (REST-203). Without `node
 `nodeId=0`, the scope root is the document's root value (REST-303). The scope root's record is
 read from the new revision when the node is retained and from the revision named by `rootSide`
 otherwise; a node resolved on the old side that is not retained is a ghost. Its `change` is its
-own or inherited change type, and classification never depends on the scope (REST-302): a scoped
-response MUST carry, for every record it shares with the unscoped response, the same diff
-metadata, except where the cap, the budget or the runs of REST-306 apply differently.
+own or inherited change type, and classification never depends on the scope (REST-302). For a
+subtree request, a scoped response MUST carry, for every node record it shares with the enclosing
+response, the same diff metadata, except where the cap, the budget or the runs of REST-306 apply
+differently or the scope root is expanded as described next. A previously collapsed node selected
+by `nodeId` MUST be expanded as the scope root (REST-303), subject to the cap. The expansion
+changes `collapsed` and can change any serialized-shape-dependent lower bound (`size`, `oldSize`,
+`descs` and `mods`) on resources without counts, as REST-304 defines them. Exact sizes and counts, `change`, `changes` and `changeCounts` of shared
+node records MUST remain invariant across subtree reads, including at the expanded scope root.
+The context root of a child range is governed by the following paragraphs instead.
 
 A *child range* restricts the read to consecutive child records of the scope root. It is requested
 by `startNodeKey`, its first member, together with `lastChildKey`, its last member; one without
