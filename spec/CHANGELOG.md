@@ -19,7 +19,8 @@
     `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
     `nodeId` with `rootSide` (expanding a previously collapsed scope root recomputes the
     shape-dependent lower bounds but preserves classification and change counts), and child
-    ranges through `startNodeKey` and `lastChildKey`.
+    ranges through side-qualified `startNodeKey`/`startNodeSide` and
+    `lastChildKey`/`lastChildSide` (moved keys remain individually drillable).
   - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): recorded, accumulated
     and computed sources with byte-identical responses, named by the `Sirix-Diff-Source` header;
     the equivalence matrix covers the three configurations allowed by CONF-110, and pruning
