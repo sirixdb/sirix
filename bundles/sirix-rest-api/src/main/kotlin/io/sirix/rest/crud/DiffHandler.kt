@@ -30,15 +30,11 @@ import io.sirix.utils.LogWrapper
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.ThreadLocalRandom
 
 /**
  * [LogWrapper] reference.
@@ -128,8 +124,9 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                         if (isConsecutive && !isFiltered) {
                             // Pre-computed/cached diff files apply here. Concurrent identical
                             // first-hits compute once instead of stampeding the recomputation.
+                            val incarnationId = resourceSession.resourceConfig.incarnationId
                             val cacheKey =
-                                "$databaseName/$resourceName/$firstRevisionNumber/$secondRevisionNumber/$includeData"
+                                "$location/$databaseName/$resourceName/$incarnationId/$firstRevisionNumber/$secondRevisionNumber/$includeData"
                             diffString = computeOncePerKey(cacheKey) {
                                 if (includeData) {
                                     val enrichedDiffPath = diffPath.resolveSibling(
@@ -139,6 +136,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                                         enrichedDiffPath,
                                         databaseName,
                                         resourceName,
+                                        incarnationId,
                                         firstRevisionNumber,
                                         secondRevisionNumber
                                     ) ?: run {
@@ -150,10 +148,8 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                                             secondRevisionNumber,
                                             diffPath
                                         )
-                                        // Revisions are immutable, so the enriched diff can be
-                                        // cached indefinitely; the file dies with the resource
-                                        // directory on delete/recreate.
-                                        writeDiffFileAtomically(enrichedDiffPath, enrichedDiff)
+                                        writeDiffFileAtomically(enrichedDiffPath, enrichedDiff,
+                                            incarnationId)
                                         enrichedDiff
                                     }
                                 } else {
@@ -360,6 +356,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
             val document = JsonDiffSidecar.read(
                 diffFilePath,
                 resourceName,
+                resourceSession.resourceConfig.incarnationId,
                 firstRevisionNumber,
                 secondRevisionNumber,
                 resourceSession.resourceConfig.areDeweyIDsStored
@@ -396,6 +393,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
             secondRevisionNumber
         ) ?: return null
 
+        document.remove(JsonDiffSidecar.INCARNATION_ID_FIELD)
         document.remove(JsonDiffIntegrity.FORMAT_VERSION_FIELD)
         document.remove(JsonDiffIntegrity.OPERATION_COUNT_FIELD)
         document.remove(JsonDiffIntegrity.OPERATIONS_DIGEST_FIELD)
@@ -411,6 +409,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         diffFilePath: Path,
         expectedDatabase: String,
         expectedResource: String,
+        expectedIncarnationId: Long,
         expectedOldRevision: Int,
         expectedNewRevision: Int
     ): String? {
@@ -435,6 +434,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
 
             if (!hasStringValue(document, "database", expectedDatabase)
                 || !hasStringValue(document, "resource", expectedResource)
+                || !JsonDiffSidecar.hasIncarnationId(document, expectedIncarnationId)
                 || !hasIntValue(document, "old-revision", expectedOldRevision)
                 || !hasIntValue(document, "new-revision", expectedNewRevision)
                 || document.get("diffs")?.isJsonArray != true
@@ -445,6 +445,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                 throw IllegalStateException("Public diff cache has invalid identity or shape")
             }
 
+            document.remove(JsonDiffSidecar.INCARNATION_ID_FIELD)
             document.toString()
         } catch (e: Exception) {
             logger.warn("Public diff cache $diffFilePath is invalid — recomputing.", e)
@@ -472,19 +473,13 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
      * a partially written file. Failures are logged and swallowed — persisting is best-effort and
      * must not fail the request being served.
      */
-    private fun writeDiffFileAtomically(target: Path, content: String) {
-        val tmpFile = target.resolveSibling(
-            "${target.fileName}.tmp${ThreadLocalRandom.current().nextLong().toULong()}"
-        )
+    private fun writeDiffFileAtomically(target: Path, content: String, incarnationId: Long) {
         try {
-            Files.writeString(tmpFile, content, StandardOpenOption.CREATE_NEW)
-            try {
-                Files.move(tmpFile, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (e: AtomicMoveNotSupportedException) {
-                Files.move(tmpFile, target, StandardCopyOption.REPLACE_EXISTING)
-            }
+            val document = JsonParser.parseString(content).asJsonObject
+            document.addProperty(JsonDiffSidecar.INCARNATION_ID_FIELD,
+                ResourceConfiguration.formatIncarnationId(incarnationId))
+            JsonDiffSidecar.writeAtomically(target, document.toString())
         } catch (e: IOException) {
-            runCatching { Files.deleteIfExists(tmpFile) }
             logger.warn("Could not persist diff file $target — serving the computed diff anyway.", e)
         }
     }

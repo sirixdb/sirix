@@ -29,6 +29,13 @@
   resource's revision numbering the operations belonged to, and nothing dropped the cache when that
   numbering was reissued. The smallest counterfactual is one removal: on a resource that is never
   truncated the same code is correct, because revision numbers are then issued once.
+- Review follow-up: REST also persisted an enriched cache identified only by revision numbers.
+  Cleanup missed its filename suffix, and the compact response leaked internal incarnation metadata.
+  Truncate also changed the id of retained history without restamping its caches, so existence-only
+  tests hid repeated fallback reads. Both forms now share lifecycle maintenance and atomic
+  publication, restamps require the ending incarnation, and directory iteration failures are
+  best-effort alongside file I/O failures. HTTP regressions exercise truncate/reissue and surviving
+  enriched caches; retained-history work counters distinguish reuse from recomputation.
 - Why tests missed it: the sidecar suites all worked on an append-only history, and the truncate
   suites asserted on pages, beacons, catalogues and the incarnation id but never on the diff a later
   reissued revision serves. No test crossed the two. The existing reader *did* validate identity,

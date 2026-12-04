@@ -195,8 +195,13 @@ final class JsonDiffSidecarIdentityTest {
         assertTrue(Files.exists(sidecar(session, 2, 3)));
         assertTrue(Files.exists(sidecar(session, 3, 4)));
 
+        final var retainedOperations = read(sidecar(session, 1, 2)).getAsJsonArray("diffs");
         truncateTo(session, 2);
 
+        assertEquals(retainedOperations, JsonParser.parseString(servedOperations(session, 2).toString()),
+            "FMT-218: the retained pair still serves its sidecar operations");
+        assertEquals(ResourceConfiguration.formatIncarnationId(session.getResourceConfig().getIncarnationId()),
+            read(sidecar(session, 1, 2)).get(JsonDiffSidecar.INCARNATION_ID_FIELD).getAsString());
         assertTrue(Files.exists(sidecar(session, 1, 2)),
             "a revision pair at or below the frontier describes retained history");
         assertFalse(Files.exists(sidecar(session, 2, 3)), "the sidecar of a removed revision must be gone");

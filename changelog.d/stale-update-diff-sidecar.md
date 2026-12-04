@@ -12,4 +12,7 @@ section: Fixed
   writing commit. A reader refuses a sidecar whose id is absent, malformed or another incarnation's
   and serves the computed diff instead, so a refusal is a cache miss and never a failed request.
   `truncateTo` drops the sidecars above its frontier, and a backup restore drops the ones it copied.
+  Both rules cover REST's enriched cache too; retained pairs are atomically restamped to the new
+  incarnation, while foreign files remain refused. Directory iteration failures are best-effort.
+  Incarnation metadata is stripped at both REST response boundaries.
   The diff documents served by the REST `/diff` route and `jn:diff` are unchanged.

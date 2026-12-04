@@ -6793,6 +6793,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // tokens that would otherwise have been accepted; the opposite order could accept a token from
     // the destroyed timeline once later commits reissue its revision numbers. The publication is
     // durable on return on every platform (TXN-616).
+    final long endingIncarnationId = getResourceSession().getResourceConfig().getIncarnationId();
     getResourceSession().getResourceConfig().publishFreshIncarnationId();
     // FMT-218 / TXN-404: the update-diff sidecars above the frontier describe the timeline this
     // truncate ends, and the next commits reissue their revision numbers. A reissued revision whose
@@ -6800,7 +6801,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // diff. Drop them with the incarnation that owns them. This is a cache invalidation: it needs no
     // directory barrier and never fails the truncate, because a survivor of a crash between the two
     // is refused by its incarnation id on read.
-    JsonDiffSidecar.removeAbove(getResourceSession().getResourceConfig().getResource(), revision);
+    JsonDiffSidecar.removeAbove(getResourceSession().getResourceConfig().getResource(), revision, endingIncarnationId,
+        getResourceSession().getResourceConfig().getIncarnationId());
 
     // Rollback semantics: any buffered (uncommitted) page writes refer to the world being
     // truncated away — discard them before touching the files.

@@ -101,6 +101,32 @@ final class JsonDiffSidecarIdentityWorkBudgetTest {
     }
   }
 
+  @Test
+  @DisplayName("FMT-218: retained history stays on the cached route after truncate")
+  void retainedHistoryStaysOnTheCachedRouteAfterTruncate() throws Exception {
+    Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
+    try (final var database = Databases.openJsonDatabase(databasePath())) {
+      database.createResource(
+          ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).useDeweyIDs(true).build());
+      try (final var session = database.beginResourceSession(RESOURCE)) {
+        buildTwoRevisions(session);
+        try (final var writer = session.beginNodeTrx()) {
+          assertTrue(writer.moveTo(FIRST_VALUE_KEY));
+          writer.setStringValue("THIRD-REVISION");
+          writer.commit();
+        }
+        truncateTo(session, 2);
+
+        final var retained = WorkCapture.of(REPLAY).call(() -> servedDiff(session));
+        retained.work()
+                .assertExactly(REPLAY_SIDECAR_READS, 1, "retained history reads its sidecar once")
+                .assertZero(REPLAY_SIDECAR_IDENTITY_REFUSALS, "retained history must not fall back after truncate");
+        assertTrue(retained.result().contains(DESTROYED_TIMELINE));
+        assertFalse(retained.result().contains("THIRD-REVISION"));
+      }
+    }
+  }
+
   private Path databasePath() {
     return directory.resolve("database");
   }

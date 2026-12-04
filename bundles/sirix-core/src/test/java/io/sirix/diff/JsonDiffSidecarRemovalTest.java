@@ -3,18 +3,24 @@
  */
 package io.sirix.diff;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.sirix.access.ResourceConfiguration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,6 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 /**
  * FMT-218 and TXN-404 on the removal itself: which entries of {@code update-operations/} a
@@ -46,11 +54,12 @@ final class JsonDiffSidecarRemovalTest {
     final Path updateOperations = updateOperations();
     for (int revision = 1; revision <= 4; revision++) {
       Files.writeString(updateOperations.resolve("diffFromRev" + revision + "toRev" + (revision + 1) + ".json"), "{}");
+      Files.writeString(updateOperations.resolve("diffFromRev" + revision + "toRev" + (revision + 1) + "-enriched.json"), "{}");
     }
 
     JsonDiffSidecar.removeAbove(resource, 2);
 
-    assertEquals(List.of("diffFromRev1toRev2.json"), names(updateOperations),
+    assertEquals(List.of("diffFromRev1toRev2-enriched.json", "diffFromRev1toRev2.json"), names(updateOperations),
         "the frontier's own pair is at the frontier, not above it, and every higher pair is gone");
   }
 
@@ -60,6 +69,7 @@ final class JsonDiffSidecarRemovalTest {
     final Path updateOperations = updateOperations();
     Files.writeString(updateOperations.resolve("diffFromRev1toRev2.json"), "{}");
     Files.writeString(updateOperations.resolve("diffFromRev2toRev3.json"), "{}");
+    Files.writeString(updateOperations.resolve("diffFromRev1toRev2-enriched.json"), "{}");
 
     JsonDiffSidecar.removeAbove(resource, 0);
 
@@ -72,7 +82,9 @@ final class JsonDiffSidecarRemovalTest {
     final Path updateOperations = updateOperations();
     final List<String> foreign = List.of("README.txt", "diffFromRev1toRev2.json.tmp", "diffFromRev1toRevX.json",
         "diffFromRev1toRev.json", "diffFromRev1toRev9223372036854775808.json", "diffFromRev1.json", "toRev9.json",
-        "diffFromRev1toRev2.jsonx");
+        "diffFromRev1toRev2.jsonx", "diffFromRev1toRev2-enriched.json.tmp",
+        "diffFromRev1toRev2-other.json", "diffFromRev1toRevX-enriched.json",
+        "diffFromRevXtoRev2.json", "diffFromRevtoRev2-enriched.json", "diffFromRev1toRev+2.json");
     for (final String name : foreign) {
       Files.writeString(updateOperations.resolve(name), "{}");
     }
@@ -116,6 +128,82 @@ final class JsonDiffSidecarRemovalTest {
       Files.setPosixFilePermissions(updateOperations, permissions);
     }
     assertTrue(Files.exists(sidecar), "nothing was removed, and the caller was not failed");
+  }
+
+  @Test
+  @DisplayName("FMT-218: directory iteration failure never fails the cache maintenance caller")
+  void aDirectoryIterationFailureDoesNotFailTheOperation() throws IOException {
+    final Path updateOperations = updateOperations();
+    final Path sidecar = updateOperations.resolve("diffFromRev1toRev2.json");
+    Files.writeString(sidecar, "{}");
+    final var iterationFailed = new AtomicBoolean();
+    final var closed = new AtomicBoolean();
+    final DirectoryStream<Path> entries = new DirectoryStream<>() {
+      @Override
+      public Iterator<Path> iterator() {
+        return new Iterator<>() {
+          private boolean delivered;
+
+          @Override
+          public boolean hasNext() {
+            if (delivered) {
+              iterationFailed.set(true);
+              throw new DirectoryIteratorException(new IOException("Injected directory read failure"));
+            }
+            return true;
+          }
+
+          @Override
+          public Path next() {
+            delivered = true;
+            return sidecar;
+          }
+        };
+      }
+
+      @Override
+      public void close() {
+        closed.set(true);
+      }
+    };
+    try (final var files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+      files.when(() -> Files.newDirectoryStream(updateOperations)).thenReturn(entries);
+      JsonDiffSidecar.removeAbove(resource, 0);
+    }
+    assertTrue(iterationFailed.get(), "the stream must fail during iteration, after opening");
+    assertTrue(closed.get(), "the opened stream must still be closed");
+    assertFalse(Files.exists(sidecar), "the first entry was removed before the iteration failed");
+  }
+
+  @Test
+  @DisplayName("FMT-218: both retained cache forms migrate only the ending incarnation")
+  void retainedCachesAreRestampedOnlyFromTheEndingIncarnation() throws IOException {
+    final Path updateOperations = updateOperations();
+    for (final String suffix : List.of(".json", "-enriched.json")) {
+      for (int revision = 1; revision <= 3; revision++) {
+        final var document = new JsonObject();
+        document.addProperty("incarnation-id", revision == 1 ? "0000000000000001" : "0000000000000009");
+        document.addProperty("payload", "retained operations");
+        Files.writeString(updateOperations.resolve("diffFromRev0toRev" + revision + suffix), document.toString());
+      }
+    }
+    final Path malformed = updateOperations.resolve("diffFromRev1toRev2-enriched.json.tmp");
+    Files.writeString(malformed, "untouched");
+
+    JsonDiffSidecar.removeAbove(resource, 2, 1L, 2L);
+
+    for (final String suffix : List.of(".json", "-enriched.json")) {
+      final JsonObject retained = JsonParser.parseString(
+          Files.readString(updateOperations.resolve("diffFromRev0toRev1" + suffix))).getAsJsonObject();
+      assertEquals("0000000000000002", retained.get("incarnation-id").getAsString());
+      assertEquals("retained operations", retained.get("payload").getAsString());
+      final JsonObject foreign = JsonParser.parseString(
+          Files.readString(updateOperations.resolve("diffFromRev0toRev2" + suffix))).getAsJsonObject();
+      assertEquals("0000000000000009", foreign.get("incarnation-id").getAsString(),
+          "a stale survivor of an earlier incarnation must never be blessed");
+      assertFalse(Files.exists(updateOperations.resolve("diffFromRev0toRev3" + suffix)));
+    }
+    assertEquals("untouched", Files.readString(malformed));
   }
 
   @Test

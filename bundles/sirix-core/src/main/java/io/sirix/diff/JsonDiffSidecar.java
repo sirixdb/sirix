@@ -23,12 +23,18 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
+import java.util.concurrent.ThreadLocalRandom;
 
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static java.util.Objects.requireNonNull;
 
 /** Strict single-read decoder and validator for internal JSON diff sidecars. */
@@ -49,6 +55,8 @@ public final class JsonDiffSidecar {
   private static final String NAME_INFIX = "toRev";
 
   private static final String NAME_SUFFIX = ".json";
+
+  private static final String ENRICHED_NAME_SUFFIX = "-enriched.json";
 
   private static final LogWrapper LOGGER = new LogWrapper(LoggerFactory.getLogger(JsonDiffSidecar.class));
 
@@ -214,6 +222,17 @@ public final class JsonDiffSidecar {
       final int expectedOldRevision, final int expectedNewRevision, final boolean requireDeweyMetadata)
       throws IOException {
     ReplayWorkDiagnostics.sidecarRead();
+    final JsonObject document = readDocument(path);
+    validateUnicodeScalarValues(document);
+    validateIdentity(document, expectedResource, expectedIncarnationId, expectedOldRevision, expectedNewRevision);
+    JsonDiffIntegrity.validate(document);
+    for (final JsonElement operation : document.getAsJsonArray("diffs")) {
+      validateOperation(operation, requireDeweyMetadata);
+    }
+    return document;
+  }
+
+  private static JsonObject readDocument(final Path path) throws IOException {
     final JsonElement root;
     try (final var bufferedReader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
         final var reader = new JsonReader(bufferedReader)) {
@@ -232,14 +251,7 @@ public final class JsonDiffSidecar {
     if (!root.isJsonObject()) {
       throw new IllegalStateException("JSON diff sidecar root is not an object");
     }
-    final JsonObject document = root.getAsJsonObject();
-    validateUnicodeScalarValues(document);
-    validateIdentity(document, expectedResource, expectedIncarnationId, expectedOldRevision, expectedNewRevision);
-    JsonDiffIntegrity.validate(document);
-    for (final JsonElement operation : document.getAsJsonArray("diffs")) {
-      validateOperation(operation, requireDeweyMetadata);
-    }
-    return document;
+    return root.getAsJsonObject();
   }
 
   private static void validateIdentity(final JsonObject document, final String expectedResource,
@@ -263,10 +275,9 @@ public final class JsonDiffSidecar {
   /**
    * Whether the sidecar names {@code expected} in the CONF-102 encoding: exactly 16 lowercase
    * hexadecimal digits. Decoded in place rather than compared against a formatted expectation, so the
-   * check an accepted sidecar pays on every diff read allocates nothing. Package-private because that
-   * zero is pinned by an allocation budget beside this class.
+   * check an accepted sidecar pays on every diff read allocates nothing.
    */
-  static boolean hasIncarnationId(final JsonObject document, final long expected) {
+  public static boolean hasIncarnationId(final JsonObject document, final long expected) {
     if (!hasString(document, INCARNATION_ID_FIELD)) {
       return false;
     }
@@ -290,23 +301,12 @@ public final class JsonDiffSidecar {
     return value == expected;
   }
 
-  /**
-   * Drops the sidecars an ending resource incarnation owns (FMT-218): every sidecar of
-   * {@code resourceDirectory} whose new revision is greater than {@code frontierRevision}. Pass 0 to
-   * drop all of them, as a backup restore does (TXN-613); truncate passes its retained frontier
-   * (TXN-404).
-   *
-   * <p>
-   * This is a cache invalidation, not durable state: it needs no directory barrier and it never fails
-   * its caller. A sidecar that survives a crash between the frontier publication and this call is
-   * refused by {@link #read}, which is where correctness lives. A revision pair at or below the
-   * frontier, a file that is not a sidecar, and every other resource are left untouched.
-   *
-   * @param resourceDirectory the resource directory holding {@code update-operations/}
-   * @param frontierRevision the highest new revision to keep; 0 keeps none
-   * @throws IllegalArgumentException if {@code frontierRevision} is negative
-   */
   public static void removeAbove(final Path resourceDirectory, final int frontierRevision) {
+    removeAbove(resourceDirectory, frontierRevision, 0L, 0L);
+  }
+
+  public static void removeAbove(final Path resourceDirectory, final int frontierRevision,
+      final long endingIncarnationId, final long currentIncarnationId) {
     requireNonNull(resourceDirectory);
     if (frontierRevision < 0) {
       throw new IllegalArgumentException("Frontier revision must not be negative, but was " + frontierRevision);
@@ -315,42 +315,70 @@ public final class JsonDiffSidecar {
         resourceDirectory.resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath());
     try (final DirectoryStream<Path> entries = Files.newDirectoryStream(updateOperations)) {
       for (final Path entry : entries) {
-        if (isSidecarAbove(entry.getFileName().toString(), frontierRevision)) {
-          Files.deleteIfExists(entry);
+        final int newRevision = sidecarNewRevision(entry.getFileName().toString());
+        try {
+          if (newRevision > frontierRevision) {
+            Files.deleteIfExists(entry);
+          } else if (newRevision >= 0 && endingIncarnationId != currentIncarnationId) {
+            final JsonObject document = readDocument(entry);
+            if (hasIncarnationId(document, endingIncarnationId)) {
+              document.addProperty(INCARNATION_ID_FIELD, ResourceConfiguration.formatIncarnationId(currentIncarnationId));
+              writeAtomically(entry, document.toString());
+            }
+          }
+        } catch (final IOException | JsonParseException | IllegalStateException e) {
+          LOGGER.error("Could not maintain update-diff cache {}.", entry, e);
         }
       }
     } catch (final NoSuchFileException | NotDirectoryException absent) {
-      // A resource that stores no diffs has no such directory; nothing can be stale.
+    } catch (final DirectoryIteratorException e) {
+      LOGGER.error("Could not list update-diff caches in {}.", updateOperations, e.getCause());
     } catch (final IOException e) {
-      // The cache outlives its incarnation, which only costs recomputed diffs: every stale sidecar
-      // is refused on read. Reporting it must not turn a successful truncate or restore into a
-      // failure.
-      LOGGER.error("Could not drop the update-diff sidecars above revision {} of {}.", frontierRevision,
-          updateOperations, e);
+      LOGGER.error("Could not maintain update-diff caches in {}.", updateOperations, e);
     }
   }
 
-  /**
-   * Whether {@code fileName} is the sidecar of a revision pair whose new revision is above
-   * {@code frontierRevision}. A name that is not a sidecar's — a leftover temporary file of a
-   * publication, for instance — belongs to no revision pair and is never above a frontier. The
-   * revision digits are parsed in place, without allocating a substring, and an unparsable or empty
-   * run of them means the same as no sidecar.
-   */
-  private static boolean isSidecarAbove(final String fileName, final int frontierRevision) {
+  private static int sidecarNewRevision(final String fileName) {
     if (!fileName.startsWith(NAME_PREFIX) || !fileName.endsWith(NAME_SUFFIX)) {
-      return false;
+      return -1;
     }
     final int infix = fileName.indexOf(NAME_INFIX, NAME_PREFIX.length());
-    if (infix == -1) {
-      return false;
+    final int revisionEnd = fileName.length() - (fileName.endsWith(ENRICHED_NAME_SUFFIX)
+        ? ENRICHED_NAME_SUFFIX.length()
+        : NAME_SUFFIX.length());
+    final int revisionStart = infix + NAME_INFIX.length();
+    if (infix <= NAME_PREFIX.length() || revisionStart >= revisionEnd
+        || fileName.charAt(NAME_PREFIX.length()) < '0' || fileName.charAt(NAME_PREFIX.length()) > '9'
+        || fileName.charAt(revisionStart) < '0' || fileName.charAt(revisionStart) > '9') {
+      return -1;
     }
     try {
-      return Integer.parseInt(fileName, infix + NAME_INFIX.length(), fileName.length() - NAME_SUFFIX.length(),
-          10) > frontierRevision;
-    } catch (final NumberFormatException | IndexOutOfBoundsException malformed) {
-      // An empty or non-numeric revision run, or a name whose infix overlaps its suffix.
-      return false;
+      Integer.parseInt(fileName, NAME_PREFIX.length(), infix, 10);
+      return Integer.parseInt(fileName, revisionStart, revisionEnd, 10);
+    } catch (final NumberFormatException malformed) {
+      return -1;
+    }
+  }
+
+  public static void writeAtomically(final Path target, final String content) throws IOException {
+    requireNonNull(target);
+    requireNonNull(content);
+    final Path temporary = target.resolveSibling(
+        target.getFileName() + ".tmp" + Long.toUnsignedString(ThreadLocalRandom.current().nextLong()));
+    try {
+      Files.writeString(temporary, content, CREATE_NEW);
+      try {
+        Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING);
+      } catch (final AtomicMoveNotSupportedException e) {
+        Files.move(temporary, target, REPLACE_EXISTING);
+      }
+    } catch (final IOException e) {
+      try {
+        Files.deleteIfExists(temporary);
+      } catch (final IOException cleanupFailure) {
+        e.addSuppressed(cleanupFailure);
+      }
+      throw e;
     }
   }
 

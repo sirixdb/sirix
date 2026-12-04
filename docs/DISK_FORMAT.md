@@ -751,7 +751,13 @@ reissues revision numbers over different content, so the id is what tells the tw
 A reader refuses a sidecar whose id is absent, is not that encoding, or is not the resource's live
 id, and serves the computed diff instead. Publishing a fresh incarnation id for a resource that
 already exists drops the sidecars the ending incarnation owns: a truncate removes those above its
-frontier, a backup restore removes all of a restored resource's. The removal is a cache
+frontier and atomically restamps retained pairs from the ending id to the fresh id; a backup
+restore removes all of a restored resource's. Foreign or malformed ids are never restamped.
+Both rules also cover REST's `diffFromRev<old>toRev<new>-enriched.json` cache, which persists
+`incarnation-id` without the three integrity fields. REST validates its incarnation before reuse
+and strips the id from both compact and enriched responses. Temporary files remain untouched.
+Maintenance I/O failures, including directory iteration failures, never fail truncate or restore.
+The removal is a cache
 invalidation only — a sidecar surviving a crash between the frontier publication and the removal is
 refused by its id.
 
