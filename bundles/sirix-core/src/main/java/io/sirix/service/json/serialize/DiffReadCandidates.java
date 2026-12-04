@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 /**
@@ -17,6 +19,7 @@ public final class DiffReadCandidates {
   private final LongOpenHashSet touched = new LongOpenHashSet();
   private final LongOpenHashSet changedParents = new LongOpenHashSet();
   private final LongOpenHashSet affectedAncestors = new LongOpenHashSet();
+  private final Long2IntOpenHashMap affectedChildren = new Long2IntOpenHashMap();
 
   /** Consume a validated step; callers must establish its identity and integrity first. */
   public void addStep(final JsonArray operations, final DiffReadWork work) {
@@ -64,11 +67,14 @@ public final class DiffReadCandidates {
   }
 
   void resolve(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final DiffReadWork work) {
-    resolveSide(oldReader, work);
-    resolveSide(newReader, work);
+    final Long2LongOpenHashMap oldParents = new Long2LongOpenHashMap();
+    oldParents.defaultReturnValue(-1);
+    resolveSide(oldReader, false, oldParents, work);
+    resolveSide(newReader, true, oldParents, work);
   }
 
-  private void resolveSide(final JsonNodeReadOnlyTrx reader, final DiffReadWork work) {
+  private void resolveSide(final JsonNodeReadOnlyTrx reader, final boolean newSide,
+      final Long2LongOpenHashMap oldParents, final DiffReadWork work) {
     // Separate side-local visited keys: a node present at both endpoints
     // can have different ancestor paths after a move.
     final LongOpenHashSet visited = new LongOpenHashSet(keys.size());
@@ -94,7 +100,17 @@ public final class DiffReadCandidates {
         if (current == 0) {
           break;
         }
+        final long child = current;
         current = reader.getParentKey();
+        // Count the union of affected direct children. A deletion can reach a
+        // retained ancestor through only the old side; a move can reach it
+        // through both, without duplicating an identical parent-child edge.
+        if (!newSide) {
+          oldParents.put(child, current);
+          affectedChildren.addTo(current, 1);
+        } else if (oldParents.get(child) != current) {
+          affectedChildren.addTo(current, 1);
+        }
         affectedAncestors.add(current);
         if (visited.contains(current)) {
           break;
@@ -113,6 +129,10 @@ public final class DiffReadCandidates {
 
   boolean affectsDescendants(final long key) {
     return affectedAncestors.contains(key) || changedParents.contains(key);
+  }
+
+  int affectedChildren(final long parent) {
+    return affectedChildren.get(parent);
   }
 
   boolean changesChildren(final long key) {
