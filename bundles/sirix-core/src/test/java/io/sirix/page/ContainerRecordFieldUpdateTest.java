@@ -4,16 +4,22 @@
 
 package io.sirix.page;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.json.ArrayNode;
+import io.sirix.node.json.JsonDocumentRootNode;
 import io.sirix.node.json.ObjectNamedArrayNode;
 import io.sirix.node.json.ObjectNamedObjectNode;
 import io.sirix.node.json.ObjectNode;
+import io.sirix.node.xml.ElementNode;
+import io.sirix.node.xml.XmlDocumentRootNode;
 import io.sirix.settings.Fixed;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +34,7 @@ import java.util.function.ObjLongConsumer;
 import java.util.function.ToLongFunction;
 
 import static io.sirix.cache.MemorySegmentAllocator.SIXTYFOUR_KB;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -55,6 +62,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * Two costs are part of the contract. A value of the same width is written in place, so the page
  * heap does not grow; a value of another width appends the record once.
+ *
+ * <p>
+ * The other three kinds that store a count, the XML element and the two document roots, get the
+ * same check for their count field: every width of it, in place while the width stays, with every
+ * other field of the record read back unchanged after each step.
  */
 final class ContainerRecordFieldUpdateTest {
 
@@ -205,6 +217,89 @@ final class ContainerRecordFieldUpdateTest {
     final String text = snapshot.toString();
     assertTrue(text.contains("nodeKey=" + key), text);
     assertTrue(text.contains("descendantCount=" + expected[DESCENDANTS]), text);
+  }
+
+  @ParameterizedTest(name = "{0} counts={1}")
+  @CsvSource({"ELEMENT,true", "ELEMENT,false", "JSON_DOCUMENT,true", "JSON_DOCUMENT,false", "XML_DOCUMENT,true",
+      "XML_DOCUMENT,false"})
+  @DisplayName("FMT-501: the count of an element or a document root is written in place while its width stays")
+  @SuppressWarnings("MustBeClosedChecker") // test-scoped arena, closed in teardown
+  void theCountOfAnElementOrADocumentRootUpdatesAlone(final NodeKind kind, final boolean counts) {
+    arena = Arena.ofConfined();
+    final ResourceConfiguration configuration =
+        new ResourceConfiguration.Builder("count").hashKind(HashType.NONE).descendantCounts(counts).build();
+    page = new KeyValueLeafPage(0L, IndexType.DOCUMENT, configuration, 1, arena.allocate(SIXTYFOUR_KB), null);
+    // A document root is record 0; the element sits beside two leaves that must stay as they are.
+    final long key = kind == NodeKind.ELEMENT
+        ? 10L
+        : 0L;
+    final long initial = counts
+        ? 9
+        : 0;
+    final StructNode record = switch (kind) {
+      case ELEMENT ->
+        new ElementNode(key, 5L, 1, 2, 11L, 9L, 30L, 35L, 3L, initial, 0x1111111111111111L, 4L, 11, 17, 13, HASH,
+            (byte[]) null, new LongArrayList(new long[] {40L}), new LongArrayList(new long[] {41L}), new QNm("e"));
+      case JSON_DOCUMENT -> new JsonDocumentRootNode(key, 1L, 1L, 1L, initial, HASH);
+      default -> new XmlDocumentRootNode(key, 1L, 1L, 1L, initial, HASH);
+    };
+    final FlyweightNode flyweight = (FlyweightNode) record;
+    flyweight.setWriteSingleton(true);
+    page.serializeNewRecord(flyweight, key, (int) key);
+    assertNull(page.getRecord((int) key), "the record is written into the page heap");
+    bind(flyweight, key);
+    flyweight.setOwnerPage(page);
+    final long[] others = image(kind, key);
+
+    long previous = initial;
+    for (final long value : new long[] {initial + 1, 127, 128, 16_383, 16_384, Long.MAX_VALUE, 0, initial}) {
+      final int heapEndBefore = PageLayout.getHeapEnd(page.getSlottedPage());
+      record.setDescendantCount(value);
+      final int heapEndAfter = PageLayout.getHeapEnd(page.getSlottedPage());
+      final String step = kind + " descendantCount " + previous + " -> " + value;
+
+      final StructNode fresh = fresh(kind, key);
+      bind((FlyweightNode) fresh, key);
+      if (!counts) {
+        // No count field exists: nothing is stored and the page does not change.
+        assertEquals(heapEndBefore, heapEndAfter, step + ": the page heap did not grow");
+        assertEquals(0L, record.getDescendantCount(), step);
+        assertEquals(0L, fresh.getDescendantCount(), step + ", read from the page");
+      } else {
+        if (leb128Width(previous) == leb128Width(value)) {
+          assertEquals(heapEndBefore, heapEndAfter, step + ": a value of the same width is written in place");
+        } else {
+          assertTrue(heapEndAfter > heapEndBefore, step + ": a value of another width appends the record");
+        }
+        assertEquals(value, record.getDescendantCount(), step);
+        assertEquals(value, fresh.getDescendantCount(), step + ", read from the page");
+        previous = value;
+      }
+      assertNull(page.getRecord((int) key), step + ": the record stays inside the page heap");
+      assertArrayEquals(others, image(kind, key), step + ": every other field is unchanged");
+    }
+  }
+
+  /** Every field but the count, read from the page through a record object bound for the purpose. */
+  private long[] image(final NodeKind kind, final long key) {
+    final StructNode fresh = fresh(kind, key);
+    bind((FlyweightNode) fresh, key);
+    return kind == NodeKind.ELEMENT
+        ? new long[] {fresh.getParentKey(), fresh.getRightSiblingKey(), fresh.getLeftSiblingKey(),
+            fresh.getFirstChildKey(), fresh.getLastChildKey(), fresh.getChildCount(), fresh.getHash(),
+            fresh.getPreviousRevisionNumber(), fresh.getLastModifiedRevisionNumber(),
+            ((ElementNode) fresh).getPathNodeKey(), ((ElementNode) fresh).getPrefixKey(),
+            ((ElementNode) fresh).getLocalNameKey(), ((ElementNode) fresh).getURIKey(),
+            ((ElementNode) fresh).getAttributeCount(), ((ElementNode) fresh).getNamespaceCount()}
+        : new long[] {fresh.getFirstChildKey(), fresh.getLastChildKey(), fresh.getChildCount(), fresh.getHash()};
+  }
+
+  private static StructNode fresh(final NodeKind kind, final long key) {
+    return switch (kind) {
+      case ELEMENT -> new ElementNode(key, HASH);
+      case JSON_DOCUMENT -> new JsonDocumentRootNode(key, HASH);
+      default -> new XmlDocumentRootNode(key, HASH);
+    };
   }
 
   /** Whether two values of a field take the same number of bytes, by the field's encoding rule. */

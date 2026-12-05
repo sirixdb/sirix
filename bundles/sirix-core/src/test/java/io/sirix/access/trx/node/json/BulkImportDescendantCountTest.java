@@ -4,6 +4,8 @@
 
 package io.sirix.access.trx.node.json;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
@@ -24,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,7 +44,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * count they do not store themselves stays 0. The expected counts come from
  * {@link io.sirix.counts.CountOracle}, which walks first-child and right-sibling links and never
  * reads a stored count. Every case is checked in the writer's view before the commit, and in every
- * revision after a cold reopen, for the document and its path summary.
+ * revision after a cold reopen, for the document and its path summary. An oracle that follows the
+ * links finds an unlinked document empty and its count of 0 exact, so the number of records is also
+ * counted from the input text and compared with the document root's count.
  */
 final class BulkImportDescendantCountTest {
 
@@ -81,11 +86,18 @@ final class BulkImportDescendantCountTest {
       load(writer, workers, json);
       CountModel.JSON.assertExact(writer, name + ": writer view");
       writer.moveToDocumentRoot();
-      assertEquals(CountModel.JSON.recordsInRevision(writer), writer.getDescendantCount(),
-          name + ": the document root counts every imported record");
+      assertEquals(values(json), writer.getDescendantCount(),
+          name + ": the document root counts one record for every value of the input");
+      assertEquals(values(json), CountModel.JSON.recordsInRevision(writer),
+          name + ": every value of the input is reachable from the document root");
       writer.commit();
     }
     CountModel.JSON.assertEveryRevisionExactAfterColdReopen(database, name);
+    try (final Database<?> db = CountModel.JSON.open(database);
+        final ResourceSession<?, ?> session = CountModel.JSON.session(db);
+        final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+      assertEquals(values(json), reader.getDescendantCount(), name + ": the committed document root");
+    }
   }
 
   @ParameterizedTest(name = "{0} workers={1}")
@@ -113,6 +125,7 @@ final class BulkImportDescendantCountTest {
     try (final Database<?> db = CountModel.JSON.open(withoutCounts);
         final ResourceSession<?, ?> session = CountModel.JSON.session(db);
         final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+      assertEquals(values(json), expectedRecords, name + ": one record for every value of the input");
       assertEquals(expectedRecords, CountModel.JSON.recordsInRevision(reader),
           name + ": the same records are imported with and without counts");
       assertThrows(UnsupportedOperationException.class, reader::getDescendantCount,
@@ -126,6 +139,28 @@ final class BulkImportDescendantCountTest {
     } else {
       ParallelBulkJsonImporter.assemble(writer, new StringReader(json), WORKER_CHUNK_CHARS, workers);
     }
+  }
+
+  /**
+   * The number of records the input makes: one for every JSON value, since an object member and its
+   * value are one record. Counted from the parsed text, not from the resource.
+   */
+  private static long values(final String json) {
+    return values(JsonParser.parseString(json));
+  }
+
+  private static long values(final JsonElement value) {
+    long count = 1;
+    if (value.isJsonObject()) {
+      for (final Map.Entry<String, JsonElement> member : value.getAsJsonObject().entrySet()) {
+        count += values(member.getValue());
+      }
+    } else if (value.isJsonArray()) {
+      for (final JsonElement element : value.getAsJsonArray()) {
+        count += values(element);
+      }
+    }
+    return count;
   }
 
   /** A top-level array of {@code count} records with nested, empty and scalar members. */

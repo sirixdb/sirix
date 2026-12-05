@@ -21,6 +21,7 @@
 
 package io.sirix.node.xml;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.Holder;
 import io.sirix.XmlTestHelper;
 import io.sirix.api.StorageEngineReader;
@@ -42,6 +43,7 @@ import org.junit.Test;
 
 import java.nio.ByteBuffer;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -114,6 +116,28 @@ public class PINodeTest {
     final PINode node2 = (PINode) NodeKind.PROCESSING_INSTRUCTION.deserialize(data2.asBytesIn(), node.getNodeKey(),
         node.getDeweyID().toBytes(), storageEngineReader.getResourceSession().getResourceConfig());
     check(node2);
+  }
+
+  /**
+   * A snapshot of a node that is not bound to a page is a record of its own: it holds every field and
+   * its own copy of the value, so a later change of the node's value does not reach it.
+   */
+  @Test
+  public void testSnapshotOfAnUnboundNodeOwnsItsValue() {
+    final byte[] value = {(byte) 17, (byte) 18};
+    final var config = storageEngineReader.getResourceSession().getResourceConfig();
+    final PINode node = new PINode(99L, 13L, Constants.NULL_REVISION_NUMBER, 0, 16L, 22L, 17L, 17L,
+        config.storeChildCount()
+            ? 1L
+            : 0L,
+        0L, 0L, 1L, 14, 15, 13, value, false, LongHashFunction.xx3(), SirixDeweyID.newRootID(), new QNm(""));
+
+    final PINode snapshot = node.toSnapshot();
+
+    check(snapshot);
+    assertArrayEquals(new byte[] {(byte) 17, (byte) 18}, snapshot.getRawValue());
+    value[0] = (byte) 99;
+    assertArrayEquals(new byte[] {(byte) 17, (byte) 18}, snapshot.getRawValue());
   }
 
   private void check(final PINode node) {

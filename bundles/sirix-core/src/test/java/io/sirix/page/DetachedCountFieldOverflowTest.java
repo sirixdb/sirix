@@ -21,6 +21,7 @@ import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -45,6 +46,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * directory describes it. The four JSON container kinds are covered. Each case asserts that the
  * page did retain the record outside its heap, so a fixture that stops filling the page fails
  * instead of passing unexercised.
+ *
+ * <p>
+ * A record without a count takes the same way off a full page; a string leaf whose sibling key
+ * changes its width stands for those kinds.
  */
 final class DetachedCountFieldOverflowTest {
 
@@ -140,6 +145,44 @@ final class DetachedCountFieldOverflowTest {
     assertEquals(FIRST_CHILD_KEY, record.getFirstChildKey(), "firstChildKey");
     assertEquals(LAST_CHILD_KEY, record.getLastChildKey(), "lastChildKey");
     assertEquals(CONTAINER_KEY, record.getNodeKey(), "nodeKey");
+  }
+
+  @Test
+  @DisplayName("a leaf record that outgrows its bytes on a full page keeps the whole record")
+  void aLeafGrowsOnAFullPage() {
+    final LongHashFunction hash = LongHashFunction.xx3();
+    final byte[] value = {'l', 'e', 'a', 'f'};
+    final int slot = (int) CONTAINER_KEY;
+    final StringNode leaf = new StringNode(CONTAINER_KEY, PARENT_KEY, 0, 1, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, 0L,
+        value, hash, (byte[]) null);
+    leaf.setWriteSingleton(true);
+    page.serializeNewRecord(leaf, CONTAINER_KEY, slot);
+    assertNull(page.getRecord(slot), "the leaf starts inside the page heap");
+
+    fillHeap(slot + 1, hash);
+
+    final MemorySegment slottedPage = page.getSlottedPage();
+    leaf.bind(slottedPage, PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slottedPage, slot)), CONTAINER_KEY,
+        slot);
+    leaf.setOwnerPage(page);
+
+    // Each change of the sibling key's width appends the record again, as for the containers above.
+    long expectedSibling = RIGHT_SIBLING_KEY;
+    for (int change = 0; change < MAX_CHANGES && page.getRecord(slot) == null; change++) {
+      expectedSibling = expectedSibling == RIGHT_SIBLING_KEY
+          ? CONTAINER_KEY + 1
+          : RIGHT_SIBLING_KEY;
+      leaf.setRightSiblingKey(expectedSibling);
+    }
+
+    final DataRecord retained = page.getRecord(slot);
+    assertNotNull(retained, "the fixture did not fill the heap: every changed record still fitted inside it");
+    final StringNode record = assertInstanceOf(StringNode.class, retained);
+    assertEquals(expectedSibling, record.getRightSiblingKey(), "rightSiblingKey");
+    assertEquals(LEFT_SIBLING_KEY, record.getLeftSiblingKey(), "leftSiblingKey");
+    assertEquals(PARENT_KEY, record.getParentKey(), "parentKey");
+    assertEquals(CONTAINER_KEY, record.getNodeKey(), "nodeKey");
+    assertEquals("leaf", record.getValue(), "value");
   }
 
   /**
