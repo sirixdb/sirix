@@ -666,7 +666,8 @@ manifest passes.
 test must pass at the head and fail at the merge base with only the head's test sources applied, and
 a run that leaves no JUnit results (a compile failure, a filter that matches nothing) is no
 failure. The job executes nothing from a manifest; cheap commands are re-run by `check --rerun` on
-the operator's machine, and timed runs are never re-run, only compared by commit and, where the
+the operator's machine - it executes the commands the manifest names, so run it only where you
+would build the change itself - and timed runs are never re-run, only compared by commit and, where the
 ledger is readable, against its run row. Both scripts fail closed (exit 2) on input they cannot
 judge. Their tests run in the `Python mutation tooling` lane, and both are mutation-tested with
 mutmut; the record is

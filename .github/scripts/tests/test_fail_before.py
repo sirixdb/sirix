@@ -75,7 +75,8 @@ class ProofRepository(unittest.TestCase):
         self.repository.write('gradlew', STAND_IN, executable=True)
         self.repository.write('.gitignore', 'build/\n')
         self.repository.write('settings.gradle', "include(':core')\ninclude(':plain')\n"
-                              "project(':core').projectDir = file('modules/core')\n")
+                              "project(':core').projectDir = file('modules/core')\n"
+                              "project(':ghost').projectDir = file('modules/ghost')\n")
         self.repository.write('modules/core/src/main/impl.txt', 'buggy common\n')
         self.repository.write('modules/core/src/test/a.OldTest.txt', 'expect: common\n')
         self.repository.write('modules/core/src/test/a.GoneTest.txt', 'expect: common\n')
@@ -431,6 +432,30 @@ class FailClosedTest(ProofRepository):
                                   '--test', ':core:test', 'a.BugTest')
         self.assertEqual(2, status, output)
         self.assertFalse(Path(self.manifest()).exists())
+
+    def test_a_base_that_looks_like_an_option_is_refused(self):
+        self.fix({'a.BugTest': 'expect: fixed\n'})
+        for base in ('--all', ' '):
+            with self.subTest(base=base):
+                status, output = run_main(fail_before, self.repository.root, '--base=' + base,
+                                          '--manifest', self.manifest(),
+                                          '--test', ':core:test', 'a.BugTest')
+                self.assertEqual(2, status, output)
+                self.assertIn('--base must name a ref', output)
+        self.assertEqual([], self.runs())
+
+    def test_a_test_source_named_like_a_glob_is_applied_literally(self):
+        self.repository.write('modules/core/src/test/a.Old*Test.txt', 'expect: common\n')
+        self.repository.write('modules/core/src/test/a.OldKeepTest.txt', 'expect: common\n')
+        self.base = self.repository.commit('glob-like names')
+        self.repository.git('branch', '-f', 'main', self.base)
+        self.fix({'a.BugTest': 'expect: fixed\n'}, removed=('a.Old*Test',))
+        status, output = self.prove((':core:test', 'a.BugTest'))
+        self.assertEqual(0, status, output)
+        base_run = self.runs()[-1]
+        self.assertEqual('buggy common', base_run['impl'])
+        self.assertIn('a.OldKeepTest.txt', base_run['tests'])
+        self.assertNotIn('a.Old*Test.txt', base_run['tests'])
 
     def test_a_wrapper_that_cannot_start_is_refused(self):
         self.fix({'a.BugTest': 'expect: fixed\n'})

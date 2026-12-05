@@ -114,6 +114,10 @@ class ManifestFormatTest(unittest.TestCase):
             with self.subTest(manifest=manifest), self.assertRaises(evidence.EvidenceError):
                 self.parse(manifest)
 
+    def test_an_entry_that_is_not_an_object_is_refused(self):
+        with self.assertRaisesRegex(evidence.EvidenceError, 'every entry must be an object'):
+            self.parse({'schema': 1, 'entries': [['unit']]})
+
     def test_an_entry_id_must_be_a_lowercase_name(self):
         for name in ('Unit', '-unit', 'unit test', ''):
             with self.subTest(name=name), self.assertRaisesRegex(evidence.EvidenceError, 'id'):
@@ -470,6 +474,15 @@ class LedgerEntryTest(RepositoryTest):
         self.assertEqual(2, status, output)
         self.assertIn('line 1 is not JSON', output)
 
+    def test_a_ledger_that_is_not_utf8_fails_closed(self):
+        self.manifest_at_head(self.base)
+        path = self.repository.root.parent / (self.repository.root.name + '-binary.jsonl')
+        path.write_bytes(b'{"kind": "run", "run": "\xff"}\n')
+        self.addCleanup(path.unlink)
+        status, output = self.check('--base-sha', self.base, '--ledger', str(path))
+        self.assertEqual(2, status, output)
+        self.assertIn('is not valid UTF-8', output)
+
     def test_an_unreadable_ledger_fails_closed(self):
         self.manifest_at_head(self.base)
         status, output = self.check('--base-sha', self.base, '--ledger',
@@ -613,6 +626,14 @@ class RecordTest(RepositoryTest):
         self.assertEqual(2, status, output)
         self.assertFalse(marker.exists())
 
+    def test_record_counts_a_staged_rename_as_a_difference(self):
+        self.repository.git('mv', 'core/src/main/java/a/B.java', 'core/src/main/java/a/C.java')
+        status, output = run_main(evidence, self.repository.root, 'record', '--manifest',
+                                  self.manifest_path(), '--id', 'unit', '--', 'true')
+        self.assertEqual(2, status, output)
+        self.assertIn('core/src/main/java/a/C.java', output)
+        self.assertNotIn('B.java', output.replace('C.java', ''))
+
     def test_record_refuses_a_manifest_outside_the_evidence_directory(self):
         for path in (str(self.repository.root / 'evidence.json'),
                      self.manifest_path('12.json'), self.manifest_path('Change.json')):
@@ -651,6 +672,15 @@ class RecordTest(RepositoryTest):
                                   '--commit', self.base, '--ledger', str(ledger))
         self.assertEqual(2, status, output)
         self.assertFalse(Path(self.manifest_path()).exists())
+        ledger.write_text(json.dumps({'kind': 'run', 'run': '20261123T101500Z-0123abcd',
+                                      'arms': {'candidate': {'commit': self.base,
+                                                             'dirty': False}}}) + '\n')
+        status, output = run_main(evidence, self.repository.root, 'record-ledger', '--manifest',
+                                  self.manifest_path(), '--id', 'gate', '--run',
+                                  '20261123T101500Z-0123abcd', '--arm', 'candidate',
+                                  '--commit', self.base, '--ledger', str(ledger))
+        self.assertEqual(0, status, output)
+        self.assertEqual([ledger_entry(self.base)], self.read()['entries'])
 
     def test_record_ledger_refuses_bad_input(self):
         for arguments in (('--run', 'later', '--arm', 'candidate', '--commit', self.base),

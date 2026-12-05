@@ -60,7 +60,8 @@ class EvidenceError(Exception):
 
 def git_bytes(root, *arguments):
     """One git invocation; a non-zero status fails closed."""
-    command = ['git', '-C', str(root), '--no-pager'] + list(arguments)
+    # Literal pathspecs: a path is a path, never a glob that could match another file.
+    command = ['git', '-C', str(root), '--no-pager', '--literal-pathspecs'] + list(arguments)
     completed = subprocess.run(command, capture_output=True)
     if completed.returncode != 0:
         raise EvidenceError('git %s failed with status %d: %s'

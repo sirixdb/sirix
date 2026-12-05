@@ -227,6 +227,8 @@ def prove(root, base_ref, manifest_path, specifications, heap):
              for task, test_filter in specifications]
     if HEAP.fullmatch(heap) is None:
         raise EvidenceError('--heap must be a size such as 2g or 1536m')
+    if base_ref.startswith('-') or not base_ref.strip():
+        raise EvidenceError('--base must name a ref or a commit')
     evidence_manifest.require_clean(root, 'the fail-before proof')
     head = evidence_manifest.head_commit(root)
     base = evidence_manifest.git(root, 'merge-base', base_ref, head).strip()
