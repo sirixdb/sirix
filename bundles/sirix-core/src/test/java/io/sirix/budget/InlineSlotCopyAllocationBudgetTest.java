@@ -1,14 +1,14 @@
 package io.sirix.budget;
 
-import com.sun.management.ThreadMXBean;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
+import io.sirix.budget.ZeroAllocationBudget.Windows;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.Constants;
 import java.lang.foreign.ValueLayout;
-import java.lang.management.ManagementFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -17,9 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Inline version reconstruction must not box keys just to probe an empty overflow map. */
+/**
+ * Inline version reconstruction must not box keys just to probe an empty overflow map. Measured as
+ * an exact-zero budget on {@link ZeroAllocationBudget} (CONV-306).
+ */
 @Isolated
 final class InlineSlotCopyAllocationBudgetTest {
   private static final int SLOT = 7;
@@ -30,14 +32,7 @@ final class InlineSlotCopyAllocationBudgetTest {
   private static volatile PageReference referenceSink;
 
   @Test
-  void copyingInlineSlotsAndLookingUpEmptyReferencesAllocateNothing() {
-    final var platformBean = ManagementFactory.getThreadMXBean();
-    assumeTrue(platformBean instanceof ThreadMXBean);
-    final ThreadMXBean bean = (ThreadMXBean) platformBean;
-    assumeTrue(bean.isThreadAllocatedMemorySupported());
-    if (!bean.isThreadAllocatedMemoryEnabled()) {
-      bean.setThreadAllocatedMemoryEnabled(true);
-    }
+  void copyingInlineSlotsAndLookingUpEmptyReferencesAllocateNothing() throws Exception {
     final ResourceConfiguration config =
         ResourceConfiguration.newBuilder("inline-copy-budget").useDeweyIDs(false).build();
     try (
@@ -47,19 +42,36 @@ final class InlineSlotCopyAllocationBudgetTest {
             new KeyValueLeafPage(PAGE_KEY, IndexType.DOCUMENT, config, 1, null, null, false)) {
       source.setSlot(SLOT_BYTES, SLOT);
       assertTrue(RECORD_KEY > 127, "exercise keys beyond the Long cache");
-      final long thread = Thread.currentThread().threadId();
-      // Keep warmup and measurement at one callsite, including accumulation of the returned count.
-      long bytes = 0;
-      for (int pass = 0; pass < 9; pass++) {
-        target.reset();
-        bytes = 0;
-        for (int copy = 0; copy < COPIES; copy++) {
-          bytes += copySlotAllocatedBytes(source, target, bean, thread);
-        }
-      }
-      assertEquals(0, bytes, "inline copy and empty reference lookup must not allocate boxed keys");
-      assertNull(referenceSink);
-      assertEquals(1, target.size(), "the measured copies must actually publish a slot");
+      final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
+          "inline slot copy with an empty reference lookup", COPIES, 3,
+          new ZeroAllocationBudget.Workload() {
+            @Override
+            public void prepare(final int operations) {
+              target.reset();
+            }
+
+            @Override
+            public long run(final int operations, final int plantedObjects) {
+              long copied = 0;
+              for (int copy = 0; copy < operations; copy++) {
+                target.copySlotFromPage(source, SLOT);
+                referenceSink = target.getPageReference(RECORD_KEY);
+                copied++;
+                if (copy < plantedObjects) {
+                  ZeroAllocationBudget.plant();
+                }
+              }
+              return copied;
+            }
+
+            @Override
+            public void verify(final int operations, final long result) {
+              assertEquals(operations, result, "every copy of the window must run");
+              assertNull(referenceSink, "an inline slot has no overflow reference");
+              assertEquals(1, target.size(), "the measured copies must actually publish a slot");
+            }
+          });
+      assertEquals(6, windows.bytes().length);
       assertArrayEquals(SLOT_BYTES, target.getSlot(SLOT).toArray(ValueLayout.JAVA_BYTE));
       assertArrayEquals(SLOT_BYTES, source.getSlot(SLOT).toArray(ValueLayout.JAVA_BYTE));
       assertTrue(target.getReferencesMap().isEmpty());
@@ -90,11 +102,4 @@ final class InlineSlotCopyAllocationBudgetTest {
     }
   }
 
-  private static long copySlotAllocatedBytes(final KeyValueLeafPage source, final KeyValueLeafPage target,
-      final ThreadMXBean bean, final long thread) {
-    final long before = bean.getThreadAllocatedBytes(thread);
-    target.copySlotFromPage(source, SLOT);
-    referenceSink = target.getPageReference(RECORD_KEY);
-    return bean.getThreadAllocatedBytes(thread) - before;
-  }
 }

@@ -1,27 +1,24 @@
 package io.sirix.budget;
 
 import com.sun.management.ThreadMXBean;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
+import io.sirix.budget.ZeroAllocationBudget.Windows;
 import io.sirix.utils.CommitTimestamps;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
-import java.lang.management.ManagementFactory;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Converting a probe instant into the stored epoch-microsecond unit of VER-201 happens once per
- * commit and once per open-by-time lookup, so it must not allocate. The reverse conversion is the
- * positive control: it must allocate, because it materializes an {@link Instant}, which keeps the
- * zero bound above from being vacuous.
- *
- * <p>
- * Measured on the fixed branch: 0 bytes over 16,384 forward conversions, against 16,384 allocating
- * reverse conversions in the same loop. Converting through {@code Instant.toEpochMilli()} and back,
- * as the millisecond code path did, allocates on the reverse side in exactly the same way.
+ * commit and once per open-by-time lookup, so it must not allocate. Measured as an exact-zero budget
+ * on {@link ZeroAllocationBudget} (CONV-306). The reverse conversion is the domain positive control:
+ * it must allocate, because it materializes an {@link Instant}, which keeps the zero bound above
+ * from being vacuous. Converting through {@code Instant.toEpochMilli()} and back, as the millisecond
+ * code path did, allocates on the reverse side in exactly the same way.
  */
 @Isolated
 final class CommitTimestampProbeAllocationBudgetTest {
@@ -42,45 +39,40 @@ final class CommitTimestampProbeAllocationBudgetTest {
   private static volatile Instant instantSink = Instant.EPOCH;
 
   @Test
-  void probeConversionAllocatesNothingWhileTheReverseConversionProvesTheMeasurementIsLive() {
-    final var platformBean = ManagementFactory.getThreadMXBean();
-    assumeTrue(platformBean instanceof ThreadMXBean);
-    final ThreadMXBean bean = (ThreadMXBean) platformBean;
-    assumeTrue(bean.isThreadAllocatedMemorySupported());
-    if (!bean.isThreadAllocatedMemoryEnabled()) {
-      bean.setThreadAllocatedMemoryEnabled(true);
+  void probeConversionAllocatesNothingWhileTheReverseConversionProvesTheMeasurementIsLive() throws Exception {
+    final Windows windows =
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "instant to epoch-microsecond conversion",
+            PROBES, 3, (operations, plantedObjects) -> {
+              long converted = 0;
+              for (int probe = 0; probe < operations; probe++) {
+                sink ^= CommitTimestamps.toEpochMicros(PROBE_ROTATION[probe & 3]);
+                converted++;
+                if (probe < plantedObjects) {
+                  ZeroAllocationBudget.plant();
+                }
+              }
+              return converted;
+            });
+    for (int window = 0; window < windows.results().length; window++) {
+      assertEquals(PROBES * (1L + (window & 1)), windows.results()[window], "every probe of the window must convert");
     }
+
+    // The domain control, on the same counter: the reverse conversion materializes an Instant.
+    final ThreadMXBean bean = ZeroAllocationBudget.counter();
     final long thread = Thread.currentThread().threadId();
-
-    // Keep warmup and measurement at one callsite, as the other allocation budgets here do.
-    long forwardBytes = 0;
-    long reverseBytes = 0;
-    for (int pass = 0; pass < 9; pass++) {
-      forwardBytes = 0;
-      reverseBytes = 0;
-      for (int probe = 0; probe < PROBES; probe++) {
-        forwardBytes += forwardAllocatedBytes(bean, thread, PROBE_ROTATION[probe & 3]);
-        reverseBytes += reverseAllocatedBytes(bean, thread);
-      }
+    for (int probe = 0; probe < PROBES; probe++) {
+      instantSink = CommitTimestamps.toInstant(sink | 1L);
     }
-
-    assertEquals(0, forwardBytes, "instant to epoch-microsecond conversion must not allocate");
+    final long before = bean.getThreadAllocatedBytes(thread);
+    for (int probe = 0; probe < PROBES; probe++) {
+      instantSink = CommitTimestamps.toInstant(sink | 1L);
+    }
+    final long reverseBytes = bean.getThreadAllocatedBytes(thread) - before;
     assertTrue(reverseBytes > 0,
         "the reverse conversion must allocate its Instant, otherwise the zero bound is vacuous");
+
     final long micros = CommitTimestamps.toEpochMicros(PROBE_ROTATION[0]);
     assertEquals(micros, CommitTimestamps.toEpochMicros(CommitTimestamps.toInstant(micros)),
         "the measured conversions must still be the correct ones");
-  }
-
-  private static long forwardAllocatedBytes(final ThreadMXBean bean, final long thread, final Instant probe) {
-    final long before = bean.getThreadAllocatedBytes(thread);
-    sink ^= CommitTimestamps.toEpochMicros(probe);
-    return bean.getThreadAllocatedBytes(thread) - before;
-  }
-
-  private static long reverseAllocatedBytes(final ThreadMXBean bean, final long thread) {
-    final long before = bean.getThreadAllocatedBytes(thread);
-    instantSink = CommitTimestamps.toInstant(sink | 1L);
-    return bean.getThreadAllocatedBytes(thread) - before;
   }
 }

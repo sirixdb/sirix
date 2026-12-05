@@ -4,14 +4,13 @@
 package io.sirix.io.bytepipe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.sun.management.ThreadMXBean;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.lang.management.ManagementFactory;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,6 +18,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Clean-fork allocation gate: once a thread's scratch holds a block, decoding allocates nothing.
+ * Measured as an exact-zero budget on {@link ZeroAllocationBudget} (CONV-306).
  *
  * <p>
  * Runs in the separate allocation JVM, because a sibling suite mocks this decoder with an inline
@@ -63,33 +63,33 @@ final class JavaLz4BlockDecoderAllocationTest {
    * exactly.
    */
   private static void assertNoAllocation(final byte[] block, final int decodedSize) throws InterruptedException {
-    final var platform = ManagementFactory.getThreadMXBean();
-    assumeTrue(platform instanceof ThreadMXBean);
-    final ThreadMXBean bean = (ThreadMXBean) platform;
-    assumeTrue(bean.isThreadAllocatedMemorySupported());
-    bean.setThreadAllocatedMemoryEnabled(true);
-    final long[] allocated = {Long.MAX_VALUE};
     final Throwable[] failure = new Throwable[1];
     final Thread fresh = new Thread(() -> {
       try (Arena arena = Arena.ofConfined()) {
         final MemorySegment source = arena.allocate(block.length);
         MemorySegment.copy(block, 0, source, ValueLayout.JAVA_BYTE, 0, block.length);
         final MemorySegment destination = arena.allocate(decodedSize);
-        final long thread = Thread.currentThread().threadId();
-        // Same call site and enough invocations to compile it before the measured passes.
-        for (int pass = 0; pass < 14; pass++) {
-          final long before = bean.getThreadAllocatedBytes(thread);
-          long sum = 0;
-          for (int i = 0; i < ITERATIONS; i++) {
-            sum += JavaLz4BlockDecoder.decompressSafe(source, 0, block.length, destination, 0, decodedSize);
-          }
-          final long bytes = bean.getThreadAllocatedBytes(thread) - before;
-          checksum += sum;
-          assertEquals((long) ITERATIONS * decodedSize, sum, "every decode returns the whole block");
-          if (pass >= 11) {
-            allocated[0] = Math.min(allocated[0], bytes);
-          }
-        }
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
+            "decoding a " + block.length + "-byte block on a sized scratch", ITERATIONS, 3,
+            new ZeroAllocationBudget.Workload() {
+              @Override
+              public long run(final int operations, final int plantedObjects) {
+                long sum = 0;
+                for (int i = 0; i < operations; i++) {
+                  sum += JavaLz4BlockDecoder.decompressSafe(source, 0, block.length, destination, 0, decodedSize);
+                  if (i < plantedObjects) {
+                    ZeroAllocationBudget.plant();
+                  }
+                }
+                return sum;
+              }
+
+              @Override
+              public void verify(final int operations, final long result) {
+                checksum += result;
+                assertEquals((long) operations * decodedSize, result, "every decode returns the whole block");
+              }
+            });
       } catch (final Throwable thrown) {
         failure[0] = thrown;
       }
@@ -99,9 +99,6 @@ final class JavaLz4BlockDecoderAllocationTest {
     if (failure[0] != null) {
       throw new AssertionError("decoding on a fresh thread failed", failure[0]);
     }
-    System.out.printf("lz4FallbackAllocation decoded=%d block=%d bytes/%d decodes=%d%n", decodedSize, block.length,
-        ITERATIONS, allocated[0]);
-    assertEquals(0, allocated[0], "decoding on a sized scratch must allocate nothing");
   }
 
   /**
