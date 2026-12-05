@@ -1087,7 +1087,7 @@ mechanism rather than the retired hash form:
 | REST-210 | See [REST-210 evidence](#rest-210--resource-creation-and-query-import-boundaries). | partial |
 | REST-214 | See [REST-214 verification](#rest-214--descendant-count-creation-parameter). | proposed |
 | REST-215 | See [REST-215 verification](#rest-215--descendant-counts-in-serialized-metadata). | proposed |
-| REST-216 | See [REST-216 verification](#rest-216--supported-hash-kind-creation-parameter). | proposed |
+| REST-216 | See [REST-216 verification](#rest-216--supported-hash-kind-creation-parameter). | [See requirement](#rest-216--supported-hash-kind-creation-parameter) |
 | REST-301 | See [REST-301 verification](#rest-301--diff-annotated-read-request-and-envelope). | proposed |
 | REST-302 | See [REST-302 verification](#rest-302--change-entries-are-a-function-of-the-two-revisions). | proposed |
 | REST-303 | See [REST-303 verification](#rest-303--aggregated-tree-records-order-and-values). | proposed |

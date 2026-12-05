@@ -261,7 +261,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 
 ## Deferred work
 
-Default-off hashing, complete valid-time pair validation, database settings parser strictness,
+Remaining creation-default coverage (CONF-104), complete valid-time pair validation, database settings parser strictness,
 the `requirePreconditions` member of CONF-109, the `descendantCounts` member and its creation surfaces of CONF-110,
 and dispatcher configuration keys/ranges remain implementation/verification work. Serializer and byte-handler internals remain outside the stable core under JAPI-109. Runtime tuning property enumeration beyond these format-affecting choices
 is a later CONF extension, not an implicitly frozen API.
@@ -280,5 +280,5 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-108 | No existing test mapped. **Planned:** StorageProviderConformance: missing provider, wrong provider name, removed FILE, and correct built-in reopen with identical logical content. | partial |
 | CONF-109 | No existing test mapped. **Planned:** RequirePreconditionsSettingConformance: omitted-when-false byte identity, round trip and rewrite, persisted value over process default, invalid value rejection, 428 for a request without a precondition and an unaffected embedded Java write. | proposed |
 | CONF-110 | See [CONF-110 verification](#conf-110--descendant-count-setting). | proposed |
-| CONF-111 | See [CONF-111 verification](#conf-111--supported-hash-kinds). | proposed |
+| CONF-111 | See [CONF-111 verification](#conf-111--supported-hash-kinds). | [See requirement](#conf-111--supported-hash-kinds) |
 | CONF-201 | See [requirement mapping](#conf-201--dispatcher-queue-and-close-defaults). | partial |

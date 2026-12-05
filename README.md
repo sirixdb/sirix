@@ -271,9 +271,8 @@ to remove one. The full contract is in the
 [store, load, replace and drop specification](docs/STORE_LOAD_FUNCTIONS_SPEC.md).
 
 The `$create-new` flag these functions used to take as a fourth argument is gone in 1.0: a call
-that still passes it fails with a message naming the replace and drop functions. The fourth
-argument is now the options object for JSON, or the commit message for XML (with the commit
-timestamp fifth). See the [migration table](docs/STORE_LOAD_FUNCTIONS_SPEC.md#removed-create-new-and-migration).
+that still passes it fails with a message naming the replace and drop functions. See the
+[migration table](docs/STORE_LOAD_FUNCTIONS_SPEC.md#removed-create-new-and-migration).
 
 `xn:store` and `xn:load` also take an options object in place of the commit message, to choose
 the hash kind of the resources the call creates:
