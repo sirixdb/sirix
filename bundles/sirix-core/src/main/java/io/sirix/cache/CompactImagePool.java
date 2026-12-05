@@ -3,6 +3,7 @@
  */
 package io.sirix.cache;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -134,20 +135,16 @@ public final class CompactImagePool {
 
   private final Object cacheLock = new Object();
 
-  /** Open-addressed key table, linear probing, backward-shift deletion. */
-  private long[] tableKeys = new long[INITIAL_TABLE_CAPACITY];
-
-  private Image[] tableImages = new Image[INITIAL_TABLE_CAPACITY];
-
-  private int tableSize;
+  /**
+   * Cached images by key. Its lookups, insertions and removals allocate nothing once it has grown to
+   * the cached population, and it shrinks only after that population drops far below its capacity.
+   */
+  private final Long2ObjectOpenHashMap<Image> table = new Long2ObjectOpenHashMap<>(INITIAL_TABLE_CAPACITY);
 
   /** Per class: least recently released unguarded cached image first. */
   private final Image[] lruHeads = new Image[CLASS_COUNT];
 
   private final Image[] lruTails = new Image[CLASS_COUNT];
-
-  /** Recycled image handles, linked through {@link Image#next}. */
-  private @Nullable Image spareImages;
 
   // Written under cacheLock; volatile so the gauges can be read without it.
   private volatile long cachedImageBytes;
@@ -307,18 +304,17 @@ public final class CompactImagePool {
         break;
       }
     }
-    final boolean reserved;
+    boolean reserved = false;
     try {
       // scratch() initializes the allocator like any allocation does; the reservation reads its limits.
       reserved = !allocator.isTerminated() && allocator.scratch() != null && allocator.reserveCommittedBytes(bytes);
-    } catch (final RuntimeException | Error failure) {
-      slabBytes.addAndGet(-bytes);
-      throw failure;
+      return reserved;
+    } finally {
+      if (!reserved) {
+        // Refused or failed: the admission is withdrawn either way.
+        slabBytes.addAndGet(-bytes);
+      }
     }
-    if (!reserved) {
-      slabBytes.addAndGet(-bytes);
-    }
-    return reserved;
   }
 
   private void refundSlab(final long bytes) {
@@ -360,26 +356,30 @@ public final class CompactImagePool {
    *         {@link #scratchImage(long)} and must not let a cache retain that image
    */
   public static @Nullable Block leaseImage(final long bytes) {
-    return refuseEngineLeases
-        ? null
-        : leaseImage(FrameSlotAllocator.getInstance().compactImages(), engineRelief, bytes);
+    return leaseImage(FrameSlotAllocator.getInstance().compactImages(), engineRelief, bytes);
   }
 
   /** {@link #leaseImage(long)} on {@code pool}, relieved by {@code relief} when it is not null. */
   static @Nullable Block leaseImage(final CompactImagePool pool, final @Nullable Relief relief, final long bytes) {
     final long size = Math.max(1L, bytes);
-    final Block block = pool.lease(size);
+    final Block block = leaseUnlessRefused(pool, size);
     if (block != null || relief == null || size > MAX_BLOCK_BYTES) {
       return block;
     }
     return relief.evictOneImageOfClass(classIndexFor((int) size))
-        ? pool.lease(size)
+        ? leaseUnlessRefused(pool, size)
         : null;
   }
 
+  private static @Nullable Block leaseUnlessRefused(final CompactImagePool pool, final long size) {
+    return refuseEngineLeases
+        ? null
+        : pool.lease(size);
+  }
+
   /**
-   * Test seam: make {@link #leaseImage(long)} refuse every lease, so a decoder's scratch fallback
-   * runs as it does when the account is full.
+   * Test seam: refuse every lease of {@link #leaseImage(long)}, as a full account refuses it: the
+   * relief still runs, and the decoder's scratch fallback follows.
    */
   public static void setRefuseEngineLeasesForTesting(final boolean refuse) {
     refuseEngineLeases = refuse;
@@ -429,9 +429,8 @@ public final class CompactImagePool {
       if (stopped) {
         throw new IllegalStateException("the compact-image pool is shut down");
       }
-      final int slot = findSlot(key);
-      if (slot >= 0) {
-        final Image cached = tableImages[slot];
+      final Image cached = table.get(key);
+      if (cached != null) {
         if (cached.bytes == imageBytes) {
           if (cached.guards++ == 0) {
             unlinkLru(cached);
@@ -440,7 +439,7 @@ public final class CompactImagePool {
         }
         // The key now names an image of another size: the old one leaves the cache. Its holders keep
         // it until they close it; an unguarded one gives its block back now.
-        detach(cached, slot);
+        detach(cached);
       }
       return imageBytes > MAX_BLOCK_BYTES
           ? scratchBackedImage(imageBytes)
@@ -454,7 +453,7 @@ public final class CompactImagePool {
     Image image;
     if (block != null) {
       block.lease();
-      image = spareImage();
+      image = new Image(this);
     } else {
       // The account is full for this class: evict the least recently released unguarded image of the
       // same class, whose block is exactly the shortfall, and reuse both its block and its handle.
@@ -472,31 +471,14 @@ public final class CompactImagePool {
     return image;
   }
 
+  // The paths that leave the warm state allocate a handle: the scratch fallback, an image replaced
+  // by another size and the last close of an uncached image. A warm hit, and a miss that evicts and
+  // reuses the evicted image's handle, allocate nothing (MEM-301).
   private Image scratchBackedImage(final long imageBytes) {
-    final Image image = spareImage();
-    if (image.scratch == null) {
-      image.scratch = new ScratchLease(allocator);
-    }
-    image.scratch.acquire(imageBytes, ScratchUse.PAGE);
+    final Image image = new Image(this);
+    image.scratch = new ScratchLease(allocator).acquire(imageBytes, ScratchUse.PAGE);
     image.bindScratch(imageBytes);
     return image;
-  }
-
-  private Image spareImage() {
-    final Image spare = spareImages;
-    if (spare == null) {
-      return new Image(this);
-    }
-    spareImages = spare.next;
-    spare.next = null;
-    return spare;
-  }
-
-  private void recycle(final Image image) {
-    image.block = null;
-    image.prev = null;
-    image.next = spareImages;
-    spareImages = image;
   }
 
   /** Close one guard of {@code image}; called from {@link Image#close()}. */
@@ -511,30 +493,27 @@ public final class CompactImagePool {
       if (--image.guards != 0) {
         return;
       }
-      if (image.scratch != null && image.scratch.isHeld()) {
-        image.scratch.close();
-        recycle(image);
+      final ScratchLease scratch = image.scratch;
+      if (scratch != null) {
+        scratch.close();
       } else if (stopped) {
         image.block = null;
       } else if (image.cached) {
         linkLru(image);
       } else {
         image.block.release();
-        recycle(image);
+        image.block = null;
       }
     }
   }
 
   /** Take {@code image} out of the table; an unguarded one gives its block back. */
-  private void detach(final Image image, final int slot) {
-    removeAt(slot);
-    image.cached = false;
-    cachedImageCount--;
-    cachedImageBytes -= image.bytes;
+  private void detach(final Image image) {
+    removeFromTable(image);
     if (image.guards == 0) {
       unlinkLru(image);
       image.block.release();
-      recycle(image);
+      image.block = null;
     }
   }
 
@@ -569,95 +548,18 @@ public final class CompactImagePool {
     image.next = null;
   }
 
-  private static int hash(final long key) {
-    long h = key * 0x9E37_79B9_7F4A_7C15L;
-    h ^= h >>> 32;
-    return (int) h;
-  }
-
-  private int findSlot(final long key) {
-    final long[] keys = tableKeys;
-    final Image[] images = tableImages;
-    final int mask = keys.length - 1;
-    for (int slot = hash(key) & mask;; slot = (slot + 1) & mask) {
-      if (images[slot] == null) {
-        return -1;
-      }
-      if (keys[slot] == key) {
-        return slot;
-      }
-    }
-  }
-
   private void insertIntoTable(final Image image) {
-    if ((tableSize + 1) * 2 > tableKeys.length) {
-      growTable();
-    }
-    putSlot(image);
-    tableSize++;
+    table.put(image.key, image);
     image.cached = true;
     cachedImageCount++;
     cachedImageBytes += image.bytes;
   }
 
-  private void putSlot(final Image image) {
-    final long[] keys = tableKeys;
-    final Image[] images = tableImages;
-    final int mask = keys.length - 1;
-    int slot = hash(image.key) & mask;
-    while (images[slot] != null) {
-      slot = (slot + 1) & mask;
-    }
-    keys[slot] = image.key;
-    images[slot] = image;
-  }
-
-  private void growTable() {
-    final Image[] old = tableImages;
-    tableKeys = new long[old.length * 2];
-    tableImages = new Image[old.length * 2];
-    for (final Image image : old) {
-      if (image != null) {
-        putSlot(image);
-      }
-    }
-  }
-
   private void removeFromTable(final Image image) {
-    final int slot = findSlot(image.key);
-    if (slot < 0 || tableImages[slot] != image) {
-      throw new IllegalStateException("a cached compact image is missing from its table");
-    }
-    removeAt(slot);
+    table.remove(image.key);
     image.cached = false;
     cachedImageCount--;
     cachedImageBytes -= image.bytes;
-  }
-
-  /** Remove the entry at {@code slot}, shifting later probes back so no tombstone is left. */
-  private void removeAt(final int slot) {
-    final long[] keys = tableKeys;
-    final Image[] images = tableImages;
-    final int mask = keys.length - 1;
-    int hole = slot;
-    int probe = slot;
-    for (;;) {
-      probe = (probe + 1) & mask;
-      final Image candidate = images[probe];
-      if (candidate == null) {
-        break;
-      }
-      final int home = hash(keys[probe]) & mask;
-      // Move the candidate into the hole unless its home lies cyclically in (hole, probe].
-      if (((probe - home) & mask) >= ((probe - hole) & mask)) {
-        keys[hole] = keys[probe];
-        images[hole] = candidate;
-        hole = probe;
-      }
-    }
-    images[hole] = null;
-    keys[hole] = 0L;
-    tableSize--;
   }
 
   // ===== Shutdown =====
@@ -671,13 +573,9 @@ public final class CompactImagePool {
       if (stopped) {
         return;
       }
+      // The pool is dropped after shutdown; its table and lists need no clearing, and a late close
+      // only reads the stopped flag.
       stopped = true;
-      Arrays.fill(tableImages, null);
-      Arrays.fill(tableKeys, 0L);
-      tableSize = 0;
-      Arrays.fill(lruHeads, null);
-      Arrays.fill(lruTails, null);
-      spareImages = null;
       cachedImageCount = 0;
       cachedImageBytes = 0L;
     }
@@ -784,8 +682,8 @@ public final class CompactImagePool {
   }
 
   /**
-   * A decoded image: one guard on a cache entry, or an uncached scratch lease. Handles are recycled
-   * by the pool, so a closed image must not be touched again.
+   * A decoded image: one guard on a cache entry, or an uncached scratch lease. An evicted image's
+   * handle is reused for the image that evicted it, so a closed image must not be touched again.
    */
   public static final class Image {
 
@@ -878,6 +776,11 @@ public final class CompactImagePool {
       return segment;
     }
 
+    /** Whether the scratch lease is still held: until {@link #run()}. */
+    public boolean isHeld() {
+      return lease.isHeld();
+    }
+
     /** Return the scratch lease. Idempotent. */
     @Override
     public void run() {
@@ -955,14 +858,7 @@ public final class CompactImagePool {
     }
 
     void give(final Block block) {
-      final Block[] current = blocks.get();
-      if (block.index >= current.length || current[block.index] != block) {
-        if (pool.stopped) {
-          return;
-        }
-        throw new IllegalStateException(
-            "compact-image block " + block.index + " of the " + blockBytes + "-byte class is not this class's");
-      }
+      // A block released after shutdown lands on a stack that a stopped pool never pops.
       push(block);
     }
 
@@ -973,12 +869,8 @@ public final class CompactImagePool {
         if (top < 0) {
           return null;
         }
-        final Block[] directory = blocks.get();
-        if (top >= directory.length) {
-          // Shutdown detached the directory after this read of the head.
-          return null;
-        }
-        final Block candidate = directory[top];
+        // The directory only grows, and is published before a push names its new blocks.
+        final Block candidate = blocks.get()[top];
         if (freeStack.compareAndSet(head, nextHead(head, candidate.nextFree))) {
           return candidate;
         }
@@ -1049,8 +941,6 @@ public final class CompactImagePool {
 
     /** Unmap every slab of this class and refund it; leaves the class empty. */
     synchronized void releaseSlabs() {
-      freeStack.set(EMPTY_TOP);
-      blocks.set(NO_BLOCKS);
       blockCount = 0;
       Throwable failure = null;
       for (final MemorySegment slab : slabs) {
@@ -1068,7 +958,6 @@ public final class CompactImagePool {
           pool.refundSlab(slabBytes);
         }
       }
-      slabs.clear();
       if (failure instanceof RuntimeException runtime) {
         throw runtime;
       }

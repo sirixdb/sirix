@@ -1224,7 +1224,6 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   }
 
   private synchronized CompactImagePool createCompactImages() {
-    ensureInitialized();
     CompactImagePool pool = compactImages;
     if (pool == null) {
       pool = new CompactImagePool(this, HeapCacheBudget.global().bytes(HeapCacheBudget.Pool.HOT_IMAGES));

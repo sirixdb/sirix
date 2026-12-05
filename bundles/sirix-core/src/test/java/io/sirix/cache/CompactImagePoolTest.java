@@ -10,7 +10,13 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.SplittableRandom;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -18,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -363,6 +370,278 @@ final class CompactImagePoolTest {
   }
 
   @Test
+  @DisplayName("a cached image a reader holds again is never evicted; the evicted key decodes anew")
+  void aGuardedHitIsNeverEvicted() {
+    final FrameSlotAllocator allocator = newAllocator();
+    final CompactImagePool pool = new CompactImagePool(allocator, UNIT);
+    try {
+      final CompactImagePool.Image[] images = new CompactImagePool.Image[5];
+      for (int key = 1; key <= 4; key++) {
+        images[key] = pool.decode(key, 60_000);
+        images[key].segment().set(ValueLayout.JAVA_LONG, 0L, key);
+      }
+      for (int key = 1; key <= 4; key++) {
+        images[key].close();
+      }
+      // Key 1 released first, so it heads the eviction order until a reader holds it again.
+      assertSame(images[1], pool.decode(1L, 60_000));
+      final CompactImagePool.Image fifth = pool.decode(5L, 60_000);
+      assertSame(images[2], fifth, "the least recently released unguarded image was evicted, not the held one");
+      assertEquals(1L, images[1].segment().get(ValueLayout.JAVA_LONG, 0L), "the held image kept its bytes");
+      assertTrue(images[1].retainedByCache());
+      assertEquals(60_000L, pool.evictedImageBytes());
+      final CompactImagePool.Image again = pool.decode(2L, 60_000);
+      assertNotSame(fifth, again, "the evicted key is a miss, not the image that took its block");
+      assertFalse(again.scratchBacked(), "key 3 was evicted for it");
+      assertEquals(4, pool.cachedImageCount());
+      final CompactImagePool.Image full = pool.decode(6L, 60_000);
+      assertSame(images[4], full, "key 4 is the only unguarded image left");
+      final CompactImagePool.Image overflow = pool.decode(7L, 60_000);
+      assertTrue(overflow.scratchBacked(), "every image of the class is held, so the decode falls back");
+      for (final CompactImagePool.Image image : List.of(images[1], fifth, again, full, overflow)) {
+        image.close();
+      }
+    } finally {
+      pool.shutdown();
+      allocator.shutdown();
+    }
+  }
+
+  @Test
+  @DisplayName("the largest block size is pooled and relieved; one byte more decodes into scratch")
+  void theLargestBlockIsPooled() {
+    final FrameSlotAllocator allocator = newAllocator();
+    final CompactImagePool pool = new CompactImagePool(allocator, 2 * UNIT);
+    try {
+      final CompactImagePool.Image largest = pool.decode(1L, CompactImagePool.MAX_BLOCK_BYTES);
+      assertFalse(largest.scratchBacked());
+      assertTrue(largest.retainedByCache());
+      final CompactImagePool.Image larger = pool.decode(2L, CompactImagePool.MAX_BLOCK_BYTES + 1L);
+      assertTrue(larger.scratchBacked());
+      larger.close();
+      final CompactImagePool.Block second = pool.lease(CompactImagePool.MAX_BLOCK_BYTES);
+      assertNotNull(second);
+      final int[] asked = {-1};
+      assertNull(CompactImagePool.leaseImage(pool, classIndex -> {
+        asked[0] = classIndex;
+        return false;
+      }, CompactImagePool.MAX_BLOCK_BYTES), "the account holds two largest blocks");
+      assertEquals(CompactImagePool.CLASS_COUNT - 1, asked[0], "a refused largest lease asks for relief");
+      second.close();
+      largest.close();
+    } finally {
+      pool.shutdown();
+      allocator.shutdown();
+    }
+  }
+
+  @Test
+  @DisplayName("a pool whose allocator has shut down refuses leases and charges nothing")
+  void aTerminatedAllocatorRefuses() {
+    final FrameSlotAllocator allocator = newAllocator();
+    final CompactImagePool pool = new CompactImagePool(allocator, 4 * UNIT);
+    allocator.scratch();
+    allocator.shutdown();
+    assertNull(pool.lease(512));
+    assertEquals(0L, pool.slabBytes(), "the admission was withdrawn");
+    pool.shutdown();
+  }
+
+  @Test
+  @DisplayName("shutdown unmaps and refunds every slab when unmapping fails, then reports every failure")
+  void shutdownRefundsEverySlabWhenUnmappingFails() {
+    final FrameSlotAllocator allocator = newAllocator();
+    final FailingMemory memory = new FailingMemory(FrameSlotAllocator.virtualMemory());
+    final CompactImagePool pool = new CompactImagePool(allocator, 4 * UNIT, memory);
+    try {
+      // Two 128 KiB blocks fill a slab, so three leases map two slabs of that class; one more
+      // class maps a third.
+      for (int i = 0; i < 3; i++) {
+        assertNotNull(pool.lease(128 * 1024));
+      }
+      assertNotNull(pool.lease(512));
+      assertEquals(3 * UNIT, pool.slabBytes());
+      memory.failRelease = true;
+      // The 512-byte class fails first; the 128 KiB class's failure carries its second slab's.
+      final IllegalStateException failure = assertThrows(IllegalStateException.class, pool::shutdown);
+      assertEquals(1, failure.getSuppressed().length, "the other class's failure is attached");
+      assertEquals(1, failure.getSuppressed()[0].getSuppressed().length, "with its own second slab's failure");
+      assertEquals(0L, pool.slabBytes(), "every slab left the account");
+      memory.failRelease = false;
+      allocator.scratch().reclaimAllIdle();
+      assertEquals(0L, allocator.getPhysicalMemoryBytes(), "and the allocator was refunded");
+    } finally {
+      memory.failRelease = false;
+      pool.shutdown();
+      allocator.shutdown();
+    }
+  }
+
+  @Test
+  @DisplayName("a slab whose commit fails is unmapped and refunded; an unmapping failure is attached")
+  void aFailedCommitIsUnmappedAndRefunded() {
+    final FrameSlotAllocator allocator = newAllocator();
+    final FailingMemory memory = new FailingMemory(FrameSlotAllocator.virtualMemory());
+    final CompactImagePool pool = new CompactImagePool(allocator, 4 * UNIT, memory);
+    try {
+      allocator.scratch();
+      final long committed = allocator.getPhysicalMemoryBytes();
+      memory.failCommit = true;
+      memory.failRelease = true;
+      final IllegalStateException failure = assertThrows(IllegalStateException.class, () -> pool.lease(512));
+      assertEquals("injected commit failure", failure.getMessage());
+      assertEquals(1, failure.getSuppressed().length, "the unmapping failure is attached");
+      assertEquals(0L, pool.slabBytes());
+      assertEquals(committed, allocator.getPhysicalMemoryBytes());
+    } finally {
+      memory.failCommit = false;
+      memory.failRelease = false;
+      pool.shutdown();
+      allocator.shutdown();
+    }
+  }
+
+  @Test
+  @DisplayName("a scratch image holds its lease until it is run, once")
+  void aScratchImageReturnsItsLease() {
+    final CompactImagePool.ScratchImage scratch = CompactImagePool.scratchImage(100);
+    assertTrue(scratch.isHeld());
+    assertTrue(scratch.segment().byteSize() >= 100L);
+    scratch.run();
+    assertFalse(scratch.isHeld(), "running the releaser returned the lease");
+    scratch.run();
+    assertFalse(scratch.isHeld());
+  }
+
+  /**
+   * Model check of the cache half over seeded sequences of decodes and closes: a hit returns the
+   * cached image, a miss that finds the class full evicts the least recently released unguarded image
+   * of that class or falls back to scratch, a guarded image keeps its bytes, and the gauges and the
+   * leased blocks match the model after every operation.
+   */
+  @Test
+  @DisplayName("seeded decode and close sequences match a model of the cache half")
+  void decodeSequencesMatchTheModel() {
+    final long[] sizes = {3_000, 20_000, 70_000};
+    // Hits, evictions, scratch fallbacks and size replacements the sequences reached.
+    final int[] reached = new int[4];
+    for (long seed = 1; seed <= 12; seed++) {
+      final FrameSlotAllocator allocator = newAllocator();
+      final CompactImagePool pool = new CompactImagePool(allocator, 3 * UNIT);
+      try {
+        runModel(pool, new SplittableRandom(seed), sizes, "seed " + seed, reached);
+        pool.shutdown();
+        assertEquals(0L, pool.slabBytes(), "seed " + seed);
+      } finally {
+        pool.shutdown();
+        allocator.shutdown();
+      }
+    }
+    for (int path = 0; path < reached.length; path++) {
+      assertTrue(reached[path] > 0, "the sequences never reached path " + path + ": " + Arrays.toString(reached));
+    }
+  }
+
+  private record Held(CompactImagePool.Image image, long key, long tag) {
+  }
+
+  private static void runModel(final CompactImagePool pool, final SplittableRandom random, final long[] sizes,
+      final String label, final int[] reached) {
+    final Map<Long, CompactImagePool.Image> cached = new HashMap<>();
+    final Map<CompactImagePool.Image, Long> keyOf = new IdentityHashMap<>();
+    final Map<CompactImagePool.Image, Integer> guards = new IdentityHashMap<>();
+    final Map<CompactImagePool.Image, Long> tags = new IdentityHashMap<>();
+    final Map<CompactImagePool.Image, Long> bytesWhenCached = new IdentityHashMap<>();
+    final List<LinkedHashSet<CompactImagePool.Image>> lru = new ArrayList<>();
+    for (int i = 0; i < CompactImagePool.CLASS_COUNT; i++) {
+      lru.add(new LinkedHashSet<>());
+    }
+    final Map<Long, Long> sizeOfKey = new HashMap<>();
+    final List<Held> held = new ArrayList<>();
+    long evicted = 0L;
+    long serial = 0L;
+    for (int step = 0; step < 3_000; step++) {
+      final String at = label + ", step " + step;
+      // At most 40 holders, so the scratch fallbacks they keep stay within the allocator's scratch.
+      if (held.isEmpty() || (held.size() < 40 && random.nextInt(2) == 0)) {
+        final long key = random.nextInt(48);
+        long size = sizeOfKey.computeIfAbsent(key, k -> sizes[(int) (k % sizes.length)]);
+        if (random.nextInt(10) == 0) {
+          size = sizes[random.nextInt(sizes.length)];
+          sizeOfKey.put(key, size);
+        }
+        final CompactImagePool.Image prior = cached.get(key);
+        final CompactImagePool.Image image = pool.decode(key, size);
+        assertEquals(size, image.bytes(), at);
+        if (prior != null && prior.bytes() == size) {
+          assertSame(prior, image, at + ": a hit returns the cached image");
+          reached[0]++;
+          if (guards.merge(image, 1, Integer::sum) == 1) {
+            lru.get(CompactImagePool.classIndexFor((int) size)).remove(image);
+          }
+          assertEquals(tags.get(image), image.segment().get(ValueLayout.JAVA_LONG, 0L), at);
+          held.add(new Held(image, key, tags.get(image)));
+        } else {
+          if (prior != null) {
+            reached[3]++;
+            cached.remove(key);
+            if (guards.get(prior) == 0) {
+              lru.get(CompactImagePool.classIndexFor((int) prior.bytes())).remove(prior);
+            }
+          }
+          final LinkedHashSet<CompactImagePool.Image> order = lru.get(CompactImagePool.classIndexFor((int) size));
+          if (image.scratchBacked()) {
+            assertFalse(image.retainedByCache(), at);
+            assertTrue(order.isEmpty(), at + ": scratch only when no unguarded image of the class is left");
+            reached[2]++;
+          } else {
+            assertTrue(image.retainedByCache(), at);
+            final Long victimKey = keyOf.get(image);
+            if (victimKey != null && cached.get(victimKey) == image) {
+              assertSame(order.iterator().next(), image, at + ": the least recently released image is evicted");
+              order.remove(image);
+              cached.remove(victimKey);
+              reached[1]++;
+              evicted += bytesWhenCached.get(image);
+            }
+            cached.put(key, image);
+            keyOf.put(image, key);
+            bytesWhenCached.put(image, size);
+          }
+          final long tag = ++serial;
+          image.segment().set(ValueLayout.JAVA_LONG, 0L, tag);
+          tags.put(image, tag);
+          guards.put(image, 1);
+          held.add(new Held(image, key, tag));
+        }
+      } else {
+        final Held release = held.remove(random.nextInt(held.size()));
+        assertEquals(release.tag(), release.image().segment().get(ValueLayout.JAVA_LONG, 0L),
+            at + ": a held image keeps its bytes");
+        release.image().close();
+        if (guards.merge(release.image(), -1, Integer::sum) == 0 && cached.get(release.key()) == release.image()) {
+          lru.get(CompactImagePool.classIndexFor((int) release.image().bytes())).add(release.image());
+        }
+      }
+      assertEquals(cached.size(), pool.cachedImageCount(), at);
+      assertEquals(cached.values().stream().mapToLong(CompactImagePool.Image::bytes).sum(), pool.cachedImageBytes(),
+          at);
+      assertEquals(evicted, pool.evictedImageBytes(), at);
+      assertTrue(pool.slabBytes() <= 3 * UNIT, at);
+      final long pooledLive = guards.entrySet()
+                                    .stream()
+                                    .filter(e -> !e.getKey().scratchBacked()
+                                        && (cached.get(keyOf.getOrDefault(e.getKey(), -1L)) == e.getKey()
+                                            || e.getValue() > 0))
+                                    .count();
+      assertEquals(pooledLive, pool.leasedBlockCount(), at + ": pooled images hold exactly the leased blocks");
+    }
+    for (final Held release : held) {
+      release.image().close();
+    }
+  }
+
+  @Test
   @DisplayName("allocator shutdown refuses while a compact image holds a pool block, then refunds the pool")
   void allocatorShutdownOwnsTheEnginePool() {
     final FrameSlotAllocator allocator = newAllocator();
@@ -379,10 +658,13 @@ final class CompactImagePoolTest {
     assertEquals(0L, allocator.getPhysicalMemoryBytes());
   }
 
-  /** A platform whose next mappings fail while {@link #fail} is set. */
+  /** A platform whose mappings, commits or unmappings fail while the matching switch is set. */
   private static final class FailingMemory implements VirtualMemory {
     private final VirtualMemory delegate;
     private volatile boolean fail;
+    private volatile boolean failCommit;
+    /** Unmaps the region, then reports a failure, so a test can see aggregation without a leak. */
+    private volatile boolean failRelease;
 
     FailingMemory(final VirtualMemory delegate) {
       this.delegate = delegate;
@@ -398,12 +680,19 @@ final class CompactImagePoolTest {
 
     @Override
     public boolean commitFresh(final MemorySegment slot) {
+      if (failCommit) {
+        throw new IllegalStateException("injected commit failure");
+      }
       return delegate.commitFresh(slot);
     }
 
     @Override
     public boolean release(final MemorySegment region) {
-      return delegate.release(region);
+      final boolean released = delegate.release(region);
+      if (failRelease) {
+        throw new IllegalStateException("injected unmap failure at " + region.address());
+      }
+      return released;
     }
 
     @Override

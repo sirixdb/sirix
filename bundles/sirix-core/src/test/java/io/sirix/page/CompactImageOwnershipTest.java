@@ -4,6 +4,7 @@
 package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.cache.BufferManagerImpl;
 import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.index.IndexType;
@@ -201,6 +202,53 @@ final class CompactImageOwnershipTest {
       assertEquals(1L, cache.size(), "a pooled image is retained");
     } finally {
       adopted.releaseGuard();
+      cache.clear();
+    }
+  }
+
+  @Test
+  @DisplayName("a buffer manager makes its compact half the relief: a refused decode evicts one of its images")
+  void aRefusedDecodeEvictsFromTheBufferManagersCompactHalf() throws IOException {
+    try (BufferManagerImpl manager = new BufferManagerImpl(1L << 20, 1L << 20, 1L << 20, 16, 16, 16)) {
+      final ShardedPageCache<HOTLeafPage> compact =
+          ((HOTFragmentCache) manager.getHOTLeafFragmentCache()).compactImages();
+      final PageReference key = new PageReference().setKey(11).setDatabaseId(0).setResourceId(0);
+      final byte[] wire = compactWire(new byte[] {31}, new byte[] {32});
+      final HOTLeafPage cached = decode(wire);
+      compact.put(key, cached);
+      CompactImagePool.setRefuseEngineLeasesForTesting(true);
+      final HOTLeafPage refused = decode(wire);
+      try {
+        assertTrue(cached.isClosed(), "the refused lease evicted the cached image of its class");
+        assertNull(compact.get(key));
+        assertTrue(refused.holdsScratchImage(), "the retry was refused too, so the decode fell back to scratch");
+      } finally {
+        refused.close();
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("with compact retention off, a compact image is served but not kept; an allocator-frame image is")
+  void compactRetentionOffKeepsOnlyFrameImages() throws IOException {
+    final HOTFragmentCache cache = new HOTFragmentCache(1L << 20, 0L);
+    final HOTLeafPage compact = decode(compactWire(new byte[] {31}, new byte[] {32}));
+    final HOTLeafPage served =
+        cache.getOrLoadAndGuard(new PageReference().setKey(1).setDatabaseId(0).setResourceId(0), _ -> compact);
+    assertSame(compact, served);
+    assertEquals(0L, cache.size(), "the compact image was not kept");
+    served.releaseGuard();
+    assertTrue(compact.isClosed(), "its reader's release closed it");
+    final HOTLeafPage frame = new HOTLeafPage(1, 7, IndexType.PROJECTION);
+    assertFalse(frame.isCompactImage());
+    assertTrue(frame.slots().isNative(), "a writable leaf lives in an allocator frame");
+    final HOTLeafPage kept =
+        cache.getOrLoadAndGuard(new PageReference().setKey(2).setDatabaseId(0).setResourceId(0), _ -> frame);
+    try {
+      assertSame(frame, kept);
+      assertEquals(1L, cache.size(), "an allocator-frame image is kept in the native half");
+    } finally {
+      kept.releaseGuard();
       cache.clear();
     }
   }
