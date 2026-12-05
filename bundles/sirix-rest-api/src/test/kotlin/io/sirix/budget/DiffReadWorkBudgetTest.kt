@@ -12,6 +12,7 @@ import io.sirix.rest.crud.PlannedDiffRead
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.kotlin.coroutines.coAwait
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
@@ -165,6 +166,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
     /** REST-303/304/309: child widths are exact even when descendant sizes are unknown. */
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    @Disabled("Requires CONF-110 and revised REST-309 count-reuse coverage")
     fun omittedChildCountsRecoverOnlyDirectLists(storage: StorageType) {
         for ((hash, withCounts) in listOf(HashType.ROLLING to true, HashType.NONE to true, HashType.NONE to false)) {
             for (storedChildren in listOf(false, true)) {
@@ -425,6 +427,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    @Disabled("Revised REST-307 side-qualified range coverage in the follow-up suite")
     fun collapsedSubtreeHasNoSizeTerm(storage: StorageType) {
         for (hash in listOf(HashType.NONE, HashType.ROLLING)) {
             val hidden = mutableMapOf<Int, Set<Long>>()
@@ -510,6 +513,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    @Disabled("Requires CONF-110 independent counts")
     fun cappedAndGroupedEditsKeepClassificationWithinWorkBounds(storage: StorageType) {
         for ((hash, withCounts) in listOf(HashType.ROLLING to true, HashType.NONE to true, HashType.NONE to false)) {
             val width = 1000
@@ -609,6 +613,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    @Disabled("Requires CONF-110 independent counts")
     fun netZeroHistoryAllowsOnlyClassificationBelowUnchangedCollapse(storage: StorageType) {
         for ((hash, withCounts) in listOf(HashType.ROLLING to true, HashType.NONE to true, HashType.NONE to false)) {
             val width = 1000

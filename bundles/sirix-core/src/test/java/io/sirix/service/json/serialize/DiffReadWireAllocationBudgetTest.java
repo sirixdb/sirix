@@ -1,18 +1,17 @@
 package io.sirix.service.json.serialize;
 
-import com.sun.management.ThreadMXBean;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** REST-303/305/309: a diff value has the plain read's JSON escaping, without per-value scratch. */
 @Isolated
@@ -20,8 +19,6 @@ final class DiffReadWireAllocationBudgetTest {
   private static final String[] VALUES = {"plain", "a\"b\\c/d\b\f\n\r\t\u0000\u001F", "\u007F\u0080\u009F\u00A0\u00BF",
       "\u2000\u2030\u20FF\u2100\u2FFF", "é€中😀/\u2028"};
   private static final byte[][] UTF8 = new byte[VALUES.length][];
-  private static volatile String allocationWitness;
-  private static volatile long byteWitness;
 
   static {
     for (int i = 0; i < VALUES.length; i++) {
@@ -48,40 +45,28 @@ final class DiffReadWireAllocationBudgetTest {
   }
 
   @Test
-  void repeatedEscapedUtf8ValuesAllocateNoScratchBeyondOutput() throws IOException {
-    final var platform = ManagementFactory.getThreadMXBean();
-    assumeTrue(platform instanceof ThreadMXBean);
-    final var bean = (ThreadMXBean) platform;
-    assumeTrue(bean.isThreadAllocatedMemorySupported());
-    if (!bean.isThreadAllocatedMemoryEnabled()) {
-      bean.setThreadAllocatedMemoryEnabled(true);
-    }
-    final long thread = Thread.currentThread().threadId();
+  void repeatedEscapedUtf8ValuesAllocateNoScratchBeyondOutput() throws Exception {
     final var target = new CountingOutput();
     final var writer = new DiffReadJsonWriter(target, false);
     writer.array();
-    long actual = 0;
-    long witness = 0;
-    // Warm the same call sites that the measurement uses; the output target has no growth.
-    for (int pass = 0; pass < 9; pass++) {
-      actual = 0;
-      witness = 0;
-      for (int i = 0; i < 16_384; i++) {
-        final byte[] bytes = UTF8[i % UTF8.length];
-        final long before = bean.getThreadAllocatedBytes(thread);
-        writer.string(bytes);
-        actual += bean.getThreadAllocatedBytes(thread) - before;
-        final long control = bean.getThreadAllocatedBytes(thread);
-        allocationWitness = StringValue.escape(new String(bytes, StandardCharsets.UTF_8));
-        witness += bean.getThreadAllocatedBytes(thread) - control;
-      }
-    }
+    final var windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "diff UTF-8 value output", 16_384,
+        3, (operations, plantedObjects) -> {
+          final long before = target.count;
+          for (int i = 0; i < operations; i++) {
+            writer.string(UTF8[i % UTF8.length]);
+            if (i < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+          }
+          writer.flush();
+          return target.count - before;
+        });
     writer.endArray();
     writer.flush();
-    byteWitness = target.sum;
-    assertTrue(target.count > 0 && byteWitness != 0, "the measured writer must emit real bytes");
-    assertTrue(witness > 0, "materializing an escaped String must allocate");
-    assertEquals(0, actual, "one more escaped diff value must not allocate scratch");
+    for (int i = 0; i < windows.results().length; i++) {
+      assertTrue(windows.results()[i] > 0, "each measured window must emit real bytes");
+    }
+    assertTrue(target.sum != 0, "the measured writer must emit nonzero bytes");
   }
 
   private static final class CountingOutput extends OutputStream {

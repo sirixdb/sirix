@@ -90,11 +90,18 @@ is allocation-free.
 
 ## Verification
 
+This delivery exposes all three sources for the currently persisted hash/count
+configurations. The independent descendant-count option (CONF-110), revised
+side-qualified range/count-reuse conformance suite and measured REST-311
+acceptance remain follow-up gates; do not treat the partial evidence as a
+timed or full conformance verdict.
+
+
 - `DiffReadFixedPositionRunWorkBudgetTest` compares 1,000 and 10,000
   heterogeneous-subtree fixtures with the same fixed-position changes.
 - `DiffReadWireAllocationBudgetTest` asserts identical ordinary lexical escaping
-  and zero warmed per-value writer scratch, with a materializing positive
-  control. The HTTP allocation test separately measures the marginal cost of
+  and zero warmed per-value writer scratch, using the CONV-306 instrument with its planted-allocation
+  controls. The HTTP allocation test separately measures the marginal cost of
   one additional collapsed child on both storage backends.
 - `DiffReadWorkObservationAllocationTest` distinguishes both revisions for the
   same key and asserts no revision lookups or tracing allocation for unobserved
