@@ -1,0 +1,311 @@
+package io.sirix.service.json.serialize;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.io.StorageType;
+import io.sirix.service.json.shredder.JsonShredder;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Builds revision histories, calls the core diff-read boundary and inspects both the response and
+ * the fixture. Every oracle here walks the stored nodes itself; none of them reads a stored count.
+ */
+abstract class CoreDiffReadFixture {
+  @TempDir
+  Path directory;
+
+  Path databasePath() {
+    return directory.resolve("db");
+  }
+
+  Path operations(final String resource) {
+    return databasePath().resolve("resources").resolve(resource).resolve("update-operations");
+  }
+
+  /**
+   * Shreds {@code initial} as revision one and then applies {@code edits}, which commit whenever they
+   * need a further revision.
+   */
+  void history(final String resource, final HashType hash, final boolean storeChildCount, final String initial,
+      final Consumer<JsonNodeTrx> edits) {
+    if (!Files.exists(databasePath())) {
+      Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
+    }
+    try (var database = Databases.openJsonDatabase(databasePath())) {
+      database.createResource(ResourceConfiguration.newBuilder(resource)
+                                                   .hashKind(hash)
+                                                   .storeDiffs(true)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .storeChildCount(storeChildCount)
+                                                   .build());
+      try (var session = database.beginResourceSession(resource); var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(initial), JsonNodeTrx.Commit.NO);
+        writer.commit();
+        edits.accept(writer);
+      }
+    }
+  }
+
+  /** Follows physical child links, independent of the serialized encoding and of key assignment. */
+  static long at(final JsonNodeTrx writer, final int... path) {
+    writer.moveToDocumentRoot();
+    assertTrue(writer.moveToFirstChild());
+    for (final int index : path) {
+      assertTrue(writer.moveToFirstChild());
+      for (int step = 0; step < index; step++) {
+        assertTrue(writer.moveToRightSibling());
+      }
+    }
+    return writer.getNodeKey();
+  }
+
+  /** The child keys of one node in one revision, in document order. */
+  List<Long> childList(final String resource, final int revision, final long key) {
+    return inspect(resource, revision, reader -> {
+      assertTrue(reader.moveTo(key));
+      final List<Long> children = new ArrayList<>();
+      if (reader.moveToFirstChild()) {
+        do {
+          children.add(reader.getNodeKey());
+        } while (reader.moveToRightSibling());
+      }
+      return List.copyOf(children);
+    });
+  }
+
+  /** Every key strictly below one node in one revision. */
+  Set<Long> below(final String resource, final int revision, final long key) {
+    final Set<Long> keys = new LinkedHashSet<>();
+    for (final long child : childList(resource, revision, key)) {
+      keys.add(child);
+      keys.addAll(below(resource, revision, child));
+    }
+    return keys;
+  }
+
+  /** The number of records of one subtree, itself included. */
+  int subtreeSize(final String resource, final int revision, final long key) {
+    return 1 + below(resource, revision, key).size();
+  }
+
+  private <T> T inspect(final String resource, final int revision, final Function<JsonNodeReadOnlyTrx, T> query) {
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession(resource);
+        var reader = session.beginNodeReadOnlyTrx(revision)) {
+      return query.apply(reader);
+    }
+  }
+
+  /** The recorded {@code diffs} arrays of every commit of the span, in revision order. */
+  List<JsonArray> steps(final String resource, final int oldRevision, final int newRevision) {
+    final List<JsonArray> composed = new ArrayList<>();
+    for (int revision = oldRevision; revision < newRevision; revision++) {
+      final Path file = operations(resource).resolve("diffFromRev" + revision + "toRev" + (revision + 1) + ".json");
+      try {
+        final JsonObject recorded =
+            JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+        composed.add(recorded.getAsJsonArray("diffs"));
+      } catch (final IOException unreadable) {
+        throw new UncheckedIOException(unreadable);
+      }
+    }
+    return composed;
+  }
+
+  /**
+   * Serializes one request and reconciles the observed purposes with the total, as REST-309 requires:
+   * every positioning is attributed once to the purpose it really served.
+   */
+  CoreDiffRead.Response read(final String resource, final int oldRevision, final int newRevision,
+      final CoreDiffRead.Request request) {
+    final CoreDiffRead.Response response = call(resource, oldRevision, newRevision, request);
+    final CoreDiffRead.Observed work = response.work();
+    assertTrue(work.reads() > 0, "inactive record counter");
+    assertEquals(0, work.unattributed(), "every positioning carries its real purpose");
+    long attributed = 0;
+    for (final Map.Entry<CoreDiffRead.Purpose, Map<Long, Long>> purpose : work.byPurpose().entrySet()) {
+      for (final Map.Entry<Long, Long> counted : purpose.getValue().entrySet()) {
+        assertTrue(counted.getValue() > 0, "invalid " + purpose.getKey() + " counter for " + counted.getKey());
+        attributed += counted.getValue();
+      }
+    }
+    assertEquals(work.reads(), attributed, "the purposes partition every record read");
+    return response;
+  }
+
+  /** Serializes one request without the reconciliation, for cancelled and refused calls. */
+  CoreDiffRead.Response call(final String resource, final int oldRevision, final int newRevision,
+      final CoreDiffRead.Request request) {
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession(resource);
+        var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
+        var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
+      return CoreDiffRead.serialize(oldReader, newReader, "db", resource, request);
+    }
+  }
+
+  /**
+   * Serializes one request that may be cancelled and leaves the readers to be closed here, as the
+   * boundary requires of its caller. The attempt reports the bytes written, the work and the throw.
+   */
+  CoreDiffRead.Attempt attempt(final String resource, final int oldRevision, final int newRevision,
+      final CoreDiffRead.Request request) {
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession(resource);
+        var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
+        var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
+      final CoreDiffRead.Attempt attempt = CoreDiffRead.attempt(oldReader, newReader, "db", resource, request);
+      // The caller owns both readers: a cancelled call leaves them usable until it closes them.
+      assertTrue(oldReader.moveToDocumentRoot());
+      assertTrue(newReader.moveToDocumentRoot());
+      return attempt;
+    }
+  }
+
+  /** Every file of the database by relative path, for the "wrote no file" rule of REST-310. */
+  Set<String> fileNames() {
+    final Set<String> names = new TreeSet<>();
+    try (var paths = Files.walk(databasePath())) {
+      paths.filter(Files::isRegularFile).forEach(file -> names.add(databasePath().relativize(file).toString()));
+    } catch (final IOException unreadable) {
+      throw new UncheckedIOException(unreadable);
+    }
+    return names;
+  }
+
+  /** The recorded update-operations files of one resource, by name, with their contents. */
+  Map<String, String> recorded(final String resource) {
+    final Map<String, String> contents = new TreeMap<>();
+    if (!Files.exists(operations(resource))) {
+      return contents;
+    }
+    try (var paths = Files.list(operations(resource))) {
+      paths.filter(Files::isRegularFile).forEach(file -> {
+        try {
+          contents.put(file.getFileName().toString(), Files.readString(file, StandardCharsets.UTF_8));
+        } catch (final IOException unreadable) {
+          throw new UncheckedIOException(unreadable);
+        }
+      });
+    } catch (final IOException unreadable) {
+      throw new UncheckedIOException(unreadable);
+    }
+    return contents;
+  }
+
+  static JsonObject meta(final JsonObject record) {
+    return record.getAsJsonObject("metadata");
+  }
+
+  static JsonObject diff(final JsonObject response) {
+    return response.getAsJsonObject("diff");
+  }
+
+  static long key(final JsonObject record) {
+    return meta(record).get("nodeKey").getAsLong();
+  }
+
+  static String change(final JsonObject record) {
+    return meta(record).get("change").getAsString();
+  }
+
+  static List<JsonObject> children(final JsonObject record) {
+    final JsonElement value = record.get("value");
+    if (value == null || !value.isJsonArray()) {
+      return List.of();
+    }
+    final List<JsonObject> records = new ArrayList<>();
+    for (final JsonElement element : value.getAsJsonArray()) {
+      records.add(element.getAsJsonObject());
+    }
+    return List.copyOf(records);
+  }
+
+  static List<Long> keys(final List<JsonObject> records) {
+    return records.stream().map(CoreDiffReadFixture::key).toList();
+  }
+
+  static List<String> changes(final List<JsonObject> records) {
+    return records.stream().map(CoreDiffReadFixture::change).toList();
+  }
+
+  static JsonObject counts(final int inserted, final int updated, final int deleted, final int replaced) {
+    final JsonObject expected = new JsonObject();
+    expected.addProperty("inserted", inserted);
+    expected.addProperty("updated", updated);
+    expected.addProperty("deleted", deleted);
+    expected.addProperty("replaced", replaced);
+    return expected;
+  }
+
+  static JsonObject childRange(final long first, final String firstSide, final long last, final String lastSide) {
+    final JsonObject expected = new JsonObject();
+    expected.addProperty("firstChildKey", first);
+    expected.addProperty("firstChildSide", firstSide);
+    expected.addProperty("lastChildKey", last);
+    expected.addProperty("lastChildSide", lastSide);
+    return expected;
+  }
+
+  /** Asserts the named fields, each given as a name followed by its expected value. */
+  static void assertFields(final JsonObject object, final Object... nameThenValue) {
+    assertEquals(0, nameThenValue.length % 2, "every field needs its expected value");
+    for (int index = 0; index < nameThenValue.length; index += 2) {
+      final String name = (String) nameThenValue[index];
+      final Object expected = nameThenValue[index + 1];
+      assertTrue(object.has(name), "missing " + name + " in " + object);
+      final JsonElement actual = object.get(name);
+      switch (expected) {
+        case null -> assertEquals(JsonNull.INSTANCE, actual, name);
+        case Number number -> {
+          assertTrue(actual.isJsonPrimitive() && actual.getAsJsonPrimitive().isNumber(),
+              name + " must be a number: " + actual);
+          assertEquals(number.longValue(), actual.getAsLong(), name);
+        }
+        case Boolean flag -> assertEquals(new JsonPrimitive(flag), actual, name);
+        case String text -> assertEquals(new JsonPrimitive(text), actual, name);
+        default -> assertEquals(expected, actual, name);
+      }
+    }
+  }
+
+  static void assertAbsent(final JsonObject object, final String... names) {
+    for (final String name : names) {
+      assertFalse(object.has(name), name + " in " + object);
+    }
+  }
+
+  static void assertUntouched(final CoreDiffRead.Observed work, final Collection<Long> keys, final String message) {
+    assertEquals(0, work.positionsOn(keys), message);
+  }
+}
