@@ -18,7 +18,7 @@
   update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
 
 - Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
-  (all requirements are proposed, and no product behaviour changes with this entry):
+  (see the REST chapter for current implementation and conformance status):
   - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
     the existing read with full metadata, its refusals, the `diff` member and the unchanged flat
     `/diff`.
@@ -52,19 +52,6 @@
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
     favours accumulation only on a CONV-302 improvement verdict.
-- Add [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) for the interim node-hash
-  precondition: an update or node delete on a hashed resource without `If-Match` or `ETag` is a 400,
-  not a 500. Update the REST-204 and REST-211 gap notes that recorded the 500.
-- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence) for JSON
-  member renames after another edit in the same transaction, including identity and historical reads.
-
-- Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
-  update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
-- Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for
-  `BitemporalLoaderBudgetTest` only: its exact-zero budgets are measured in a JVM without a
-  top-tier compiler, check that precondition, assert every window after a declared warm-up at
-  two sizes, and carry a single-object and a per-operation control. Broader adoption is a
-  recommendation; a repository-wide requirement would be a separate proposal.
 - Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
   allocation budget in the repository. That requirement owns the shared instrument's measurement
   contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and
