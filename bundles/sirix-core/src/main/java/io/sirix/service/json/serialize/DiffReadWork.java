@@ -1,5 +1,6 @@
 package io.sirix.service.json.serialize;
 
+import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 
 import java.util.Objects;
@@ -24,6 +25,11 @@ public final class DiffReadWork {
 
     default void recordRead(long key, Purpose purpose) {
       recordRead(key);
+    }
+
+    /** The committed revision identifies the side, even when a key occurs at both endpoints. */
+    default void recordRead(long key, Purpose purpose, int revision) {
+      recordRead(key, purpose);
     }
 
     default void plainSerializationStarted() {}
@@ -60,16 +66,16 @@ public final class DiffReadWork {
     }
   }
 
-  public void position(final long key) {
-    position(key, Purpose.CLASSIFICATION);
+  public void position(final long key, final NodeReadOnlyTrx reader) {
+    position(key, Purpose.CLASSIFICATION, reader);
   }
 
-  public void position(final long key, final Purpose purpose) {
+  public void position(final long key, final Purpose purpose, final NodeReadOnlyTrx reader) {
     if ((positions++ & 1023) == 0) {
       check();
     }
     if (observer != null) {
-      observer.recordRead(key, purpose);
+      observer.recordRead(key, purpose, reader.getRevisionNumber());
     }
   }
 

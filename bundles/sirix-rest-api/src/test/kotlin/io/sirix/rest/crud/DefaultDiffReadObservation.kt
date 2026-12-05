@@ -89,6 +89,7 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
         private val purposes = EnumMap<DiffReadObservation.ReadPurpose, MutableMap<Long, Long>>(
             DiffReadObservation.ReadPurpose::class.java
         ).apply { for (purpose in DiffReadObservation.ReadPurpose.entries) put(purpose, HashMap()) }
+        private val byRevision = HashMap<Int, MutableMap<DiffReadObservation.ReadPurpose, MutableMap<Long, Long>>>()
         private var plain = false
         private val files = HashMap<String, Int>()
         private val absent = ArrayList<Int>()
@@ -123,11 +124,18 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
             plain = true
         }
 
-        override fun recordRead(key: Long, purpose: DiffReadWork.Purpose) = trace {
+        override fun recordRead(key: Long, purpose: DiffReadWork.Purpose, revision: Int) = trace {
             reads++
             positions[key] = (positions[key] ?: 0L) + 1
-            val attributed = purposes.getValue(DiffReadObservation.ReadPurpose.valueOf(purpose.name))
+            val readPurpose = DiffReadObservation.ReadPurpose.valueOf(purpose.name)
+            val attributed = purposes.getValue(readPurpose)
             attributed[key] = (attributed[key] ?: 0L) + 1
+            val onRevision = byRevision.getOrPut(revision) {
+                EnumMap<DiffReadObservation.ReadPurpose, MutableMap<Long, Long>>(
+                    DiffReadObservation.ReadPurpose::class.java
+                ).apply { for (kind in DiffReadObservation.ReadPurpose.entries) put(kind, HashMap()) }
+            }.getValue(readPurpose)
+            onRevision[key] = (onRevision[key] ?: 0L) + 1
         }
 
         override fun comparisonStarted() {
@@ -166,7 +174,8 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
 
         override fun snapshot(): DiffReadObservation.Counters = synchronized(lock) {
             DiffReadObservation.Counters(reads, positions.toMap(), purposes.mapValues { it.value.toMap() },
-                files.toMap(), absent.toList(), if (plain) 0 else reads, allocated, readers, writes, compared, atClose)
+                files.toMap(), absent.toList(), if (plain) 0 else reads, allocated, readers, writes, compared, atClose,
+                byRevision.mapValues { entry -> entry.value.mapValues { it.value.toMap() } })
         }
 
         override fun close() {

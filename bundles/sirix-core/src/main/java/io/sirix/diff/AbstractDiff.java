@@ -304,35 +304,35 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
 
   private boolean moveTo(final R reader, final long key) {
     if (requestWork != null) {
-      requestWork.position(key);
+      requestWork.position(key, reader);
     }
     return reader.moveTo(key);
   }
 
   private boolean moveToFirstChild(final R reader) {
     if (requestWork != null) {
-      requestWork.position(reader.getFirstChildKey());
+      requestWork.position(reader.getFirstChildKey(), reader);
     }
     return reader.moveToFirstChild();
   }
 
   private boolean moveToRightSibling(final R reader) {
     if (requestWork != null) {
-      requestWork.position(reader.getRightSiblingKey());
+      requestWork.position(reader.getRightSiblingKey(), reader);
     }
     return reader.moveToRightSibling();
   }
 
   private boolean moveToParent(final R reader) {
     if (requestWork != null) {
-      requestWork.position(reader.getParentKey());
+      requestWork.position(reader.getParentKey(), reader);
     }
     return reader.moveToParent();
   }
 
   private boolean moveToDocumentRoot(final R reader) {
     if (requestWork != null) {
-      requestWork.position(0);
+      requestWork.position(0, reader);
     }
     return reader.moveToDocumentRoot();
   }
