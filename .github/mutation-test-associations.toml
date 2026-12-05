@@ -497,7 +497,7 @@ tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadJsonWriter"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadPageCandidates"
@@ -521,7 +521,7 @@ tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonOutputSink"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest"]
 
 [[association]]
 class = "io.sirix.node.json.NumberNode"

@@ -8,7 +8,8 @@ import java.util.Arrays;
 /** Small streaming writer with reusable integer and nesting scratch. */
 final class DiffReadJsonWriter {
   private static final String HEX = "0123456789abcdef";
-  private final JsonOutputSink out;
+  private static final String UNICODE_HEX = "0123456789ABCDEF";
+  private final JsonOutputSink.Utf8OutputSink out;
   private final boolean pretty;
   private final char[] digits = new char[20];
   private boolean[] first = new boolean[32];
@@ -73,8 +74,95 @@ final class DiffReadJsonWriter {
   void string(final byte[] value) throws IOException {
     beforeValue();
     if (!out.tryEmitQuoted(value)) {
-      quote(StringValue.escape(new String(value, StandardCharsets.UTF_8)));
+      // API-produced UTF-8 is well formed. Keep the plain read's replacement
+      // behavior for malformed input on the cold fallback, but do not build
+      // decoded/escaped Strings for legitimate values.
+      if (wellFormedUtf8(value)) {
+        quotedEscapedUtf8(value);
+      } else {
+        quote(StringValue.escape(new String(value, StandardCharsets.UTF_8)));
+      }
     }
+  }
+
+  private void quotedEscapedUtf8(final byte[] value) throws IOException {
+    out.ascii('"');
+    int start = 0;
+    for (int i = 0; i < value.length; i++) {
+      final int lead = value[i] & 0xff;
+      final int point;
+      final int width;
+      if (lead < 0x20 || lead == '"' || lead == '\\' || lead == '/') {
+        point = lead;
+        width = 1;
+      } else if (lead == 0xc2 && (value[i + 1] & 0xff) <= 0x9f) {
+        point = value[i + 1] & 0xff;
+        width = 2;
+      } else if (lead == 0xe2 && (value[i + 1] & 0xff) <= 0x83) {
+        point = 0x2000 | ((value[i + 1] & 0x3f) << 6) | (value[i + 2] & 0x3f);
+        width = 3;
+      } else {
+        continue;
+      }
+      out.utf8(value, start, i - start);
+      escaped(point);
+      i += width - 1;
+      start = i + 1;
+    }
+    out.utf8(value, start, value.length - start);
+    out.ascii('"');
+  }
+
+  /** Match StringValue.escape's exact JSON wire spelling, not just its decoded value. */
+  private void escaped(final int point) throws IOException {
+    out.ascii('\\');
+    switch (point) {
+      case '"', '\\', '/' -> out.ascii((char) point);
+      case 8 -> out.ascii('b');
+      case 12 -> out.ascii('f');
+      case 10 -> out.ascii('n');
+      case 13 -> out.ascii('r');
+      case 9 -> out.ascii('t');
+      default -> {
+        out.ascii('u');
+        for (int shift = 12; shift >= 0; shift -= 4) {
+          out.ascii(UNICODE_HEX.charAt((point >>> shift) & 15));
+        }
+      }
+    }
+  }
+
+  private static boolean wellFormedUtf8(final byte[] value) {
+    for (int i = 0; i < value.length;) {
+      final int lead = value[i++] & 0xff;
+      if (lead < 0x80) {
+        continue;
+      }
+      final int remaining;
+      if (lead >= 0xc2 && lead <= 0xdf) {
+        remaining = 1;
+      } else if (lead >= 0xe0 && lead <= 0xef) {
+        remaining = 2;
+      } else if (lead >= 0xf0 && lead <= 0xf4) {
+        remaining = 3;
+      } else {
+        return false;
+      }
+      if (remaining > value.length - i) {
+        return false;
+      }
+      final int second = value[i] & 0xff;
+      if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second > 0x9f) || (lead == 0xf0 && second < 0x90)
+          || (lead == 0xf4 && second > 0x8f)) {
+        return false;
+      }
+      for (int j = 0; j < remaining; j++) {
+        if ((value[i++] & 0xc0) != 0x80) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   void number(final long value) throws IOException {
