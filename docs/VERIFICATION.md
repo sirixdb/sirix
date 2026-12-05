@@ -669,7 +669,11 @@ failure. The job executes nothing from a manifest; cheap commands are re-run by 
 the operator's machine - it executes the commands the manifest names, so run it only where you
 would build the change itself - and timed runs are never re-run, only compared by commit and, where the
 ledger is readable, against its run row. Both scripts fail closed (exit 2) on input they cannot
-judge. Their tests run in the `Python mutation tooling` lane, and both are mutation-tested with
+judge, and treat their command line as untrusted
+([CONV-309](../spec/CONV-conventions.md#conv-309--command-line-input-of-the-evidence-scripts)): a
+revision must be a commit ID or an allow-listed ref name and reaches git after `--end-of-options`, a
+manifest must lie inside the repository, and a ledger inside the repository or the ledger state
+directory `${XDG_STATE_HOME:-$HOME/.local/state}/sirix-bench/`, each judged after links resolve. Their tests run in the `Python mutation tooling` lane, and both are mutation-tested with
 mutmut; the record is
 [`MUTATION_DISPOSITIONS_EVIDENCE.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md).
 The workflow for contributors is in

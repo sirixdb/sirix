@@ -23,20 +23,21 @@ import subprocess
 import sys
 from xml.etree import ElementTree
 
+# A sibling script, found through the path inserted here.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import evidence_manifest  # noqa: E402  (a sibling script, found through the path above)
+import evidence_manifest  # noqa: E402
 from evidence_manifest import EvidenceError  # noqa: E402
 
 LIMITER_VARIABLE = 'SIRIX_BUILD_LIMITER'
 TASK = re.compile(r':([a-z][a-z0-9-]*):([a-z][A-Za-z0-9]*)')
 FILTER = re.compile(r'[A-Za-z_$*][A-Za-z0-9_$.*]*')
 TIMED_WORDS = ('bench', 'jmh', 'perf', 'timed')
-HEAP = re.compile(r'[1-9][0-9]*[mg]')
+HEAP = re.compile(r'([1-9]\d*)([mg])', re.ASCII)
 PROJECT_DIRECTORY = re.compile(
     r"""project\(\s*['"]:([a-z][a-z0-9-]*)['"]\s*\)\.projectDir\s*=\s*file\(\s*['"]([^'"]+)['"]\s*\)""")
 INCLUDE = re.compile(r"""include\(\s*['"]:([a-z][a-z0-9-]*)['"]\s*\)""")
 TEST_SOURCE = ('src', 'test')
-PEEL = '^{commit}'
+PEEL = evidence_manifest.PEEL
 NO_RESULT = 'no-result'
 
 
@@ -225,17 +226,25 @@ def apply_base(root, base, head, written, removed):
         evidence_manifest.git(root, 'rm', '-q', '-f', '--ignore-unmatch', '--', *removed)
 
 
+def heap_size(value):
+    """The test JVM heap, rebuilt from its number and unit so that nothing else of the value
+    reaches the Gradle command line (CONV-309)."""
+    match = HEAP.fullmatch(value) if isinstance(value, str) else None
+    if match:
+        return '%d%s' % (int(match.group(1)), 'g' if match.group(2) == 'g' else 'm')
+    raise EvidenceError('--heap must be a size such as 2g or 1536m')
+
+
 def prove(root, base_ref, manifest_path, specifications, heap):
     target = evidence_manifest.manifest_target(root, manifest_path)
     tests = [parse_test(task, test_filter, project_directories(root))
              for task, test_filter in specifications]
-    if HEAP.fullmatch(heap) is None:
-        raise EvidenceError('--heap must be a size such as 2g or 1536m')
-    if base_ref.startswith('-') or not base_ref.strip():
-        raise EvidenceError('--base must name a ref or a commit')
+    heap = heap_size(heap)
+    base_ref = evidence_manifest.require_revision(base_ref, '--base')
     evidence_manifest.require_clean(root, 'the fail-before proof')
     head = evidence_manifest.head_commit(root)
-    base = evidence_manifest.git(root, 'merge-base', base_ref, head).strip()
+    base = evidence_manifest.git(root, 'merge-base', evidence_manifest.END_OF_OPTIONS, base_ref,
+                                 head).strip()
     if base == head:
         raise EvidenceError('the merge base of %s is the head: there is no change to prove'
                             % base_ref)
@@ -243,7 +252,7 @@ def prove(root, base_ref, manifest_path, specifications, heap):
     if not written and not removed:
         raise EvidenceError('the change touches no test source (a path under src/test): there '
                             'is no regression test to prove')
-    existing = evidence_manifest.load_manifest(target) if target.exists() else None
+    existing = evidence_manifest.read_manifest(target) if target.exists() else None
     origin = starting_point(root)
     head_outcomes = [run_arm(root, test, heap) for test in tests]
     base_outcomes = [None] * len(tests)

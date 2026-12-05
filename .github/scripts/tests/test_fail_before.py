@@ -460,7 +460,7 @@ class LimiterTest(ProofRepository):
 
     def test_a_malformed_heap_is_refused(self):
         self.fix({'a.BugTest': 'expect: fixed\n'})
-        for heap in ('2G', '0g', '2', 'lots'):
+        for heap in ('2G', '0g', '2', 'lots', '\u0663g', '2g ', '2g,-Xmx9g'):
             with self.subTest(heap=heap):
                 status, output = self.prove((':core:test', 'a.BugTest'), extra=['--heap', heap])
                 self.assertEqual(2, status, output)
@@ -489,13 +489,14 @@ class FailClosedTest(ProofRepository):
 
     def test_a_base_that_looks_like_an_option_is_refused(self):
         self.fix({'a.BugTest': 'expect: fixed\n'})
-        for base in ('--all', ' '):
+        for base in ('--all', ' ', '-x', 'main~1', 'a..b'):
             with self.subTest(base=base):
                 status, output = run_main(fail_before, self.repository.root, '--base=' + base,
                                           '--manifest', self.manifest(),
                                           '--test', ':core:test', 'a.BugTest')
                 self.assertEqual(2, status, output)
-                self.assertIn('--base must name a ref', output)
+                self.assertIn('--base must be a hexadecimal commit ID or a ref name', output)
+        self.assertEqual([], self.runs())
         self.assertEqual([], self.runs())
 
     def test_a_test_source_named_like_a_glob_is_applied_literally(self):

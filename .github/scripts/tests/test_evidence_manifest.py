@@ -7,8 +7,10 @@ the history of this one.
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -22,6 +24,14 @@ class RepositoryTest(unittest.TestCase):
     def setUp(self):
         self.repository = Repository()
         self.addCleanup(self.repository.close)
+        # Each test has its own state home, so the operator's ledger directory is never read.
+        self.state_home = Path(tempfile.mkdtemp(prefix='evidence-state-'))
+        self.addCleanup(shutil.rmtree, str(self.state_home), True)
+        self.state = self.state_home / 'sirix-bench'
+        self.state.mkdir()
+        environment = patch.dict(os.environ, {evidence.STATE_VARIABLE: str(self.state_home)})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.repository.write('README.md', 'fixture\n')
         self.repository.write('core/src/main/java/a/B.java', 'class B { int x = 1; }\n')
         self.base = self.repository.commit('base')
@@ -482,11 +492,9 @@ class LedgerEntryTest(RepositoryTest):
         row = {'schema': 1, 'kind': 'run', 'run': self.RUN,
                'arms': {arm: {'commit': commit, 'dirty': dirty}}}
         self.ledgers = getattr(self, 'ledgers', 0) + 1
-        path = self.repository.root.parent / ('%s-ledger-%d.jsonl' % (self.repository.root.name,
-                                                                       self.ledgers))
+        path = self.state / ('ledger-%d.jsonl' % self.ledgers)
         path.write_text(extra + json.dumps({'kind': 'measurement', 'run': self.RUN}) + '\n' +
                         json.dumps(row) + '\n', encoding='utf-8')
-        self.addCleanup(path.unlink)
         return str(path)
 
     def manifest_at_head(self, commit):
@@ -556,9 +564,8 @@ class LedgerEntryTest(RepositoryTest):
 
     def test_a_ledger_that_is_not_utf8_fails_closed(self):
         self.manifest_at_head(self.base)
-        path = self.repository.root.parent / (self.repository.root.name + '-binary.jsonl')
+        path = self.state / 'binary.jsonl'
         path.write_bytes(b'{"kind": "run", "run": "\xff"}\n')
-        self.addCleanup(path.unlink)
         status, output = self.check('--base-sha', self.base, '--ledger', str(path))
         self.assertEqual(2, status, output)
         self.assertIn('is not valid UTF-8', output)
@@ -739,8 +746,13 @@ class RecordTest(RepositoryTest):
         self.assertEqual(expected + '\n', Path(self.manifest_path()).read_text())
 
     def test_record_refuses_a_manifest_outside_the_evidence_directory(self):
-        for path in (str(self.repository.root / 'evidence.json'),
-                     self.manifest_path('12.json'), self.manifest_path('Change.json')):
+        outside = str(self.repository.root / 'evidence.json')
+        status, output = run_main(evidence, self.repository.root, 'record',
+                                  '--manifest', outside, '--id', 'unit', '--', 'true')
+        self.assertEqual(2, status, output)
+        self.assertIn('manifest %s resolves to' % outside, output)
+        for path in (self.manifest_path('12.json'), self.manifest_path('Change.json'),
+                     self.manifest_path('nested/change.json')):
             with self.subTest(path=path):
                 status, output = run_main(evidence, self.repository.root, 'record',
                                           '--manifest', path, '--id', 'unit', '--', 'true')
@@ -770,11 +782,10 @@ class RecordTest(RepositoryTest):
                       % self.base, output)
 
     def test_record_ledger_checks_the_row_when_a_ledger_is_named(self):
-        ledger = self.repository.root.parent / (self.repository.root.name + '.jsonl')
+        ledger = self.state / 'ledger.jsonl'
         ledger.write_text(json.dumps({'kind': 'run', 'run': '20261123T101500Z-0123abcd',
                                       'arms': {'candidate': {'commit': 'c' * 40,
                                                              'dirty': False}}}) + '\n')
-        self.addCleanup(ledger.unlink)
         status, output = run_main(evidence, self.repository.root, 'record-ledger', '--manifest',
                                   self.manifest_path(), '--id', 'gate', '--run',
                                   '20261123T101500Z-0123abcd', '--arm', 'candidate',
@@ -959,6 +970,153 @@ class FailClosedTest(RepositoryTest):
         self.assertIn('one of the arguments --base-sha --manifest is required', output)
         status, _ = self.check('--base-sha', self.base, '--manifest', 'x.json')
         self.assertEqual(2, status)
+
+
+class ConfinementTest(RepositoryTest):
+    """CONV-309: what may come from the command line - manifest and ledger paths inside their
+    allowed roots, links resolved first, and revisions that git cannot read as options."""
+
+    def outside(self, name):
+        directory = Path(tempfile.mkdtemp(prefix='evidence-outside-'))
+        self.addCleanup(shutil.rmtree, str(directory), True)
+        return directory / name
+
+    def manifest_file(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(evidence.manifest_text({'schema': 1,
+                                                'entries': [command_entry(self.base)]}))
+        return path
+
+    def ledger_file(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'kind': 'run', 'run': LedgerEntryTest.RUN, 'arms': {
+            'candidate': {'commit': self.base, 'dirty': False}}}) + '\n')
+        return path
+
+    def judge_manifest(self, path):
+        return self.check('--manifest', str(path))
+
+    def judge_ledger(self, path):
+        self.repository.manifest('gate.json', [ledger_entry(self.base, run=LedgerEntryTest.RUN)])
+        self.repository.commit('manifest')
+        return self.check('--base-sha', self.base, '--ledger', str(path))
+
+    def assert_refused(self, result, what, path):
+        status, output = result
+        self.assertEqual(2, status, output)
+        self.assertIn('%s %s resolves to %s, which is outside' % (what, path,
+                                                                 os.path.realpath(path)), output)
+
+    def test_a_manifest_inside_the_repository_is_read(self):
+        path = self.manifest_file(self.repository.root / 'notes' / 'm.json')
+        status, output = self.judge_manifest(path)
+        self.assertEqual(0, status, output)
+        self.assertIn('m.json:unit: fresh', output)
+
+    def test_a_manifest_outside_the_repository_is_refused(self):
+        path = self.manifest_file(self.outside('m.json'))
+        self.assert_refused(self.judge_manifest(path), 'manifest', path)
+
+    def test_a_manifest_that_escapes_by_dot_dot_is_refused(self):
+        outside = self.manifest_file(self.outside('m.json'))
+        path = self.repository.root / '..' / outside.parent.name / 'm.json'
+        self.assertTrue(path.exists())
+        self.assert_refused(self.judge_manifest(path), 'manifest', path)
+
+    def test_a_link_inside_the_repository_is_judged_by_its_target(self):
+        target = self.manifest_file(self.outside('m.json'))
+        escaping = self.repository.root / 'escape.json'
+        os.symlink(str(target), str(escaping))
+        self.assert_refused(self.judge_manifest(escaping), 'manifest', escaping)
+        inner = self.manifest_file(self.repository.root / 'notes' / 'inner.json')
+        staying = self.repository.root / 'stay.json'
+        os.symlink(str(inner), str(staying))
+        status, output = self.judge_manifest(staying)
+        self.assertEqual(0, status, output)
+
+    def test_a_ledger_inside_the_repository_is_read(self):
+        # An untracked ledger in the working tree, as an operator's checkout would hold it.
+        (self.repository.root / '.git' / 'info' / 'exclude').write_text('bench/\n')
+        path = self.ledger_file(self.repository.root / 'bench' / 'ledger.jsonl')
+        status, output = self.judge_ledger(path)
+        self.assertEqual(0, status, output)
+        self.assertNotIn('not read', output)
+
+    def test_a_ledger_in_the_state_directory_of_xdg_state_home_is_read(self):
+        path = self.ledger_file(self.state / 'ledger.jsonl')
+        status, output = self.judge_ledger(path)
+        self.assertEqual(0, status, output)
+
+    def test_without_xdg_state_home_the_state_directory_is_under_the_home(self):
+        home = self.outside('home')
+        path = self.ledger_file(home / '.local' / 'state' / 'sirix-bench' / 'ledger.jsonl')
+        for value in (None, 'relative/state'):
+            with self.subTest(xdg_state_home=value), patch.dict(os.environ, {'HOME': str(home)}):
+                if value is None:
+                    os.environ.pop(evidence.STATE_VARIABLE, None)
+                else:
+                    os.environ[evidence.STATE_VARIABLE] = value
+                self.assertEqual([str(self.repository.root),
+                                  str(home / '.local' / 'state' / 'sirix-bench')],
+                                 evidence.ledger_roots(self.repository.root))
+                self.assertIn(LedgerEntryTest.RUN, evidence.load_ledger(self.repository.root,
+                                                                        str(path)))
+        self.assert_refused(self.judge_ledger(path), 'ledger', path)
+
+    def test_a_ledger_outside_both_roots_is_refused(self):
+        for path in (self.ledger_file(self.outside('ledger.jsonl')),
+                     self.ledger_file(self.state_home / 'ledger.jsonl'),
+                     self.ledger_file(self.state_home / 'sirix-bench-other' / 'ledger.jsonl')):
+            with self.subTest(path=path):
+                with self.assertRaises(evidence.EvidenceError) as raised:
+                    evidence.load_ledger(self.repository.root, str(path))
+                self.assertIn('ledger %s resolves to %s, which is outside %s and %s' % (
+                    path, os.path.realpath(path), self.repository.root, self.state),
+                    str(raised.exception))
+        path = self.ledger_file(self.outside('ledger.jsonl'))
+        self.assert_refused(self.judge_ledger(path), 'ledger', path)
+
+    def test_a_ledger_that_escapes_the_state_directory_is_refused(self):
+        outside = self.ledger_file(self.state_home / 'ledger.jsonl')
+        dotted = self.state / '..' / 'ledger.jsonl'
+        link = self.state / 'link.jsonl'
+        os.symlink(str(outside), str(link))
+        for path in (dotted, link):
+            with self.subTest(path=path), self.assertRaisesRegex(evidence.EvidenceError,
+                                                                 'which is outside'):
+                evidence.load_ledger(self.repository.root, str(path))
+
+    def test_record_ledger_reads_only_a_confined_ledger(self):
+        path = self.ledger_file(self.outside('ledger.jsonl'))
+        status, output = run_main(evidence, self.repository.root, 'record-ledger', '--manifest',
+                                  str(self.repository.root / '.github/evidence/g.json'),
+                                  '--id', 'gate', '--run', LedgerEntryTest.RUN, '--arm',
+                                  'candidate', '--commit', self.base, '--ledger', str(path))
+        self.assertEqual(2, status, output)
+        self.assertIn('which is outside', output)
+
+    def test_a_record_manifest_that_escapes_the_evidence_directory_is_refused(self):
+        outside = self.outside('change.json')
+        link = self.repository.root / '.github' / 'evidence' / 'change.json'
+        link.parent.mkdir(parents=True)
+        os.symlink(str(outside), str(link))
+        status, output = run_main(evidence, self.repository.root, 'record', '--manifest',
+                                  str(link), '--id', 'unit', '--', 'true')
+        self.assertEqual(2, status, output)
+        self.assertIn('which is outside', output)
+        self.assertFalse(outside.exists())
+
+    def test_revisions_from_the_command_line(self):
+        for value in ('main', 'origin/main', 'release/1.0', 'v1.2.3', 'fix-1_a', 'abcd',
+                      'a' * 40):
+            with self.subTest(accepted=value):
+                self.assertEqual(value, evidence.require_revision(value, '--base'))
+        for value in ('-x', '--all', '', ' ', 'a b', 'a..b', 'a//b', 'a/.b', '.a', 'a.',
+                      'a/', 'a.lock', 'a.lock/b', 'HEAD@{1}', 'main~1', 'main^', 'a:b', 'a*',
+                      None):
+            with self.subTest(refused=value), self.assertRaisesRegex(
+                    evidence.EvidenceError, '--base must be a hexadecimal commit ID or a ref'):
+                evidence.require_revision(value, '--base')
 
 
 class CommandLineTest(RepositoryTest):

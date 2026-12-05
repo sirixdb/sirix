@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check and the mechanical fail-before proof (CONV-307, CONV-308). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof and the command-line input both accept (CONV-307 to CONV-309). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
@@ -773,7 +773,7 @@ merge base of the base commit and the head; a manifest that is already on the ta
 history and is not judged again, and a pull request with none passes, saying so. A manifest named
 on the command line is judged whatever the range.
 
-**Ledger rows.** When a results ledger is named (`--ledger`, or `SIRIX_BENCH_LEDGER`), a `ledger`
+**Ledger rows.** When a results ledger is named (`--ledger`, or `SIRIX_BENCH_LEDGER`; where it may lie is CONV-309), a `ledger`
 entry MUST match a `run` row of that ledger with the same run ID whose arm `arm` records the entry's
 `commit` and `dirty: false`; a missing row or a different commit fails the check. Without a ledger
 the entry is judged by its commit alone, and the output says that the row was not read. Every
@@ -810,7 +810,7 @@ and a `fail-before` entry that does not prove (CONV-308) exit 1. Every judged en
 - **Evidence class:** code+test (local execution against a fixture repository with a stand-in Gradle wrapper; mutation results in [MUTATION_DISPOSITIONS_EVIDENCE.md](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md))
 - **Gap/note:** Added on 2026-12-05. [DEVELOPMENT.md](../docs/DEVELOPMENT.md#2-tests-are-derived-from-the-requirements-not-from-the-code) requires a bug fix's regression test to fail on `main` first; until now that run was attested in prose only. The proof applies every test source the change touches, so a regression test that shares its source set with a new feature's test, which does not compile without the feature, cannot be proven this way; such a change records the failing run as before. The script runs in the operator's checkout, not in CI, because it needs the build's JDK and a full Gradle run per arm.
 
-**Input.** The script takes a base commit (the target branch, as a ref or ID) and one or more named
+**Input.** The script takes a base commit (the target branch, as a ref or ID, in the forms CONV-309 allows) and one or more named
 regression tests. A test is a Gradle test task path `:<project>:<task>` and a test filter (the
 `--tests` syntax: a class, a method, or a pattern with `*`). The project MUST be one that
 `settings.gradle` includes. The task name MUST end in `test` or `Test`, and neither the project nor
@@ -860,6 +860,38 @@ and `proven` otherwise, in that order. It
 exits 0 when every test is proven, 1 otherwise, and 2 on refused input. The freshness check treats a
 `fail-before` entry whose `verdict` is not `proven`, or whose counts contradict its verdict, or whose
 `base` is not an ancestor of its `commit`, as a failure.
+
+### CONV-309 — Command-line input of the evidence scripts
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [evidence_manifest.py](../.github/scripts/evidence_manifest.py) `require_commit`, `require_revision`, `confined`, `ledger_roots`, `load_manifest`, `manifest_target`, `load_ledger`, and every git invocation; [fail_before.py](../.github/scripts/fail_before.py) `heap_size`, `prove`.
+- **Verified by:** [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`, `RecordTest`, `FailClosedTest`; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py) `FailClosedTest`, `LimiterTest`.
+- **Evidence class:** code+test (local execution; mutation results in [MUTATION_DISPOSITIONS_EVIDENCE.md](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md))
+- **Gap/note:** Added on 2026-12-05. The scripts of CONV-307 and CONV-308 are run by contributors and by automated agents, whose arguments are untrusted text: nothing from the command line may reach git as an option or name a file outside the places the evidence belongs. `git checkout` takes no `--end-of-options`; the script passes it only commit IDs that git itself printed, peeled.
+
+Values from the command line or from a manifest reach git and the file system only in these forms;
+anything else exits 2 naming the option and the value, before git runs.
+
+1. **Revisions.** `--base-sha`, `--head`, `--commit` and every commit of a manifest MUST be full
+   40-character lowercase hexadecimal commit IDs. `fail_before.py --base` MUST be a hexadecimal
+   object name of 4 to 40 lowercase digits, or a ref name that starts with a letter or digit, holds
+   only letters, digits, `.`, `_`, `/` and `-`, and holds no `..`, `//`, `/.`, no component ending
+   in `.lock`, and no final `/` or `.`; so no revision can begin with `-` or carry revision syntax
+   (`@{`, `~`, `^`, `:`).
+2. **Options end.** Every git invocation that accepts `--end-of-options` MUST pass it before the
+   first revision, and `--` before the first path.
+3. **Manifests.** A manifest named on the command line MUST resolve, with every symbolic link and
+   `..` resolved first, to a path inside the repository root; a manifest that `record`,
+   `record-ledger` or `fail_before.py` writes MUST resolve inside `.github/evidence/` as well.
+4. **Ledgers.** A results ledger (`--ledger` or `SIRIX_BENCH_LEDGER`) MUST resolve, with every
+   symbolic link and `..` resolved first, inside the repository root or inside the ledger state
+   directory `$XDG_STATE_HOME/sirix-bench/`; when `XDG_STATE_HOME` is unset or not an absolute
+   path, `$HOME/.local/state` stands for it. A path is inside a directory only when the directory
+   is a whole-component prefix of it: `sirix-bench-other/` is not inside `sirix-bench/`.
+5. **Heap.** `--heap` MUST be a positive decimal number of ASCII digits followed by `m` or `g`; the
+   value passed to Gradle is rebuilt from that number and unit.
 
 ## Status and terminology (CONV-101, CONV-102)
 
@@ -942,3 +974,4 @@ and a weekly/RC crash lane are required follow-up work, not completed by Markdow
 | CONV-306 | [Exact-zero allocation budget evidence mapping](#conv-306--exact-zero-allocation-budgets), and the inventory of suites measured on that instrument. | enforced |
 | CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
 | CONV-308 | [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): test selection, test sources, the two arms against a fixture repository with a stand-in Gradle wrapper, outcomes, restoring the checkout, the build limiter and fail-closed input; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`. | partial |
+| CONV-309 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`: manifest and ledger roots on each side of each boundary (inside, outside, symbolic-link and `..` escapes, `XDG_STATE_HOME` set, unset and relative), revisions accepted and refused; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): a refused `--base` and `--heap`. | partial |

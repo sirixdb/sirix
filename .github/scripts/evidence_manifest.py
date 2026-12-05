@@ -30,8 +30,13 @@ import tokenize
 EVIDENCE_DIRECTORY = '.github/evidence/'
 SCHEMA = 1
 COMMIT_ID = re.compile(r'[0-9a-f]{40}')
+# A revision given on the command line (CONV-309): a hexadecimal object name, or a ref name built
+# from an allow-list of characters that cannot begin an option and holds no revision syntax.
+OBJECT_NAME = re.compile(r'[0-9a-f]{4,40}')
+REF_NAME = re.compile(r'(?!.*\.\.)(?!.*//)(?!.*/\.)(?!.*\.lock(?:/|$))'
+                      r'[A-Za-z0-9][A-Za-z0-9._/-]*(?<![./])')
 NAME = re.compile(r'[a-z0-9][a-z0-9._-]*')
-DIGITS = re.compile(r'[0-9]+')
+DIGITS = re.compile(r'\d+', re.ASCII)
 RUN_ID = re.compile(r'\d{8}T\d{6}Z-[0-9a-f]{8}')
 ARMS = ('baseline', 'candidate', 'head')
 NEUTRAL_DIRECTORIES = (EVIDENCE_DIRECTORY, 'docs/', 'changelog.d/')
@@ -50,6 +55,11 @@ KIND_FIELDS = {
     FAIL_BEFORE: ('base', 'task', 'filter', 'verdict') + STATUS_FIELDS + COUNT_FIELDS,
 }
 LEDGER_VARIABLE = 'SIRIX_BENCH_LEDGER'
+STATE_VARIABLE = 'XDG_STATE_HOME'
+LEDGER_STATE_DIRECTORY = 'sirix-bench'
+# Ends git's option parsing, so that a value after it is never read as an option (CONV-309).
+END_OF_OPTIONS = '--end-of-options'
+PEEL = '^{commit}'
 
 
 class EvidenceError(Exception):
@@ -79,15 +89,43 @@ def git(root, *arguments):
 
 def require_commit(root, value, what):
     """A full lowercase commit ID that names a commit in this clone."""
-    if not isinstance(value, str) or COMMIT_ID.fullmatch(value) is None:
-        raise EvidenceError('%s must be a full 40-character lowercase hexadecimal commit ID'
-                            % what)
-    probe = subprocess.run(['git', '-C', str(root), 'cat-file', '-e', value + '^{commit}'],
-                           capture_output=True)
-    if probe.returncode != 0:
+    if isinstance(value, str) and COMMIT_ID.fullmatch(value):
+        probe = subprocess.run(['git', '-C', str(root), 'cat-file', '-e', END_OF_OPTIONS,
+                                value + PEEL], capture_output=True)
+        if probe.returncode == 0:
+            return value
         raise EvidenceError('%s %s is not a commit in this clone: push the commit the evidence '
                             'ran on, or record the evidence again on the head' % (what, value))
-    return value
+    raise EvidenceError('%s must be a full 40-character lowercase hexadecimal commit ID' % what)
+
+
+def require_revision(value, what):
+    """A revision from the command line: a hexadecimal object name or an allow-listed ref name,
+    never anything git could read as an option or as revision syntax (CONV-309)."""
+    if isinstance(value, str) and (OBJECT_NAME.fullmatch(value) or REF_NAME.fullmatch(value)):
+        return value
+    raise EvidenceError('%s must be a hexadecimal commit ID or a ref name made of letters, digits '
+                        'and . _ / - that starts with a letter or digit: %r' % (what, value))
+
+
+def confined(path, roots, what):
+    """`path` with every link resolved, when it lies inside one of `roots` (CONV-309)."""
+    resolved = os.path.realpath(path)
+    for root in roots:
+        base = os.path.realpath(root)
+        if os.path.commonpath([base, resolved]) == base:
+            return resolved
+    raise EvidenceError('%s %s resolves to %s, which is outside %s'
+                        % (what, path, resolved, ' and '.join(str(root) for root in roots)))
+
+
+def ledger_roots(root):
+    """Where a results ledger may be read from: the repository, or the ledger's state
+    directory under `$XDG_STATE_HOME` (default `~/.local/state`)."""
+    state = os.environ.get(STATE_VARIABLE, '')
+    if not os.path.isabs(state):
+        state = os.path.join(os.path.expanduser('~'), '.local', 'state')
+    return [str(root), os.path.join(state, LEDGER_STATE_DIRECTORY)]
 
 
 def head_commit(root):
@@ -96,7 +134,7 @@ def head_commit(root):
 
 def is_ancestor(root, older, newer):
     completed = subprocess.run(['git', '-C', str(root), 'merge-base', '--is-ancestor',
-                                older, newer], capture_output=True)
+                                END_OF_OPTIONS, older, newer], capture_output=True)
     if completed.returncode not in (0, 1):
         raise EvidenceError('git merge-base --is-ancestor failed: %s'
                             % completed.stderr.decode('utf-8', 'replace').strip())
@@ -105,21 +143,21 @@ def is_ancestor(root, older, newer):
 
 def blob_at(root, commit, path):
     """`(mode, bytes)` of a regular file at a commit, or None when it is absent or not a file."""
-    listing = git_bytes(root, 'ls-tree', '-z', commit, '--', path).split(b'\0')[0]
+    listing = git_bytes(root, 'ls-tree', '-z', END_OF_OPTIONS, commit, '--', path).split(b'\0')[0]
     if not listing:
         return None
     meta, _, name = listing.partition(b'\t')
     mode, kind, object_id = meta.decode('ascii').split(' ')
     if kind != 'blob' or mode not in REGULAR_MODES or name.decode('utf-8') != path:
         return None
-    return mode, git_bytes(root, 'cat-file', 'blob', object_id)
+    return mode, git_bytes(root, 'cat-file', 'blob', END_OF_OPTIONS, object_id)
 
 
 def changed_paths(root, older, newer, filters=None, pathspec=None):
     arguments = ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv']
     if filters is not None:
         arguments.append('--diff-filter=' + filters)
-    arguments += [older, newer]
+    arguments += [END_OF_OPTIONS, older, newer]
     if pathspec is not None:
         arguments += ['--', pathspec]
     return [field for field in git(root, *arguments).split('\0') if field]
@@ -247,12 +285,18 @@ def parse_manifest(data, label):
     return manifest
 
 
-def load_manifest(path):
+def read_manifest(path, label=None):
+    label = str(path) if label is None else label
     try:
         data = Path(path).read_bytes()
     except OSError as error:
-        raise EvidenceError('%s cannot be read: %s' % (path, error.strerror))
-    return parse_manifest(data, str(path))
+        raise EvidenceError('%s cannot be read: %s' % (label, error.strerror))
+    return parse_manifest(data, label)
+
+
+def load_manifest(root, path):
+    """A manifest named on the command line; it must lie inside the repository (CONV-309)."""
+    return read_manifest(confined(path, [root], 'manifest'), str(path))
 
 
 def manifest_file_name_ok(name):
@@ -263,9 +307,9 @@ def manifest_file_name_ok(name):
 
 def manifest_target(root, path):
     """The manifest path a record writes: a well-named file directly under the directory."""
-    resolved = Path(path).resolve()
-    directory = (Path(root) / EVIDENCE_DIRECTORY).resolve()
-    if resolved.parent != directory or not manifest_file_name_ok(resolved.name):
+    directory = Path(root) / EVIDENCE_DIRECTORY
+    resolved = Path(confined(path, [directory], 'manifest'))
+    if resolved.parent != directory.resolve() or not manifest_file_name_ok(resolved.name):
         raise EvidenceError('a manifest is %s<name>.json, the name matching %s and not made of '
                             'digits only' % (EVIDENCE_DIRECTORY, NAME.pattern))
     return resolved
@@ -289,7 +333,7 @@ def write_entries(path, entries, existing=None):
     """Write entries into the manifest at `path`, starting from `existing` when given (the
     content read before the working tree moved), else from the file on disk."""
     if existing is None:
-        existing = load_manifest(path) if Path(path).exists() else None
+        existing = read_manifest(path) if Path(path).exists() else None
     manifest = existing if existing is not None else {'schema': SCHEMA, 'entries': []}
     for entry in entries:
         validate_entry(entry, str(path))
@@ -410,7 +454,7 @@ def neutral_path(root, path, older, newer):
         return True
     if path.endswith('.md'):
         return 'src' not in path.split('/')
-    if not (path.endswith('.java') or path.endswith('.py')):
+    if not path.endswith(('.java', '.py')):
         return False
     before = blob_at(root, older, path)
     after = blob_at(root, newer, path)
@@ -431,9 +475,10 @@ def freshness(root, commit, head):
 
 # --- the kinds -------------------------------------------------------------------------------
 
-def load_ledger(path):
+def load_ledger(root, path):
     """The run rows of a results ledger, by run ID. A line that is not a JSON object fails
-    closed."""
+    closed; a ledger outside the repository and the ledger state directory is refused."""
+    path = confined(path, ledger_roots(root), 'ledger')
     try:
         text = Path(path).read_bytes().decode('utf-8')
     except OSError as error:
@@ -522,7 +567,7 @@ def rerun_entry(root, entry):
 def changed_manifests(root, base, head):
     """The manifests the change adds or modifies between the merge base and the head."""
     require_commit(root, base, '--base-sha')
-    merge_base = git(root, 'merge-base', base, head).strip()
+    merge_base = git(root, 'merge-base', END_OF_OPTIONS, base, head).strip()
     found = []
     for path in changed_paths(root, merge_base, head, 'AM', EVIDENCE_DIRECTORY):
         name = path[len(EVIDENCE_DIRECTORY):]
@@ -530,7 +575,8 @@ def changed_manifests(root, base, head):
             raise EvidenceError('%s is not a manifest: a manifest is %s<name>.json, the name '
                                 'matching %s and not made of digits only'
                                 % (path, EVIDENCE_DIRECTORY, NAME.pattern))
-        found.append((path, parse_manifest(git_bytes(root, 'show', head + ':' + path), path)))
+        found.append((path, parse_manifest(
+            git_bytes(root, 'show', END_OF_OPTIONS, head + ':' + path), path)))
     return found
 
 
@@ -568,7 +614,7 @@ def judge_entry(root, entry, head, runs, rerun):
 def check(root, base, manifest_paths, head, ledger, rerun):
     head = require_commit(root, head if head is not None else head_commit(root), '--head')
     if manifest_paths:
-        targets = [(str(path), load_manifest(path)) for path in manifest_paths]
+        targets = [(str(path), load_manifest(root, path)) for path in manifest_paths]
     else:
         targets = changed_manifests(root, base, head)
     if not targets:
@@ -579,7 +625,7 @@ def check(root, base, manifest_paths, head, ledger, rerun):
         if head_commit(root) != head:
             raise EvidenceError('--rerun runs at the head, but the checkout is not at %s' % head)
         require_clean(root, '--rerun')
-    runs = load_ledger(ledger) if ledger else None
+    runs = load_ledger(root, ledger) if ledger else None
     failed = 0
     for label, manifest in targets:
         for entry in manifest['entries']:
@@ -622,7 +668,7 @@ def record_ledger(root, path, name, run, arm, commit, ledger):
     validate_entry(entry, str(target))
     require_commit(root, commit, '--commit')
     if ledger:
-        mismatch = ledger_mismatch(entry, load_ledger(ledger))
+        mismatch = ledger_mismatch(entry, load_ledger(root, ledger))
         if mismatch is not None:
             raise EvidenceError(mismatch)
     write_entries(target, [entry])
