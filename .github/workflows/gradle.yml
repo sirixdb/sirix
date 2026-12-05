@@ -617,7 +617,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: sirixdb/sirix-python-client
+          ref: 856df49243dd971ae741c8ed7616aa4de914ea99
           path: ./sirix-python-client
+      # The client suite still treats the pre-1.0 POSTORDER mode as supported. Keep its
+      # persisted-hash checks aligned with CONF-111 / REST-216 until upstream adopts removal.
+      - name: Apply Python client hash-kind contract
+        run: git -C sirix-python-client apply ../.github/patches/python-client-hash-kinds.patch
       - name: Setup Python
         uses: actions/setup-python@v5
         with:

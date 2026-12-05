@@ -97,6 +97,42 @@ final class XmlStoreOptionsTest {
     assertTrue(commit(location, "message").startsWith("third "), commit(location, "message"));
   }
 
+  @Test
+  void eachCommitMemberWorksWithoutTheOtherInObjectsAndLegacyArguments() throws IOException {
+    final Path source = Files.writeString(directory.resolve("metadata.xml"), "<a/>");
+    final String timestamp = "2024-03-01T00:00:00Z";
+    for (final boolean load : List.of(false, true)) {
+      final String function = load
+          ? "xn:load"
+          : "xn:store";
+      final String input = load
+          ? "'" + source.toUri() + "'"
+          : "<a/>";
+      for (final boolean object : List.of(false, true)) {
+        for (final boolean message : List.of(false, true)) {
+          final Path location = directory.resolve(function.substring(3) + "-" + object + "-" + message);
+          final String argument = message
+              ? (object
+                  ? "{'commitMessage':'only'}"
+                  : "'only'")
+              : (object
+                  ? "{'commitTimestamp':'" + timestamp + "'}"
+                  : "(),xs:dateTime('" + timestamp + "')");
+          // Both a missing database and an addition to an existing one keep the sole member.
+          for (final String resource : List.of("created", "added")) {
+            run(location, function + "('" + DATABASE + "','" + resource + "'," + input + "," + argument + ")");
+            final String metadata = commit(location, resource);
+            if (message) {
+              assertTrue(metadata.startsWith("only "), metadata);
+            } else {
+              assertEquals(" " + timestamp, metadata);
+            }
+          }
+        }
+      }
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {
       // Outside the hashType domain (CONF-111).

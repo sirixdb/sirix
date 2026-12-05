@@ -83,9 +83,7 @@ class OptionsFactory {
    * is refused by name, never replaced by the store's default.
    */
   private static HashType toHashType(final Sequence sequence) {
-    final String value = sequence instanceof Str str
-        ? str.stringValue()
-        : sequence.toString();
+    final String value = sequence.toString();
     try {
       return HashType.fromString(value);
     } catch (final IllegalArgumentException unsupported) {

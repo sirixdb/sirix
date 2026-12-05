@@ -36,7 +36,7 @@ tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDisc
 
 [[association]]
 class = "io.sirix.access.ResourceConfiguration"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.format.FormatVersionBaselineTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest"]
+tests = ["io.sirix.access.HashKindConfigurationConformanceTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.format.FormatVersionBaselineTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest"]
 
 # The release contract exercises refused and admitted grouping through every public compiler
 # factory, including cold reopen; its name spans these entry points.
@@ -174,7 +174,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 # classes is specified by one suite whose name matches none of them.
 [[association]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
-tests = ["io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.XmlCreateUploadCleanupTest"]
+tests = ["io.sirix.rest.crud.RestHashKindParameterConformanceTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.XmlCreateUploadCleanupTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlCreate"
@@ -190,11 +190,11 @@ tests = ["io.sirix.rest.crud.CollectionImportAuthorizationTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.AuthCheckingXmlDBCollection"
-tests = ["io.sirix.rest.crud.CollectionImportAuthorizationTest"]
+tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.CollectionImportAuthorizationTest"]
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
+tests = ["io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -441,7 +441,7 @@ tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.json.BasicJsonDBStore"
-tests = ["io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
@@ -458,3 +458,33 @@ tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
 [[association]]
 class = "io.sirix.page.pax.RegionTable"
 tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
+
+# CONF-111 / JAPI-113: spec-derived parsing, persisted hashes and creation authorization.
+[[association]]
+class = "io.sirix.access.trx.node.HashType"
+tests = ["io.sirix.access.HashKindApiConformanceTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.AbstractNodeHashing"
+tests = ["io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.sirix.access.node.xml.HashTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.JsonHashingMutation"
+tests = ["io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest", "io.sirix.budget.CommitHashWorkBudgetTest", "io.sirix.budget.JsonHashingWorkBudgetTest", "io.sirix.budget.JsonStructuralHashingWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.cli.commands.AbstractCreate"
+tests = ["io.sirix.cli.commands.HashKindCommandTest"]
+
+[[association]]
+class = "io.sirix.cli.commands.CreateResource"
+tests = ["io.sirix.cli.commands.HashKindCommandTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
+tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest"]
+
+# CONF-111: store defaults and CREATE-only callers are not named after the builder.
+[[association]]
+class = "io.sirix.query.node.BasicXmlDBStore"
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest"]

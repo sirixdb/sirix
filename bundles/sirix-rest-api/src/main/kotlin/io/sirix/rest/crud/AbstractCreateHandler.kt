@@ -36,7 +36,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          * rejected value and the supported values; it is never replaced by the default.
          */
         internal fun requestedHashKind(ctx: RoutingContext): HashType {
-            val value = ctx.queryParam("hashType").getOrNull(0) ?: return HashType.NONE
+            val value = ctx.request().getParam("hashType") ?: return HashType.NONE
             return when {
                 value.equals(HashType.NONE.name, ignoreCase = true) -> HashType.NONE
                 value.equals(HashType.ROLLING.name, ignoreCase = true) -> HashType.ROLLING
