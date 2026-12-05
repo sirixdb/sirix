@@ -80,7 +80,7 @@ is allocation-free.
 | `DiffReadJsonWriter` fields, primitives, number/hash/string, `quotedEscapedUtf8/escaped/wellFormedUtf8`, indentation and nesting | Fixed decimal digit scratch, reusable nesting flags, direct fixed hex output. Valid escaped UTF-8 copies ranges and emits escape bytes without decoded/escaped String construction; malformed flagged input retains ordinary decode/replacement behavior. Existing nonintegral Number lexical conversion may allocate. |
 | `JsonOutputSink.Utf8OutputSink.utf8/tryEmitQuoted/ascii` and flush/grow helpers | Fixed 8 KiB diff output scratch; range copies skip array slicing. Ordinary sink's existing buffer growth policy unchanged. |
 | `DiffReadSerializer.record/common/oldSide/value/childCount/position/counts` and envelope helpers | Direct writer, two pinned cursors, no Gson record tree or wrapper per emitted record. Existing raw string/name materialization and leaf hash/number materialization follow the storage API. No additional traversal for descendant sizing. |
-| `DiffReadWork.position/check/comparison`, `DiffReadCursor` positioning methods | Request-owned counter and cancellation check; optional observer receives primitive key and constant purpose. No per-position event on production path. Existing positioning costs retained. |
+| `DiffReadWork.position/check/comparison`, `DiffReadCursor` positioning methods | Request-owned counter and cancellation check; optional observer receives primitive key, constant purpose and pinned revision number. The revision getter is evaluated only inside the existing observer-present branch; unobserved callers pass their existing reader reference without an additional lookup, allocation or branch. No per-position event on production path. Existing positioning costs retained. |
 | `AbstractDiff` movement wrappers and compare loops; `BasicJsonDiff`/ `DiffFactory` invocation | Request-local work checks (or absent check on unobserved callers), existing flat traversal and result objects unchanged; no new per-position object. |
 | `JsonDiffSerializer.serializeDiffs/beginRead/addTypeAndDataProperties` and fragment serialization | Existing flat operation JSON DTOs retained; tracked reader borrowed instead of opening a second reader per fragment. Owned cursor closes in finally. |
 | `DiffReadSource.select` and `DiffReadCandidates.addStep` | One validated JSON file tree per revision step; earlier trees not retained. Existing Gson parse cost proportional to recorded operations. Composition uses primitive sets and reads each usable file once. |
@@ -96,6 +96,9 @@ is allocation-free.
   and zero warmed per-value writer scratch, with a materializing positive
   control. The HTTP allocation test separately measures the marginal cost of
   one additional collapsed child on both storage backends.
+- `DiffReadWorkObservationAllocationTest` distinguishes both revisions for the
+  same key and asserts no revision lookups or tracing allocation for unobserved
+  positionings.
 - The [work-budget commands](VERIFICATION.md) and independent conformance
   tests cover the ordinary path, count recovery, source identity, grouping,
   range scoping, concurrency and cancellation. See each requirement's

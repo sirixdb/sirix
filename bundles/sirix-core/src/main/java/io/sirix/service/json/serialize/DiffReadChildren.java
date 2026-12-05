@@ -94,13 +94,13 @@ final class DiffReadChildren {
   private static void collect(final JsonNodeReadOnlyTrx reader, final long parent, final LongArrayList target,
       final DiffReadWork work, final DiffReadWork.Purpose purpose) {
     target.clear();
-    work.position(parent, purpose);
+    work.position(parent, purpose, reader);
     if (!reader.moveTo(parent)) {
       throw new IllegalStateException("Missing retained parent " + parent);
     }
     long key = reader.getFirstChildKey();
     while (key >= 0) {
-      work.position(key, purpose);
+      work.position(key, purpose, reader);
       target.add(key);
       if (!reader.moveTo(key)) {
         throw new IllegalStateException("Missing child " + key);

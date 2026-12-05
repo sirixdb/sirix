@@ -86,7 +86,7 @@ public final class DiffReadCandidates {
         work.absentOperation(0);
         continue;
       }
-      work.position(key);
+      work.position(key, reader);
       if (!reader.moveTo(key)) {
         work.absentOperation(1);
         continue;
@@ -115,7 +115,7 @@ public final class DiffReadCandidates {
         if (visited.contains(current)) {
           break;
         }
-        work.position(current);
+        work.position(current, reader);
         if (!reader.moveTo(current)) {
           throw new IllegalStateException("Missing ancestor in committed revision");
         }

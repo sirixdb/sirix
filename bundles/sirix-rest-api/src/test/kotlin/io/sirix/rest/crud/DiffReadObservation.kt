@@ -38,7 +38,8 @@ internal interface DiffReadObservation {
     }
 
     /**
-     * File keys are file names. Positionings include both revisions and unsuccessful seeks.
+     * File keys are file names. Positionings include both revisions and unsuccessful seeks. The revision-qualified
+     * map identifies which committed endpoint was positioned for each purpose.
      * CHILD_COUNT_RECOVERY includes direct-child positions and parent restoration only; it must
      * never include descendant-size work. SIBLING_ORDER includes positions solely to compare a
      * parent's direct child lists, including ancestor parents outside a primitive request's scope.
@@ -57,7 +58,8 @@ internal interface DiffReadObservation {
         val openReaders: Int,
         val filesWritten: Long,
         val comparisonStarted: Boolean,
-        val httpClose: AtClose?
+        val httpClose: AtClose?,
+        val positionsByRevisionAndPurpose: Map<Int, Map<ReadPurpose, Map<Long, Long>>>
     )
 
     /** Captured by the binding at the server's HTTP close event, before waking the test thread. */

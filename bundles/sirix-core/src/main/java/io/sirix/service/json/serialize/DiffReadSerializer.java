@@ -349,7 +349,7 @@ public final class DiffReadSerializer {
   }
 
   private void position(final JsonNodeReadOnlyTrx reader, final long key, final DiffReadWork.Purpose purpose) {
-    work.position(key, purpose);
+    work.position(key, purpose, reader);
     if (!reader.moveTo(key)) {
       throw new IllegalStateException("Missing planned record " + key);
     }

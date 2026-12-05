@@ -33,37 +33,37 @@ final class DiffReadCursor implements ForwardingJsonNodeReadOnlyTrx {
 
   @Override
   public boolean moveTo(final long key) {
-    work.position(key, purpose);
+    work.position(key, purpose, reader);
     return reader.moveTo(key);
   }
 
   @Override
   public boolean moveToDocumentRoot() {
-    work.position(0, purpose);
+    work.position(0, purpose, reader);
     return reader.moveToDocumentRoot();
   }
 
   @Override
   public boolean moveToFirstChild() {
-    work.position(reader.getFirstChildKey(), purpose);
+    work.position(reader.getFirstChildKey(), purpose, reader);
     return reader.moveToFirstChild();
   }
 
   @Override
   public boolean moveToRightSibling() {
-    work.position(reader.getRightSiblingKey(), purpose);
+    work.position(reader.getRightSiblingKey(), purpose, reader);
     return reader.moveToRightSibling();
   }
 
   @Override
   public boolean moveToLeftSibling() {
-    work.position(reader.getLeftSiblingKey(), purpose);
+    work.position(reader.getLeftSiblingKey(), purpose, reader);
     return reader.moveToLeftSibling();
   }
 
   @Override
   public boolean moveToParent() {
-    work.position(reader.getParentKey(), purpose);
+    work.position(reader.getParentKey(), purpose, reader);
     return reader.moveToParent();
   }
 

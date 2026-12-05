@@ -128,8 +128,9 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
                         work.readerOpened()
                         try {
                             if (nodeId != 0L) {
-                                work.position(nodeId)
-                                (if (rootSide == "old") old else new).moveToOrNotFound(nodeId)
+                                val selected = if (rootSide == "old") old else new
+                                work.position(nodeId, selected)
+                                selected.moveToOrNotFound(nodeId)
                             }
                             val source = DiffReadSource.select(session.resourceConfig, database, resource,
                                 incarnation, oldRevision, revision, accumulationLimit, work)

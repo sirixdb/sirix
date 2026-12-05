@@ -517,7 +517,7 @@ tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadWork"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadWorkObservationAllocationTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonOutputSink"

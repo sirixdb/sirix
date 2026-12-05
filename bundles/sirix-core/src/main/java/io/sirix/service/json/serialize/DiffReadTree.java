@@ -98,14 +98,14 @@ final class DiffReadTree {
       return;
     }
 
-    work.position(nodeId);
+    work.position(nodeId, side);
     if (!side.moveTo(nodeId)) {
       throw new MissingScopeException(nodeId);
     }
     final LongArrayList path = new LongArrayList();
     while (side.getNodeKey() != 0) {
       path.add(side.getNodeKey());
-      work.position(side.getParentKey());
+      work.position(side.getParentKey(), side);
       if (!side.moveToParent()) {
         throw new IllegalStateException("Missing ancestor in committed revision");
       }
@@ -223,8 +223,8 @@ final class DiffReadTree {
       rootRunFirst = newReader.getFirstChildKey();
       rootRunLast = newReader.getLastChildKey();
       // getLastChildKey currently moves to the last child and back.
-      work.position(rootRunLast);
-      work.position(key);
+      work.position(rootRunLast, newReader);
+      work.position(key, newReader);
     } else if (retained && candidates != null && !candidates.changesChildren(key) && withChildCounts
         && !(root && childRange) && childCount > runMin && (needRootChildren || mayHaveChanges)) {
       buildStableChildren(row, key, childCount, depth);
@@ -332,8 +332,8 @@ final class DiffReadTree {
       if (affecting == 0 && remaining > runMin) {
         position(newReader, parent);
         final long last = newReader.getLastChildKey();
-        work.position(last);
-        work.position(parent);
+        work.position(last, newReader);
+        work.position(parent, newReader);
         final int run = add();
         set(run, KEY, next);
         set(run, RUN_LAST, last);
@@ -409,7 +409,7 @@ final class DiffReadTree {
   }
 
   private void position(final JsonNodeReadOnlyTrx reader, final long key) {
-    work.position(key);
+    work.position(key, reader);
     if (!reader.moveTo(key)) {
       throw new IllegalStateException("Missing endpoint node " + key);
     }

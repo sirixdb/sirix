@@ -82,13 +82,13 @@ final class DiffReadPageCandidates {
   }
 
   private static long documentSize(final JsonNodeReadOnlyTrx reader, final DiffReadWork work) {
-    work.position(0);
+    work.position(0, reader);
     reader.moveToDocumentRoot();
     final long first = reader.getFirstChildKey();
     if (first < 0) {
       return 1;
     }
-    work.position(first);
+    work.position(first, reader);
     if (!reader.moveTo(first)) {
       throw new IllegalStateException("Missing root in committed document");
     }
@@ -259,7 +259,7 @@ final class DiffReadPageCandidates {
     if (key > maxKey) {
       return false;
     }
-    work.position(key);
+    work.position(key, reader);
     return reader.moveTo(key);
   }
 
