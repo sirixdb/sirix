@@ -44,7 +44,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * populated before its release, so a footprint that rises only on first touch cannot be mistaken
  * for re-charge accounting; the stronger pre-touch witness is required only while {@code mincore}
  * still reports the released run resident, since the advice updates resident reusable pages and
- * cannot repopulate pages a pressured system already reclaimed.</li>
+ * cannot repopulate pages a pressured system already reclaimed. Which pages the release and the
+ * re-charge reached is read per page ({@code mach_vm_page_range_query}); the process-wide footprint
+ * is sampled with nothing but the release between its two samples, and other memory owners of the
+ * process may move it by up to an eighth of the run meanwhile.</li>
  * </ol>
  *
  * <p>
@@ -165,15 +168,21 @@ final class PlatformReleaseSemanticsTest {
     assumeTrue(OS.isMacOSX(), "MEM-106 (5) is asserted on the macOS lane only");
     final Residency footprint = new MacFootprint();
     final PageResidency pages = new PageResidency();
+    final MacPageDispositions dispositions = new MacPageDispositions();
     fill(runC, PATTERN);
-    final long populated = footprint.bytes(runC);
+    // Every sample of the run is taken before the footprint window: the footprint is process-wide,
+    // so any work of this thread between the two footprint samples counts against the release.
     final long residentWhenPopulated = pages.residentBytesOrUnknown(runC);
+    assertEquals(0L, dispositions.reusablePages(runC), "precondition: no page of the populated run is reusable");
+    final long populated = footprint.bytes(runC);
     assertTrue(MemPlatformSeam.releaseRun(vm, runC), "the populated run releases");
     final long released = footprint.bytes(runC);
-    assertTrue(populated - released >= RUN_BYTES,
-        "the populated run's release lowers the footprint by at least its size");
+    assertEquals(0L, dispositions.chargedPages(runC),
+        "every page of the released run is reusable or reclaimed, so none is charged to the footprint");
+    assertReleaseFootprint(populated, released, RUN_BYTES);
     assertTrue(MemPlatformSeam.recharge(vm, runC), "MADV_FREE_REUSE succeeds on a released run");
     final long recharged = footprint.bytes(runC);
+    assertEquals(0L, dispositions.reusablePages(runC), "re-charge leaves no page of the run reusable");
     final long residentAfterRecharge = pages.residentBytesOrUnknown(runC);
     final boolean residentBacking = residentAfterRecharge >= RUN_BYTES - RUN_BYTES / 8;
     // No read or write of runC since release; first touch starts here.
@@ -186,6 +195,29 @@ final class PlatformReleaseSemanticsTest {
         + recharged + " touched=" + touched + " run=" + RUN_BYTES + ", resident bytes of the run: whenPopulated="
         + residentWhenPopulated + " afterRecharge=" + residentAfterRecharge);
     assertRechargeFootprint(released, recharged, touched, RUN_BYTES, residentBacking);
+  }
+
+  /**
+   * MEM-106 (5): the populated run's release lowers the process footprint by its size, up to
+   * {@link #unrelatedFootprintAllowance} for memory that other owners in the process gain while the
+   * release runs. {@code ri_phys_footprint} is process-wide and moves in whole pages: on the macOS CI
+   * runners a JIT or GC thread grew it by up to 64 KiB between two adjacent samples, and a first
+   * downcall on the sampling thread by up to 196 KiB. Which pages of the run were released is
+   * witnessed exactly per page by {@link MacPageDispositions}; this check bounds the footprint the
+   * release returned.
+   */
+  static void assertReleaseFootprint(final long populated, final long released, final long runBytes) {
+    final long dropped = populated - released;
+    assertTrue(dropped >= runBytes - unrelatedFootprintAllowance(runBytes),
+        "the populated run's release lowers the footprint by its size: dropped by " + dropped + ", run is " + runBytes
+            + ", unrelated process memory may account for at most " + unrelatedFootprintAllowance(runBytes));
+  }
+
+  /**
+   * The process-footprint growth of other memory owners a release window tolerates: 1/8 of the run.
+   */
+  static long unrelatedFootprintAllowance(final long runBytes) {
+    return runBytes / 8;
   }
 
   /**
@@ -329,6 +361,65 @@ final class PlatformReleaseSemanticsTest {
         final int rc = (int) rusage.invokeExact((int) ProcessHandle.current().pid(), RUSAGE_INFO_V0, buffer);
         assertEquals(0, rc, "proc_pid_rusage succeeds");
         return buffer.get(ValueLayout.JAVA_LONG, PHYS_FOOTPRINT_OFFSET);
+      } catch (final Throwable e) {
+        throw new AssertionError(e);
+      }
+    }
+  }
+
+  /**
+   * macOS: the per-page dispositions of a run, from {@code mach_vm_page_range_query}. Unlike the
+   * process footprint they belong to the run alone, so no other memory owner in the process moves
+   * them. A page the release advice reached is {@code VM_PAGE_QUERY_PAGE_REUSABLE}, or no longer
+   * present once the system reclaimed it; a page still charged to the footprint is present and not
+   * reusable.
+   */
+  private final class MacPageDispositions {
+    private static final int PAGE_PRESENT = 0x1;
+    private static final int PAGE_REUSABLE = 0x800;
+    private final MethodHandle query;
+    private final int task;
+
+    MacPageDispositions() {
+      final Optional<MemorySegment> symbol = Linker.nativeLinker().defaultLookup().find("mach_vm_page_range_query");
+      final Optional<MemorySegment> self = Linker.nativeLinker().defaultLookup().find("mach_task_self_");
+      assumeTrue(symbol.isPresent() && self.isPresent(),
+          "MEM-106 (5): mach_vm_page_range_query is not resolvable on this macOS lane");
+      task = self.get().reinterpret(Integer.BYTES).get(ValueLayout.JAVA_INT, 0);
+      query = Linker.nativeLinker()
+                    .downcallHandle(symbol.get(), FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+    }
+
+    /** Pages of {@code run} that the release advice marked reusable and that are still present. */
+    long reusablePages(final MemorySegment run) {
+      return count(run, PAGE_REUSABLE, PAGE_REUSABLE);
+    }
+
+    /** Pages of {@code run} that are present and not reusable: charged to the process footprint. */
+    long chargedPages(final MemorySegment run) {
+      return count(run, PAGE_PRESENT | PAGE_REUSABLE, PAGE_PRESENT);
+    }
+
+    private long count(final MemorySegment run, final int mask, final int expected) {
+      try (Arena arena = Arena.ofConfined()) {
+        // One disposition per page of the kernel's map granularity; sized for the smallest one.
+        final long capacity = run.byteSize() / SMALLEST_MAP_PAGE_BYTES;
+        final MemorySegment dispositions = arena.allocate(ValueLayout.JAVA_INT, capacity);
+        final MemorySegment pageCount = arena.allocate(ValueLayout.JAVA_LONG);
+        pageCount.set(ValueLayout.JAVA_LONG, 0, capacity);
+        final int kr = (int) query.invokeExact(task, run.address(), run.byteSize(), dispositions.address(), pageCount);
+        assertEquals(0, kr, "mach_vm_page_range_query succeeds");
+        final long pagesReported = pageCount.get(ValueLayout.JAVA_LONG, 0);
+        assertEquals(run.byteSize() / MemPlatformSeam.osPageBytes(vm), pagesReported,
+            "one disposition per page of the run");
+        long matching = 0L;
+        for (long index = 0; index < pagesReported; index++) {
+          if ((dispositions.getAtIndex(ValueLayout.JAVA_INT, index) & mask) == expected) {
+            matching++;
+          }
+        }
+        return matching;
       } catch (final Throwable e) {
         throw new AssertionError(e);
       }

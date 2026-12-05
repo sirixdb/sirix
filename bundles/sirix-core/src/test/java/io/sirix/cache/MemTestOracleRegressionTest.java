@@ -190,6 +190,34 @@ final class MemTestOracleRegressionTest {
         released + run, released + run / 4L, run, true), "an insufficient first-touch delta is rejected");
   }
 
+  @Test
+  @DisplayName("MEM-106 (5) release oracle tolerates unrelated process memory and rejects a partial or no-op release")
+  void releaseOracleBoundsUnrelatedFootprintGrowth() {
+    final long run = 4L * 1024L * 1024L;
+    final long page = 16L * 1024L;
+    final long populated = 100L * run;
+    final long allowance = PlatformReleaseSemanticsTest.unrelatedFootprintAllowance(run);
+    assertDoesNotThrow(() -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run, run),
+        "a release that returns exactly the run passes");
+    // Measured on macOS CI (run 47573652236): another thread grew the process by two pages while the
+    // release ran, so a complete release lowered the footprint by 4161536 bytes.
+    assertDoesNotThrow(
+        () -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run + 2L * page, run),
+        "two pages of unrelated growth during a complete release pass");
+    assertDoesNotThrow(
+        () -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run + allowance, run),
+        "unrelated growth up to the allowance passes");
+    assertThrows(AssertionError.class,
+        () -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run + allowance + page, run),
+        "one page beyond the allowance is rejected");
+    assertThrows(AssertionError.class,
+        () -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run / 2L, run),
+        "a release that returns half of the run is rejected");
+    assertThrows(AssertionError.class,
+        () -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated, run),
+        "a no-op release is rejected");
+  }
+
   private static boolean invokePrimitive(final RecordingVirtualMemory recording, final String operation,
       final MemorySegment run) throws Throwable {
     final Method method = ReleasePrimitives.class.getMethod(operation, MemorySegment.class);
