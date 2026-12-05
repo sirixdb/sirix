@@ -433,7 +433,8 @@ def freshness(root, commit, head):
 # --- the kinds -------------------------------------------------------------------------------
 
 def load_ledger(path):
-    """The run rows of a results ledger, by run ID. A line that is not JSON fails closed."""
+    """The run rows of a results ledger, by run ID. A line that is not a JSON object fails
+    closed."""
     try:
         text = Path(path).read_bytes().decode('utf-8')
     except OSError as error:
@@ -441,14 +442,14 @@ def load_ledger(path):
     except UnicodeDecodeError:
         raise EvidenceError('ledger %s is not valid UTF-8' % path)
     runs = {}
-    for number, line in enumerate(text.split('\n'), start=1):
-        if not line.strip():
-            continue
+    for number, line in enumerate(text.splitlines(), start=1):
         try:
             row = json.loads(line)
         except ValueError:
             raise EvidenceError('ledger %s line %d is not JSON' % (path, number))
-        if isinstance(row, dict) and row.get('kind') == 'run':
+        if not isinstance(row, dict):
+            raise EvidenceError('ledger %s line %d is not a JSON object' % (path, number))
+        if row.get('kind') == 'run':
             runs[row.get('run')] = row
     return runs
 

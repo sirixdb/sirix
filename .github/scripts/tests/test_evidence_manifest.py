@@ -7,6 +7,7 @@ the history of this one.
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -99,6 +100,23 @@ class ManifestFormatTest(unittest.TestCase):
             with self.subTest(field=field, entry=entry), \
                     self.assertRaisesRegex(evidence.EvidenceError, field):
                 self.parse({'schema': 1, 'entries': [entry]})
+
+    def test_a_refusal_names_the_manifest_the_entry_and_the_cause(self):
+        cases = [
+            ({'schema': 1, 'entries': [dict(command_entry(self.COMMIT), exit='0')]},
+             'm.json:unit: exit must be an integer'),
+            ({'schema': 1, 'entries': [dict(command_entry(self.COMMIT), extra=1)]},
+             'm.json:unit: field(s) extra are not part of a command entry'),
+            ({'schema': 1, 'entries': [dict(command_entry(self.COMMIT), commit='a')]},
+             'm.json:unit: commit must be'),
+            ({'schema': 1, 'entries': []}, 'm.json: entries must be a non-empty list'),
+            ({'schema': 1}, 'm.json must be an object with exactly'),
+        ]
+        for manifest, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(evidence.EvidenceError) as raised:
+                    self.parse(manifest)
+                self.assertIn(message, str(raised.exception))
 
     def test_null_statuses_and_counts_are_allowed_for_an_arm_that_did_not_run(self):
         entry = fail_before_entry(self.COMMIT, 'b' * 40, verdict='fails-at-head', base_exit=None,
@@ -286,6 +304,34 @@ class CommentOnlyTest(RepositoryTest):
             with self.subTest(broken=broken):
                 self.assertFalse(self.neutral('A.java', 'class A { }\n', broken))
 
+    def test_a_comment_change_beside_literals_of_every_kind_is_neutral(self):
+        body = ('  String a = "x // not a comment";\n  String e = "";\n'
+                '  String t = "tab\\t\\"quote\\"";\n  char c = \'\\\'\';\n  char d = \'"\';\n'
+                '  String b = \"\"\"\n    text block "quoted" /* kept */\n    \"\"\";\n')
+        before = 'class A {\n%s}\n' % body
+        after = '// header\nclass A { /* note */\n%s} // tail\n' % body
+        self.assertTrue(self.neutral('A.java', before, after))
+
+    def test_a_whitespace_change_around_any_identifier_is_neutral(self):
+        self.assertTrue(self.neutral('A.java', 'class Xa { int Xb = 1 ; }\n',
+                                     'class Xa {\n  int Xb=1;\n}\n'))
+
+    def test_a_source_ending_in_a_comment_or_a_word_without_a_newline(self):
+        self.assertTrue(self.neutral('A.java', 'class A {}\n', 'class A {} // tail'))
+        self.assertTrue(self.neutral('B.java', 'class B {} int', 'class B {} /* x */ int'))
+
+    def test_a_string_literal_that_spans_a_line_is_not_neutral(self):
+        self.assertFalse(self.neutral('A.java', 'class A { String s = "a b"; }\n',
+                                      'class A { String s = "a\nb"; } // x\n'))
+
+    def test_a_change_after_a_literal_is_still_seen(self):
+        before = 'class A { String s = "a"; String t = "b"; int x = 1; }\n'
+        after = 'class A { String s = "a"; String t = "b"; int x = 2; }\n'
+        self.assertFalse(self.neutral('A.java', before, after))
+
+    def test_a_python_comment_added_after_a_last_line_without_a_newline_is_neutral(self):
+        self.assertTrue(self.neutral('x.py', 'x = 1', 'x = 1\n# done\n'))
+
     def test_python_comment_changes_are_neutral(self):
         before = 'def f(a):\n    return a + 1\n'
         after = '# header\ndef f(a):  # why\n    # more\n    return a + 1\n\n'
@@ -318,6 +364,19 @@ class CommentOnlyTest(RepositoryTest):
         removed = self.repository.commit('remove')
         self.assertFalse(evidence.neutral_path(self.repository.root, 'N.java',
                                                added, removed))
+
+    def test_a_file_whose_name_begins_with_a_dash_or_holds_a_tab(self):
+        for path in ('-A.java', 'dir/a\tb.java'):
+            with self.subTest(path=path):
+                self.assertTrue(self.neutral(path, 'class A {}\n', '/** x */\nclass A {}\n'))
+
+    def test_a_symbolic_link_whose_target_changes_only_in_spacing_is_not_neutral(self):
+        os.symlink('A.java', str(self.repository.root / 'L.java'))
+        older = self.repository.commit('link')
+        self.repository.remove('L.java')
+        os.symlink('A.java ', str(self.repository.root / 'L.java'))
+        newer = self.repository.commit('relink')
+        self.assertFalse(evidence.neutral_path(self.repository.root, 'L.java', older, newer))
 
     def test_a_symbolic_link_is_not_neutral(self):
         self.repository.write('L.java', 'class L {}\n')
@@ -426,7 +485,7 @@ class LedgerEntryTest(RepositoryTest):
         path = self.repository.root.parent / ('%s-ledger-%d.jsonl' % (self.repository.root.name,
                                                                        self.ledgers))
         path.write_text(extra + json.dumps({'kind': 'measurement', 'run': self.RUN}) + '\n' +
-                        json.dumps(row) + '\n\n', encoding='utf-8')
+                        json.dumps(row) + '\n', encoding='utf-8')
         self.addCleanup(path.unlink)
         return str(path)
 
@@ -466,6 +525,27 @@ class LedgerEntryTest(RepositoryTest):
         runs = {}
         self.assertIn('is not in the ledger',
                       evidence.ledger_mismatch(ledger_entry(self.base, run=self.RUN), runs))
+
+    def test_the_mismatch_names_the_commit_the_run_measured(self):
+        self.manifest_at_head(self.base)
+        status, output = self.check('--base-sha', self.base, '--ledger', self.ledger('c' * 40))
+        self.assertEqual(1, status, output)
+        self.assertIn('run %s measured candidate on %s, not on %s' % (self.RUN, 'c' * 40,
+                                                                      self.base), output)
+
+    def test_a_run_row_whose_arms_is_not_an_object_has_no_arm(self):
+        runs = {self.RUN: {'kind': 'run', 'run': self.RUN, 'arms': ['candidate']}}
+        self.assertEqual('run %s has no arm candidate' % self.RUN,
+                         evidence.ledger_mismatch(ledger_entry(self.base, run=self.RUN), runs))
+
+    def test_a_blank_or_non_object_ledger_line_fails_closed(self):
+        self.manifest_at_head(self.base)
+        for extra, reason in (('\n', 'line 1 is not JSON'), ('[1]\n', 'line 1 is not a JSON object')):
+            with self.subTest(reason=reason):
+                status, output = self.check('--base-sha', self.base, '--ledger',
+                                            self.ledger(self.base, extra=extra))
+                self.assertEqual(2, status, output)
+                self.assertIn(reason, output)
 
     def test_a_ledger_line_that_is_not_json_fails_closed(self):
         self.manifest_at_head(self.base)
@@ -562,7 +642,8 @@ class RerunTest(RepositoryTest):
         self.repository.write('core/src/main/java/a/B.java', 'class B { int x = 9; }\n')
         status, output = self.check('--base-sha', self.base, '--rerun')
         self.assertEqual(2, status, output)
-        self.assertIn('core/src/main/java/a/B.java', output)
+        self.assertIn('--rerun needs a working tree equal to the head outside .github/evidence/; '
+                      'these paths differ: core/src/main/java/a/B.java', output)
         self.repository.git('checkout', '-q', '--', '.')
         self.repository.write('untracked.txt', 'x\n')
         status, output = self.check('--base-sha', self.base, '--rerun')
@@ -634,6 +715,29 @@ class RecordTest(RepositoryTest):
         self.assertIn('core/src/main/java/a/C.java', output)
         self.assertNotIn('B.java', output.replace('C.java', ''))
 
+    def test_record_names_every_differing_path(self):
+        self.repository.write('one.txt', 'x\n')
+        self.repository.write('two.txt', 'x\n')
+        self.repository.write('README.md', 'changed\n')
+        status, output = run_main(evidence, self.repository.root, 'record', '--manifest',
+                                  self.manifest_path(), '--id', 'unit', '--', 'true')
+        self.assertEqual(2, status, output)
+        self.assertIn('record needs a working tree equal to the head outside .github/evidence/; '
+                      'these paths differ: README.md, one.txt, two.txt', output)
+
+    def test_a_staged_rename_and_a_later_path_are_both_named(self):
+        self.repository.git('mv', 'core/src/main/java/a/B.java', 'core/src/main/java/a/C.java')
+        self.repository.write('z.txt', 'x\n')
+        with self.assertRaises(evidence.EvidenceError) as raised:
+            evidence.require_clean(self.repository.root, 'record')
+        self.assertTrue(str(raised.exception).endswith(
+            'these paths differ: core/src/main/java/a/C.java, z.txt'), str(raised.exception))
+
+    def test_the_manifest_is_written_indented_with_a_final_newline(self):
+        evidence.write_entries(Path(self.manifest_path()), [command_entry(self.base)])
+        expected = json.dumps({'schema': 1, 'entries': [command_entry(self.base)]}, indent=2)
+        self.assertEqual(expected + '\n', Path(self.manifest_path()).read_text())
+
     def test_record_refuses_a_manifest_outside_the_evidence_directory(self):
         for path in (str(self.repository.root / 'evidence.json'),
                      self.manifest_path('12.json'), self.manifest_path('Change.json')):
@@ -646,10 +750,12 @@ class RecordTest(RepositoryTest):
         status, output = run_main(evidence, self.repository.root, 'record', '--manifest',
                                   self.manifest_path(), '--id', 'unit', '--')
         self.assertEqual(2, status, output)
+        self.assertIn('record needs the command to run after --', output)
         status, output = run_main(evidence, self.repository.root, 'record', '--manifest',
                                   self.manifest_path(), '--id', 'unit', '--',
                                   'no-such-command-here')
         self.assertEqual(2, status, output)
+        self.assertIn('cannot start no-such-command-here', output)
         self.assertFalse(Path(self.manifest_path()).exists())
 
     def test_record_ledger_writes_the_entry_and_runs_nothing(self):
@@ -659,6 +765,8 @@ class RecordTest(RepositoryTest):
                                   '--commit', self.base)
         self.assertEqual(0, status, output)
         self.assertEqual([ledger_entry(self.base)], self.read()['entries'])
+        self.assertIn('recorded gate: ledger run 20261123T101500Z-0123abcd, arm candidate, on %s'
+                      % self.base, output)
 
     def test_record_ledger_checks_the_row_when_a_ledger_is_named(self):
         ledger = self.repository.root.parent / (self.repository.root.name + '.jsonl')
@@ -671,7 +779,14 @@ class RecordTest(RepositoryTest):
                                   '20261123T101500Z-0123abcd', '--arm', 'candidate',
                                   '--commit', self.base, '--ledger', str(ledger))
         self.assertEqual(2, status, output)
+        self.assertIn('measured candidate on %s' % ('c' * 40), output)
         self.assertFalse(Path(self.manifest_path()).exists())
+        with patch.dict(os.environ, {evidence.LEDGER_VARIABLE: str(ledger)}):
+            status, output = run_main(evidence, self.repository.root, 'record-ledger',
+                                      '--manifest', self.manifest_path(), '--id', 'gate',
+                                      '--run', '20261123T101500Z-0123abcd', '--arm', 'candidate',
+                                      '--commit', self.base)
+        self.assertEqual(2, status, output)
         ledger.write_text(json.dumps({'kind': 'run', 'run': '20261123T101500Z-0123abcd',
                                       'arms': {'candidate': {'commit': self.base,
                                                              'dirty': False}}}) + '\n')
@@ -688,17 +803,20 @@ class RecordTest(RepositoryTest):
                            self.base),
                           ('--run', '20261123T101500Z-0123abcd', '--arm', 'head', '--commit',
                            'e' * 40)):
+            # The last case names a commit that is not in the clone.
             with self.subTest(arguments=arguments):
                 status, output = run_main(evidence, self.repository.root, 'record-ledger',
                                           '--manifest', self.manifest_path(), '--id', 'gate',
                                           *arguments)
                 self.assertEqual(2, status, output)
+        self.assertIn('--commit %s is not a commit in this clone' % ('e' * 40), output)
 
     def test_write_entries_refuses_an_invalid_entry_and_keeps_the_file(self):
         path = Path(self.manifest_path())
         evidence.write_entries(path, [command_entry(self.base)])
         before = path.read_text()
-        with self.assertRaises(evidence.EvidenceError):
+        with self.assertRaisesRegex(evidence.EvidenceError,
+                                    'change.json:unit: exit must be an integer'):
             evidence.write_entries(path, [dict(command_entry(self.base), exit='x')])
         self.assertEqual(before, path.read_text())
 
@@ -721,6 +839,11 @@ class FailBeforeEntryTest(RepositoryTest):
                 self.assertEqual(['verdict is %s, not proven' % verdict],
                                  self.judge(verdict=verdict))
 
+    def test_the_problems_say_which_arm_failed(self):
+        self.assertEqual(['the head arm did not pass: exit 1, 2 test(s), 0 skipped, 0 failed'],
+                         self.judge(head_exit=1))
+        self.assertEqual(['the base arm recorded no failing test'], self.judge(base_failed=0))
+
     def test_counts_that_contradict_proven_fail(self):
         cases = [dict(head_exit=1), dict(head_exit=None), dict(head_failed=1),
                  dict(head_tests=0), dict(head_tests=2, head_skipped=2),
@@ -739,7 +862,8 @@ class FailBeforeEntryTest(RepositoryTest):
                          problems)
 
     def test_a_base_that_is_not_in_the_clone_fails_closed(self):
-        with self.assertRaisesRegex(evidence.EvidenceError, 'not a commit in this clone'):
+        with self.assertRaisesRegex(evidence.EvidenceError,
+                                    'base of fail-before-x %s is not a commit' % ('d' * 40)):
             self.judge(base='d' * 40)
 
     def test_the_check_fails_on_an_unproven_entry(self):
@@ -766,13 +890,13 @@ class FailClosedTest(RepositoryTest):
             with self.subTest(reason=reason):
                 status, output = self.committed_manifest(text)
                 self.assertEqual(2, status, output)
-                self.assertIn(reason, output)
+                self.assertIn('.github/evidence/change.json is ' + reason, output)
 
     def test_an_evidence_commit_missing_from_the_clone_exits_2(self):
         status, output = self.committed_manifest(json.dumps(
             {'schema': 1, 'entries': [command_entry('e' * 40)]}))
         self.assertEqual(2, status, output)
-        self.assertIn('is not a commit in this clone', output)
+        self.assertIn('commit of unit %s is not a commit in this clone' % ('e' * 40), output)
 
     def test_a_malformed_or_unknown_base_or_head_exits_2(self):
         for arguments in (('--base-sha', 'main'), ('--base-sha', 'e' * 40),
@@ -780,6 +904,10 @@ class FailClosedTest(RepositoryTest):
             with self.subTest(arguments=arguments):
                 status, output = self.check(*arguments)
                 self.assertEqual(2, status, output)
+
+    def test_a_malformed_head_is_named(self):
+        status, output = self.check('--base-sha', self.base, '--head', 'HEAD')
+        self.assertIn('--head must be a full 40-character', output)
 
     def test_a_named_manifest_that_cannot_be_read_exits_2(self):
         status, output = self.check('--manifest', str(self.repository.root / 'absent.json'))
@@ -793,11 +921,46 @@ class FailClosedTest(RepositoryTest):
             self.repository.write('bin.txt', b'\xff\n')
             evidence.git(self.repository.root, 'show', self.repository.commit() + ':bin.txt')
 
+    def test_every_required_option_is_required(self):
+        manifest = str(self.repository.root / '.github/evidence/x.json')
+        ledger = ['--run', '20261123T101500Z-0123abcd', '--arm', 'head', '--commit', self.base]
+        cases = [(), ('record', '--id', 'x', '--', 'true'),
+                 ('record', '--manifest', manifest, '--', 'true'),
+                 ('record-ledger', '--id', 'x') + tuple(ledger)]
+        for flag in ('--run', '--arm', '--commit'):
+            index = ledger.index(flag)
+            rest = ledger[:index] + ledger[index + 2:]
+            cases.append(('record-ledger', '--manifest', manifest, '--id', 'x') + tuple(rest))
+        cases.append(('record-ledger', '--manifest', manifest) + tuple(ledger))
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                status, _ = run_main(evidence, self.repository.root, *arguments)
+                self.assertEqual(2, status)
+        self.assertFalse(Path(manifest).exists())
+
     def test_the_scope_options_are_required_and_exclusive(self):
         status, _ = self.check()
         self.assertEqual(2, status)
         status, _ = self.check('--base-sha', self.base, '--manifest', 'x.json')
         self.assertEqual(2, status)
+
+
+class CommandLineTest(RepositoryTest):
+    """CONV-307 as a program: the script finds the repository it is installed in."""
+
+    def test_the_installed_script_judges_its_own_repository(self):
+        installed = self.repository.root / '.github' / 'scripts' / 'evidence_manifest.py'
+        installed.parent.mkdir(parents=True)
+        installed.write_text(Path(evidence.__file__).read_text())
+        self.repository.write('.gitignore', '__pycache__/\n')
+        installed_at = self.repository.commit('install')
+        self.repository.manifest('change.json', [command_entry(installed_at)])
+        self.repository.commit('manifest')
+        completed = subprocess.run([PYTHON, '-B', str(installed), 'check', '--base-sha',
+                                    self.base], capture_output=True, text=True,
+                                   cwd=str(self.repository.root.parent))
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertIn('change.json:unit: fresh', completed.stdout)
 
 
 class OutputTest(RepositoryTest):

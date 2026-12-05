@@ -8,6 +8,7 @@ writes a JUnit report the way Gradle does. Nothing here starts Gradle or a JVM.
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -22,6 +23,7 @@ import json, os, pathlib, sys
 arguments = sys.argv[1:]
 task = next(argument for argument in arguments if argument.startswith(':'))
 test_filter = arguments[arguments.index('--tests') + 1]
+print('> Task ' + task, flush=True)
 project, name = task[1:].split(':')
 directory = pathlib.Path({'core': 'modules/core'}.get(project, project))
 test_root = directory / 'src' / 'test'
@@ -155,6 +157,24 @@ class ProofTest(ProofRepository):
                          ['head' if run['impl'].startswith('fixed') else 'base'
                           for run in self.runs()])
 
+    def test_the_base_arm_runs_only_the_tests_that_pass_at_the_head(self):
+        self.fix({'a.BugTest': 'expect: fixed\n', 'a.NeverTest': 'expect: never\n'})
+        status, output = self.prove((':core:test', 'a.BugTest'), (':core:test', 'a.NeverTest'))
+        self.assertEqual(1, status, output)
+        self.assertEqual([('head', 'a.BugTest'), ('head', 'a.NeverTest'), ('base', 'a.BugTest')],
+                         [('head' if run['impl'].startswith('fixed') else 'base', run['argv'][-1])
+                          for run in self.runs()])
+        self.assertEqual('fails-at-head', self.entries()['a.NeverTest']['verdict'])
+
+    def test_a_test_source_whose_path_begins_with_a_dash_is_applied(self):
+        self.repository.write('-legacy/src/test/x.txt', 'old\n')
+        self.base = self.repository.commit('dash path')
+        self.repository.git('branch', '-f', 'main', self.base)
+        self.repository.write('-legacy/src/test/x.txt', 'new\n')
+        self.fix({'a.BugTest': 'expect: fixed\n'})
+        status, output = self.prove((':core:test', 'a.BugTest'))
+        self.assertEqual(0, status, output)
+
     def test_an_existing_manifest_keeps_its_other_entries_and_a_rerun_replaces(self):
         self.fix({'a.BugTest': 'expect: fixed\n'})
         evidence.write_entries(Path(self.manifest()), [{
@@ -165,6 +185,10 @@ class ProofTest(ProofRepository):
         ids = [entry['id'] for entry in
                json.loads(Path(self.manifest()).read_text())['entries']]
         self.assertEqual(['unit', 'fail-before-core-test-a.bugtest'], ids)
+
+    def test_an_entry_id_never_ends_in_a_separator(self):
+        test = fail_before.Test('core', 'test', 'a.*', 'modules/core')
+        self.assertEqual('fail-before-core-test-a.', fail_before.entry_id(test))
 
     def test_the_same_filter_on_two_tasks_gets_two_entries(self):
         self.fix({'a.BugTest': 'expect: fixed\n'})
@@ -243,6 +267,7 @@ class OutcomeTest(ProofRepository):
             '<testsuite tests="3" failures="1" errors="1" skipped="1"/>')
         (directory / 'TEST-b.xml').write_text('<testsuite tests="2"/>')
         (directory / 'other.xml').write_text('<testsuite tests="9" failures="9"/>')
+        (directory / 'TEST-c.xml').write_text('<testsuite name="empty"/>')
         self.assertEqual((5, 2, 1), fail_before.read_results(directory))
         self.assertIsNone(fail_before.read_results(self.repository.root / 'absent'))
 
@@ -323,10 +348,14 @@ class TestSelectionTest(ProofRepository):
 
     def test_a_malformed_task_path_or_filter_is_refused(self):
         for task, test_filter in ((':core', 'a.B'), ('core:test', 'a.B'), (':core:test:x', 'a.B'),
-                                  (':Core:test', 'a.B'), (':core:test', 'a b'),
-                                  (':core:test', '--x'), (':core:test', '')):
-            with self.subTest(task=task, test_filter=test_filter):
-                self.refused(task, test_filter)
+                                  (':Core:test', 'a.B')):
+            with self.subTest(task=task):
+                self.assertIn('%s is not a Gradle task path' % task,
+                              self.refused(task, test_filter))
+        for test_filter in ('a b', '1a.B', 'a#b', ''):
+            with self.subTest(test_filter=test_filter):
+                self.assertIn('%r is not a test filter' % test_filter,
+                              self.refused(':core:test', test_filter))
 
     def test_projects_come_from_settings_gradle(self):
         self.assertEqual({'core': 'modules/core', 'plain': 'plain'},
@@ -346,6 +375,7 @@ class TestSourcesTest(ProofRepository):
 
     def test_a_test_source_is_a_path_with_src_test(self):
         for path, expected in (('m/src/test/java/A.java', True), ('src/test/x.txt', True),
+                               ('m/src/test', True),
                                ('m/src/main/java/A.java', False), ('m/src/testing/A', False),
                                ('m/test/src/A', False), ('src/tests/A', False)):
             with self.subTest(path=path):
@@ -373,6 +403,7 @@ class TestSourcesTest(ProofRepository):
         self.repository.write('modules/core/src/main/impl.txt', 'edited\n')
         status, output = self.prove((':core:test', 'a.BugTest'))
         self.assertEqual(2, status, output)
+        self.assertIn('the fail-before proof needs a working tree equal to the head', output)
         self.assertEqual([], self.runs())
 
 
@@ -411,6 +442,7 @@ class LimiterTest(ProofRepository):
             with self.subTest(heap=heap):
                 status, output = self.prove((':core:test', 'a.BugTest'), extra=['--heap', heap])
                 self.assertEqual(2, status, output)
+                self.assertIn('--heap must be a size such as 2g or 1536m', output)
         self.assertEqual([], self.runs())
 
 
@@ -464,10 +496,39 @@ class FailClosedTest(ProofRepository):
         self.assertEqual(2, status, output)
         self.assertIn('cannot start no-such-limiter-here', output)
 
-    def test_a_test_is_required(self):
-        status, output = run_main(fail_before, self.repository.root, '--base', 'main',
-                                  '--manifest', self.manifest())
-        self.assertEqual(2, status, output)
+    def test_every_required_option_is_required(self):
+        test = ['--test', ':core:test', 'a.BugTest']
+        for arguments in (['--base', 'main', '--manifest', self.manifest()],
+                          ['--base', 'main'] + test, ['--manifest', self.manifest()] + test):
+            with self.subTest(arguments=arguments):
+                status, output = run_main(fail_before, self.repository.root, *arguments)
+                self.assertEqual(2, status, output)
+        self.assertEqual([], self.runs())
+
+
+class CommandLineTest(ProofRepository):
+    """CONV-308 as a program: it finds its repository, and each run line precedes the run."""
+
+    def test_the_installed_script_proves_in_its_own_repository(self):
+        scripts = self.repository.root / '.github' / 'scripts'
+        scripts.mkdir(parents=True)
+        for module in (fail_before, evidence):
+            (scripts / Path(module.__file__).name).write_text(Path(module.__file__).read_text())
+        self.repository.write('.gitignore', 'build/\n__pycache__/\n')
+        self.repository.commit('install')
+        self.repository.git('branch', '-f', 'main', self.repository.head())
+        self.fix({'a.BugTest': 'expect: fixed\n'})
+        completed = subprocess.run(
+            [sys.executable, '-B', str(scripts / 'fail_before.py'), '--base', 'main',
+             '--manifest', '.github/evidence/fix.json', '--test', ':core:test', 'a.BugTest'],
+            capture_output=True, text=True, cwd=str(self.repository.root))
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        lines = completed.stdout.splitlines()
+        self.assertTrue(lines[0].startswith('running '), lines)
+        self.assertEqual('> Task :core:test', lines[1])
+        self.assertTrue(any(line.startswith('moving the working tree') for line in lines), lines)
+        self.assertEqual('proven', self.entries()['a.BugTest']['verdict'])
+
 
 
 if __name__ == '__main__':

@@ -729,7 +729,7 @@ position among the measured windows follows compiler load and timing.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [evidence_manifest.py](../.github/scripts/evidence_manifest.py) `load_manifest`, `validate_entry`, `neutral_path`, `comment_free_tokens`, `freshness`, `changed_manifests`, `ledger_mismatch`, `rerun_entry`, `record_command`, `record_ledger`, `check`; the `Evidence manifest` job of [gradle.yml](../.github/workflows/gradle.yml).
-- **Verified by:** [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ManifestFormatTest`, `FreshnessTest`, `NeutralChangeTest`, `CommentOnlyTest`, `ScopeTest`, `LedgerEntryTest`, `RerunTest`, `RecordTest`, `FailClosedTest`, `OutputTest`.
+- **Verified by:** [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ManifestFormatTest`, `FreshnessTest`, `NeutralChangeTest`, `CommentOnlyTest`, `ScopeTest`, `LedgerEntryTest`, `RerunTest`, `RecordTest`, `FailClosedTest`, `OutputTest`, `CommandLineTest`.
 - **Evidence class:** code+test (local execution; mutation results in [MUTATION_DISPOSITIONS_EVIDENCE.md](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md); the CI job arrives with the same change and has not reported for this baseline)
 - **Gap/note:** Added on 2026-12-05. Evidence that is not a CI check - a timed gate's ledger rows (CONV-302, CONV-303), a locally run scoped mutation re-proof, a clean-JVM allocation run, a command listed under *Validation* - was bound to the change only by the prose that cited it, and a commit pushed after the evidence (an automated fix, a rebase, a review fix) could change what had been measured without anyone noticing. A pull request without a manifest passes the check: carrying one is not yet required, and requiring it is a later decision. The check proves the evidence was produced on the tree that merges, or on one that differs from it only in text no build reads; it does not prove the evidence is adequate, which stays with the spec tests, the PR mutation lane and the budgets. A ledger row is compared with its entry only where the ledger is readable; CI has no ledger and compares by commit alone. Cheap commands are re-run only by `check --rerun` on the operator's machine; the CI job does not execute commands from the manifest.
 
@@ -776,7 +776,9 @@ on the command line is judged whatever the range.
 **Ledger rows.** When a results ledger is named (`--ledger`, or `SIRIX_BENCH_LEDGER`), a `ledger`
 entry MUST match a `run` row of that ledger with the same run ID whose arm `arm` records the entry's
 `commit` and `dirty: false`; a missing row or a different commit fails the check. Without a ledger
-the entry is judged by its commit alone, and the output says that the row was not read.
+the entry is judged by its commit alone, and the output says that the row was not read. Every
+line of the ledger MUST be a JSON object, blank lines included, or the check fails closed; a run
+row whose `arms` is not an object has no arm.
 
 **Re-running.** `check --rerun` additionally runs every `command` entry whose `rerun` is true, at
 the head, from the repository root, with no shell, and MUST fail when the exit status differs from
@@ -787,7 +789,9 @@ whose `rerun` is false; those are compared by commit only, so the check never re
 **Recording.** `record` runs a command in a clean working tree (the same cleanliness rule) and writes
 its entry, with the head as `commit` and the exit status it returned; `record-ledger` writes a
 `ledger` entry and, when a ledger is named, checks it as above before writing. An entry whose `id` is
-already in the manifest is replaced, so evidence is re-recorded rather than accumulated.
+already in the manifest is replaced, so evidence is re-recorded rather than accumulated. A manifest
+is written as JSON indented by two spaces with a final newline, so a change to it reviews line by
+line.
 
 **Fail closed.** A manifest that is not valid UTF-8 JSON or not in the shape above, an unknown
 `schema` or `kind`, a duplicate `id`, a commit that is not in the clone, a head or base commit that
@@ -802,7 +806,7 @@ and a `fail-before` entry that does not prove (CONV-308) exit 1. Every judged en
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [fail_before.py](../.github/scripts/fail_before.py) `parse_test`, `project_directories`, `test_source_changes`, `gradle_command`, `read_results`, `classify`, `prove`; [evidence_manifest.py](../.github/scripts/evidence_manifest.py) `fail_before_holds`.
-- **Verified by:** [test_fail_before.py](../.github/scripts/tests/test_fail_before.py) `TestSelectionTest`, `TestSourcesTest`, `ProofTest`, `OutcomeTest`, `CheckoutRestoreTest`, `LimiterTest`, `FailClosedTest`; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`.
+- **Verified by:** [test_fail_before.py](../.github/scripts/tests/test_fail_before.py) `TestSelectionTest`, `TestSourcesTest`, `ProofTest`, `OutcomeTest`, `CheckoutRestoreTest`, `LimiterTest`, `FailClosedTest`, `CommandLineTest`; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`.
 - **Evidence class:** code+test (local execution against a fixture repository with a stand-in Gradle wrapper; mutation results in [MUTATION_DISPOSITIONS_EVIDENCE.md](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md))
 - **Gap/note:** Added on 2026-12-05. [DEVELOPMENT.md](../docs/DEVELOPMENT.md#2-tests-are-derived-from-the-requirements-not-from-the-code) requires a bug fix's regression test to fail on `main` first; until now that run was attested in prose only. The proof applies every test source the change touches, so a regression test that shares its source set with a new feature's test, which does not compile without the feature, cannot be proven this way; such a change records the failing run as before. The script runs in the operator's checkout, not in CI, because it needs the build's JDK and a full Gradle run per arm.
 
