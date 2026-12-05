@@ -102,11 +102,13 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
             for ((group, first) in listOf(left to 0, right to 6)) {
                 assertEquals(setOf("metadata"), group.fieldNames())
                 group.meta.assertFields("kind" to "group", "change" to "unchanged", "collapsed" to true,
-                    "groupFirst" to keys[first], "groupLast" to keys[first + 4], "groupedChanges" to 3,
+                    "groupFirst" to keys[first], "groupFirstSide" to "new", "groupLast" to keys[first + 4],
+                    "groupLastSide" to "new", "groupedChanges" to 3,
                     "changes" to 3, "changeCounts" to counts(u = 3), "size" to 5, "descs" to 5, "mods" to 3)
-                val drill = read("&changeBudget=4&startNodeKey=${keys[first]}&lastChildKey=${keys[first + 4]}")
-                assertEquals(keys.subList(first, first + 5), drill.children.map { it.key })
-                drill.diff.assertFields("grouped" to false, "totalChanges" to 3)
+                val range = read("&changeBudget=4" + drill(keys[first], "new", keys[first + 4], "new"))
+                assertEquals(keys.subList(first, first + 5), range.children.map { it.key })
+                range.diff.assertFields("grouped" to false, "totalChanges" to 3,
+                    "childRange" to childRange(keys[first], "new", keys[first + 4], "new"))
                 for (i in first..first + 4 step 2)
                     read("&nodeId=${keys[i]}").diff.assertFields("totalChanges" to 1, "totalChangeCounts" to counts(u = 1))
             }
@@ -128,16 +130,21 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
             val run = root.children.last()
             assertEquals(setOf("metadata"), run.fieldNames())
             run.meta.assertFields("kind" to "unchanged-run", "runLength" to 9, "runFirstKey" to keys[9],
-                "runLastKey" to keys[17], "size" to 9, "descs" to 9, "mods" to 0, "changes" to 0,
+                "runFirstSide" to "new", "runLastKey" to keys[17], "runLastSide" to "new",
+                "size" to 9, "descs" to 9, "mods" to 0, "changes" to 0,
                 "changeCounts" to counts(), "change" to "unchanged", "collapsed" to true)
             assertEquals(root, read("&runMin=8"))
             assertEquals(keys, read("&runMin=100").children.map { it.key })
             val zero = read("&runMin=0")
             assertEquals(listOf("unchanged-run", "node", "unchanged-run"), zero.children.map { it.meta.getString("kind") })
             assertTrue(zero.children.size <= 1 + (1 + 1) * 1)
-            val drilled = read("&startNodeKey=${keys[9]}&lastChildKey=${keys[17]}")
+            val drilled = read(drill(keys[9], "new", keys[17], "new"))
             assertEquals(listOf(run), drilled.children)
-            drilled.diff.assertFields("totalChanges" to 0, "grouped" to false)
+            drilled.diff.assertFields("totalChanges" to 0, "grouped" to false,
+                "childRange" to childRange(keys[9], "new", keys[17], "new"))
+            // Every record of a run is read from the new revision, so no old-side bound names one.
+            assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1" +
+                drill(keys[9], "old", keys[17], "new")).statusCode())
         }
     }
     @Test
@@ -223,11 +230,88 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
                 val last = first + 43
                 val inserted = (inserts - first).coerceIn(0, 44)
                 val group = root.children[2 * chunk]
-                group.meta.assertFields("kind" to "group", "groupFirst" to changed[first], "groupLast" to changed[last],
+                group.meta.assertFields("kind" to "group", "groupFirst" to changed[first],
+                    "groupFirstSide" to "new", "groupLast" to changed[last], "groupLastSide" to "new",
                     "changes" to 44, "groupedChanges" to 44, "changeCounts" to counts(i = inserted, u = 44 - inserted),
                     "mods" to 44, "descs" to 87, "size" to 87)
                 assertEquals(anchor[last], root.children[2 * chunk + 1].key)
             }
+        }
+    }
+
+    /**
+     * REST-306/307. `[u,a,b,c,d]` becomes `[u,b,c,d,a]` with `u`, `b` and `c` updated, so the
+     * aggregated order is `u(new), a(old), b(new), c(new), d(new), a(new)` and a key-only last
+     * bound could only name one of the two records of `a`.
+     */
+    @Test
+    fun movedKeyGroupsAreDrilledByTheirOwnSides() {
+        val keys = mutableListOf<Long>()
+        history("""["u","a","b","c","d"]""") {
+            repeat(5) { keys.add(at(it)) }
+            at(0); setStringValue("U")
+            at(2); setStringValue("B")
+            at(3); setStringValue("C")
+            at(4); moveSubtreeToRightSibling(keys[1])
+            commit()
+        }
+        val (u, a, b, c, d) = keys
+        http {
+            val root = read()
+            assertEquals(listOf(u, a, b, c, d, a), root.children.map { it.key })
+            assertEquals(listOf("updated", "deleted", "updated", "updated", "unchanged", "inserted"),
+                root.children.map { it.meta.getString("change") })
+            val grouped = read("&changeBudget=4")
+            grouped.diff.assertFields("grouped" to true, "totalChanges" to 5,
+                "totalChangeCounts" to counts(i = 1, u = 3, d = 1))
+            grouped.meta.assertFields("change" to "unchanged", "changes" to 5,
+                "changeCounts" to counts(i = 1, u = 3, d = 1), "size" to 6, "oldSize" to 6,
+                "descs" to 6, "mods" to 5, "childCount" to 5, "oldChildCount" to 5)
+            // Five units and budget four give two chunks: units 0..1 and units 2..4, the last
+            // chunk reaching over the unchanged d to the new position of a.
+            assertEquals(listOf("group", "group"), grouped.children.map { it.meta.getString("kind") })
+            val (first, second) = grouped.children
+            assertEquals(setOf("metadata"), first.fieldNames())
+            first.meta.assertFields("kind" to "group", "change" to "unchanged", "collapsed" to true,
+                "groupFirst" to u, "groupFirstSide" to "new", "groupLast" to a, "groupLastSide" to "old",
+                "groupedChanges" to 2, "changes" to 2, "changeCounts" to counts(u = 1, d = 1),
+                "size" to 2, "descs" to 2, "mods" to 2)
+            second.meta.assertFields("kind" to "group", "groupFirst" to b, "groupFirstSide" to "new",
+                "groupLast" to a, "groupLastSide" to "new", "groupedChanges" to 3, "changes" to 3,
+                "changeCounts" to counts(i = 1, u = 2), "size" to 4, "descs" to 4, "mods" to 3)
+            // Each group is drilled by its own bounds and returns exactly its own range.
+            val left = read("&changeBudget=4" + drill(u, "new", a, "old"))
+            left.diff.assertFields("grouped" to false, "totalChanges" to 2,
+                "totalChangeCounts" to counts(u = 1, d = 1),
+                "childRange" to childRange(u, "new", a, "old"))
+            assertEquals(root.children.subList(0, 2), left.children)
+            left.meta.assertFields("change" to "unchanged", "changes" to 2,
+                "changeCounts" to counts(u = 1, d = 1), "size" to 2, "oldSize" to 3, "descs" to 2,
+                "mods" to 2, "childCount" to 5, "oldChildCount" to 5)
+            val right = read("&changeBudget=4" + drill(b, "new", a, "new"))
+            right.diff.assertFields("grouped" to false, "totalChanges" to 3,
+                "totalChangeCounts" to counts(i = 1, u = 2),
+                "childRange" to childRange(b, "new", a, "new"))
+            assertEquals(root.children.subList(2, 6), right.children)
+            right.meta.assertFields("changes" to 3, "changeCounts" to counts(i = 1, u = 2), "size" to 5,
+                "oldSize" to 4, "descs" to 4, "mods" to 3)
+            // The two drills partition the aggregated children, so drilling makes progress.
+            assertEquals(root.children, left.children + right.children)
+            // One key on both of its sides selects the whole span between its two records.
+            val across = read("&changeBudget=4" + drill(a, "old", a, "new"))
+            assertEquals(root.children.subList(1, 6), across.children)
+            across.diff.assertFields("grouped" to false, "totalChanges" to 4,
+                "totalChangeCounts" to counts(i = 1, u = 2, d = 1))
+            across.meta.assertFields("changes" to 4, "size" to 5, "oldSize" to 5, "descs" to 5, "mods" to 4)
+            // The last bound of the first group by key alone would name a(new) and reproduce both
+            // groups unchanged, which is why REST-307 refuses a bound without its side.
+            assertEquals(grouped.children, read("&changeBudget=4" + drill(u, "new", a, "new")).children)
+            val refused = listOf("&startNodeKey=$u&lastChildKey=$a", "&lastChildKey=$a&lastChildSide=old",
+                drill(a, "new", a, "old"), drill(a, "old", u, "new"), drill(u, "old", a, "old"),
+                drill(d, "old", a, "new"), drill(a, "old", d, "old"))
+            for (query in refused)
+                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1&changeBudget=4$query")
+                    .statusCode(), query)
         }
     }
 
@@ -247,10 +331,18 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
             assertEquals(listOf("node", "node", "group"), root.children.map { it.meta.getString("kind") })
             assertEquals(listOf(old[0], fresh[0]), root.children.take(2).map { it.key })
             val group = root.children.last()
-            group.meta.assertFields("groupFirst" to old[1], "groupLast" to fresh[2], "groupedChanges" to 2,
+            // The group starts at a ghost and ends at its replacement's new side.
+            group.meta.assertFields("groupFirst" to old[1], "groupFirstSide" to "old", "groupLast" to fresh[2],
+                "groupLastSide" to "new", "groupedChanges" to 2,
                 "changeCounts" to counts(r = 2), "mods" to 4, "size" to 4)
-            val drill = read("&changeBudget=4&startNodeKey=${old[1]}&lastChildKey=${fresh[2]}")
-            assertEquals(listOf(old[1], fresh[1], old[2], fresh[2]), drill.children.map { it.key })
+            val range = read("&changeBudget=4" + drill(old[1], "old", fresh[2], "new"))
+            assertEquals(listOf(old[1], fresh[1], old[2], fresh[2]), range.children.map { it.key })
+            range.diff.assertFields("childRange" to childRange(old[1], "old", fresh[2], "new"),
+                "totalChanges" to 2, "totalChangeCounts" to counts(r = 2))
+            // Its own bounds, by key alone or with the sides exchanged, divide a replacement or name nothing.
+            for (query in listOf("&startNodeKey=${old[1]}&lastChildKey=${fresh[2]}",
+                drill(old[1], "new", fresh[2], "new"), drill(old[1], "old", fresh[2], "old")))
+                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1&changeBudget=4$query").statusCode(), query)
         }
     }
 

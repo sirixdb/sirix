@@ -118,6 +118,18 @@ internal abstract class DiffReadFixture {
     fun counts(i: Int = 0, u: Int = 0, d: Int = 0, r: Int = 0): JsonObject =
         JsonObject().put("inserted", i).put("updated", u).put("deleted", d).put("replaced", r)
 
+    /**
+     * REST-307: both child-range bounds are side-qualified pairs. A ghost is on the `old` side and
+     * every record read from the new revision on the `new` side, so a moved key names two records
+     * and neither bound may be given by key alone.
+     */
+    fun drill(first: Long, firstSide: String, last: Long, lastSide: String): String =
+        "&startNodeKey=$first&startNodeSide=$firstSide&lastChildKey=$last&lastChildSide=$lastSide"
+
+    fun childRange(first: Long, firstSide: String, last: Long, lastSide: String): JsonObject =
+        JsonObject().put("firstChildKey", first).put("firstChildSide", firstSide)
+            .put("lastChildKey", last).put("lastChildSide", lastSide)
+
     fun JsonObject.assertFields(vararg fields: Pair<String, Any?>) {
         for ((key, expected) in fields) {
             assertTrue(containsKey(key), "missing $key in $this")

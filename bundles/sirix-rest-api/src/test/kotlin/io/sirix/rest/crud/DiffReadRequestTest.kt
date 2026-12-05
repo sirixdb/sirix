@@ -94,18 +94,35 @@ internal class DiffReadRequestTest : DiffReadFixture() {
                     add("$valid&$name=$value" to name)
                 for ((name, below) in mapOf("maxLevel" to "0", "changeBudget" to "3", "runMin" to "-1"))
                     for (value in listOf(below, "", "0.5", "x")) add("$valid&$name=$value" to name)
-                for ((name, value) in mapOf("rootSide" to "old", "lastChildKey" to "2", "changeBudget" to "4", "runMin" to "8"))
+                for ((name, value) in mapOf("rootSide" to "old", "lastChildKey" to "2", "lastChildSide" to "new",
+                    "changeBudget" to "4", "runMin" to "8"))
                     add("withMetaData=all&$name=$value" to "diffAgainst")
-                add("$valid&startNodeKey=x&lastChildKey=2" to "startNodeKey")
-                add("$valid&startNodeKey=2&lastChildKey=x" to "lastChildKey")
+                add("$valid&startNodeKey=x&startNodeSide=new&lastChildKey=2&lastChildSide=new" to "startNodeKey")
+                add("$valid&startNodeKey=2&startNodeSide=new&lastChildKey=x&lastChildSide=new" to "lastChildKey")
+                // REST-307: a diff child range needs all four parameters, each naming old or new.
+                add("$valid&startNodeSide=new&lastChildKey=2&lastChildSide=new" to "range")
+                add("$valid&startNodeKey=2&lastChildKey=2&lastChildSide=new" to "range")
+                add("$valid&startNodeKey=2&startNodeSide=new&lastChildSide=new" to "range")
+                add("$valid&startNodeKey=2&startNodeSide=new&lastChildKey=2" to "range")
+                add("$valid&startNodeKey=2&lastChildKey=2" to "range")
+                for (value in listOf("", "both", "OLD", "1", "x"))
+                    for (name in listOf("startNodeSide", "lastChildSide")) {
+                        val sides = if (name == "startNodeSide") "startNodeSide=$value&lastChildSide=new"
+                            else "startNodeSide=new&lastChildSide=$value"
+                        add("$valid&startNodeKey=2&lastChildKey=2&$sides" to name)
+                    }
             }
             for ((query, name) in cases) {
                 val response = get(base + query)
                 assertEquals(400, response.statusCode(), query)
-                // A missing partner may be named for either one-sided range.
                 val message = requireNotNull(response.bodyAsString())
-                val keys = if (name in setOf("startNodeKey", "lastChildKey"))
-                    listOf("startNodeKey", "lastChildKey") else listOf(name)
+                val keys = when (name) {
+                    // An incomplete range may name any of its four parameters.
+                    "range" -> listOf("startNodeKey", "startNodeSide", "lastChildKey", "lastChildSide")
+                    // A missing partner may be named for either one-sided range.
+                    "startNodeKey", "lastChildKey" -> listOf("startNodeKey", "lastChildKey")
+                    else -> listOf(name)
+                }
                 assertTrue(keys.any(message::contains), "$query: $message")
                 assertFalse(message.contains("\"metadata\""), query)
                 assertNull(response.getHeader("Sirix-Diff-Source"), query)
@@ -114,6 +131,34 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             assertEquals(400, head.statusCode())
             assertNull(head.getHeader("Sirix-Diff-Source"))
             assertTrue(get(base + valid + "&revision=999").statusCode() in 400..599)
+        }
+    }
+
+    /** REST-301: without `diffAgainst` the ordinary paging cursor has the implicit side `new`. */
+    @PlannedDiffRead
+    @Test
+    fun plainReadPagingAcceptsOnlyTheNewSideAndDefaultsToIt() {
+        var second = -1L
+        history("[0,1,2]") {
+            second = at(1)
+            at(0); setNumberValue(9); commit()
+        }
+        http {
+            val paged = "/db/res?withMetaData=all&revision=2&nextTopLevelNodes=2&startNodeKey=$second"
+            val plain = get(paged)
+            val sided = get("$paged&startNodeSide=new")
+            assertEquals(plain.statusCode(), sided.statusCode())
+            assertArrayEquals(requireNotNull(plain.body()).bytes, requireNotNull(sided.body()).bytes)
+            assertEquals(200, plain.statusCode(), plain.bodyAsString())
+            val single = "/db/res?withMetaData=all&revision=2"
+            for ((query, named) in listOf("$paged&startNodeSide=old" to "startNodeSide",
+                "$paged&startNodeSide=both" to "startNodeSide",
+                "$single&startNodeSide=new" to "startNodeSide",
+                "$single&lastChildSide=new" to "diffAgainst")) {
+                val response = get(query)
+                assertEquals(400, response.statusCode(), query)
+                assertTrue(requireNotNull(response.bodyAsString()).contains(named), query)
+            }
         }
     }
 
@@ -143,7 +188,8 @@ internal class DiffReadRequestTest : DiffReadFixture() {
                 val param = it as Map<*, *>
                 param["name"] ?: resolve(param["\$ref"] as String)["name"]
             }
-            for (name in listOf("diffAgainst", "rootSide", "lastChildKey", "changeBudget", "runMin"))
+            for (name in listOf("diffAgainst", "rootSide", "startNodeSide", "lastChildKey", "lastChildSide",
+                "changeBudget", "runMin"))
                 assertTrue(params.contains(name), "GET resource missing $name")
             val properties = mutableSetOf<String>()
             val visited = mutableSetOf<String>()
@@ -164,7 +210,8 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             }
             inspect(DescendantCountRestSupport.objectAt(route, "responses", "200", "content", "application/json", "schema"))
             for (field in listOf("diff", "metadata", "kind", "change", "changes", "changeCounts", "oldSize",
-                "oldType", "groupedChanges", "runLength", "childRange", "totalChangeCounts"))
+                "oldType", "groupedChanges", "groupFirstSide", "groupLastSide", "runLength", "runFirstSide",
+                "runLastSide", "childRange", "totalChangeCounts"))
                 assertTrue(field in properties, "GET response schema is missing $field")
         }
     }

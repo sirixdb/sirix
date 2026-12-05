@@ -31,21 +31,42 @@ in the same module. Set `DiffReadFeature.implemented()` to true when the diff re
 generated histories and the two rename-specific tests after the named-node owner-page fix.
 For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
 events. The tests fail if enabled without a binding.
-`positionsByPurpose` partitions every observed cursor positioning (including unsuccessful
-seeks) exactly once into classification, child-count recovery, sibling order, sizing or
-serialization. Attribute endpoint comparison, recorded-key resolution and necessary ancestor-path
-reads to classification, including when the response hides the entries or their net effect is zero.
-Child-count recovery may visit only the required direct children and restore their parent;
-sibling-order work may compare only the required direct lists. Neither allowance permits
-unrelated descendant traversal. Attribute reads used solely to size or serialize to their
-respective purposes, based on the real request work rather than the emitted tree. The budget
-tests reconcile that partition with total positions and record reads and use a plain expanded
-read as a serialization counter control. Cap/group and net-zero cases keep exact endpoint counts
-and clauses 1/2/4 intact while forbidding descendant-size and serialization traversal below
-collapsed records. The direct-list cases independently enumerate endpoint links for `P` and `C`,
-check equal-width size independence and isolate the recovery work when widths differ. Stored
-child counts retain `C=0`; value-only recorded histories and sufficient order evidence forbid
-sibling-order scans. These remain planned conformance tests, not runtime acceptance evidence.
+`positionsByRevisionAndPurpose` retains each positioning's revision; `positionsByPurpose`
+aggregates the same events across revisions for checks that need no side. The binding's purpose
+attribution contract is documented in
+[DiffReadObservation.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadObservation.kt);
+the work bounds and direct-list length reuse rule are owned by
+[REST-309](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
+The budget tests reconcile the purpose partition with total positions and record reads and use
+a plain expanded read as a serialization counter control. Their endpoint oracles enumerate
+physical links outside the measured request. These remain planned conformance tests, not runtime
+acceptance evidence.
+
+The side-qualified range contract and moved-key drilling example are owned by
+[REST-307](../spec/REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range).
+
+Additional conformance cases exercise the planned public core serializer boundary without HTTP:
+[CoreDiffReadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadConformanceTest.java),
+[CoreDiffReadWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadWorkTest.java)
+and
+[CoreDiffReadCancellationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadCancellationTest.java),
+each case marked with the requirements it verifies and gated by
+[CoreDiffReadFeature.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadFeature.java),
+the core counterpart of `DiffReadFeature.implemented()`. They bind the boundary by name, so they
+compile against a build without it and a case enabled without it fails naming the missing type
+rather than passing on nothing. Their oracles walk the stored nodes themselves and read no stored
+count. These are contract cases: the aggregated order and old side, the counts, the cap, the
+budget, the runs, the side-qualified ranges, the identical result of a composed and of a computed
+comparison, the reported purpose partition and the per-side direct-list recovery of REST-309 clause 3,
+and the engine-counted cancellation interval of REST-310. The suite measures document positionings
+independently of the implementation observer with `EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS`
+around each serializer call alone and reconciles the two exactly. Process-global captures run in
+`@Isolated` classes. The feature evidence status is recorded in
+[REST-309's gap note](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
+The enabled [CoreDiffReadOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadOracleTest.java)
+checks the harness independently of the feature gate; it provides no runtime feature acceptance.
+For the harness regressions and the history of its recovery, accounting and cancellation evidence,
+see the [diff-read oracle postmortem](postmortems/diff-read-test-oracles.md).
 
 The authoritative requirement-to-test inventory and conformance plan are in
 [REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope).
