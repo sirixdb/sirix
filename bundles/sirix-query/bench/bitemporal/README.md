@@ -118,14 +118,13 @@ shared 512-MiB reservation limit across the three business relations; closing
 the load releases them, including on failure. This is benchmark-harness state,
 separate from the engine's retained state.
 
-`BitemporalLoaderBudgetTest` measures warmed replacement/read/write windows of
-40,000 and 80,000 operations and requires exactly zero allocated bytes in each
-window. A regression control rejects equal nonzero allocations in both windows.
-The test prints every window's operation count and allocated bytes to the Gradle
-console so CI can distinguish fixed overhead from growth with operation count.
-Each window checks that half its operations insert an interval, and an escaping per-operation
-allocation control must produce a positive slope and fail the same budget.
-Canonical input parsing retains its separate exact zero-byte assertion.
+`BitemporalLoaderBudgetTest` checks the parser and interval-store allocation
+contracts owned by
+[CONV-306](../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets).
+Run `./gradlew :sirix-query:bitemporalLoaderAllocationTest` for its isolated JVM;
+the normal query test task also invokes it. The suite prints parser-pass and
+interval-window allocation figures, including operation counts for interval
+windows, to the Gradle console.
 
 The loader emits `SIRIX_COMMIT` lines with epoch, resource, event count and
 separate apply/commit milliseconds. For E1–E24, `apply_ms` excludes time spent
