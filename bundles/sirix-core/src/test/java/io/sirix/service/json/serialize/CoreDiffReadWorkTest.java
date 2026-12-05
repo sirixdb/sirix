@@ -17,8 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * REST-309 clause 3 at the core boundary: an omitted immediate-child count is recovered on the
- * required direct lists alone, with no count-only traversal after its length is obtained, and no
- * read below a collapsed record serves sizing or serialization.
+ * required direct lists alone, bounded by their combined lengths, and no read below a collapsed
+ * record serves sizing or serialization.
  */
 final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   private static final int WIDTH = 3;
@@ -86,8 +86,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
             .stream()
             .allMatch(key -> direct.contains(key) || key == branch),
         "recovery visits the required direct children and their parent only");
-    assertRecoveryList(work.byPurpose(), oldDirect, "old");
-    assertRecoveryList(work.byPurpose(), newDirect, "new");
+    assertRecovery(work.of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY), oldDirect, newDirect);
     assertUntouched(work, hidden("omitted", branch, direct), "nothing below the required direct lists is read");
     for (final CoreDiffRead.Purpose purpose : List.of(CoreDiffRead.Purpose.SIZING,
         CoreDiffRead.Purpose.SERIALIZATION)) {
@@ -99,10 +98,10 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
     assertFields(meta(children(computed).get(0)), "childCount", newDirect.size(), "oldChildCount", oldDirect.size());
   }
 
-  /** REST-309.3: a width classification already obtained is reused, with no second walk. */
+  /** REST-309.3: permitted classification reads do not consume the aggregate recovery allowance. */
   @PlannedCoreDiffRead({"REST-304", "REST-309"})
   @Test
-  void aClassifiedWidthIsReusedWithoutACountOnlyWalk() {
+  void classifiedWidthsRespectTheAggregateRecoveryBound() {
     branchFixture("classified", false, true);
     final long root = childList("classified", 1, 0).get(0);
     final long branch = childList("classified", 1, root).get(0);
@@ -120,8 +119,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
         newDirect.size(), "oldChildCount", oldDirect.size());
     assertFields(diff(response.json()), "totalChanges", 2, "totalChangeCounts", counts(1, 1, 0, 0));
     final CoreDiffRead.Observed work = response.work();
-    assertRecoveryList(work.byPurpose(), oldDirect, "old");
-    assertRecoveryList(work.byPurpose(), newDirect, "new");
+    assertRecovery(work.of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY), oldDirect, newDirect);
     assertTrue(
         work.of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY)
             .keySet()

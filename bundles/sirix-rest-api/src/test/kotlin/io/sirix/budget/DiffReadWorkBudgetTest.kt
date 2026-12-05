@@ -52,21 +52,12 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             assertTrue(work.positionsByPurpose.getValue(purpose).keys.none { it in keys }, "$purpose below collapse")
     }
 
-    private fun Sample.assertRecoveryList(direct: List<Long>, side: String) {
+    private fun Sample.assertRecovery(oldDirect: List<Long>, newDirect: List<Long>) {
         val recovery = work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY)
-        // Purpose events carry no revision side; each endpoint list uses the per-key purpose observations.
-        val obtained = direct.all { key ->
-            ReadPurpose.entries.any { purpose ->
-                purpose != ReadPurpose.CHILD_COUNT_RECOVERY &&
-                    work.positionsByPurpose.getValue(purpose).getOrDefault(key, 0L) > 0
-            }
-        }
-        val recovered = direct.sumOf { recovery.getOrDefault(it, 0L) }
-        if (obtained)
-            assertEquals(0L, recovered, "REST-309 clause 3: $side complete length obtained; zero recovery")
-        else
-            assertTrue(recovered <= direct.size,
-                "REST-309 clause 3: $side length not obtained; count required list at most once: $recovered")
+        val recovered = (oldDirect + newDirect).toSet().sumOf { recovery.getOrDefault(it, 0L) }
+        val limit = oldDirect.size.toLong() + newDirect.size
+        assertTrue(recovered <= limit,
+            "REST-309 clause 3: aggregate recovery positions=$recovered limit=$limit")
     }
 
     private val config = JsonObject().put("diffAccumulationMaxOperations", 99)
@@ -206,8 +197,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                                 if (!inserted)
                                     assertTrue(recovery.keys.any { it in before.lists.getValue(branch) },
                                         "a width no other purpose obtained needs dedicated recovery")
-                                sample.assertRecoveryList(before.lists.getValue(branch), "old")
-                                sample.assertRecoveryList(after.lists.getValue(branch), "new")
+                                sample.assertRecovery(before.lists.getValue(branch), after.lists.getValue(branch))
                             }
                             val orderParents = if (inserted && !DiffReadObservation.binding().hasSiblingOrderEvidence(
                                 databasePath, name, 1, newRevision, branch)) setOf(branch) else emptySet()

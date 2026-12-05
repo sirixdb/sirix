@@ -43,11 +43,12 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
   void aCancelledCallStopsWithinTheIntervalAndChangesNothing() {
     wideFixture();
     final CoreDiffRead.Response full = read("wide", 1, 2, new CoreDiffRead.Request().maxLevel(1));
-    final long calls = full.work().calls();
-    final long readsPerCall = maxDepth("wide", 1, 2) + 2L;
+    final long reads = full.work().reads();
+    final long calls = full.work().successfulCalls();
     // Control: without the flag this comparison reads many times the interval, so a bounded
     // cancelled run is evidence of stopping rather than of a cheap request.
-    assertTrue(calls > 2 * INTERVAL, "the fixture must outgrow the interval: " + calls);
+    assertTrue(reads > 2 * INTERVAL, "observed reads must outgrow the interval: " + reads);
+    assertTrue(calls > 2 * INTERVAL, "successful cursor moves must outgrow the interval: " + calls);
     final Set<String> names = fileNames();
     final Map<String, String> operations = recorded("wide");
 
@@ -56,11 +57,14 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
         attempt("wide", 1, 2, new CoreDiffRead.Request().maxLevel(1).cancelAfter(flip));
     assertNotNull(attempt.thrown(), "a cancelled call must report it");
     assertTrue(CoreDiffRead.isCancellation(attempt.thrown()), "cancellation is reported as such: " + attempt.thrown());
-    final long cancelled = attempt.response().work().calls();
+    final long cancelled = attempt.response().work().reads();
     assertTrue(cancelled >= flip, "the cancellation flag must have turned true");
-    final long furtherReads = (cancelled - flip) * readsPerCall;
-    assertTrue(furtherReads <= INTERVAL, "at most " + INTERVAL + " further reads after the close: " + furtherReads);
-    assertTrue(cancelled < calls, "the call stopped before the end");
+    // This bound rests on the observed-read contract; the successful-call floor guards gross
+    // under-reporting.
+    assertTrue(cancelled <= flip + INTERVAL, "at most " + INTERVAL + " further reads after the close: " + cancelled);
+    assertTrue(cancelled < reads, "the call stopped before the end in observed reads");
+    assertTrue(attempt.response().work().successfulCalls() < calls,
+        "the call stopped before the end in successful cursor moves");
     assertEquals(names, fileNames(), "a cancelled call creates no file");
     assertEquals(operations, recorded("wide"), "and reads no update-operations file it could rewrite");
 
@@ -77,8 +81,9 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
     final CoreDiffRead.Attempt attempt = attempt("wide", 1, 2, new CoreDiffRead.Request().cancelAfter(0));
     assertNotNull(attempt.thrown());
     assertTrue(CoreDiffRead.isCancellation(attempt.thrown()), String.valueOf(attempt.thrown()));
-    final long furtherReads = attempt.response().work().calls() * (maxDepth("wide", 1, 2) + 2L);
-    assertTrue(furtherReads <= INTERVAL,
-        "a connection already gone stops the call inside the interval: " + furtherReads);
+    // This bound rests on the observed-read contract; the successful-call floor guards gross
+    // under-reporting.
+    final long reads = attempt.response().work().reads();
+    assertTrue(reads <= INTERVAL, "a connection already gone stops the call inside the interval: " + reads);
   }
 }

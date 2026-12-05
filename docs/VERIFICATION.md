@@ -47,6 +47,11 @@ check equal-width size independence and isolate the recovery work when widths di
 child counts retain `C=0`; value-only recorded histories and sufficient order evidence forbid
 sibling-order scans. These remain planned conformance tests, not runtime acceptance evidence.
 
+The purpose observation carries no revision side, so retained keys cannot establish per-list
+reuse: the suites assert the aggregate recovery bound of "Count each required list once".
+The stronger proof that a reused list contributes zero to `C` remains a gap until purpose
+observations carry the revision side.
+
 A child range is bounded by two side-qualified pairs, `startNodeKey`/`startNodeSide` and
 `lastChildKey`/`lastChildSide`. A moved key holds two aggregated child records, a ghost at its old
 position and an insert at its new one, so a bound given by key alone names neither of them: the
@@ -67,9 +72,9 @@ compile against a build without it and a case enabled without it fails naming th
 rather than passing on nothing. Their oracles walk the stored nodes themselves and read no stored
 count. These are contract cases: the aggregated order and old side, the counts, the cap, the
 budget, the runs, the side-qualified ranges, the identical result of a composed and of a computed
-comparison, the purpose partition and direct-list reuse of REST-309 clause 3, and the cancellation
-bound of REST-310. The work and allocation *budgets* stay in the REST work-budget lane, which is
-where the bounds in resource size belong.
+comparison, the purpose partition and aggregate direct-list recovery of REST-309 clause 3, and
+the cancellation bound of REST-310. The work and allocation *budgets* stay in the REST work-budget
+lane, which is where the bounds in resource size belong.
 
 The authoritative requirement-to-test inventory and conformance plan are in
 [REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope).

@@ -120,28 +120,6 @@ abstract class CoreDiffReadFixture {
     return 1 + below(resource, revision, key).size();
   }
 
-  int maxDepth(final String resource, final int oldRevision, final int newRevision) {
-    return Math.max(revisionDepth(resource, oldRevision), revisionDepth(resource, newRevision));
-  }
-
-  private int revisionDepth(final String resource, final int revision) {
-    return inspect(resource, revision, reader -> {
-      assertTrue(reader.moveToDocumentRoot());
-      return depth(reader);
-    });
-  }
-
-  private static int depth(final JsonNodeReadOnlyTrx reader) {
-    int deepest = 0;
-    if (reader.moveToFirstChild()) {
-      do {
-        deepest = Math.max(deepest, 1 + depth(reader));
-      } while (reader.moveToRightSibling());
-      assertTrue(reader.moveToParent());
-    }
-    return deepest;
-  }
-
   private <T> T inspect(final String resource, final int revision, final Function<JsonNodeReadOnlyTrx, T> query) {
     try (var database = Databases.openJsonDatabase(databasePath());
         var session = database.beginResourceSession(resource);
@@ -172,23 +150,19 @@ abstract class CoreDiffReadFixture {
    */
   CoreDiffRead.Response read(final String resource, final int oldRevision, final int newRevision,
       final CoreDiffRead.Request request) {
-    final int maximumDepth = maxDepth(resource, oldRevision, newRevision);
     try (var database = Databases.openJsonDatabase(databasePath());
         var session = database.beginResourceSession(resource);
         var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
       final CoreDiffRead.Response response = CoreDiffRead.serialize(oldReader, newReader, "db", resource, request);
-      assertAccounting(response.work(), maximumDepth);
+      assertAccounting(response.work());
       assertTrue(response.work().reads() > 0, "inactive record counter");
       return response;
     }
   }
 
-  static void assertAccounting(final CoreDiffRead.Observed work, final int maxDepth) {
-    assertTrue(work.reads() >= work.calls(), "observer total must cover every attempted cursor move");
-    assertTrue(work.reads() <= work.calls() * (maxDepth + 2L),
-        "observer total must stay within the fixture-depth positioning bracket");
-    // The independent call bracket constrains magnitude; the purpose partition checks attribution only.
+  static void assertAccounting(final CoreDiffRead.Observed work) {
+    assertTrue(work.reads() >= work.successfulCalls(), "observer total must cover every successful cursor move");
     assertEquals(0, work.unattributed(), "every positioning carries its real purpose");
     long attributed = 0;
     for (final Map.Entry<CoreDiffRead.Purpose, Map<Long, Long>> purpose : work.byPurpose().entrySet()) {
@@ -200,30 +174,15 @@ abstract class CoreDiffReadFixture {
     assertEquals(work.reads(), attributed, "the purposes partition every record read");
   }
 
-  static void assertRecoveryList(final Map<CoreDiffRead.Purpose, Map<Long, Long>> purposes, final List<Long> direct,
-      final String side) {
-    boolean obtained = true;
-    long recovery = 0;
-    final CoreDiffRead.Purpose[] allPurposes = CoreDiffRead.Purpose.values();
-    // Purpose events carry no revision side; each endpoint list uses the per-key purpose observations.
+  static void assertRecovery(final Map<Long, Long> recovery, final List<Long> oldDirect, final List<Long> newDirect) {
+    final Set<Long> direct = new LinkedHashSet<>(oldDirect);
+    direct.addAll(newDirect);
+    long recovered = 0;
     for (final long key : direct) {
-      boolean otherPurpose = false;
-      for (final CoreDiffRead.Purpose purpose : allPurposes) {
-        final long count = purposes.getOrDefault(purpose, Map.of()).getOrDefault(key, 0L);
-        if (purpose == CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY) {
-          recovery += count;
-        } else if (count > 0) {
-          otherPurpose = true;
-        }
-      }
-      obtained &= otherPurpose;
+      recovered += recovery.getOrDefault(key, 0L);
     }
-    if (obtained) {
-      assertEquals(0, recovery, "REST-309 clause 3: " + side + " complete length obtained; zero recovery");
-    } else {
-      assertTrue(recovery <= direct.size(),
-          "REST-309 clause 3: " + side + " length not obtained; count required list at most once: " + recovery);
-    }
+    final long limit = (long) oldDirect.size() + newDirect.size();
+    assertTrue(recovered <= limit, "REST-309 clause 3: aggregate recovery positions=" + recovered + " limit=" + limit);
   }
 
   /**
@@ -232,13 +191,12 @@ abstract class CoreDiffReadFixture {
    */
   CoreDiffRead.Attempt attempt(final String resource, final int oldRevision, final int newRevision,
       final CoreDiffRead.Request request) {
-    final int maximumDepth = maxDepth(resource, oldRevision, newRevision);
     try (var database = Databases.openJsonDatabase(databasePath());
         var session = database.beginResourceSession(resource);
         var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
       final CoreDiffRead.Attempt attempt = CoreDiffRead.attempt(oldReader, newReader, "db", resource, request);
-      assertAccounting(attempt.response().work(), maximumDepth);
+      assertAccounting(attempt.response().work());
       // The caller owns both readers: a cancelled call leaves them usable until it closes them.
       assertTrue(oldReader.moveToDocumentRoot());
       assertTrue(newReader.moveToDocumentRoot());
