@@ -30,17 +30,24 @@ public interface FlyweightNode extends DataRecord {
    * lazy fields, they must be parsed first).
    * </p>
    *
+   * <p>
+   * Only kinds whose image is the same under either {@code descendantCounts} setting write it here. A
+   * kind with a descendant-count field refuses this form, because the image it would have to write is
+   * not determined without the setting (FMT-501).
+   * </p>
+   *
    * @param target the target MemorySegment to write to
    * @param offset the absolute byte offset to start writing at
    * @return the total number of bytes written
+   * @throws UnsupportedOperationException on a kind with a descendant-count field
    */
   int serializeToHeap(MemorySegment target, long offset);
 
   /**
    * Serialize this node into a page of a resource with the given {@code descendantCounts} setting.
-   * Container kinds override this: their descendant-count field is present exactly when the resource
-   * stores descendant counts (FMT-501). Every other kind has no such field and writes the same bytes
-   * either way.
+   * This is the only form that serializes a kind with a descendant-count field: such kinds override
+   * it, and their count field is present exactly when the resource stores descendant counts
+   * (FMT-501). Every other kind has no such field and writes the same bytes either way.
    *
    * @param target the target MemorySegment to write to
    * @param offset the absolute byte offset to start writing at

@@ -26,19 +26,19 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-501 for the two forms a counted record is written in outside a page of its own resource.
+ * FMT-501 for the forms a counted record is written in outside a page of its own resource.
  *
  * <p>
- * A record object can be asked for its page image without a resource setting. That form is the one
- * of a resource that stores descendant counts, the default: the same bytes and the same length as
- * the form that is told so, and exactly the count field longer than the form of a resource without
- * counts. The count 300 is two LEB128 bytes.
+ * A counted record refuses to write a page image when it is not told the resource's
+ * {@code descendantCounts} setting, because the image it would have to write is not determined
+ * without it. Told the setting, the form of a resource that stores counts is exactly the count
+ * field longer than the form of a resource without counts. The count 300 is two LEB128 bytes.
  *
  * <p>
  * A document root is also read from the stream image a record is exchanged in. That image holds the
@@ -57,8 +57,8 @@ final class CountedRecordFormsTest {
   @EnumSource(value = NodeKind.class,
       names = {"ARRAY", "OBJECT", "OBJECT_NAMED_OBJECT", "OBJECT_NAMED_ARRAY", "ELEMENT", "JSON_DOCUMENT",
           "XML_DOCUMENT"})
-  @DisplayName("FMT-501: a counted record asked for its image without a setting writes the image of a resource with counts")
-  void theFormWithoutASettingStoresTheCount(final NodeKind kind) {
+  @DisplayName("FMT-501: a counted record refuses to write its image without the resource's setting")
+  void theFormWithoutASettingIsRefused(final NodeKind kind) {
     final FlyweightNode record = (FlyweightNode) container(kind);
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment plain = arena.allocate(256);
@@ -66,14 +66,15 @@ final class CountedRecordFormsTest {
       final MemorySegment uncounted = arena.allocate(256);
       final long offset = 5L;
 
-      final int plainLength = record.serializeToHeap(plain, offset);
+      final UnsupportedOperationException refusal =
+          assertThrows(UnsupportedOperationException.class, () -> record.serializeToHeap(plain, offset));
+      assertTrue(refusal.getMessage().contains("descendantCounts"),
+          "the refusal must name the setting it is missing: " + refusal.getMessage());
+
       final int countedLength = record.serializeToHeap(counted, offset, true);
       final int uncountedLength = record.serializeToHeap(uncounted, offset, false);
 
-      assertEquals(countedLength, plainLength, "bytes written without a setting");
-      assertArrayEquals(counted.asSlice(offset, countedLength).toArray(ValueLayout.JAVA_BYTE),
-          plain.asSlice(offset, plainLength).toArray(ValueLayout.JAVA_BYTE), "the image written without a setting");
-      assertEquals(uncountedLength + COUNT_BYTES, plainLength, "the count field is the only difference in length");
+      assertEquals(uncountedLength + COUNT_BYTES, countedLength, "the count field is the only difference in length");
     }
   }
 

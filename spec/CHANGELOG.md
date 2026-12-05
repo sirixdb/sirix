@@ -23,7 +23,10 @@
   text changes in two places. REST-215 is limited to resource reads: query results carry no
   per-node metadata. TXN-902's negative-count sentence was clarified on 2026-12-05 from "MUST
   fail before it changes any record" to "MUST fail without storing the negative value and MUST
-  mark the transaction rollback-only, so nothing the transaction changed is committed".
+  mark the transaction rollback-only, so nothing the transaction changed is committed". Decided by
+  the maintainer on 2026-12-05: the guarantee is that a negative count is never stored and nothing
+  the transaction changed can commit; checking every ancestor before the change would break
+  TXN-907 clause 1.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
