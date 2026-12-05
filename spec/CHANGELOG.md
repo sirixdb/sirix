@@ -49,11 +49,10 @@
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
     favours accumulation only on a CONV-302 improvement verdict.
-- Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for
-  `BitemporalLoaderBudgetTest` only: its exact-zero budgets are measured in a JVM without a
-  top-tier compiler, check that precondition, assert every window after a declared warm-up at
-  two sizes, and carry a single-object and a per-operation control. Broader adoption is a
-  recommendation; a repository-wide requirement would be a separate proposal.
+- Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
+  allocation budget in the repository. That requirement owns the shared instrument's measurement
+  contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and
+  FMT-214 evidence entries now reference the applicable measurement contract.
 
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.

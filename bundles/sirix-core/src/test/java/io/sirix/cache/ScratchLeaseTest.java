@@ -3,7 +3,8 @@
  */
 package io.sirix.cache;
 
-import com.sun.management.ThreadMXBean;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.node.SegmentAccess;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -13,7 +14,6 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
-import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -34,7 +34,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Scratch buffers of the frame-slot allocator: one owner for every transient buffer, rounded to a
@@ -56,6 +55,8 @@ final class ScratchLeaseTest {
 
   /** Idle buffers kept per capacity in these tests. */
   private static final int IDLE = 4;
+  /** Rounds per measured window; one round borrows four times. */
+  private static final int BORROWS = 20_000;
 
   private static final String POISON_LOCK = "sirix.allocator.poisonScratch";
 
@@ -184,36 +185,42 @@ final class ScratchLeaseTest {
 
   @ParameterizedTest
   @ValueSource(ints = {1, IDLE})
-  void aWarmBorrowAllocatesNothing(final int idleBuffers) {
-    final var platformBean = ManagementFactory.getThreadMXBean();
-    assumeTrue(platformBean instanceof ThreadMXBean);
-    final ThreadMXBean bean = (ThreadMXBean) platformBean;
-    assumeTrue(bean.isThreadAllocatedMemorySupported());
+  void aWarmBorrowAllocatesNothing(final int idleBuffers) throws Exception {
     final FrameSlotAllocator allocator = allocator(BUDGET, idleBuffers);
     final ScratchLease lease = new ScratchLease(allocator);
     final ScratchLease nested = new ScratchLease(allocator);
-    long sink = 0L;
-    for (int warmup = 0; warmup < 20_000; warmup++) {
-      sink += borrowTwice(lease, nested, warmup);
-    }
-    final ScratchStats before = allocator.scratchStats();
-    final long thread = Thread.currentThread().threadId();
-    // The least of several batches: a borrow that allocated would allocate in every batch (at least
-    // 16 bytes 80,000 times), while the virtual machine's own one-off events on this thread, such as
-    // re-creating scalar-replaced objects when it deoptimizes a frame, land in some batch at most.
-    long leastAllocated = Long.MAX_VALUE;
-    for (int batch = 0; batch < 5; batch++) {
-      final long start = bean.getThreadAllocatedBytes(thread);
-      for (int round = 0; round < 20_000; round++) {
-        sink += borrowTwice(lease, nested, round);
-      }
-      leastAllocated = Math.min(leastAllocated, bean.getThreadAllocatedBytes(thread) - start);
-    }
-    final ScratchStats after = allocator.scratchStats();
-    assertEquals(5 * 80_000, after.totalAcquisitions() - before.totalAcquisitions());
-    assertEquals(0, after.totalCreated() - before.totalCreated(), "every borrow reused a resident buffer");
-    assertEquals(0, leastAllocated, "a warm borrow builds no view, no handle and no bookkeeping object");
-    assertNotEquals(0L, sink);
+    final ScratchStats[] before = new ScratchStats[1];
+    final long[] sum = new long[1];
+    ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "a warm scratch borrow", BORROWS, 3,
+        new ZeroAllocationBudget.Workload() {
+          @Override
+          public void prepare(final int operations) {
+            before[0] = allocator.scratchStats();
+          }
+
+          @Override
+          public long run(final int operations, final int plantedObjects) {
+            long borrowed = 0;
+            for (int round = 0; round < operations; round++) {
+              sum[0] += borrowTwice(lease, nested, round);
+              borrowed++;
+              if (round < plantedObjects) {
+                ZeroAllocationBudget.plant();
+              }
+            }
+            return borrowed;
+          }
+
+          @Override
+          public void verify(final int operations, final long result) {
+            final ScratchStats after = allocator.scratchStats();
+            assertEquals(operations, result, "every borrow of the window must run");
+            assertEquals(4L * operations, after.totalAcquisitions() - before[0].totalAcquisitions(),
+                "each round borrows twice, nested, twice over");
+            assertEquals(0, after.totalCreated() - before[0].totalCreated(), "every borrow reused a resident buffer");
+          }
+        });
+    assertNotEquals(0L, sum[0], "a warm borrow builds no view, no handle and no bookkeeping object");
   }
 
   /**
