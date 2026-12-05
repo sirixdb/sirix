@@ -59,8 +59,8 @@ configure(mutationProject) {
                 inherited.add("-Dsirix.qry.testClasspath=${sourceSets.test.runtimeClasspath.asPath}".toString())
             }
             if (mutationModule == 'sirix-rest-api') {
-                // Keep the HTTP fixtures' temp-file witness away from unrelated JVMs' /tmp files.
-                inherited.add("-Djava.io.tmpdir=${layout.buildDirectory.get().asFile.absolutePath}".toString())
+                // Gradle omits java.io.tmpdir from systemProperties; use the standard test's scope.
+                inherited.add("-Djava.io.tmpdir=${standardTest.temporaryDir.absolutePath}".toString())
             }
             // Evaluate after configuration, including the query native-image test properties.
             // Protect both transports: PIT's comma-separated CLI and its Java launcher argfile.

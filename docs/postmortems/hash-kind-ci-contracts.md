@@ -34,6 +34,27 @@
   generated null-check mutants whose failure arms are unreachable. Serialize REST PIT workers
   at the runner boundary and scope their JVM temporary directory to the module build directory;
   retain both workers for other modules and keep every assertion.
+- Ordinary-runner follow-up: CI run 47468154494 failed one of 725 REST tests because
+  `unsupportedKindAgainstAnExistingTargetChangesNothing` counted Docker's unrelated
+  `/tmp/runc-process2284785789` as a leaked upload. The prior correction isolated only PIT;
+  ordinary and offline test JVMs still observed host-wide temporary files. Configure a private
+  Gradle task temporary directory for every REST `Test` task and use the standard test's directory
+  for PIT too. Gradle exposes `java.io.tmpdir` in effective JVM arguments rather than the
+  `systemProperties` map, so PIT must still forward it explicitly. This covers hash-kind and
+  descendant-count rejection witnesses for JSON/XML, PUT/multipart and absent/existing targets
+  without filtering files or weakening REST-216. Multipart staging remains in the existing
+  isolated tests' `file-uploads` directory.
+  Regression verification runs the existing hash-kind conformance suite while an external process
+  continuously creates unrelated files in a simulated host temporary directory (selected with
+  `TMPDIR`). An init script sets `offlineTest`'s `java.io.tmpdir` to that shared directory for the
+  counterfactual; the corrected run omits the override. Both execute
+  `./gradlew :sirix-rest-api:offlineTest --tests io.sirix.rest.crud.RestHashKindParameterConformanceTest
+  --tests io.sirix.rest.crud.MultipartHashKindValidationTest`. The multipart positive controls
+  still require a staged file during an unfinished accepted upload and verify persisted content.
+  The shared-directory replay fails 46 of 72 cases; the corrected run passes all 72 despite
+  concurrent unrelated file creation. The complete offline suite passes (527 passed, 53 planned
+  cases skipped). A check of Gradle's effective JVM arguments confirms task-owned directories
+  for `test`, `offlineTest` and `nativeImageSmokeTest`, plus exactly one matching PIT argument.
 - Counted work: the existing hash-write budgets detect omitted hash persistence; associate these
   as well as result oracles so mutation analysis checks the cost contract without changing bounds.
 - Dispositions: delete obsolete instruction identities, reconfirm the two unchanged suspend-entry

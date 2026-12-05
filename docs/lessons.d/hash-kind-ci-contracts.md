@@ -6,7 +6,10 @@ PIT must receive execution-time test properties explicitly, and spec-derived tes
 associations when their names differ from the implementation. Check authorized success as well as
 refusal on every new overload, test optional metadata members independently, and discard obsolete
 bytecode dispositions after method edits.
-REST mutation workers also need one owned filesystem namespace: global staging/temp snapshots
-must not count another JVM's files as writes by the request under test.
+Every REST test runner needs an owned temporary directory: global staging/temp snapshots
+must not count Docker's or another JVM's files as writes by the request under test. Configure
+the namespace at the shared Gradle test boundary and reuse its directory in mutation runs;
+isolating only mutation workers leaves the ordinary CI lane flaky. Inspect the effective JVM
+arguments: Gradle omits some JVM properties from the `systemProperties` map.
 Validate both changelog and lesson fragments with the repository's fragment check before delivery;
 plain prose without the required destination front matter blocks CI and release collection.
