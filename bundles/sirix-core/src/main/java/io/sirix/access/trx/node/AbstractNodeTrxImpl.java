@@ -260,9 +260,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private final DescendantCountMaintenance pathCountMaintenance;
 
-  /** Counted records seen below each open container of an imported subtree; see the count pass. */
-  private final Long2LongOpenHashMap importedCounts = new Long2LongOpenHashMap();
-
   /**
    * The transaction states.
    */
@@ -485,6 +482,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   protected final long storeImportedSubtreeCounts() {
     final long rootKey = nodeReadOnlyTrx.getNodeKey();
     long size = 1;
+    // Counted records seen below each container whose own turn is still to come: at most one entry
+    // per level, and one map per imported subtree, so a pass that fails leaves nothing behind.
+    final Long2LongOpenHashMap importedCounts = new Long2LongOpenHashMap();
     final PostOrderAxis axis = new PostOrderAxis(this, IncludeSelf.YES);
     while (axis.hasNext()) {
       final long key = axis.nextLong();
@@ -496,15 +496,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         importedCounts.addTo(nodeReadOnlyTrx.getParentKey(), count + 1);
       }
       if (count != 0) {
+        // Prepared for modification, the record is changed in place and serialized with its page.
         final StructNode container = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
         container.setDescendantCount(count);
-        storageEngineWriter.persistRecord(container, IndexType.DOCUMENT, -1);
         DescendantCountDiagnostics.containerCountModified(key);
         // The wider count field may have moved the record inside its page: bind the cursor anew.
         nodeReadOnlyTrx.moveTo(key);
       }
     }
-    importedCounts.clear();
     moveTo(rootKey);
     return size;
   }

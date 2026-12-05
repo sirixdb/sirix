@@ -5,6 +5,7 @@
 package io.sirix.access.trx.node.xml;
 
 import io.sirix.access.Databases;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.xml.XmlNodeTrx;
@@ -45,7 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The import cases compare the stored counts of every revision with
  * {@link io.sirix.counts.CountOracle}, which walks child and sibling links and reads no stored
  * count. Thresholds from 1 upwards place the automatic commit at every modification of the sequence
- * in turn.
+ * in turn. The import also runs in a transaction whose automatic commits harden in the background,
+ * which publishes its intermediate revisions through another path.
  */
 final class XmlAutoCommitMoveAndImportTest {
 
@@ -92,26 +94,29 @@ final class XmlAutoCommitMoveAndImportTest {
     CountModel.XML.assertEveryRevisionExactAfterColdReopen(database, "move to right sibling, maxNodes " + maxNodes);
   }
 
-  @ParameterizedTest(name = "{0} maxNodes={1}")
-  @CsvSource({"COUNTS_ROLLING,1", "COUNTS_ROLLING,3", "COUNTS_ROLLING,5", "COUNTS_NONE,1", "COUNTS_NONE,3",
-      "COUNTS_NONE,5"})
+  @ParameterizedTest(name = "{0} maxNodes={1} {2}")
+  @CsvSource({"COUNTS_ROLLING,1,KEEP_OPEN", "COUNTS_ROLLING,3,KEEP_OPEN", "COUNTS_ROLLING,5,KEEP_OPEN",
+      "COUNTS_NONE,1,KEEP_OPEN", "COUNTS_NONE,3,KEEP_OPEN", "COUNTS_NONE,5,KEEP_OPEN",
+      "COUNTS_ROLLING,3,KEEP_OPEN_ASYNC_COMMIT", "COUNTS_NONE,1,KEEP_OPEN_ASYNC_COMMIT",
+      "COUNTS_NONE,3,KEEP_OPEN_ASYNC_COMMIT", "COUNTS_NONE,5,KEEP_OPEN_ASYNC_COMMIT"})
   @DisplayName("every revision an auto-committing subtree import publishes holds exact counts")
-  void autoCommittingImportPublishesExactRevisions(final CountModel.Settings settings, final int maxNodes)
-      throws Exception {
-    final Path database =
-        CountModel.XML.create(Files.createDirectories(temporary.resolve("import" + settings + maxNodes)), settings);
+  void autoCommittingImportPublishesExactRevisions(final CountModel.Settings settings, final int maxNodes,
+      final AfterCommitState afterCommit) throws Exception {
+    final Path database = CountModel.XML.create(
+        Files.createDirectories(temporary.resolve("import" + settings + maxNodes + afterCommit)), settings);
     final String document = "<r a=\"1\"><a><b>u</b><!--c--><d><e/><f>v</f></d></a><g/><h><i><j>w</j></i></h></r>";
     final int head;
     try (final Database<?> db = CountModel.XML.open(database);
         final ResourceSession<?, ?> session = CountModel.XML.session(db);
-        final XmlNodeTrx writer = (XmlNodeTrx) session.beginNodeTrx(maxNodes)) {
+        final XmlNodeTrx writer = (XmlNodeTrx) session.beginNodeTrx(maxNodes, afterCommit)) {
       writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
       writer.commit();
       head = session.getMostRecentRevisionNumber();
     }
     assertTrue(head > 2, "the import was split across several revisions, got " + head);
     assertEquals(document, serialized(database));
-    CountModel.XML.assertEveryRevisionExactAfterColdReopen(database, settings + " import, maxNodes " + maxNodes);
+    CountModel.XML.assertEveryRevisionExactAfterColdReopen(database,
+        settings + " import, maxNodes " + maxNodes + ", " + afterCommit);
   }
 
   private static final int A = 0;

@@ -58,7 +58,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The fragment adds several path nodes below one existing path node. TXN-901 allows one count
  * modification per path-summary ancestor whose count changes in an operation, so an import that is
  * one operation (no auto-commit inside it) modifies no path node twice. The modified path nodes are
- * read from the engine's work counters.
+ * read from the engine's work counters. Without hashes, the same counters list the containers whose
+ * count the import wrote: each ancestor of the position once, each imported container that has
+ * records below it once, and an empty imported container not at all.
  *
  * <p>
  * The cursor ends on the root of the imported subtree, as the API documents.
@@ -159,6 +161,25 @@ final class SubtreeImportPositionCountTest {
           assertTrue(paths.length > 0, context + ": the import added path nodes below existing ones");
           assertEquals(paths.length, LongStream.of(paths).distinct().count(),
               context + ": path-summary nodes modified for their count, each at most once: " + Arrays.toString(paths));
+          if (settings == CountModel.Settings.COUNTS_NONE) {
+            // TXN-907 clause 2 and the counters' own contract, which includes imported containers:
+            // the fragment has two containers with records below them and one empty container or
+            // none; the position has the anchor's ancestors, and the anchor itself below it.
+            final long[] containers = CountSeam.containerCountModifiedKeys();
+            final long[] sorted = containers.clone();
+            Arrays.sort(sorted);
+            final String listed = context + ": containers modified for their count: " + Arrays.toString(containers);
+            assertEquals(containers.length, LongStream.of(containers).distinct().count(), listed);
+            assertEquals(position == Position.FIRST_CHILD
+                ? 5
+                : 4, containers.length, listed);
+            assertTrue(Arrays.binarySearch(sorted, 0L) >= 0, listed + " (document root)");
+            assertTrue(Arrays.binarySearch(sorted, top) >= 0, listed + " (top " + top + ")");
+            assertEquals(position == Position.FIRST_CHILD, Arrays.binarySearch(sorted, anchor) >= 0,
+                listed + " (anchor " + anchor + ")");
+            assertEquals(2, LongStream.of(containers).filter(key -> key > baseRecords).count(),
+                listed + " (imported containers with records below them)");
+          }
         }
 
         // The cursor is on the imported root, which sits where it was asked for.
@@ -187,19 +208,23 @@ final class SubtreeImportPositionCountTest {
   }
 
   @ParameterizedTest(name = "{0} maxNodes={1} lead={2}")
-  @CsvSource({"COUNTS_NONE,0,<!--lead-->,<!--other-->", "COUNTS_NONE,2,<!--lead-->,<!--other-->",
-      "COUNTS_ROLLING,0,<!--lead-->,<!--other-->", "COUNTS_ROLLING,2,<!--lead-->,<!--other-->",
-      "COUNTS_NONE,0,<?lead x?>,<?other x?>", "COUNTS_ROLLING,0,<?lead x?>,<?other x?>",
-      "COUNTS_ROLLING,2,<?lead x?>,<?other x?>"})
-  @DisplayName("TXN-901: a comment or processing instruction before the root element of an XML import counts, and hashes, into every ancestor")
+  @CsvSource({"COUNTS_NONE,0,<!--lead-->,<!--other-->,1", "COUNTS_NONE,2,<!--lead-->,<!--other-->,1",
+      "COUNTS_ROLLING,0,<!--lead-->,<!--other-->,1", "COUNTS_ROLLING,2,<!--lead-->,<!--other-->,1",
+      "COUNTS_NONE,0,<?lead x?>,<?other x?>,1", "COUNTS_ROLLING,0,<?lead x?>,<?other x?>,1",
+      "COUNTS_ROLLING,2,<?lead x?>,<?other x?>,1", "COUNTS_NONE,0,<!--lead--><?lead x?>,<!--other--><?lead x?>,2",
+      "COUNTS_NONE,2,<!--lead--><?lead x?>,<!--other--><?lead x?>,2",
+      "COUNTS_ROLLING,0,<!--lead--><?lead x?>,<!--other--><?lead x?>,2",
+      "COUNTS_ROLLING,2,<!--lead--><?lead x?>,<!--other--><?lead x?>,2"})
+  @DisplayName("TXN-901: comments and processing instructions before the root element of an XML import count, and hash, into every ancestor")
   void recordsBeforeTheRootElementReachTheAncestors(final CountModel.Settings settings, final int maxNodes,
-      final String lead, final String other) throws Exception {
+      final String lead, final String other, final int leading) throws Exception {
     final String context = settings + " maxNodes=" + maxNodes + " " + lead;
-    // The document root holds the leading record, r and a.
-    final long withLead = importedRootHash(settings, maxNodes, lead + "<r><a/></r>", 3, context);
+    // The document root holds the leading records, r and a.
+    final long withLead = importedRootHash(settings, maxNodes, lead + "<r><a/></r>", leading + 2, context);
     if (settings == CountModel.Settings.COUNTS_ROLLING) {
       // A container's hash covers its descendants: another leading record, or none, is another hash.
-      final long withOther = importedRootHash(settings, maxNodes, other + "<r><a/></r>", 3, context + " (other)");
+      final long withOther =
+          importedRootHash(settings, maxNodes, other + "<r><a/></r>", leading + 2, context + " (other)");
       final long without = importedRootHash(settings, maxNodes, "<r><a/></r>", 2, context + " (none)");
       assertNotEquals(withLead, withOther, context + ": the document root's hash covers the leading record");
       assertNotEquals(withLead, without, context + ": the document root's hash covers the leading record");
@@ -218,7 +243,7 @@ final class SubtreeImportPositionCountTest {
             : session.beginNodeTrx(maxNodes)) {
       CountModel.XML.importAsFirstChild(writer, document);
       final NodeCursor cursor = (NodeCursor) writer;
-      // The import leaves the cursor on its root element, not on the record before it.
+      // The import leaves the cursor on its root element, not on a record before it.
       assertEquals(NodeKind.ELEMENT, cursor.getKind(), context + ": cursor after the import");
       assertEquals("r", ((XmlNodeReadOnlyTrx) writer).getName().getLocalName(), context + ": cursor after the import");
       cursor.moveToDocumentRoot();

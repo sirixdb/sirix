@@ -23,6 +23,7 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -200,6 +201,29 @@ final class DescendantCountMaintenanceBracketTest {
     counts.end(storage);
 
     assertCounts(12, 11, 7, 5, 2, "after the bracket closed");
+  }
+
+  @Test
+  @DisplayName("TXN-902: a refused application stores nothing and leaves nothing behind for the next one")
+  void aRefusedApplicationLeavesNothingBehind() {
+    // Two chains. t holds 2 records, so taking 3 out of it is refused while q's delta still waits.
+    counts.begin();
+    counts.add(storage, q, 1);
+    counts.add(storage, t, -3);
+    final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> counts.end(storage));
+    assertTrue(refusal.getMessage().contains("node " + t + " would become negative: 2 changed by -3"),
+        refusal.getMessage());
+    assertCounts(9, 8, 4, 2, 2, "after the refusal");
+    assertModified();
+
+    // The bracket is closed and empty: the next two chains are applied as if nothing had happened.
+    counts.begin();
+    counts.add(storage, q, 1);
+    counts.add(storage, t, 1);
+    counts.end(storage);
+
+    assertCounts(11, 10, 5, 3, 3, "after +1 at q and +1 at t");
+    assertModified(q, p, t, top, 0L);
   }
 
   private void assertCounts(final long root, final long topCount, final long pCount, final long qCount,
