@@ -4,17 +4,17 @@
 package io.sirix.cache;
 
 import com.sun.management.ThreadMXBean;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
-import java.lang.management.ManagementFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * MEM-102: same-class reuse and the read path are unchanged. After warmup the allocator adds no
@@ -39,6 +39,7 @@ final class FrameReuseAllocationBudgetTest {
   private static final long SLOT_BYTES = FrameSlotAllocator.SIZE_CLASSES[CLASS_IDX];
   private static final int CYCLES = 16_384;
   private static final int PASSES = 9;
+  private static final int PAIRS = 3;
   private static final int REFILL = 64;
   private static final long HANDLE_BYTES = 40L;
   private static volatile Object sink;
@@ -147,26 +148,27 @@ final class FrameReuseAllocationBudgetTest {
 
   @Test
   @DisplayName("MEM-102: an optimistic read (acquireVersion + validateVersion) allocates nothing")
-  void optimisticReadAllocatesNothing() {
-    final ThreadMXBean bean = threadBean();
+  void optimisticReadAllocatesNothing() throws Exception {
     final FrameSlotAllocator allocator = new FrameSlotAllocator(32L * 1024 * 1024);
     try (FrameSlotAllocator.FrameSlot slot = allocator.allocateSlot(SLOT_BYTES)) {
-      final long thread = Thread.currentThread().threadId();
-      long bytes = 0L;
-      int valid = 0;
-      for (int pass = 0; pass < PASSES; pass++) {
-        valid = 0;
-        final long before = bean.getThreadAllocatedBytes(thread);
-        for (int read = 0; read < CYCLES; read++) {
-          final long stamp = allocator.acquireVersion(slot.classIndex(), slot.slotIndex());
-          if (allocator.validateVersion(slot.classIndex(), slot.slotIndex(), stamp)) {
-            valid++;
-          }
-        }
-        bytes = bean.getThreadAllocatedBytes(thread) - before;
+      final ZeroAllocationBudget.Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
+          "an optimistic read", CYCLES, PAIRS, (operations, plantedObjects) -> {
+            long valid = 0;
+            for (int read = 0; read < operations; read++) {
+              final long stamp = allocator.acquireVersion(slot.classIndex(), slot.slotIndex());
+              if (allocator.validateVersion(slot.classIndex(), slot.slotIndex(), stamp)) {
+                valid++;
+              }
+              if (read < plantedObjects) {
+                ZeroAllocationBudget.plant();
+              }
+            }
+            return valid;
+          });
+      for (int window = 0; window < windows.results().length; window++) {
+        assertEquals(CYCLES * (1L + (window & 1)), windows.results()[window],
+            "every measured read validated: the owner never moved");
       }
-      assertEquals(0L, bytes, "an optimistic read must not allocate");
-      assertEquals(CYCLES, valid, "the measured reads validated: the owner never moved");
     } finally {
       allocator.shutdown();
     }
@@ -205,13 +207,6 @@ final class FrameReuseAllocationBudgetTest {
   }
 
   private static ThreadMXBean threadBean() {
-    final var platformBean = ManagementFactory.getThreadMXBean();
-    assumeTrue(platformBean instanceof ThreadMXBean);
-    final ThreadMXBean bean = (ThreadMXBean) platformBean;
-    assumeTrue(bean.isThreadAllocatedMemorySupported());
-    if (!bean.isThreadAllocatedMemoryEnabled()) {
-      bean.setThreadAllocatedMemoryEnabled(true);
-    }
-    return bean;
+    return ZeroAllocationBudget.counter();
   }
 }

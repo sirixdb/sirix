@@ -3,6 +3,8 @@ package io.sirix.page;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.sun.management.ThreadMXBean;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.cache.Allocators;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafBody;
@@ -31,12 +33,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Clean-fork allocation gate: reusable codec work adds no objects to the corresponding raw path.
+ * Clean-fork allocation gate: reusable codec work adds no objects to the corresponding raw path, and
+ * two of its raw operations allocate nothing at all (CONV-306).
  */
 final class HOTLeafCodecAllocationTest {
   private static final int ITERATIONS = 4096;
   /** Operation that materializes a compact raw fragment through deserializeHOTLeafFragment. */
   private static final int COMPACT_FRAGMENT = 5;
+  /** The operations whose raw arm allocates nothing at all: the leaf writer and the cached lookup. */
+  private static final int[] ZERO_ALLOCATION_OPERATIONS = {3, 6};
   /** Entries in the fixture leaf, and so in each decoded slot directory. */
   private static final int ENTRIES = 32;
   /** The encoded arm writes under a packing policy (FMT-217); the default writer emits mode zero. */
@@ -88,11 +93,35 @@ final class HOTLeafCodecAllocationTest {
                   .append(bound)
                   .append('\n');
         }
-        if (operation == 3 || operation == 6) {
-          assertEquals(0, raw, "raw writer and cached leaf lookup must allocate nothing");
-        }
       }
       assertTrue(failures.isEmpty(), failures.toString());
+    }
+  }
+
+  /**
+   * The exact-zero half of the gate, measured on {@link ZeroAllocationBudget} in its drained
+   * top-tier lane (CONV-306): the raw leaf writer and the cached leaf lookup allocate nothing at all.
+   * Both zeros hold only in top-tier code, and the arm-to-arm comparison above needs the same JVM.
+   */
+  @ParameterizedTest
+  @CsvSource({"false, 1", "true, 1", "false, 9", "true, 9"})
+  void theRawWriterAndCachedLookupAllocateNothing(final boolean repeated, final int keyBytes) throws Exception {
+    Allocators.getInstance().init(1L << 30);
+    try (Fixture fixture = new Fixture(repeated, keyBytes)) {
+      for (final int operation : ZERO_ALLOCATION_OPERATIONS) {
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
+            "the raw arm of operation " + operation, ITERATIONS, 3, (operations, plantedObjects) -> {
+              long ran = 0;
+              for (int i = 0; i < operations; i++) {
+                fixture.run(operation, false);
+                ran++;
+                if (i < plantedObjects) {
+                  ZeroAllocationBudget.plant();
+                }
+              }
+              return ran;
+            });
+      }
     }
   }
 

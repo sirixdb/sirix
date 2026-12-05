@@ -1,29 +1,27 @@
 package io.sirix.index.hot.page;
 
-import com.sun.management.ThreadMXBean;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.index.IndexType;
 import java.lang.foreign.Arena;
-import java.lang.management.ManagementFactory;
 import java.util.Arrays;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Exact unsigned lookup and zero-allocation contract, also run with 128-bit HotSpot vectors. */
+/**
+ * Exact unsigned lookup and zero-allocation contract, also run with 128-bit HotSpot vectors. The
+ * zero is an exact-zero budget on {@link ZeroAllocationBudget} in its drained top-tier lane
+ * (CONV-306): the lookup's vectors, and so its zero, exist only in top-tier code.
+ */
 final class HOTLeafLookupAllocationTest {
   private static final int ITERATIONS = 4096;
   private static volatile int checksum;
 
   @ParameterizedTest
   @ValueSource(ints = {0, 7, 8, 9, 15, 16, 17, 31})
-  void cachedLookupsAllocateNothing(final int discriminativeBits) {
-    final var platform = ManagementFactory.getThreadMXBean();
-    assumeTrue(platform instanceof ThreadMXBean);
-    final ThreadMXBean bean = (ThreadMXBean) platform;
-    assumeTrue(bean.isThreadAllocatedMemorySupported());
-    bean.setThreadAllocatedMemoryEnabled(true);
+  void cachedLookupsAllocateNothing(final int discriminativeBits) throws Exception {
     final int count = discriminativeBits == 0
         ? 32
         : discriminativeBits + 1;
@@ -59,30 +57,33 @@ final class HOTLeafLookupAllocationTest {
         assertEquals(expected[i], page.findEntry(probes[i]));
         assertEquals(expected[i], page.findEntry(padded[i], probes[i].length));
       }
-      final long thread = Thread.currentThread().threadId();
-      long allocated = Long.MAX_VALUE;
-      for (int pass = 0; pass < 14; pass++) {
-        final long before = bean.getThreadAllocatedBytes(thread);
-        int mismatches = 0;
-        for (int i = 0; i < ITERATIONS; i++) {
-          final int probe = i % probes.length;
-          if (page.findEntry(probes[probe]) != expected[probe]) {
-            mismatches++;
-          }
-          if (page.findEntry(padded[probe], probes[probe].length) != expected[probe]) {
-            mismatches++;
-          }
-        }
-        checksum = mismatches;
-        final long bytes = bean.getThreadAllocatedBytes(thread) - before;
-        assertEquals(0, mismatches, "both lookup overloads must match unsigned key order");
-        if (pass >= 11) {
-          allocated = Math.min(allocated, bytes);
-        }
-      }
-      System.out.printf("lookupAllocation discriminativeBits=%d entries=%d bytes=%d%n", discriminativeBits, count,
-          allocated);
-      assertEquals(0, allocated, "prepared cached lookups must allocate nothing");
+      ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
+          "prepared cached lookups over " + count + " entries", ITERATIONS, 3,
+          new ZeroAllocationBudget.Workload() {
+            @Override
+            public long run(final int operations, final int plantedObjects) {
+              long matched = 0;
+              for (int i = 0; i < operations; i++) {
+                final int probe = i % probes.length;
+                if (page.findEntry(probes[probe]) == expected[probe]) {
+                  matched++;
+                }
+                if (page.findEntry(padded[probe], probes[probe].length) == expected[probe]) {
+                  matched++;
+                }
+                if (i < plantedObjects) {
+                  ZeroAllocationBudget.plant();
+                }
+              }
+              checksum = (int) matched;
+              return matched;
+            }
+
+            @Override
+            public void verify(final int operations, final long result) {
+              assertEquals(2L * operations, result, "both lookup overloads must match unsigned key order");
+            }
+          });
     }
   }
 
