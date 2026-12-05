@@ -12,7 +12,6 @@ class CreateResource(
 
     override fun execute() {
         requireSupportedHashKind()
-        requireCountsWithHashes(descendantCounts)
 
         val database = openDatabase(user)
 

@@ -35,12 +35,12 @@ abstract class AbstractCreate(
     }
 
 
-    protected fun createOrRemoveAndCreateResource(database: Database<*>) {
-        val resConfig = ResourceConfiguration.Builder(dataOptions!!.resourceName)
+    protected fun createOrRemoveAndCreateResource(database: Database<*>, resourceName: String) {
+        val resConfig = ResourceConfiguration.Builder(resourceName)
             .descendantCounts(descendantCounts)
             .build()
         if (!database.createResource(resConfig)) {
-            database.removeResource(dataOptions.resourceName)
+            database.removeResource(resourceName)
             database.createResource(resConfig)
         }
     }

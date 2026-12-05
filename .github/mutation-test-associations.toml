@@ -97,7 +97,7 @@ tests = ["io.sirix.io.ram.RAMStorageContractTest"]
 # VER-201 ISO timestamp precision is asserted through the public output boundaries.
 [[association]]
 class = "io.sirix.service.json.serialize.JsonSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.CoreDiffReadBoundaryTest"]
+tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.CoreDiffReadBoundaryTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonLimitedSerializer"
@@ -445,7 +445,7 @@ tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.i
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
-tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest"]
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest"]
 
 [[association]]
 class = "io.sirix.query.function.FunUtil"
@@ -631,7 +631,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryReader"
-tests = ["io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest"]
+tests = ["io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest"]
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
@@ -703,11 +703,11 @@ tests = ["io.sirix.query.function.sdb.trx.DescendantCountFunctionConformanceTest
 
 [[association]]
 class = "io.sirix.query.json.OptionsFactory"
-tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest"]
+tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.JsonStoreOptionsTest"]
 
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlStoreOptions"

@@ -74,6 +74,9 @@ final class HistogramCollectorTest {
       assertSurvivingSample(collector.collect(databaseName, resourceName, "price", 10_000));
       assertTrue(collector.collectAndRegister(databaseName, resourceName, "price"));
       assertSurvivingSample(catalog.get(databaseName, resourceName, "price"));
+      // A field without numeric values yields no histogram: the convenience form reports that too.
+      assertFalse(collector.collectAndRegister(databaseName, resourceName, "missing"));
+      assertNull(catalog.get(databaseName, resourceName, "missing"));
       for (final int revision : new int[] {StatisticsCatalog.LATEST_REVISION, deletedRevision}) {
         assertSurvivingSample(collector.collect(databaseName, resourceName, "price", 10_000, 64, revision));
         assertTrue(collector.collectAndRegister(databaseName, resourceName, "price", revision));
