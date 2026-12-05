@@ -41,23 +41,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * is injected in the same transaction and never committed: a write through the storage writer sets
  * the count of {@code p} to 1, which no public operation does. The refused operation takes the
  * subtree of {@code q}, three counted records, out of {@code p}: by a removal, which changes one
- * ancestor chain, or by a move below {@code t}, which changes two.
- * The refusal names the container, the count it stores and the change that was asked for, which is
- * what a damaged store is diagnosed from. The rollback discards the fault with everything else.
+ * ancestor chain, or by a move below {@code t}, which changes two. The refusal names the container,
+ * the count it stores and the change that was asked for, which is what a damaged store is diagnosed
+ * from. The rollback discards the fault with everything else.
  *
  * <p>
  * The fixture and its numbers are those of {@link MoveAndCopyPositionCountTest}: nine counted
  * records, the top-level record holds 8, {@code p} 4, {@code q} 2, {@code t} 2. After the rollback
- * the writer moves {@code q} below {@code t} (3 records leave {@code p} and arrive in {@code t}) and
- * removes {@code k} (1 record leaves {@code p}), which leaves {@code p} with 0, {@code t} with 5,
- * the top-level record with 7 and the document root with 8. The whole document is also checked
+ * the writer moves {@code q} below {@code t} (3 records leave {@code p} and arrive in {@code t})
+ * and removes {@code k} (1 record leaves {@code p}), which leaves {@code p} with 0, {@code t} with
+ * 5, the top-level record with 7 and the document root with 8. The whole document is also checked
  * against {@link io.sirix.counts.CountOracle}.
  *
  * <p>
  * An operation can also be refused for where it was asked to work: the document root cannot be
- * removed and cannot get a sibling. Such a refusal changes nothing and does not make the
- * transaction rollback-only, so the writer commits and goes on at once, with the same moves and the
- * same numbers.
+ * removed and cannot get a sibling, and a record cannot be moved below one of its own descendants.
+ * Such a refusal changes nothing and does not make the transaction rollback-only, so the writer
+ * commits and goes on at once, with the same moves and the same numbers.
  */
 final class CountsAfterRefusedOperationTest {
 
@@ -130,9 +130,10 @@ final class CountsAfterRefusedOperationTest {
   }
 
   @ParameterizedTest(name = "{0} {1} refused={2}")
-  @CsvSource({"JSON,COUNTS_NONE,REMOVE_ROOT", "JSON,COUNTS_NONE,COPY", "JSON,COUNTS_ROLLING,REMOVE_ROOT",
-      "JSON,COUNTS_ROLLING,COPY", "XML,COUNTS_NONE,REMOVE_ROOT", "XML,COUNTS_NONE,COPY",
-      "XML,COUNTS_ROLLING,REMOVE_ROOT", "XML,COUNTS_ROLLING,COPY"})
+  @CsvSource({"JSON,COUNTS_NONE,REMOVE_ROOT", "JSON,COUNTS_NONE,COPY", "JSON,COUNTS_NONE,MOVE_INTO_ITSELF",
+      "JSON,COUNTS_ROLLING,REMOVE_ROOT", "JSON,COUNTS_ROLLING,COPY", "JSON,COUNTS_ROLLING,MOVE_INTO_ITSELF",
+      "XML,COUNTS_NONE,REMOVE_ROOT", "XML,COUNTS_NONE,COPY", "XML,COUNTS_NONE,MOVE_INTO_ITSELF",
+      "XML,COUNTS_ROLLING,REMOVE_ROOT", "XML,COUNTS_ROLLING,COPY", "XML,COUNTS_ROLLING,MOVE_INTO_ITSELF"})
   @DisplayName("TXN-902: an operation refused for its position changes nothing, and the writer goes on without a rollback")
   void aRefusedPositionLeavesTheWriterWorking(final CountModel model, final CountModel.Settings settings,
       final String refused) throws Exception {
@@ -159,10 +160,15 @@ final class CountsAfterRefusedOperationTest {
       assertTrue(cursor.moveToRightSibling());
       final long t = cursor.getNodeKey();
 
-      // The document root can neither be removed nor get a sibling.
+      // The document root can neither be removed nor get a sibling, and no record moves below itself.
       cursor.moveToDocumentRoot();
       if (refused.equals("REMOVE_ROOT")) {
         assertThrows(SirixUsageException.class, () -> remove(model, writer), context);
+      } else if (refused.equals("MOVE_INTO_ITSELF")) {
+        assertTrue(cursor.moveTo(q));
+        final IllegalStateException refusal =
+            assertThrows(IllegalStateException.class, () -> moveToFirstChild(model, writer, p), context);
+        assertTrue(refusal.getMessage().contains("ancestor"), refusal.getMessage());
       } else {
         try (final NodeReadOnlyTrx source = session.beginNodeReadOnlyTrx()) {
           assertTrue(source.moveTo(q));

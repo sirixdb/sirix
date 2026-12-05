@@ -76,9 +76,9 @@ final class ContainerRecordFieldUpdateTest {
   private static final int NAME = 11;
   private static final int FIELDS = 12;
 
-  private static final String[] NAMES = {"parentKey", "rightSiblingKey", "leftSiblingKey", "firstChildKey",
-      "lastChildKey", "childCount", "descendantCount", "previousRevision", "lastModifiedRevision", "hash",
-      "pathNodeKey", "nameKey"};
+  private static final String[] NAMES =
+      {"parentKey", "rightSiblingKey", "leftSiblingKey", "firstChildKey", "lastChildKey", "childCount",
+          "descendantCount", "previousRevision", "lastModifiedRevision", "hash", "pathNodeKey", "nameKey"};
 
   private record Field(int index, ToLongFunction<StructNode> get, ObjLongConsumer<StructNode> set) {
   }
@@ -287,12 +287,12 @@ final class ContainerRecordFieldUpdateTest {
           v[FIRST], v[LAST], v[CHILDREN], v[DESCENDANTS], v[HASH_VALUE], HASH, (byte[]) null);
       case "OBJECT" -> new ObjectNode(key, v[PARENT], (int) v[PREVIOUS], (int) v[MODIFIED], v[RIGHT], v[LEFT], v[FIRST],
           v[LAST], v[CHILDREN], v[DESCENDANTS], v[HASH_VALUE], HASH, (byte[]) null);
-      case "OBJECT_NAMED_OBJECT" -> new ObjectNamedObjectNode(key, v[PARENT], v[RIGHT], v[LEFT], v[FIRST], v[LAST],
-          (int) v[NAME], v[PATH], (int) v[PREVIOUS], (int) v[MODIFIED], v[HASH_VALUE], v[CHILDREN], v[DESCENDANTS],
-          HASH, (byte[]) null);
-      case "OBJECT_NAMED_ARRAY" -> new ObjectNamedArrayNode(key, v[PARENT], v[RIGHT], v[LEFT], v[FIRST], v[LAST],
-          (int) v[NAME], v[PATH], (int) v[PREVIOUS], (int) v[MODIFIED], v[HASH_VALUE], v[CHILDREN], v[DESCENDANTS],
-          HASH, (byte[]) null);
+      case "OBJECT_NAMED_OBJECT" ->
+        new ObjectNamedObjectNode(key, v[PARENT], v[RIGHT], v[LEFT], v[FIRST], v[LAST], (int) v[NAME], v[PATH],
+            (int) v[PREVIOUS], (int) v[MODIFIED], v[HASH_VALUE], v[CHILDREN], v[DESCENDANTS], HASH, (byte[]) null);
+      case "OBJECT_NAMED_ARRAY" ->
+        new ObjectNamedArrayNode(key, v[PARENT], v[RIGHT], v[LEFT], v[FIRST], v[LAST], (int) v[NAME], v[PATH],
+            (int) v[PREVIOUS], (int) v[MODIFIED], v[HASH_VALUE], v[CHILDREN], v[DESCENDANTS], HASH, (byte[]) null);
       default -> throw new IllegalArgumentException(kind);
     };
   }

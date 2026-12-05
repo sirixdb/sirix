@@ -1021,10 +1021,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   /**
-   * Closes a count bracket and, if it is the outermost one, stores the collected counts. An
-   * operation that opens its bracket after its last refusal closes it on its normal path only: a
-   * failure inside leaves the operation half done, and the rollback that has to follow discards
-   * the bracket.
+   * Closes a count bracket and, if it is the outermost one, stores the collected counts. An operation
+   * that opens its bracket after its last refusal closes it on its normal path only: a failure inside
+   * leaves the operation half done, and the rollback that has to follow discards the bracket.
    */
   protected final void endCountedOperation() {
     countMaintenance.end(storageEngineWriter);

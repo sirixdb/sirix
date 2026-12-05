@@ -33,10 +33,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  *
  * <p>
  * A reader keeps one record object per kind and fills it from the image it moves to. The links are
- * read at once; the revisions, the child count, the hash and the descendant count are read when
- * one of them is first asked for. Each of those fields is optional or of variable length, so each
- * case asks for a different one first, and the image is followed by a second record whose first
- * bytes would be taken for the count if the count were read from the wrong place.
+ * read at once; the revisions, the child count, the hash and the descendant count are read when one
+ * of them is first asked for. Each of those fields is optional or of variable length, so each case
+ * asks for a different one first, and the image is followed by a second record whose first bytes
+ * would be taken for the count if the count were read from the wrong place.
  *
  * <p>
  * The expectations are the values the record was written with. A field the resource does not store
@@ -64,11 +64,9 @@ final class ContainerRecordLazyReadTest {
   private static final long HASH = 0x1122334455667788L;
 
   private enum Lazy {
-    PREVIOUS_REVISION(StructNode::getPreviousRevisionNumber),
-    LAST_MODIFIED_REVISION(StructNode::getLastModifiedRevisionNumber),
-    CHILD_COUNT(StructNode::getChildCount),
-    HASH(StructNode::getHash),
-    DESCENDANT_COUNT(StructNode::getDescendantCount);
+    PREVIOUS_REVISION(StructNode::getPreviousRevisionNumber), LAST_MODIFIED_REVISION(
+        StructNode::getLastModifiedRevisionNumber), CHILD_COUNT(
+            StructNode::getChildCount), HASH(StructNode::getHash), DESCENDANT_COUNT(StructNode::getDescendantCount);
 
     private final ToLongFunction<StructNode> getter;
 
@@ -102,9 +100,9 @@ final class ContainerRecordLazyReadTest {
         ? HashType.ROLLING
         : HashType.NONE;
     final ResourceConfiguration config = new ResourceConfiguration.Builder("lazy").hashKind(hashKind)
-                                                                                 .descendantCounts(counts)
-                                                                                 .storeChildCount(storeChildCount)
-                                                                                 .build();
+                                                                                  .descendantCounts(counts)
+                                                                                  .storeChildCount(storeChildCount)
+                                                                                  .build();
     // A fused named container always stores its child count; the other kinds follow the setting.
     final boolean named = kind == NodeKind.OBJECT_NAMED_OBJECT || kind == NodeKind.OBJECT_NAMED_ARRAY;
     final long expectedChildCount = storeChildCount || named
@@ -161,16 +159,15 @@ final class ContainerRecordLazyReadTest {
 
   private static StructNode written(final NodeKind kind, final long key, final long descendantCount) {
     return switch (kind) {
-      case ARRAY -> new ArrayNode(key, PARENT, PATH, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, RIGHT, LEFT, FIRST_CHILD,
-          LAST_CHILD, CHILD_COUNT, descendantCount, HASH, HASH_FUNCTION, (byte[]) null);
+      case ARRAY -> new ArrayNode(key, PARENT, PATH, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, RIGHT, LEFT,
+          FIRST_CHILD, LAST_CHILD, CHILD_COUNT, descendantCount, HASH, HASH_FUNCTION, (byte[]) null);
       case OBJECT -> new ObjectNode(key, PARENT, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, RIGHT, LEFT, FIRST_CHILD,
           LAST_CHILD, CHILD_COUNT, descendantCount, HASH, HASH_FUNCTION, (byte[]) null);
-      case OBJECT_NAMED_OBJECT -> new ObjectNamedObjectNode(key, PARENT, RIGHT, LEFT, FIRST_CHILD, LAST_CHILD, NAME,
-          PATH, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, HASH, CHILD_COUNT, descendantCount, HASH_FUNCTION,
-          (byte[]) null);
-      case OBJECT_NAMED_ARRAY -> new ObjectNamedArrayNode(key, PARENT, RIGHT, LEFT, FIRST_CHILD, LAST_CHILD, NAME,
-          PATH, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, HASH, CHILD_COUNT, descendantCount, HASH_FUNCTION,
-          (byte[]) null);
+      case OBJECT_NAMED_OBJECT ->
+        new ObjectNamedObjectNode(key, PARENT, RIGHT, LEFT, FIRST_CHILD, LAST_CHILD, NAME, PATH, PREVIOUS_REVISION,
+            LAST_MODIFIED_REVISION, HASH, CHILD_COUNT, descendantCount, HASH_FUNCTION, (byte[]) null);
+      case OBJECT_NAMED_ARRAY -> new ObjectNamedArrayNode(key, PARENT, RIGHT, LEFT, FIRST_CHILD, LAST_CHILD, NAME, PATH,
+          PREVIOUS_REVISION, LAST_MODIFIED_REVISION, HASH, CHILD_COUNT, descendantCount, HASH_FUNCTION, (byte[]) null);
       case ELEMENT -> new ElementNode(key, PARENT, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, RIGHT, LEFT, FIRST_CHILD,
           LAST_CHILD, CHILD_COUNT, descendantCount, HASH, PATH, 11, NAME, 13, HASH_FUNCTION, (byte[]) null,
           new LongArrayList(new long[] {103L, 104L}), new LongArrayList(new long[] {105L}), new QNm("e"));
