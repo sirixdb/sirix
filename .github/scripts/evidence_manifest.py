@@ -113,7 +113,8 @@ def confined(path, roots, what):
     resolved = os.path.realpath(path)
     for root in roots:
         base = os.path.realpath(root)
-        if os.path.commonpath([base, resolved]) == base:
+        # A whole-component prefix: `sirix-bench-other` is not inside `sirix-bench`.
+        if resolved == base or resolved.startswith(os.path.join(base, '')):
             return resolved
     raise EvidenceError('%s %s resolves to %s, which is outside %s'
                         % (what, path, resolved, ' and '.join(str(root) for root in roots)))
