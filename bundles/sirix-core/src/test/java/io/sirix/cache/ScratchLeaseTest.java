@@ -220,8 +220,7 @@ final class ScratchLeaseTest {
             assertEquals(operations, result, "every borrow of the window must run");
             assertEquals(4L * operations, after.totalAcquisitions() - before[0].totalAcquisitions(),
                 "each round borrows twice, nested, twice over");
-            assertEquals(0, after.totalCreated() - before[0].totalCreated(),
-                "every borrow reused a resident buffer");
+            assertEquals(0, after.totalCreated() - before[0].totalCreated(), "every borrow reused a resident buffer");
           }
         });
     assertNotEquals(0L, sum[0], "a warm borrow builds no view, no handle and no bookkeeping object");

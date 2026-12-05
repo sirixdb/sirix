@@ -33,8 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Clean-fork allocation gate: reusable codec work adds no objects to the corresponding raw path, and
- * two of its raw operations allocate nothing at all (CONV-306).
+ * Clean-fork allocation gate: reusable codec work adds no objects to the corresponding raw path,
+ * and two of its raw operations allocate nothing at all (CONV-306).
  */
 final class HOTLeafCodecAllocationTest {
   private static final int ITERATIONS = 4096;
@@ -99,9 +99,9 @@ final class HOTLeafCodecAllocationTest {
   }
 
   /**
-   * The exact-zero half of the gate, measured on {@link ZeroAllocationBudget} in its drained
-   * top-tier lane (CONV-306): the raw leaf writer and the cached leaf lookup allocate nothing at all.
-   * Both zeros hold only in top-tier code, and the arm-to-arm comparison above needs the same JVM.
+   * The exact-zero half of the gate, measured on {@link ZeroAllocationBudget} in its drained top-tier
+   * lane (CONV-306): the raw leaf writer and the cached leaf lookup allocate nothing at all. Both
+   * zeros hold only in top-tier code, and the arm-to-arm comparison above needs the same JVM.
    */
   @ParameterizedTest
   @CsvSource({"false, 1", "true, 1", "false, 9", "true, 9"})
@@ -109,8 +109,8 @@ final class HOTLeafCodecAllocationTest {
     Allocators.getInstance().init(1L << 30);
     try (Fixture fixture = new Fixture(repeated, keyBytes)) {
       for (final int operation : ZERO_ALLOCATION_OPERATIONS) {
-        ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
-            "the raw arm of operation " + operation, ITERATIONS, 3, (operations, plantedObjects) -> {
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "the raw arm of operation " + operation,
+            ITERATIONS, 3, (operations, plantedObjects) -> {
               long ran = 0;
               for (int i = 0; i < operations; i++) {
                 fixture.run(operation, false);

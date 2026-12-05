@@ -43,8 +43,7 @@ final class InlineSlotCopyAllocationBudgetTest {
       source.setSlot(SLOT_BYTES, SLOT);
       assertTrue(RECORD_KEY > 127, "exercise keys beyond the Long cache");
       final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
-          "inline slot copy with an empty reference lookup", COPIES, 3,
-          new ZeroAllocationBudget.Workload() {
+          "inline slot copy with an empty reference lookup", COPIES, 3, new ZeroAllocationBudget.Workload() {
             @Override
             public void prepare(final int operations) {
               target.reset();

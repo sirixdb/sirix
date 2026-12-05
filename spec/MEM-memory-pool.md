@@ -55,7 +55,7 @@ bytes returned success (MEM-104), and MUST be re-charged before a returned slot 
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `acquireSlot`, `popRecycledSlot`, `releaseSlot`, `acquireVersion`, `validateVersion`
-- **Verified by:** `FrameReuseSyscallFreeTest`: a warmed allocate/release cycle within one class, and a cycle that refills from the class's own recycled set, issue zero `VirtualMemory` calls (recording fake). `FrameReuseAllocationBudgetTest` (clean allocation JVM, CONV-301): zero bytes per allocate/release and per `readStamp`/`validateStamp` after warmup. The CONV-302 comparison of step 1.
+- **Verified by:** `FrameReuseSyscallFreeTest`: a warmed allocate/release cycle within one class, and a cycle that refills from the class's own recycled set, issue zero `VirtualMemory` calls (recording fake). `FrameReuseAllocationBudgetTest` (CONV-301, and CONV-306's drained top-tier lane for its exact zero): zero bytes per allocate/release and per `readStamp`/`validateStamp`. The CONV-302 comparison of step 1.
 - **Evidence class:** doc-only
 - **Gap/note:** —
 
@@ -263,7 +263,7 @@ fails, 1.0 ships step 1 with today's fixed shares; no runtime toggle between the
 
 - **Level:** MUST · **Status:** proposed · **Since:** 1.0
 - **Code:** compact-image pool (withdrawn from PR 1497, re-introduced here); `HOTFragmentCache` compact half
-- **Verified by:** **Planned:** `CompactImageAccountTest`: after every lease, release, slab map, fallback decode, eviction and shutdown of a seeded sequence, `pool slab bytes + fallback image bytes + pool metadata bytes ≤ share`, every byte of that account is included in `committedBytes`, and shutdown returns it to 0; at a full account a decode first evicts compact images up to the shortfall and, if the account still refuses, decodes uncached into a scratch lease that the cache does not retain. **Planned:** `CompactImageAllocationBudgetTest` (clean JVM): zero bytes per decode with a warm pool. CONV-302 comparison on HOT read suites.
+- **Verified by:** **Planned:** `CompactImageAccountTest`: after every lease, release, slab map, fallback decode, eviction and shutdown of a seeded sequence, `pool slab bytes + fallback image bytes + pool metadata bytes ≤ share`, every byte of that account is included in `committedBytes`, and shutdown returns it to 0; at a full account a decode first evicts compact images up to the shortfall and, if the account still refuses, decodes uncached into a scratch lease that the cache does not retain. **Planned:** `CompactImageAllocationBudgetTest` (CONV-306's no-top-tier lane): zero bytes per decode with a warm pool. CONV-302 comparison on HOT read suites.
 - **Evidence class:** doc-only
 - **Gap/note:** RocksDB `CacheReservationManager` precedent: reservations grow in fixed units as the account grows.
 

@@ -124,8 +124,8 @@ final class CompactImageAllocationBudgetTest {
       // Misses: more keys than the account can hold, so every window evicts and decodes into reused
       // leases.
       final long evictedBefore = pool.evictedImageBytes();
-      ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
-          "a decode that evicts and reuses a pool lease", OPERATIONS, PAIRS,
+      ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "a decode that evicts and reuses a pool lease",
+          OPERATIONS, PAIRS,
           (operations, plantedObjects) -> decodeRepeatedly(pool, imageBytes, operations, plantedObjects, KEYS));
       assertTrue(pool.evictedImageBytes() > evictedBefore,
           "the miss loop must exercise eviction, or the zero above measures only hits");

@@ -38,8 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Runs in the clean allocation JVM: Mockito instrumentation itself allocates on storage calls. The
  * budgets that require exactly zero bytes are measured on {@link ZeroAllocationBudget} in its
- * drained top-tier lane (CONV-306): the bounded budgets of this class hold only in top-tier code, so
- * one JVM must serve both.
+ * drained top-tier lane (CONV-306): the bounded budgets of this class hold only in top-tier code,
+ * so one JVM must serve both.
  */
 @Isolated
 final class HOTCommitAllocationBudgetTest {
@@ -71,8 +71,8 @@ final class HOTCommitAllocationBudgetTest {
         }
         try (JsonNodeTrx trx = session.beginNodeTrx()) {
           assertSame(previous, internal.getHOTCommitScratch());
-          ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
-              "repeated session workspace acquisition", ITERATIONS, PAIRS, (operations, plantedObjects) -> {
+          ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "repeated session workspace acquisition",
+              ITERATIONS, PAIRS, (operations, plantedObjects) -> {
                 long acquired = 0;
                 for (int i = 0; i < operations; i++) {
                   sink = internal.getHOTCommitScratch();
@@ -232,9 +232,8 @@ final class HOTCommitAllocationBudgetTest {
         final AbstractHOTIndexWriter.LeafNavigationResult route = new AbstractHOTIndexWriter.LeafNavigationResult(a, ar,
             new HOTIndirectPage[] {parent}, new PageReference[] {ref(parent)}, new int[] {0}, 1);
         ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
-            "per-key growth and shrink propagation on a resident owned spine", ITERATIONS, PAIRS,
-            (operations, plantedObjects) -> refreshBatch(indexWriter, route, parent, dirty, operations,
-                plantedObjects));
+            "per-key growth and shrink propagation on a resident owned spine", ITERATIONS, PAIRS, (operations,
+                plantedObjects) -> refreshBatch(indexWriter, route, parent, dirty, operations, plantedObjects));
         assertEquals(2, parent.getHeight());
         trx.rollback();
       }
@@ -312,8 +311,8 @@ final class HOTCommitAllocationBudgetTest {
 
   /** The spine-metadata refresh, through the private entry point the route reaches in a commit. */
   private static long refreshBatch(final AbstractHOTIndexWriter<byte[]> indexWriter,
-      final AbstractHOTIndexWriter.LeafNavigationResult route, final HOTIndirectPage parent,
-      final PageReference dirty, final int operations, final int plantedObjects) {
+      final AbstractHOTIndexWriter.LeafNavigationResult route, final HOTIndirectPage parent, final PageReference dirty,
+      final int operations, final int plantedObjects) {
     long propagated = 0;
     try {
       for (int i = 0; i < operations; i++) {

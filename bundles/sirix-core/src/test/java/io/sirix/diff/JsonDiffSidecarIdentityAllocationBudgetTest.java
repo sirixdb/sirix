@@ -24,9 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * on {@link ZeroAllocationBudget} (CONV-306).
  *
  * <p>
- * The obvious implementation — {@code encoded.equals(formatIncarnationId(expected))} — is the domain
- * positive control: formatting allocates, which keeps the zero bound below from being vacuous and
- * states what the shortcut buys.
+ * The obvious implementation — {@code encoded.equals(formatIncarnationId(expected))} — is the
+ * domain positive control: formatting allocates, which keeps the zero bound below from being
+ * vacuous and states what the shortcut buys.
  */
 @Isolated
 final class JsonDiffSidecarIdentityAllocationBudgetTest {

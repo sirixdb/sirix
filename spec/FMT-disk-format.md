@@ -445,9 +445,9 @@ count or width, zero or descending deltas, an ordinal above 65,535,
 length mismatch, an undeclared posting tag in the posting domains
 and a declared posting mode on another index type. Reject an
 unassigned posting tag. **Planned:** `HOTPostingReadAllocationTest`
-uses the CONV-301 allocation budget for warmed packed ordinal search
-and sorted intersection with preallocated input and result storage.
-The measured operations allocate zero bytes.
+uses the CONV-306 exact-zero allocation budget for warmed packed
+ordinal search and sorted intersection with preallocated input and
+result storage. The measured operations allocate zero bytes.
 
 ### FMT-216 — Projection overflow envelope and codecs
 

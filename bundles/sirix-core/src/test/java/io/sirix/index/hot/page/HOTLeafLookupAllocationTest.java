@@ -58,8 +58,7 @@ final class HOTLeafLookupAllocationTest {
         assertEquals(expected[i], page.findEntry(padded[i], probes[i].length));
       }
       ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
-          "prepared cached lookups over " + count + " entries", ITERATIONS, 3,
-          new ZeroAllocationBudget.Workload() {
+          "prepared cached lookups over " + count + " entries", ITERATIONS, 3, new ZeroAllocationBudget.Workload() {
             @Override
             public long run(final int operations, final int plantedObjects) {
               long matched = 0;

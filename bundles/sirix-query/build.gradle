@@ -337,6 +337,30 @@ tasks.named('test', Test).configure {
     dependsOn bitemporalLoaderAllocationTest
 }
 
+// CONV-306, the no-top-tier lane: the stored date-time budgets require exactly zero allocated
+// bytes, so they are measured in a clean JVM without a top compilation tier.
+def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) {
+    group = 'verification'
+    description = 'Checks exact-zero allocation budgets in a clean JVM without a top-tier compiler.'
+    reports.html.outputLocation = layout.buildDirectory.dir('reports/tests/test/zero-allocation')
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.sirix.query.budget.StoredDateTimeAllocationBudgetTest' }
+}
+gradle.projectsEvaluated {
+    def standardTest = tasks.named('test', Test).get()
+    zeroAllocationBudgetTest.configure { isolatedTest ->
+        standardTest.copyTo(isolatedTest)
+        isolatedTest.jvmArgs = standardTest.jvmArgs
+        isolatedTest.jvmArgs '-XX:TieredStopAtLevel=1'
+    }
+}
+tasks.named('test', Test).configure {
+    exclude 'io/sirix/query/budget/StoredDateTimeAllocationBudgetTest.class'
+    dependsOn zeroAllocationBudgetTest
+}
+
 // QRY-502: the route's allocation budget counts allocation as the code writes it, in a clean JVM
 // with escape analysis and the Graal JIT off as in CONV-302's allocation legs (the Unlock flag
 // makes -UseJVMCICompiler a no-op on a HotSpot build without JVMCI). Planned until QRY step 3

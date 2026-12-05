@@ -29,7 +29,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (compressed references and class pointers, 8-byte alignment, ordinary object headers), plus a JDK
  * segment slice measured independently. Neither allowance executes the production handle
  * constructor. The scoped-segment control uses only the JDK API. Optimistic reads must allocate
- * nothing, and a positive control proves the measurement sees allocation.
+ * nothing, measured as an exact-zero budget on {@link ZeroAllocationBudget}.
+ *
+ * <p>
+ * CONV-306 clause 2: this suite uses the drained top-tier lane, because the 40-byte handle the two
+ * cycle budgets allow is one the top tier scalar-replaces. Without a top tier those two budgets
+ * read 1,441,792 bytes against the 1,310,720 they allow, so their figures, and the optimistic
+ * read's zero measured in the same JVM, belong to top-tier code.
  */
 @Isolated
 @MemPlanned(step = 1, value = {"MEM-102"})

@@ -14,11 +14,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Converting a probe instant into the stored epoch-microsecond unit of VER-201 happens once per
- * commit and once per open-by-time lookup, so it must not allocate. Measured as an exact-zero budget
- * on {@link ZeroAllocationBudget} (CONV-306). The reverse conversion is the domain positive control:
- * it must allocate, because it materializes an {@link Instant}, which keeps the zero bound above
- * from being vacuous. Converting through {@code Instant.toEpochMilli()} and back, as the millisecond
- * code path did, allocates on the reverse side in exactly the same way.
+ * commit and once per open-by-time lookup, so it must not allocate. Measured as an exact-zero
+ * budget on {@link ZeroAllocationBudget} (CONV-306). The reverse conversion is the domain positive
+ * control: it must allocate, because it materializes an {@link Instant}, which keeps the zero bound
+ * above from being vacuous. Converting through {@code Instant.toEpochMilli()} and back, as the
+ * millisecond code path did, allocates on the reverse side in exactly the same way.
  */
 @Isolated
 final class CommitTimestampProbeAllocationBudgetTest {
@@ -40,19 +40,18 @@ final class CommitTimestampProbeAllocationBudgetTest {
 
   @Test
   void probeConversionAllocatesNothingWhileTheReverseConversionProvesTheMeasurementIsLive() throws Exception {
-    final Windows windows =
-        ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "instant to epoch-microsecond conversion",
-            PROBES, 3, (operations, plantedObjects) -> {
-              long converted = 0;
-              for (int probe = 0; probe < operations; probe++) {
-                sink ^= CommitTimestamps.toEpochMicros(PROBE_ROTATION[probe & 3]);
-                converted++;
-                if (probe < plantedObjects) {
-                  ZeroAllocationBudget.plant();
-                }
-              }
-              return converted;
-            });
+    final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
+        "instant to epoch-microsecond conversion", PROBES, 3, (operations, plantedObjects) -> {
+          long converted = 0;
+          for (int probe = 0; probe < operations; probe++) {
+            sink ^= CommitTimestamps.toEpochMicros(PROBE_ROTATION[probe & 3]);
+            converted++;
+            if (probe < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+          }
+          return converted;
+        });
     for (int window = 0; window < windows.results().length; window++) {
       assertEquals(PROBES * (1L + (window & 1)), windows.results()[window], "every probe of the window must convert");
     }

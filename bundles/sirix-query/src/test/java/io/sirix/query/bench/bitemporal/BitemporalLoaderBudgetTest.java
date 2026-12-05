@@ -22,8 +22,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The benchmark loader's budgets. The two that require exactly zero allocated bytes are measured on
- * {@link ZeroAllocationBudget} (CONV-306), which {@code :sirix-query:bitemporalLoaderAllocationTest}
- * provides a JVM without a top-tier compiler for.
+ * {@link ZeroAllocationBudget} (CONV-306), which
+ * {@code :sirix-query:bitemporalLoaderAllocationTest} provides a JVM without a top-tier compiler
+ * for.
  */
 final class BitemporalLoaderBudgetTest {
   private static final int REPLACEMENT_OPERATIONS = 40_000;
@@ -40,9 +41,8 @@ final class BitemporalLoaderBudgetTest {
     final String input = Files.readString(path);
     final ParserWorkload workload = new ParserWorkload(input);
     try {
-      final Windows windows =
-          ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "canonical event parsing", PARSER_EVENTS,
-              PAIRS, workload);
+      final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "canonical event parsing",
+          PARSER_EVENTS, PAIRS, workload);
       for (int window = 0; window < windows.results().length; window++) {
         assertEquals(PARSER_EVENTS * (1L + (window & 1)), windows.results()[window]);
       }

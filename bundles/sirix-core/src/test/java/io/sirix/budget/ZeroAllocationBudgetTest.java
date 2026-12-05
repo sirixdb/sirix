@@ -71,28 +71,28 @@ final class ZeroAllocationBudgetTest {
   @Test
   void anAllocationFreePathPassesAtBothSizesWithItsControls() throws Exception {
     final List<Integer> sizes = new ArrayList<>();
-    final Windows windows =
-        ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "the counting path", OPERATIONS, 3,
-            new ZeroAllocationBudget.Workload() {
-              @Override
-              public long run(final int operations, final int plantedObjects) {
-                return countDown(operations, plantedObjects);
-              }
+    final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "the counting path",
+        OPERATIONS, 3, new ZeroAllocationBudget.Workload() {
+          @Override
+          public long run(final int operations, final int plantedObjects) {
+            return countDown(operations, plantedObjects);
+          }
 
-              @Override
-              public void verify(final int operations, final long result) {
-                sizes.add(operations);
-                assertEquals(operations, result, "every unit of the window must run");
-              }
-            });
+          @Override
+          public void verify(final int operations, final long result) {
+            sizes.add(operations);
+            assertEquals(operations, result, "every unit of the window must run");
+          }
+        });
     assertEquals(6, windows.bytes().length, "three pairs are six measured windows");
     for (int window = 0; window < windows.bytes().length; window++) {
       assertEquals(0, windows.bytes()[window]);
       assertEquals(OPERATIONS * (1 + (window & 1)), windows.results()[window]);
     }
-    assertEquals(List.of(OPERATIONS, 2 * OPERATIONS, OPERATIONS, 2 * OPERATIONS, OPERATIONS, 2 * OPERATIONS,
-        2 * OPERATIONS, OPERATIONS, 2 * OPERATIONS), sizes,
-        "CONV-306 clause 4: the windows alternate N and 2N, and so do the per-operation controls");
+    assertEquals(
+        List.of(OPERATIONS, 2 * OPERATIONS, OPERATIONS, 2 * OPERATIONS, OPERATIONS, 2 * OPERATIONS, 2 * OPERATIONS,
+            OPERATIONS, 2 * OPERATIONS),
+        sizes, "CONV-306 clause 4: the windows alternate N and 2N, and so do the per-operation controls");
   }
 
   @Test
@@ -101,17 +101,34 @@ final class ZeroAllocationBudgetTest {
     for (int target = 0; target < windows; target++) {
       final int failing = target;
       final int[] runs = {0};
-      final AssertionError error = assertThrows(AssertionError.class,
-          () -> ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "the planted path", OPERATIONS, 3,
-              (operations, plantedObjects) -> {
+      final AssertionError error =
+          assertThrows(AssertionError.class, () -> ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
+              "the planted path", OPERATIONS, 3, (operations, plantedObjects) -> {
                 if (runs[0]++ == ZeroAllocationBudget.NO_TOP_TIER_WARMUP_ROUNDS + failing) {
                   plantedArray = new byte[1];
                 }
                 return countDown(operations, plantedObjects);
-              }),
-          "CONV-306 clause 3: window " + failing + " is measured, so it must be asserted");
+              }), "CONV-306 clause 3: window " + failing + " is measured, so it must be asserted");
       assertTrue(error.getMessage().contains("the planted path must allocate nothing"), error.getMessage());
     }
+  }
+
+  @Test
+  void aControlThatAllocatesMoreThanItsOneObjectIsRejected() {
+    // Clause 5 is an isolation claim, not only a non-zero one: the single-object control's figure is
+    // what proves the counter sees one object, so a control that also allocates something else, or
+    // plants something bigger than a minimal object, measures nothing about the counter.
+    final AssertionError error =
+        assertThrows(AssertionError.class, () -> ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
+            "the wasteful path", OPERATIONS, 1, (operations, plantedObjects) -> {
+              final long counted = countDown(operations, plantedObjects);
+              if (plantedObjects > 0) {
+                plantedArray = new byte[64];
+              }
+              return counted;
+            }), "CONV-306 clause 5: a control that allocates beyond its one object proves nothing about the counter");
+    assertTrue(error.getMessage().contains("must be all its 2N window of the wasteful path allocates"),
+        error.getMessage());
   }
 
   @Test

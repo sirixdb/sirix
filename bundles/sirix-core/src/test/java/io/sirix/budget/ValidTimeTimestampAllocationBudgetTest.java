@@ -16,9 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Canonical valid-time bounds allocate only the interval retained by index maintenance. The parser's
- * exact zero is measured on {@link ZeroAllocationBudget} (CONV-306); the writer's owned result and
- * the general parser are relative witnesses on the same counter, not exact-zero budgets.
+ * Canonical valid-time bounds allocate only the interval retained by index maintenance. The
+ * parser's exact zero is measured on {@link ZeroAllocationBudget} (CONV-306); the writer's owned
+ * result and the general parser are relative witnesses on the same counter, not exact-zero budgets.
  */
 @Isolated
 final class ValidTimeTimestampAllocationBudgetTest {

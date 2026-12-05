@@ -661,16 +661,25 @@ and the surviving historical revision, under all four versioning types. Run it a
 The normal core task also runs the allocation suites selected by
 [`dictionaryReadViewAllocationTest`](../bundles/sirix-core/build.gradle) in a separate JVM so
 inline Mockito mocks in other suites cannot affect their allocation measurements. Run that fork
-alone with `./gradlew :sirix-core:dictionaryReadViewAllocationTest`. For only the HOT commit
-allocation checks, add `--tests 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'`; the
-[HOT specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing) owns their allocation contract.
-The same fork runs `CommitTimestampProbeAllocationBudgetTest` and `PageEnvelopeAllocationTest`
-with blocking compilation (`-Xbatch`), so warmup completes before their unchanged allocation
-bounds are measured on slower ARM runners.
-It also selects the planned MEM allocation suites; the
-[MEM chapter](../spec/MEM-memory-pool.md) owns their evidence status and
-[MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their enablement.
-The fork's JVM arguments pin the object layout required by
+alone with `./gradlew :sirix-core:dictionaryReadViewAllocationTest`. It carries the bounded
+allocation budgets: the dictionary read view, HOT sibling reads, the name-index recheck and the page
+envelope, with blocking compilation (`-Xbatch`) so warmup completes before their bounds are measured
+on slower ARM runners.
+
+The exact-zero allocation budgets of [CONV-306](../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)
+run in two further forks, both also started by the normal core task:
+`./gradlew :sirix-core:zeroAllocationBudgetTest` has no top compilation tier
+(`-XX:TieredStopAtLevel=1`), and `./gradlew :sirix-core:topTierAllocationBudgetTest` keeps a top tier
+that compiles in the requesting call, for the suites whose zero, or whose sibling budget in the same
+JVM, holds only in top-tier code. CONV-306 carries the inventory of which suite is in which fork and
+why, and its instrument refuses any other JVM, so a suite run outside its fork fails and says so.
+For only the HOT commit allocation checks, add
+`:sirix-core:topTierAllocationBudgetTest --tests 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'`;
+the [HOT specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing) owns their
+allocation contract. The zero-allocation fork also selects the planned MEM allocation suite; the
+[MEM chapter](../spec/MEM-memory-pool.md) owns its evidence status and
+[MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns its enablement.
+Both forks' JVM arguments pin the object layout required by
 [`FrameReuseAllocationBudgetTest`](../bundles/sirix-core/src/test/java/io/sirix/cache/FrameReuseAllocationBudgetTest.java)'s
 fixed handle allowance; keep those arguments when running that suite separately.
 
@@ -747,8 +756,9 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # Work budgets (includes TemporalAggregateCatchUpWorkBudgetTest for lag 0, 1, 8, 16, 17 and folded lag 64)
 # Add -Dsirix.workBudget.print=true -i to print every captured counter table
 # The query test task also runs BitemporalLoaderBudgetTest in a clean JVM without a top-tier
-# compiler (CONV-306), via :sirix-query:bitemporalLoaderAllocationTest; run that task alone to
-# isolate it. See CONV-306 for the JVM precondition checked by the allocation budgets.
+# compiler (CONV-306), via :sirix-query:bitemporalLoaderAllocationTest, and
+# StoredDateTimeAllocationBudgetTest the same way via :sirix-query:zeroAllocationBudgetTest; run
+# either task alone to isolate it. See CONV-306 for the lane each budget names and checks.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
 # The core test task runs the planned TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
@@ -760,6 +770,10 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
                            --tests 'io.sirix.index.projection.*WorkBudgetTest' \
                            --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest'
+# The exact-zero allocation budgets are excluded from the `test` task above, because each needs its
+# own JVM (CONV-306); these three tasks are the whole set, and the `test` task depends on them.
+./gradlew :sirix-core:zeroAllocationBudgetTest :sirix-core:topTierAllocationBudgetTest \
+          :sirix-query:zeroAllocationBudgetTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'
 

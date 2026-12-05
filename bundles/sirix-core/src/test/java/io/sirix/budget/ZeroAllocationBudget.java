@@ -17,9 +17,9 @@ import java.lang.management.ManagementFactory;
 /**
  * The instrument every exact-zero allocation budget in this repository is measured on, and the only
  * place its measurement contract lives: CONV-306. A suite hands one measured path to
- * {@link #assertAllocatesNothing}, which refuses a JVM the lane does not describe, warms the path up
- * without reading the counter, then measures N and 2N windows and requires every one of them to read
- * zero, with a single-object and a per-operation control on the same instrument.
+ * {@link #assertAllocatesNothing}, which refuses a JVM the lane does not describe, warms the path
+ * up without reading the counter, then measures N and 2N windows and requires every one of them to
+ * read zero, with a single-object and a per-operation control on the same instrument.
  *
  * <p>
  * The reason a lane exists at all: before HotSpot queues a C2 or JVMCI compilation, the thread that
@@ -27,9 +27,9 @@ import java.lang.management.ManagementFactory;
  * a {@code String} and its byte array for each constant not yet interned. That allocation lands on
  * the measuring thread, and the request is made when a counter overflows, so without a lane its
  * position among the measured windows follows compiler load and timing. Both lanes remove it:
- * {@link Lane#NO_TOP_TIER} has no compiler that resolves constants, and {@link Lane#DRAINED_TOP_TIER}
- * makes every request of the measured path before the first window opens, and blocks until it is
- * done.
+ * {@link Lane#NO_TOP_TIER} has no compiler that resolves constants, and
+ * {@link Lane#DRAINED_TOP_TIER} makes every request of the measured path before the first window
+ * opens, and blocks until it is done.
  */
 public final class ZeroAllocationBudget {
 
@@ -52,14 +52,15 @@ public final class ZeroAllocationBudget {
   /** Most warm-up operations a drained lane may ask for before the suite refuses the JVM instead. */
   static final long MAX_WARMUP_OPERATIONS = 16_000_000;
 
-  /** Keeps a planted object escaping, so the compiler cannot scalar-replace a control's allocation. */
+  /**
+   * Keeps a planted object escaping, so the compiler cannot scalar-replace a control's allocation.
+   */
   private static volatile Object sink;
 
   /** How many objects the controls have planted, so a window can be held to the plants it made. */
   private static volatile long planted;
 
-  private ZeroAllocationBudget() {
-  }
+  private ZeroAllocationBudget() {}
 
   /** How the measuring JVM keeps a compile request out of a measured window (CONV-306 clause 1). */
   public enum Lane {
@@ -71,10 +72,10 @@ public final class ZeroAllocationBudget {
      */
     NO_TOP_TIER,
     /**
-     * A top tier whose compile requests for the measured path are all made, and completed, during
-     * the warm-up. Only for a path whose zero holds only in top-tier code, such as one whose
-     * vectors or scalar replacement the top tier provides. The lane must disable background
-     * compilation, and the warm-up is sized from the JVM's live tier thresholds.
+     * A top tier whose compile requests for the measured path are all made, and completed, during the
+     * warm-up. Only for a path whose zero holds only in top-tier code, such as one whose vectors or
+     * scalar replacement the top tier provides. The lane must disable background compilation, and the
+     * warm-up is sized from the JVM's live tier thresholds.
      */
     DRAINED_TOP_TIER
   }
@@ -84,20 +85,18 @@ public final class ZeroAllocationBudget {
   public interface Workload {
     /**
      * Runs exactly {@code operations} units of the measured path. Each of the first
-     * {@code plantedObjects} units, and nothing else, must also call {@link #plant()} once; a
-     * measured window and a control must otherwise execute the same bytecodes.
+     * {@code plantedObjects} units, and nothing else, must also call {@link #plant()} once; a measured
+     * window and a control must otherwise execute the same bytecodes.
      *
      * @return a figure the caller checks, such as how many units published a result
      */
     long run(int operations, int plantedObjects) throws Exception;
 
     /** Prepares the state one window of {@code operations} units needs; outside the window. */
-    default void prepare(final int operations) throws Exception {
-    }
+    default void prepare(final int operations) throws Exception {}
 
     /** Checks what one window did, with its result; outside the window. */
-    default void verify(final int operations, final long result) throws Exception {
-    }
+    default void verify(final int operations, final long result) throws Exception {}
   }
 
   /** What the measured windows of one path returned, N first, then 2N, pair by pair. */
@@ -227,9 +226,10 @@ public final class ZeroAllocationBudget {
               + ". Run the suite's own verification task, or pass -XX:TieredStopAtLevel=1.");
       return NO_TOP_TIER_WARMUP_ROUNDS;
     }
-    assertTrue(topTier, "CONV-306 clause 1: a drained top-tier lane is for a zero that holds only in top-tier code,"
-        + " so it must have a top tier; this JVM has TieredCompilation=" + tiered + " and TieredStopAtLevel="
-        + stopAtLevel);
+    assertTrue(topTier,
+        "CONV-306 clause 1: a drained top-tier lane is for a zero that holds only in top-tier code,"
+            + " so it must have a top tier; this JVM has TieredCompilation=" + tiered + " and TieredStopAtLevel="
+            + stopAtLevel);
     assertTrue(Boolean.parseBoolean(tiered),
         "CONV-306 clause 1: a drained top-tier lane keeps tiered compilation, whose thresholds size its warm-up");
     final String background = option(vm, "BackgroundCompilation");
@@ -246,7 +246,9 @@ public final class ZeroAllocationBudget {
     return (int) Math.max(1, (units + 2L * operations - 1) / (2L * operations));
   }
 
-  /** True when this JVM compiles at the top tier, where a compile request resolves string constants. */
+  /**
+   * True when this JVM compiles at the top tier, where a compile request resolves string constants.
+   */
   static boolean hasTopTierCompiler(final boolean tieredCompilation, final int stopAtLevel) {
     return !tieredCompilation || stopAtLevel >= TOP_COMPILATION_TIER;
   }
