@@ -29,7 +29,7 @@ for object members); deleted records and replaced-old records retain their
 old position and old value. Unchanged descendants are collapsed. Hidden
 changes at the depth cap and within budget groups are counted once, not
 discarded. The default change budget is 5,000 (minimum 4); the default
-unchanged-run threshold is 8 (0 disables runs). Changes are counted exactly
+unchanged-run threshold is 8 (0 groups even a single unchanged child). Changes are counted exactly
 even when persisted descendant counts are omitted and the size fields are
 lower bounds (`exact=false` for such containers and synthetic records).
 Omitting stored immediate-child counts still requires exact immediate-child
