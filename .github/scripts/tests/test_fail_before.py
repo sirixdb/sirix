@@ -168,9 +168,11 @@ class ProofTest(ProofRepository):
 
     def test_a_test_source_whose_path_begins_with_a_dash_is_applied(self):
         self.repository.write('-legacy/src/test/x.txt', 'old\n')
+        self.repository.write('-legacy/src/test/gone.txt', 'old\n')
         self.base = self.repository.commit('dash path')
         self.repository.git('branch', '-f', 'main', self.base)
         self.repository.write('-legacy/src/test/x.txt', 'new\n')
+        self.repository.remove('-legacy/src/test/gone.txt')
         self.fix({'a.BugTest': 'expect: fixed\n'})
         status, output = self.prove((':core:test', 'a.BugTest'))
         self.assertEqual(0, status, output)

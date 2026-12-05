@@ -321,7 +321,7 @@ class CommentOnlyTest(RepositoryTest):
         self.assertTrue(self.neutral('B.java', 'class B {} int', 'class B {} /* x */ int'))
 
     def test_a_string_literal_that_spans_a_line_is_not_neutral(self):
-        self.assertFalse(self.neutral('A.java', 'class A { String s = "a b"; }\n',
+        self.assertFalse(self.neutral('A.java', 'class A { String s = "a\nb"; }\n',
                                       'class A { String s = "a\nb"; } // x\n'))
 
     def test_a_change_after_a_literal_is_still_seen(self):
@@ -745,6 +745,7 @@ class RecordTest(RepositoryTest):
                 status, output = run_main(evidence, self.repository.root, 'record',
                                           '--manifest', path, '--id', 'unit', '--', 'true')
                 self.assertEqual(2, status, output)
+                self.assertIn('a manifest is .github/evidence/<name>.json', output)
 
     def test_record_refuses_an_empty_command_and_one_that_cannot_start(self):
         status, output = run_main(evidence, self.repository.root, 'record', '--manifest',
@@ -809,6 +810,8 @@ class RecordTest(RepositoryTest):
                                           '--manifest', self.manifest_path(), '--id', 'gate',
                                           *arguments)
                 self.assertEqual(2, status, output)
+                if arguments[1] == 'later' or arguments[3] == 'x':
+                    self.assertIn('change.json:gate: ', output)
         self.assertIn('--commit %s is not a commit in this clone' % ('e' * 40), output)
 
     def test_write_entries_refuses_an_invalid_entry_and_keeps_the_file(self):
@@ -909,6 +912,17 @@ class FailClosedTest(RepositoryTest):
         status, output = self.check('--base-sha', self.base, '--head', 'HEAD')
         self.assertIn('--head must be a full 40-character', output)
 
+    def test_a_named_manifest_that_is_not_json_is_named(self):
+        path = self.repository.write('loose.json', '{')
+        status, output = self.check('--manifest', str(path))
+        self.assertEqual(2, status, output)
+        self.assertIn('%s is not valid JSON' % path, output)
+
+    def test_a_failing_git_whose_message_is_not_utf8_is_still_refused(self):
+        alias = 'alias.fail=!printf "\\377" >&2; false'
+        with self.assertRaisesRegex(evidence.EvidenceError, 'failed with status 1'):
+            evidence.git_bytes(self.repository.root, '-c', alias, 'fail')
+
     def test_a_named_manifest_that_cannot_be_read_exits_2(self):
         status, output = self.check('--manifest', str(self.repository.root / 'absent.json'))
         self.assertEqual(2, status, output)
@@ -978,6 +992,15 @@ class OutputTest(RepositoryTest):
         self.assertEqual(2, len([line for line in lines if line.startswith(
             '::error file=.github/evidence/change.json::.github/evidence/change.json:')]))
         self.assertIn('2 evidence entries do not hold for %s' % head, output)
+
+    def test_each_judged_entry_is_one_line(self):
+        self.repository.manifest('change.json', [command_entry(self.base)])
+        status, output = self.check('--manifest',
+                                    str(self.repository.root / '.github/evidence/change.json'))
+        self.assertEqual(0, status, output)
+        self.assertIn('%s:unit: fresh (the head)' % (self.repository.root /
+                                                    '.github/evidence/change.json'),
+                      output.splitlines())
 
     def test_a_single_failure_is_counted_in_the_singular(self):
         evidence_commit = self.repository.head()

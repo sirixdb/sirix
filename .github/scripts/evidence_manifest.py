@@ -294,7 +294,6 @@ def write_entries(path, entries, existing=None):
     for entry in entries:
         validate_entry(entry, str(path))
         upsert(manifest, entry)
-    parse_manifest(manifest_text(manifest).encode('utf-8'), str(path))
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(manifest_text(manifest), encoding='utf-8')
 
@@ -527,7 +526,7 @@ def changed_manifests(root, base, head):
     found = []
     for path in changed_paths(root, merge_base, head, 'AM', EVIDENCE_DIRECTORY):
         name = path[len(EVIDENCE_DIRECTORY):]
-        if '/' in name or not manifest_file_name_ok(name):
+        if not manifest_file_name_ok(name):
             raise EvidenceError('%s is not a manifest: a manifest is %s<name>.json, the name '
                                 'matching %s and not made of digits only'
                                 % (path, EVIDENCE_DIRECTORY, NAME.pattern))
