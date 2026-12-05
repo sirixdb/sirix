@@ -1368,17 +1368,18 @@ class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
 method = "invokeSuspend"
 descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [89]
+indexes = [92]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
 justification = """REST-202 upload-name invariant: the resource names are read back from the ArrayList the handler
 filled one element per uploaded part, before the database was touched; java.util.ArrayList.get is
 a platform-typed call, so Kotlin asserts its non-null result. Every element was added from the
 same loop and the list is never resized or nulled afterwards, so the assertion cannot fail.
 Removing it changes no resource name, creation, replacement, refusal, response, allocation or IO.
 MultipartResourceUploadTest asserts the created resource names for single and multi-file requests,
-and the refusal of unsafe names."""
+and the refusal of unsafe names.
+Re-identified after the resource configuration gained descendantCounts (REST-214): the same assertion on the same list read, three instructions later."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
@@ -1388,7 +1389,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [44]
 description = "removed call to kotlin/ResultKt::throwOnFailure"
 kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
 justification = """REST-101 / Kotlin suspend-entry contract: the state machine's first label checks the initial
 result the coroutine was started with. CreateMultipleResources invokes this handler from the
 route's own coroutine handler with Unit, so that initial result carries no failure and the
@@ -1396,7 +1397,8 @@ dispatcher cannot substitute one before the first suspension. This identity is t
 not a resumed-failure check; the resumption checks of the suspensions that follow stay in place.
 Removing it changes no response, error classification, persisted resource, upload release,
 allocation or IO for any admitted request. MultipartResourceUploadTest drives this handler through
-success, every refusal and a failed import."""
+success, every refusal and a failed import.
+Re-confirmed after the handler gained the descendantCounts parameter (REST-214): that read is an ordinary call before the first suspension and leaves the state machine's labels as they were."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
@@ -1406,7 +1408,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [54]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
 kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
 justification = """REST-202 named-route invariant: the bulk route is registered as POST /:database, so Vert.x binds
 the database path parameter for every request that reaches this handler; a request without that
 segment matches another route. This generated argument assertion guards the bound value on its way
@@ -1414,7 +1416,8 @@ into PathValidation.validatePathParam, which rejects every unsafe name itself an
 parameter check would reject a null identically. Removing the assertion leaves the validation, the
 refusal status and the untouched storage as they were.
 MultipartResourceUploadTest.anUnsafeDatabaseNameIsRefusedBeforeAnyWrite asserts the refusal and
-that no database is created."""
+that no database is created.
+Re-confirmed after the handler gained the descendantCounts parameter (REST-214), which is read after this validation and does not touch the database name."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.json.JsonCreate"
@@ -1574,32 +1577,34 @@ class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
 method = "invokeSuspend"
 descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [106]
+indexes = [110]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
 kind = "equivalent"
-checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
 justification = """REST-202 / REST-210: this assertion checks the captured databaseName argument of
 createAndWriteResource. The multipart route binds that segment, validates it and resolves the
 database path from the same immutable name before database preparation or IO dispatch. A null
 name fails earlier and is not an admitted request at this site. Removing this generated check
 changes no authorization, name, response, failure cleanup, persisted state, allocation, IO or
-traversal. MultipartResourceUploadTest covers creation, replacement and unsafe-name refusal."""
+traversal. MultipartResourceUploadTest covers creation, replacement and unsafe-name refusal.
+Re-identified after the resource configuration gained descendantCounts (REST-214): the same assertion on the same captured name, four instructions later."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
 method = "invokeSuspend$lambda$0$0"
-descriptor = "(Lio/sirix/access/trx/node/HashType;ZLjava/lang/String;)Lio/sirix/access/ResourceConfiguration;"
+descriptor = "(Lio/sirix/access/trx/node/HashType;ZZLjava/lang/String;)Lio/sirix/access/ResourceConfiguration;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [20]
+indexes = [24]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
 justification = """REST-210 / ResourceConfiguration.Builder.build contract: this private configuration
 factory returns a newly constructed ResourceConfiguration or throws; build cannot return null.
 The generated assertion checks that Java result, after construction. Removing it changes no
 name or options supplied to createAndWriteResource, authorization, failure, response, persisted
 configuration, allocation, IO or traversal. MultipartResourceUploadTest independently asserts
-persisted hash/Dewey options and the created and replaced resource histories."""
+persisted hash/Dewey options and the created and replaced resource histories.
+Re-identified after the factory gained the descendantCounts argument (REST-214). The pair of node hashes without counts, which build refuses, is refused by requestedDescendantCounts before the database is touched, so build returns here for every admitted request; RestDescendantCountsParameterConformanceTest asserts the persisted descendantCounts on this route."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
@@ -1804,8 +1809,8 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [5]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
 kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = "REST-101 / Vert.x invokes this registered Handler with its non-null RoutingContext. This generated argument check guards that context before requestedHashKind, whose own parameter check also remains. No admitted HTTP request can observe a null context, so removing it changes no validation, staging, response, error, persisted state, allocation, IO or iteration. MultipartHashKindValidationTest exercises rejection before staging and successful requests through this route. The complete CI report for run 47450136667 reports this exact identity SURVIVED."
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
+justification = "REST-101 / Vert.x invokes this registered Handler with its non-null RoutingContext. This generated argument check guards that context before requestedDescendantCounts (REST-214), which validates the hash kind first (REST-216) and whose own parameter check also remains. No admitted HTTP request can observe a null context, so removing it changes no validation, staging, response, error, persisted state, allocation, IO or iteration. MultipartHashKindValidationTest and RestDescendantCountsParameterConformanceTest exercise rejection before staging and successful requests through this route. Re-confirmed after the call in this lambda changed from requestedHashKind to requestedDescendantCounts: the changed-line report of the commit named above measures this exact identity SURVIVED."
 
 [[mutant]]
 class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
@@ -1850,3 +1855,239 @@ description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpre
 kind = "equivalent"
 checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
 justification = "REST-210 / XmlDBStore.create with parser stream and XmlStoreOptions returns the created collection or throws. This compiler-generated assertion checks that non-null delegate result before wrap, whose own non-null parameter contract remains. No admitted successful creation can return null. Removing it changes no response, error, persisted resource, allocation, IO or iteration. XmlSessionStoreOptionsTest uses the real store and verifies created content and persisted ROLLING through this overload. The complete local changed-line REST PIT report measures this exact identity as SURVIVED."
+
+# CONF-110 / REST-214 / FMT-501 (descendant counts as a resource setting). The three setParentKey
+# entries are on lines the formatter joined; the layout constant they add is zero and was not
+# changed. The REST entry is a compiler-generated assertion on a list Vert.x never returns as null.
+[[mutant]]
+class = "io.sirix.node.json.ArrayNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.ARRAY_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+[[mutant]]
+class = "io.sirix.node.json.ObjectNamedObjectNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.OBJNAMEDOBJ_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+[[mutant]]
+class = "io.sirix.node.json.ObjectNamedArrayNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.OBJNAMEDARR_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractCreateHandler$Companion"
+method = "requestedDescendantCounts$io_sirix_sirix_rest_api"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [18]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
+kind = "equivalent"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
+justification = """REST-214 / Vert.x RoutingContext.queryParam contract: the call for descendantCounts returns a
+non-null List, empty when the parameter is absent (RoutingContextImpl delegates to MultiMap.getAll,
+which returns an empty or unmodifiable list). This compiler-generated assertion checks that list,
+not the optional first value, which getOrNull(0) reads next and which the when-expression
+validates. No admitted request can reach its null failure arm. Removing it changes no parameter
+parsing, validation order, response, error, persisted state, allocation, IO or iteration.
+RestDescendantCountsParameterConformanceTest exercises the absent, true, false, refused and
+ROLLING-with-false cases through this function on every creation route."""
+
+# CONF-110 on the command line: the pair of node hashes without descendant counts is refused before
+# a command creates anything. The hash kind is the process-wide sirix.hashType, read once per JVM,
+# so only a fresh JVM can select ROLLING: the test that observes these two mutants starts the CLI in
+# a child process, which runs the unmutated classes under PIT (evidence below each entry).
+[[mutant]]
+class = "io.sirix.cli.commands.AbstractCreate"
+method = "execute"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [10]
+description = "removed call to io/sirix/cli/commands/AbstractCreate::requireCountsWithHashes"
+kind = "killed-out-of-lane"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
+test = "io.sirix.cli.commands.DescendantCountCliConformanceTest#hashesWithoutCountsAreRefused"
+justification = """CONF-110: create with ROLLING and --descendant-counts false must be refused before
+anything is created. Without this call the command creates the database directory first and is
+refused only when the resource configuration is built, so the location exists after the refusal.
+The test starts the CLI's main in a child process with -Dsirix.hashType=ROLLING; its assertion that
+the location does not exist after the refused create fails with the mutant."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/AbstractCreate.kt
++++ b/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/AbstractCreate.kt
+@@ -19,7 +19,6 @@
+     @Throws(IllegalStateException::class)
+     override fun execute() {
+         requireSupportedHashKind()
+-        requireCountsWithHashes(descendantCounts)
+ 
+         if (createDatabase()) {
+             cliPrinter.prnLnV("Database '${options.location}' created.")
+'''
+command = ["./gradlew", "--no-daemon", ":sirix-kotlin-cli:test", "--tests", "io.sirix.cli.commands.DescendantCountCliConformanceTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-kotlin-cli:testClasses UP-TO-DATE
+> Task :sirix-query:processResources UP-TO-DATE
+> Task :sirix-query:generateHftBuildIdentity
+> Task :sirix-query:classes
+> Task :sirix-query:generatePomFileForMavenPublication
+> Task :sirix-query:jar UP-TO-DATE
+
+> Task :sirix-kotlin-cli:test
+WARNING: Using incubator modules: jdk.incubator.vector
+
+DescendantCountCliConformanceTest > CONF-110: ROLLING with --descendant-counts false is refused, naming both settings, before creating anything FAILED
+    org.opentest4j.AssertionFailedError at DescendantCountCliConformanceTest.kt:129
+
+===== FAILED TESTS (1) =====
+FAILED-TEST: io.sirix.cli.commands.DescendantCountCliConformanceTest > hashesWithoutCountsAreRefused(): org.opentest4j.AssertionFailedError: CONF-110: nothing is created ==> expected: <false> but was: <true>
+===== END FAILED TESTS =====
+
+6 tests completed, 1 failed
+
+> Task :sirix-kotlin-cli:test FAILED
+
+[Incubating] Problems report is available at: <the local Gradle problems report>
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-kotlin-cli:test'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-kotlin-cli:test run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.3/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 2m 15s
+21 actionable tasks: 8 executed, 13 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/AbstractCreate.kt"
+sha256 = "ba2bb21ae170f82f03b89ff93320e7358768dbce45e484fcc8b53cf6bfd8e109"
+
+[[mutant]]
+class = "io.sirix.cli.commands.CliCommand"
+method = "requireCountsWithHashes"
+descriptor = "(Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [5]
+description = "removed call to io/sirix/access/trx/node/DescendantCountSupport::requireCountsWithHashes"
+kind = "killed-out-of-lane"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
+test = "io.sirix.cli.commands.DescendantCountCliConformanceTest#hashesWithoutCountsAreRefused"
+justification = """CONF-110: this is the CLI's check that node hashes come with descendant counts before
+a command creates anything. With its body removed, create with ROLLING and --descendant-counts false
+creates the database directory before the resource configuration refuses the pair, so the location
+exists after the refusal. The test starts the CLI's main in a child process with
+-Dsirix.hashType=ROLLING; its assertion that the location does not exist after the refused create
+fails with the mutant."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/CliCommand.kt
++++ b/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/CliCommand.kt
+@@ -44,7 +44,6 @@
+      * @throws IllegalArgumentException naming both settings
+      */
+     protected fun requireCountsWithHashes(descendantCounts: Boolean) {
+-        DescendantCountSupport.requireCountsWithHashes(ResourceConfiguration.DEFAULT_HASH_TYPE, descendantCounts)
+     }
+ 
+     protected fun path(): Path {
+'''
+command = ["./gradlew", "--no-daemon", ":sirix-kotlin-cli:test", "--tests", "io.sirix.cli.commands.DescendantCountCliConformanceTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-kotlin-cli:testClasses UP-TO-DATE
+> Task :sirix-query:processResources UP-TO-DATE
+> Task :sirix-query:generateHftBuildIdentity
+> Task :sirix-query:classes
+> Task :sirix-query:generatePomFileForMavenPublication
+> Task :sirix-query:jar UP-TO-DATE
+
+> Task :sirix-kotlin-cli:test
+WARNING: Using incubator modules: jdk.incubator.vector
+
+DescendantCountCliConformanceTest > CONF-110: ROLLING with --descendant-counts false is refused, naming both settings, before creating anything FAILED
+    org.opentest4j.AssertionFailedError at DescendantCountCliConformanceTest.kt:129
+
+===== FAILED TESTS (1) =====
+FAILED-TEST: io.sirix.cli.commands.DescendantCountCliConformanceTest > hashesWithoutCountsAreRefused(): org.opentest4j.AssertionFailedError: CONF-110: nothing is created ==> expected: <false> but was: <true>
+===== END FAILED TESTS =====
+
+6 tests completed, 1 failed
+
+> Task :sirix-kotlin-cli:test FAILED
+
+[Incubating] Problems report is available at: <the local Gradle problems report>
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-kotlin-cli:test'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-kotlin-cli:test run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.3/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 1m 57s
+21 actionable tasks: 8 executed, 13 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/CliCommand.kt"
+sha256 = "2742cab05e7e6d7d81d197d4f05583543ad30d8bfd5546ffb458d3a159bfb199"

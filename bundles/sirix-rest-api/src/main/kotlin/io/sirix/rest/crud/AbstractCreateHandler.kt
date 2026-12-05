@@ -176,12 +176,13 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      *
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
      * before accessing the database filesystem (REST-202). The operation declares `hashType`
-     * (REST-216), `descendantCounts` (REST-214) and `useDeweyIDs`; all are read before the database is created. A request refused
-     * for an unsupported value creates nothing, and both apply to every resource of the request. Files are
-     * imported in order under the create-or-replace policy of [createAndWriteResource], which
-     * removes a file's own half-built resource when its import fails. The route is therefore
-     * ordered rather than atomic across files: a file that replaced an existing resource has
-     * already discarded that resource's history, which no compensation can restore.
+     * (REST-216), `descendantCounts` (REST-214) and `useDeweyIDs`; all three are read before the
+     * database is created. A request refused for an unsupported value creates nothing, and all
+     * three apply to every resource of the request. Files are imported in order under the
+     * create-or-replace policy of [createAndWriteResource], which removes a file's own half-built
+     * resource when its import fails. The route is therefore ordered rather than atomic across
+     * files: a file that replaced an existing resource has already discarded that resource's
+     * history, which no compensation can restore.
      */
     suspend fun handleUploads(ctx: RoutingContext): Route {
         // The route binds `:database`, so the parameter is always present.
