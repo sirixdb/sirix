@@ -44,7 +44,13 @@ the projection indexes, which store their pages in a HOT tree, and the I/O layer
 
 ### 0.1 Path aliases
 
-All paths are relative to the repository root. Code is cited by symbol, not by line number: `path/File.java#member` names a method, field, constant or nested type of that file (a bare `#member` continues the previous file), and a quoted phrase after it points at one spot inside a long member. Resolve a citation by searching the file for the symbol. A parenthesised signature disambiguates an overload, `#first` through `#last` names a run of adjacent members, a phrase such as "class Javadoc" or "the static initializer" names a region instead of a member, and a `.md#anchor` names a section heading slug in that document rather than a symbol.
+All paths are relative to the repository root. Code is cited by symbol, not by line number:
+`path/File.java#member` names a method, field, constant or nested type of that file (a bare
+`#member` continues the previous file), and a quoted phrase after it points at one spot inside a
+long member. Resolve a citation by searching the file for the symbol. A parenthesised signature
+disambiguates an overload, `#first` through `#last` names a run of adjacent members, a phrase such
+as "class Javadoc" or "the static initializer" names a region instead of a member, and a
+`.md#anchor` names a section heading slug in that document rather than a symbol.
 
 | Alias | Path |
 |---|---|
