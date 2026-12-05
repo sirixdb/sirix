@@ -25,6 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class MemTestOracleRegressionTest {
 
+  /** One reusable small scratch capacity: a returned buffer of this size stays mapped and charged. */
+  private static final long SMALL_SCRATCH_BYTES = 128L * 1024L;
+
   @ParameterizedTest
   @ValueSource(longs = {0x5A5A_C3C3_1234_5678L, 0x5A5A_C3C3_1234_5679L, 0x5A5A_C3C3_1234_567AL})
   @DisplayName("MEM-106 oracle accepts the last pattern and zeros, and rejects foreign bytes")
@@ -106,6 +109,65 @@ final class MemTestOracleRegressionTest {
         () -> CompactImageAccountTest.assertPoolChargeCoverage(73728L, 65536L, 4096L, "separate pool reservation"));
     assertDoesNotThrow(
         () -> CompactImageAccountTest.assertPoolChargeCoverage(73728L, 65536L, 8192L, "fully used pool reservation"));
+  }
+
+  @Test
+  @DisplayName("MEM-301 oracle keeps its pool account exact across a small scratch lease's borrow and return")
+  void poolAccountIsNotMovedByAReturnedScratchBuffer() {
+    final FrameSlotAllocator allocator = new FrameSlotAllocator(32L * 1024L * 1024L);
+    try {
+      final long poolBefore = CompactImageAccountTest.poolCommittedBytes(allocator);
+      final long idleSmallBefore = allocator.scratch().unchargedIdleSmallBytes();
+      try (ScratchLease lease = new ScratchLease(allocator).acquire(SMALL_SCRATCH_BYTES, ScratchUse.READ)) {
+        assertTrue(lease.segment().byteSize() >= SMALL_SCRATCH_BYTES, "the borrow holds the bytes it asked for");
+        assertEquals(poolBefore, CompactImageAccountTest.poolCommittedBytes(allocator),
+            "a lent scratch buffer is charged to the allocator and subtracted from the pool's own charge");
+      }
+      // The allocator keeps the returned buffer mapped and charged for its next borrower, and counts
+      // it as an idle small buffer: a subtraction of that gauge would move the pool's charge by the
+      // buffer's size, with no pool allocation behind the change.
+      assertEquals(idleSmallBefore + SMALL_SCRATCH_BYTES, allocator.scratch().unchargedIdleSmallBytes(),
+          "the returned buffer stays resident in the idle gauge");
+      assertEquals(poolBefore, CompactImageAccountTest.poolCommittedBytes(allocator),
+          "returning the lease leaves the pool's own charge where it was");
+      allocator.scratch().reclaimAllIdle();
+      assertEquals(poolBefore, CompactImageAccountTest.poolCommittedBytes(allocator),
+          "unmapping the returned buffer refunds exactly its charge");
+    } finally {
+      allocator.shutdown();
+    }
+  }
+
+  @Test
+  @DisplayName("MEM-302 oracle rejects slabs or slab charges that shrink before shutdown")
+  void idleSlabsMayNotShrinkBeforeShutdown() {
+    assertDoesNotThrow(() -> CompactImageAccountTest.assertSlabsNeverShrink(8192L, 8192L, 8192L, 8192L, "a release"));
+    assertDoesNotThrow(() -> CompactImageAccountTest.assertSlabsNeverShrink(8192L, 16384L, 8192L, 16384L, "a lease"));
+    assertThrows(AssertionError.class,
+        () -> CompactImageAccountTest.assertSlabsNeverShrink(16384L, 4096L, 16384L, 16384L, "a later decode"));
+    assertThrows(AssertionError.class,
+        () -> CompactImageAccountTest.assertSlabsNeverShrink(16384L, 16384L, 16384L, 8192L, "a later decode"));
+  }
+
+  @Test
+  @DisplayName("MEM-106 (5) oracle rejects a no-op re-charge of resident backing and always requires the first touch")
+  void rechargeOracleSeparatesAdviceAccountingFromFirstTouch() {
+    final long run = 4L * 1024L * 1024L;
+    final long released = 100L * run;
+    assertDoesNotThrow(
+        () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released + run, released + run, run, true),
+        "advice restores the resident pages' footprint, the touch keeps it");
+    assertThrows(AssertionError.class,
+        () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released, released + run, run, true),
+        "a no-op re-charge of resident backing is rejected");
+    assertDoesNotThrow(
+        () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released, released + run, run, false),
+        "with reclaimed backing only the first touch can raise the footprint");
+    assertThrows(AssertionError.class,
+        () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released, released, run, false),
+        "a footprint that never rises fails MEM-106's first-touch contract");
+    assertThrows(AssertionError.class, () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released,
+        released + run, released + run / 4L, run, true), "a footprint that falls after the first touch is rejected");
   }
 
   private static boolean invokePrimitive(final RecordingVirtualMemory recording, final String operation,

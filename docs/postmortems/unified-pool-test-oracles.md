@@ -105,15 +105,69 @@ and selecting them is not evidence of their runtime conformance.
   72 KiB charged entirely to frames and scratch cannot cover it either; a separate 8 KiB reservation
   covers either 4 KiB or 8 KiB of pool account. Every `assertAccount` caller and both close helpers
   now exclude independently counted frame states and charged scratch backing, including retained
-  small buffers whose mappings are uncharged. Successful operations also check the overall budget,
-  frame/pool admission ceiling and non-execution ceiling. The macOS test populates runC, observes
-  its release drop without accessing it, observes re-charge accounting before any access, and retains
-  the first-write footprint assertion. Platform and compact-pool runtime scenarios remain planned.
+  small buffers, whose mappings stay charged to `committedBytes` (corrected below). Successful
+  operations also check the overall budget, frame/pool admission ceiling and non-execution ceiling.
+  The macOS test populates runC, observes its release drop without accessing it, observes re-charge
+  accounting before any access (restricted below to demonstrably resident backing), and retains the
+  first-write footprint assertion. Platform and compact-pool runtime scenarios remain planned.
 - Lesson: One owner's charge cannot prove another owner's reservation; populate native pages and
   distinguish advice-time accounting from ordinary first-touch allocation.
 
 The macOS expectation is grounded in XNU's
 [resident reusable-page accounting](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/osfmk/vm/vm_object.c),
 `vm_object_reuse_pages`: removing a resident page's reusable state updates pmap reusable accounting.
-The immediate post-recharge observation rejects a no-op before subsequent writes can hide it. A real
+The immediate post-recharge observation rejects a no-op before subsequent writes can hide it, but
+only where the released run's pages are still resident; the restriction is described below. A real
 macOS lane is still required; a successful Linux compilation is not evidence of that native behavior.
+
+
+## Follow-up: charged scratch mappings, slab watermarks, growth attribution and resident recharge
+
+- Fix / issue: Open review findings R2, R3, R11, R12, R15, R17 (`CompactImageAccountTest`) and R16,
+  R18 (`PlatformReleaseSemanticsTest`), carried over from rounds 1-5 of the acceptance-suite review.
+- Symptom: The pool-account oracles rejected a compliant pool that keeps a returned scratch buffer
+  resident, let idle scratch commitment conceal an uncharged pool allocation, accepted a pool that
+  shrinks idle slabs at a step no close is adjacent to, accepted decodes that cache scratch memory or
+  evict a guarded image, and attributed a refused lease to the budget without showing that only the
+  budget denied it. The macOS re-charge oracle required a pre-touch footprint rise even when the
+  released run's pages had been reclaimed, where `MADV_FREE_REUSE` cannot restore them.
+- Trigger: Close a 128 KiB scratch-backed fallback decode and read the pool's derived commitment;
+  hold idle scratch while a pool maps a slab without reserving it; shrink four idle slabs to one
+  during a later lease; evict a guarded image to admit a decode; exhaust warm pool capacity, then
+  free both the frames and the warm leases before retrying; release a populated macOS run on a
+  pressured lane and re-charge it after the system reclaimed its pages.
+- Root cause: `FrameScratch` charges `committedBytes` when it maps a region and refunds them only
+  when it unmaps one, so `unchargedIdleSmallBytes()` names the recycle-bound exclusion of idle small
+  buffers, not an uncharged mapping; subtracting it from the scratch charge moved the pool's derived
+  commitment by the size of any returned small buffer in both directions. The remaining oracles
+  compared a gauge only against its immediately preceding value, constrained a decode only through
+  values sampled after it, or changed two conditions (pool capacity and budget) between the refused
+  and the admitted request. The macOS oracle assumed a released run stays resident until re-charge;
+  XNU's reuse operation only updates resident reusable pages.
+- Why tests missed it: Step-3 behavior does not exist, so no run could reject these oracles; the
+  acceptance harness is reviewed against the specification, and the oracle regressions did not cover
+  a real scratch borrow/return lifecycle, a slab watermark or the re-charge decision.
+- Regression tests: `MemTestOracleRegressionTest.poolAccountIsNotMovedByAReturnedScratchBuffer`
+  borrows and returns a 128 KiB `ScratchLease` on a real allocator and requires the pool's derived
+  commitment to stay exact while lent, after the return and after the buffer is unmapped; with the
+  earlier subtraction it moves by 131072 bytes. `idleSlabsMayNotShrinkBeforeShutdown` and
+  `rechargeOracleSeparatesAdviceAccountingFromFirstTouch` execute the two new shared oracles,
+  including the no-op re-charge of resident backing and the reclaimed-backing case. The acceptance
+  tests now carry a slab watermark (mapped bytes and their charge) across every step until shutdown,
+  constrain each admitted decode through values sampled before it (one new cache entry, its bytes, no
+  scratch borrow, no eviction while every entry is guarded), and prove the refused-reservation
+  scenario by freeing only the frames and requiring the same lease to be admitted with a grown slab
+  while every warm lease is still held; the share is grown until the pool leaves room for one more
+  slab unit, which MEM-301's incremental reservation implies. These acceptance scenarios remain
+  planned until step 3 lands.
+- Lesson: Read a gauge's definition before subtracting it from a charge; compare a preserved value
+  against its watermark rather than its predecessor; change one condition between a refusal and its
+  admission; and restrict a platform witness to the state the platform's own code can act on.
+
+A throwaway compliant pool and five deliberately faulty variants of it (idle-slab shrinking, a
+mapped slab after a refused reservation, an evicted guarded image, a leaked fallback lease, a cached
+fallback decode) were run against the planned suites outside the repository: the compliant pool
+passes all nine scenarios, including a variant that prepays a small share whole at construction,
+each faulty variant is rejected by the oracle named for it, and the earlier scratch subtraction fails
+six of the nine against the compliant pool. Such a fake is never committed, because the seam resolves
+the pool by name and its presence would turn planned tests into a false conformance claim.
