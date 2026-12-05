@@ -81,7 +81,8 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
     final CoreDiffRead.Attempt attempt = captured.result();
     assertNotNull(attempt.thrown());
     assertTrue(CoreDiffRead.isCancellation(attempt.thrown()), String.valueOf(attempt.thrown()));
-    captured.work().assertBetween(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 0, INTERVAL,
-        "a connection already gone stops the call inside the engine positioning interval");
+    captured.work()
+            .assertBetween(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 0, INTERVAL,
+                "a connection already gone stops the call inside the engine positioning interval");
   }
 }

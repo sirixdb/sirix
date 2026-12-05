@@ -13,10 +13,12 @@
   were treated as exact engine work or converted into upper estimates. Failed axis steps may
   perform no positioning; successful steps may perform more than one. The depth multiplier
   rejected compliant cancellation. Numeric assertions discarded precision before comparing.
-- Correction: recovery positions on the union of the two direct lists are bounded by the sum of
-  their independently enumerated lengths. Parent restoration is excluded from that sum. Exact
-  old/new widths, purpose restrictions, hidden-descendant checks, no rendering below collapse,
-  the positive recovery control and the empty recovery set for stored counts remain asserted.
+- Correction: recovery assertions now enforce the per-list, per-side reuse rule of
+  [REST-309 clause 3](../../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read),
+  retaining the aggregate bound as an additional check. Parent restoration is excluded from the
+  direct-child totals. Exact old/new widths, purpose restrictions, hidden-descendant checks,
+  no rendering below collapse, the positive recovery control and the empty recovery set for stored
+  counts remain asserted.
   The successful-public-call floor was the honest interim claim while independent positioning
   measurement was deferred. This pull request replaces that floor with
   `EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS`, supplied by `ReplayWorkDiagnostics` at the

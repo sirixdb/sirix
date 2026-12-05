@@ -155,8 +155,9 @@ abstract class CoreDiffReadFixture {
         var session = database.beginResourceSession(resource);
         var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
-      final var captured = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS)
-                                      .call(() -> CoreDiffRead.serialize(oldReader, newReader, "db", resource, request));
+      final var captured =
+          WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS)
+                     .call(() -> CoreDiffRead.serialize(oldReader, newReader, "db", resource, request));
       final CoreDiffRead.Observed work = captured.result().work();
       assertAccounting(work, captured.work().of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS));
       assertSides(work, oldRevision, newRevision);
@@ -179,8 +180,8 @@ abstract class CoreDiffReadFixture {
   }
 
   /**
-   * Every attributed positioning names the revision it read, and only the two compared revisions
-   * are read: a record read is one positioning of a cursor on a document record of either revision.
+   * Every attributed positioning names the revision it read, and only the two compared revisions are
+   * read: a record read is one positioning of a cursor on a document record of either revision.
    */
   static void assertSides(final CoreDiffRead.Observed work, final int oldRevision, final int newRevision) {
     long qualified = 0;
@@ -241,8 +242,8 @@ abstract class CoreDiffReadFixture {
    * Serializes one request that may be cancelled and leaves the readers to be closed here, as the
    * boundary requires of its caller. The attempt reports the bytes written, the work and the throw.
    */
-  WorkCapture.Captured<CoreDiffRead.Attempt> attempt(final String resource, final int oldRevision, final int newRevision,
-      final CoreDiffRead.Request request) throws Exception {
+  WorkCapture.Captured<CoreDiffRead.Attempt> attempt(final String resource, final int oldRevision,
+      final int newRevision, final CoreDiffRead.Request request) throws Exception {
     try (var database = Databases.openJsonDatabase(databasePath());
         var session = database.beginResourceSession(resource);
         var oldReader = session.beginNodeReadOnlyTrx(oldRevision);

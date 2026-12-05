@@ -31,23 +31,16 @@ in the same module. Set `DiffReadFeature.implemented()` to true when the diff re
 generated histories and the two rename-specific tests after the named-node owner-page fix.
 For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
 events. The tests fail if enabled without a binding.
-`positionsByPurpose` partitions every observed cursor positioning (including unsuccessful
-seeks) exactly once into classification, child-count recovery, sibling order, sizing or
-serialization, and each attributed positioning names the revision whose record it read, so a
-required direct list's recovery is bounded on each side by that side's own length and is zero on a
-side whose whole length another purpose obtained. Attribute endpoint comparison, recorded-key resolution and necessary ancestor-path
-reads to classification, including when the response hides the entries or their net effect is zero.
-Child-count recovery may visit only the required direct children and restore their parent;
-sibling-order work may compare only the required direct lists. Neither allowance permits
-unrelated descendant traversal. Attribute reads used solely to size or serialize to their
-respective purposes, based on the real request work rather than the emitted tree. The budget
-tests reconcile that partition with total positions and record reads and use a plain expanded
-read as a serialization counter control. Cap/group and net-zero cases keep exact endpoint counts
-and clauses 1/2/4 intact while forbidding descendant-size and serialization traversal below
-collapsed records. The direct-list cases independently enumerate endpoint links for `P` and `C`,
-check equal-width size independence and isolate the recovery work when widths differ. Stored
-child counts retain `C=0`; value-only recorded histories and sufficient order evidence forbid
-sibling-order scans. These remain planned conformance tests, not runtime acceptance evidence.
+`positionsByRevisionAndPurpose` retains each positioning's revision; `positionsByPurpose`
+aggregates the same events across revisions for checks that need no side. The binding's purpose
+attribution contract is documented in
+[DiffReadObservation.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadObservation.kt);
+the work bounds and direct-list length reuse rule are owned by
+[REST-309](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
+The budget tests reconcile the purpose partition with total positions and record reads and use
+a plain expanded read as a serialization counter control. Their endpoint oracles enumerate
+physical links outside the measured request. These remain planned conformance tests, not runtime
+acceptance evidence.
 
 The side-qualified range contract and moved-key drilling example are owned by
 [REST-307](../spec/REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range).
@@ -74,8 +67,6 @@ The enabled [CoreDiffReadOracleTest.java](../bundles/sirix-core/src/test/java/io
 checks the harness independently of the feature gate; it provides no runtime feature acceptance.
 For the harness regressions and the history of its recovery, accounting and cancellation evidence,
 see the [diff-read oracle postmortem](postmortems/diff-read-test-oracles.md).
-The work and allocation *budgets* stay in the REST work-budget lane, which is where the bounds in
-resource size belong.
 
 The authoritative requirement-to-test inventory and conformance plan are in
 [REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope).

@@ -71,9 +71,9 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
   void accountingRequiresExactlyTheIndependentlyMeasuredPositionings() {
     for (final long reported : new long[] {0, 1, 3, 9, 10_000}) {
       final Map<Long, Long> positions = Map.of(7L, reported);
-      final CoreDiffRead.Observed work = new CoreDiffRead.Observed(
-          Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions),
-          Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, List.of(), 0);
+      final CoreDiffRead.Observed work =
+          new CoreDiffRead.Observed(Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions),
+              Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, List.of(), 0);
       assertThrows(AssertionError.class, () -> assertAccounting(work, 2));
     }
     final Map<Long, Long> positions = Map.of(7L, 2L);
@@ -98,9 +98,8 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
     final Map<Long, Long> twice = Map.of(7L, 2L);
     final Map<CoreDiffRead.Purpose, Map<Long, Long>> classified = Map.of(CoreDiffRead.Purpose.CLASSIFICATION, twice);
     assertSides(observed(classified, Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, twice))), 1, 2);
-    assertSides(observed(classified,
-        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L)), 2,
-            Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L)))), 1, 2);
+    assertSides(observed(classified, Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L)), 2,
+        Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L)))), 1, 2);
     // One of the two positionings reports no side, so the side totals fall short.
     assertThrows(AssertionError.class,
         () -> assertSides(observed(classified, Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L)))),
@@ -122,20 +121,22 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
     // The same six positions with four on one side break that side's own length, which only the
     // side-qualified observation can tell apart from the compliant split above.
     assertThrows(AssertionError.class,
-        () -> assertPerSideRecovery(observed(Map.of(recovery, Map.of(7L, 2L, 8L, 2L, 9L, 2L)),
-            Map.of(1, Map.of(recovery, Map.of(7L, 2L, 8L, 1L, 9L, 1L)), 2, Map.of(recovery, Map.of(7L, 1L, 8L, 1L)))),
+        () -> assertPerSideRecovery(
+            observed(Map.of(recovery, Map.of(7L, 2L, 8L, 2L, 9L, 2L)), Map.of(1,
+                Map.of(recovery, Map.of(7L, 2L, 8L, 1L, 9L, 1L)), 2, Map.of(recovery, Map.of(7L, 1L, 8L, 1L)))),
             1, 2, shared, shared));
     // A side another purpose walked whole must reuse that length instead of recovering it.
     final Map<Integer, Map<CoreDiffRead.Purpose, Map<Long, Long>>> classifiedOldSide =
         Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, once), 2, Map.of(recovery, once));
     assertPerSideRecovery(observed(Map.of(), classifiedOldSide), 1, 2, shared, shared);
-    assertThrows(AssertionError.class, () -> assertPerSideRecovery(observed(Map.of(),
-        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, once, recovery, Map.of(7L, 1L)), 2,
-            Map.of(recovery, once))), 1, 2, shared, shared));
+    assertThrows(AssertionError.class,
+        () -> assertPerSideRecovery(observed(Map.of(), Map.of(1,
+            Map.of(CoreDiffRead.Purpose.CLASSIFICATION, once, recovery, Map.of(7L, 1L)), 2, Map.of(recovery, once))), 1,
+            2, shared, shared));
     // A partly classified side is not a known length: it may still pay for its own list.
-    assertPerSideRecovery(observed(Map.of(),
-        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L), recovery, once), 2,
-            Map.of(recovery, once))), 1, 2, shared, shared);
+    assertPerSideRecovery(observed(Map.of(), Map.of(1,
+        Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L), recovery, once), 2, Map.of(recovery, once))), 1, 2,
+        shared, shared);
     // An empty list needs no reads on either side.
     assertPerSideRecovery(observed(Map.of(), Map.of()), 1, 2, List.of(), List.of());
   }
@@ -179,8 +180,9 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
           }
           assertTrue(counted.moveTo(last));
           assertEquals(++successful, calls.total());
-          final var following = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS,
-              EngineWorkCounters.REPLAY_RECORD_VISITS).call(counted::moveToNextFollowing);
+          final var following =
+              WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, EngineWorkCounters.REPLAY_RECORD_VISITS)
+                         .call(counted::moveToNextFollowing);
           assertFalse(following.result());
           assertEquals(0, counted.getNodeKey());
           following.work()
@@ -189,8 +191,9 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
                    .assertExactly(EngineWorkCounters.REPLAY_RECORD_VISITS, 3,
                        "all three following-axis positionings are document reads");
           assertEquals(successful, calls.total());
-          final var sibling = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS,
-              EngineWorkCounters.REPLAY_RECORD_VISITS).call(counted::moveToRightSibling);
+          final var sibling =
+              WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, EngineWorkCounters.REPLAY_RECORD_VISITS)
+                         .call(counted::moveToRightSibling);
           assertFalse(sibling.result());
           sibling.work()
                  .assertExactly(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 0,
@@ -198,8 +201,9 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
                  .assertExactly(EngineWorkCounters.REPLAY_RECORD_VISITS, 0,
                      "a missing sibling performs no storage lookup either");
           assertEquals(successful, calls.total());
-          final var absent = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS,
-              EngineWorkCounters.REPLAY_RECORD_VISITS).call(() -> counted.moveTo(Long.MAX_VALUE));
+          final var absent =
+              WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, EngineWorkCounters.REPLAY_RECORD_VISITS)
+                         .call(() -> counted.moveTo(Long.MAX_VALUE));
           assertFalse(absent.result());
           absent.work()
                 .assertExactly(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 1,

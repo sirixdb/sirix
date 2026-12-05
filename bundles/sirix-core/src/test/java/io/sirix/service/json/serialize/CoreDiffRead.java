@@ -185,12 +185,11 @@ final class CoreDiffRead {
     }
 
     /**
-     * Whether some purpose other than child-count recovery positioned every one of these keys on
-     * one revision's side, which is how a test sees that side's whole length already obtained.
+     * Whether some purpose other than child-count recovery positioned every one of these keys on one
+     * revision's side, which is how a test sees that side's whole length already obtained.
      */
     boolean lengthObtainedWithoutRecovery(final int revision, final Collection<Long> keys) {
-      final Map<Purpose, Map<Long, Long>> side =
-          byRevisionAndPurpose.getOrDefault(revision, Collections.emptyMap());
+      final Map<Purpose, Map<Long, Long>> side = byRevisionAndPurpose.getOrDefault(revision, Collections.emptyMap());
       for (final long key : keys) {
         boolean positioned = false;
         for (final Map.Entry<Purpose, Map<Long, Long>> purpose : side.entrySet()) {
