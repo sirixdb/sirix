@@ -58,6 +58,17 @@ its own worker and releases its readers without publishing a diff cache or
 rewriting a sidecar. Ordinary GET without `diffAgainst` and the existing
 flat `/diff` remain available.
 
+Computed subtree and child-range reads also use identical immutable document-index
+and name-page references as order-covering evidence. If that proof is absent,
+scoped reads compare their endpoints without scanning unrelated document pages.
+
+Count availability is decided once per request by
+`DiffReadSerializer.countsAvailable`, then shared by candidate sizing, both endpoint
+sizes, display exactness and descendant metadata. At this staged baseline counts
+are available on ROLLING resources; NONE resources report explicit lower bounds.
+CONF-110 step 2 must switch that one predicate to the independent persisted count
+option. Hash fields and the envelope's `hashed` flag continue to describe hashing.
+
 ## Hot-path allocation audit
 
 The audit applies the repository's **Performance Requirements** and
@@ -96,9 +107,20 @@ side-qualified range/count-reuse conformance suite and measured REST-311
 acceptance remain follow-up gates; do not treat the partial evidence as a
 timed or full conformance verdict.
 
+The approved staged merge does not waive REST-311 or SDV-120..123 scaling,
+including the 10M-node fixture: they remain mandatory before the diff view becomes
+user-visible in GUI PR C and before 1.0. No timed acceptance or measured crossover
+is claimed; measurements require a dedicated timing slot and the unmeasured
+accumulation default remains zero.
+
 
 - `DiffReadFixedPositionRunWorkBudgetTest` compares 1,000 and 10,000
   heterogeneous-subtree fixtures with the same fixed-position changes.
+- `DiffReadScopedWorkBudgetTest` checks zero positioning of hidden descendants
+  and constant record work across 1,000/10,000-child no-op fixtures, for document
+  and subtree roots on both sides and child ranges. Changed-endpoint controls
+  assert independently known old/new values and range totals. Both hash modes
+  and FILE_CHANNEL/MEMORY_MAPPED are covered.
 - `DiffReadWireAllocationBudgetTest` asserts identical ordinary lexical escaping
   and zero warmed per-value writer scratch, using the CONV-306 instrument with its planted-allocation
   controls. The HTTP allocation test separately measures the marginal cost of
@@ -114,3 +136,33 @@ timed or full conformance verdict.
   in dedicated fresh-process rounds; timed acceptance is separate from the
   normal unit/CI suites. The unmeasured default does not establish a
   crossover or a latency/scale acceptance verdict.
+
+### Review correction evidence for the PR
+
+| Requirement | Executable check | Evidence boundary |
+| --- | --- | --- |
+| REST-304 | `DiffReadScopedWorkBudgetTest` | Fixture sizes and old/new equality independently determine counted sizes; hashless metadata stays inexact. CONF-110 remains a prerequisite for counted/hashless coverage. |
+| REST-307 | `DiffReadScopedWorkBudgetTest` | Both root sides, document/subtree scopes, inclusive new-side ranges and rejected old-side bounds for retained children; outside changes are excluded. |
+| REST-308/309 | `DiffReadScopedWorkBudgetTest`, `DiffReadFixedPositionRunWorkBudgetTest` | No-op scope work and nonzero changed-subtree controls; existing sparse-source/full-comparison equivalence retained. No budget widened. |
+
+The identity check reads request-level revision-root references before allocating
+the existing candidate scratch; it adds no per-node allocation or traversal.
+Count availability is a request-level boolean passed into existing consumers.
+Existing output/observation allocation tests are unchanged; their clean-JVM
+execution, ordinary work budgets and changed-line PIT belong to the outer gates.
+No mutation or allocation execution is claimed by this review correction alone.
+
+Focused review verification passed all six cases in `DiffReadScopedWorkBudgetTest`
+(four cases) and `DiffReadFixedPositionRunWorkBudgetTest` (two cases), with no
+failures, errors or skips. A temporary worktree-local Gradle configuration limited
+the test task to these classes and compilation dependencies, excluding unrelated
+isolated startup/allocation tasks. Formatting was limited to the four edited Java
+files. No full suite, lint gate, mutation run or timed campaign was performed.
+
+Vision verdict for these corrections: immutable history and storage identity,
+fail-closed equality, shared core implementation, existing format, specified
+behavior and scope align. Speed evidence is deterministic counted work; the
+full performance verdict remains partial until the ordinary budget, allocation
+and timed gates complete. The opt-in contract and defaults remain unchanged.
+The approved staging decision covers the remaining count and timing gaps above;
+it is not evidence that those gates passed.

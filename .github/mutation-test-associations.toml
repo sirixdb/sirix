@@ -501,15 +501,15 @@ tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.ser
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadPageCandidates"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadSerializer"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadTree"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadValues"

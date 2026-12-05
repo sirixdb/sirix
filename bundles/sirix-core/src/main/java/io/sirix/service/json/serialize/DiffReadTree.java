@@ -1,6 +1,5 @@
 package io.sirix.service.json.serialize;
 
-import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -49,16 +48,14 @@ final class DiffReadTree {
   private boolean lastOld;
 
   DiffReadTree(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final DiffReadWork work,
-      final DiffReadCandidates candidates, final long maxLevel, final int runMin) {
+      final DiffReadCandidates candidates, final long maxLevel, final int runMin, final boolean withCounts) {
     this.oldReader = oldReader;
     this.newReader = newReader;
     this.work = work;
     this.candidates = candidates;
     this.maxLevel = maxLevel;
     this.runMin = runMin;
-    // At this format baseline a resource stores descendant counts exactly when
-    // hashing is enabled. CONF-110 will decouple these settings.
-    withCounts = newReader.getResourceSession().getResourceConfig().hashType != HashType.NONE;
+    this.withCounts = withCounts;
     withChildCounts = newReader.getResourceSession().getResourceConfig().storeChildCount();
   }
 

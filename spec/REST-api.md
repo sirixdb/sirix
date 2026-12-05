@@ -1091,6 +1091,16 @@ mechanism rather than the retired hash form:
 - REST-214/215: the `descendantCounts` creation parameter, the counts-gated metadata field and their schema descriptions are decided and unimplemented.
 - REST-301 to REST-310: the diff-annotated read and all three sources are implemented for the existing hash/count configurations. Independent descendant counts wait for CONF-110. Conformance cases with obsolete key-only ranges, independent counts and the revised count-reuse assertion remain gated until the revised independent suite and count option land. REST-311 timing is unmeasured; the default of `diffAccumulationMaxOperations` remains 0.
 
+The approved 2026-12-05 staged merge keeps hashless sizes as explicit lower bounds
+until CONF-110 step 2 switches `DiffReadSerializer.countsAvailable` to the independent
+persisted count option. REST-311 and SDV-120..123 scaling, including the 10M-node
+fixture, remain mandatory before the diff view becomes user-visible (GUI PR C)
+and before 1.0; this stage claims neither timed acceptance nor measured crossover.
+[DiffReadScopedWorkBudgetTest](../bundles/sirix-core/src/test/java/io/sirix/budget/DiffReadScopedWorkBudgetTest.java)
+adds REST-304/307/308/309 regression coverage for immutable no-op scope pruning,
+staged size metadata, changed-endpoint controls and range exclusion. Its focused
+execution does not establish full conformance or complete the remaining gates.
+
 ## Traceability
 
 | Requirement | Existing or planned verification | Status |
