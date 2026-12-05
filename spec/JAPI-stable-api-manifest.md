@@ -1635,6 +1635,7 @@ Source: [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/servic
 ```text
 [stable] public final class BasicJsonDiff implements DiffObserver, JsonDiff
 [stable] public BasicJsonDiff(final String databaseName);
+[internal] public BasicJsonDiff(final String databaseName, final DiffReadWork requestWork);
 [stable] @Override public String generateDiff(JsonResourceSession resourceSession, int oldRevisionNumber, int newRevisionNumber);
 [stable] @Override public String generateDiff(JsonResourceSession session, int oldRevisionNumber, int newRevisionNumber, long startNodeKey, long maxDepth);
 [stable] public String generateDiff(JsonResourceSession session, int oldRevisionNumber, int newRevisionNumber, long startNodeKey, long maxDepth, boolean includeData);
@@ -1699,6 +1700,7 @@ Source: [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/Dif
 [internal] public Builder<R, W> diffAlgorithm(final DiffAlgorithm diffAlgorithm);
 [stable] public Builder<R, W> hashKind(final HashType kind);
 [stable] public Builder<R, W> skipSubtrees(final boolean skipSubtrees);
+[internal] public Builder<R, W> requestWork(final DiffReadWork work);
 ```
 
 ### io.sirix.diff.DiffObserver

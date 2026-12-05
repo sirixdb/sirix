@@ -100,9 +100,17 @@ internal class DiffReadSourceTest : DiffReadFixture() {
     }
 
     @ParameterizedTest
-    @CsvSource("ROLLING,true", "NONE,true", "NONE,false")
-    @Disabled("Requires CONF-110 and revised REST-307 side-qualified range coverage")
-    fun generatedHistoriesMatchForcedComputedByteForByte(hash: HashType, withCounts: Boolean) {
+    @CsvSource("ROLLING,true", "NONE,false")
+    fun generatedHistoriesMatchForcedComputedByteForByte(hash: HashType, withCounts: Boolean) =
+        assertGeneratedHistoryMatchesForcedComputed(hash, withCounts)
+
+    @ParameterizedTest
+    @CsvSource("NONE,true")
+    @Disabled("Requires CONF-110: counts on a hashless resource cannot be requested yet")
+    fun generatedIndependentlyCountedHistoriesMatchForcedComputedByteForByte(hash: HashType, withCounts: Boolean) =
+        assertGeneratedHistoryMatchesForcedComputed(hash, withCounts)
+
+    private fun assertGeneratedHistoryMatchesForcedComputed(hash: HashType, withCounts: Boolean) {
         val seed = 0x5EED
         val random = Random(seed)
         val probes = mutableListOf<String>()
@@ -126,10 +134,8 @@ internal class DiffReadSourceTest : DiffReadFixture() {
                 when ((revision - 2) % 4) {
                     0 -> {
                         replaceObjectRecordValue(StringValue("s" + revision))
-                        if (RetainedMemberRename.ownerPageFixLanded()) {
-                            at(objectIndex, 2)
-                            setObjectKeyName("alias$revision")
-                        }
+                        at(objectIndex, 2)
+                        setObjectKeyName("alias$revision")
                     }
                     1 -> { setStringValue("v" + random.nextInt()); at(objectIndex, 1)
                         insertArrayAsFirstChild(); insertNumberValueAsFirstChild(random.nextInt(50)) }

@@ -30,8 +30,8 @@ The REST offline suite runs the byte-compatibility check and the available confo
 option remain separately gated for the approved staged delivery.
 The existing large-subtree HTTP allocation prototype also remains gated; the core
 scoped-work budgets and the dedicated UTF-8 writer allocation fork run independently.
-`RetainedMemberRename.ownerPageFixLanded()` separately enables rename operations in the
-generated histories and the two rename-specific tests after the named-node owner-page fix.
+Rename operations run unconditionally, in the generated histories and in the two
+rename-specific tests.
 For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
 events. The tests fail if enabled without a binding.
 `positionsByRevisionAndPurpose` retains each positioning's revision; `positionsByPurpose`
@@ -72,7 +72,8 @@ checks the harness independently of the feature gate; it provides no runtime fea
 and stored-child-count settings; `CoreDiffReadFlatWorkTest` checks observed cursor motion and
 flat-diff cancellation. `DiffReadWireTest` runs wire spelling and numeric boundary assertions in
 the ordinary and PIT lanes; the exact-zero `DiffReadWireAllocationBudgetTest` stays in its
-dedicated JVM lane, where long strings exercise every supported vector width.
+dedicated JVM lane, where ASCII, multibyte and escape-heavy values, short and repeated long,
+exercise the writer's scalar emitter; the diff writer reaches no vector prescan.
 For the harness regressions and the history of its recovery, accounting and cancellation evidence,
 see the [diff-read oracle postmortem](postmortems/diff-read-test-oracles.md).
 

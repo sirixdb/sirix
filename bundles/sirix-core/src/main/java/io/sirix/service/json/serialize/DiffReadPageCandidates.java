@@ -19,15 +19,13 @@ import java.lang.foreign.MemorySegment;
  * Order-covering evidence for the computed source (REST-308). Compare the immutable document tries,
  * then compare records on differing leaves. Shared page addresses and fragment chains cover the
  * stored structural links and payload, not just the commutative ROLLING sum. Compare only differing
- * page images and position on changed or unresolved slots. A dense comparison with no shared page
- * evidence can use the endpoint traversal instead.
+ * page images and position on changed or unresolved slots.
  */
 final class DiffReadPageCandidates {
   private final StorageEngineReader oldStorage;
   private final StorageEngineReader newStorage;
   private final DiffReadWork work;
   private final LongArrayList dirty = new LongArrayList();
-  private boolean sharedPageEvidence;
   private final DiffReadValues values = new DiffReadValues();
 
   private DiffReadPageCandidates(final StorageEngineReader oldStorage, final StorageEngineReader newStorage,
@@ -38,7 +36,7 @@ final class DiffReadPageCandidates {
   }
 
   static DiffReadCandidates tryBuild(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,
-      final DiffReadWork work, final boolean wholeDocument, final boolean withCounts) {
+      final DiffReadWork work, final boolean wholeDocument) {
     final StorageEngineReader oldStorage = oldReader.getStorageEngineReader();
     final StorageEngineReader newStorage = newReader.getStorageEngineReader();
     final var oldRoot = oldStorage.getActualRevisionRootPage();
@@ -72,41 +70,13 @@ final class DiffReadPageCandidates {
     if (keys.isEmpty()) {
       return new DiffReadCandidates();
     }
-    // The sparse path performs a candidate comparison and one ancestor
-    // closure. Prefer a direct traversal for dense changes. Without counts,
-    // the maximum key is only an upper bound; all candidates below are real
-    // or conservatively unresolved endpoint records, not arbitrary empty slots.
-    final long oldSize = withCounts
-        ? documentSize(oldReader, work)
-        : oldReader.getMaxNodeKey() + 1;
-    final long newSize = withCounts
-        ? documentSize(newReader, work)
-        : newReader.getMaxNodeKey() + 1;
-    if (!comparison.sharedPageEvidence && (long) keys.size() > Math.min(oldSize, newSize) / 4) {
-      return null;
-    }
     return comparison.changedRecords(oldReader, newReader, keys);
-  }
-
-  private static long documentSize(final JsonNodeReadOnlyTrx reader, final DiffReadWork work) {
-    work.position(0, reader);
-    reader.moveToDocumentRoot();
-    final long first = reader.getFirstChildKey();
-    if (first < 0) {
-      return 1;
-    }
-    work.position(first, reader);
-    if (!reader.moveTo(first)) {
-      throw new IllegalStateException("Missing root in committed document");
-    }
-    return reader.getDescendantCount() + 2;
   }
 
   private boolean changedLeaves(final PageReference before, final PageReference after, final int height,
       final long prefix) {
     work.check();
     if (sameReference(before, after)) {
-      sharedPageEvidence |= before != null;
       return true;
     }
     if (!durable(before) || !durable(after)) {

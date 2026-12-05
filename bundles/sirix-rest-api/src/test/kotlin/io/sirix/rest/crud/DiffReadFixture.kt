@@ -35,18 +35,6 @@ internal object DiffReadFeature {
 @EnabledIf("io.sirix.rest.crud.DiffReadFeature#implemented", disabledReason = "Planned diff-annotated read")
 internal annotation class PlannedDiffRead
 
-/** Remove the gate when the setNameKey/null owner-page defect on retained named nodes is fixed. */
-internal object RetainedMemberRename {
-    @JvmStatic
-    fun ownerPageFixLanded(): Boolean = true
-}
-
-@Target(AnnotationTarget.FUNCTION)
-@Retention(AnnotationRetention.RUNTIME)
-@EnabledIf("io.sirix.rest.crud.RetainedMemberRename#ownerPageFixLanded",
-    disabledReason = "Pending retained-member rename fix: setNameKey with null ownerPage")
-internal annotation class RequiresRenameFix
-
 @Tag("offline")
 internal abstract class DiffReadFixture {
     @TempDir

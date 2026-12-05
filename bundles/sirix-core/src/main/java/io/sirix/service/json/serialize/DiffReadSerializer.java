@@ -81,7 +81,7 @@ public final class DiffReadSerializer {
     DiffReadCandidates affected = candidates;
     if (affected == null) {
       work.comparison();
-      affected = DiffReadPageCandidates.tryBuild(oldReader, newReader, work, nodeId == 0 && first < 0, withCounts);
+      affected = DiffReadPageCandidates.tryBuild(oldReader, newReader, work, nodeId == 0 && first < 0);
     }
     if (affected != null) {
       affected.resolve(oldReader, newReader, work);
