@@ -251,8 +251,13 @@ interface JsonOutputSink extends Appendable {
 
     @Override
     public void utf8(final byte[] bytes) throws IOException {
-      int from = 0;
-      final int len = bytes.length;
+      utf8(bytes, 0, bytes.length);
+    }
+
+    /** Copy an escape-free subrange without allocating a byte-array slice. */
+    void utf8(final byte[] bytes, final int offset, final int length) throws IOException {
+      int from = offset;
+      final int len = offset + length;
       while (from < len) {
         if (position == buffer.length) {
           growOrFlush();
