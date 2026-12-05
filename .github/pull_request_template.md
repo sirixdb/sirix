@@ -1,6 +1,23 @@
-## Change
+<!--
+Thanks for contributing to SirixDB! Please fill in the sections below.
+Keep the PR focused — smaller PRs get reviewed faster.
+-->
 
-What problem does this solve, and what does the caller observe now?
+## What does this PR do?
+
+<!-- A short summary of the change and the motivation behind it. -->
+
+## Related issue
+
+<!-- e.g. "Closes #123". If there is no issue, briefly explain the context. -->
+
+## Type of change
+
+- [ ] Bug fix (non-breaking change that fixes an issue)
+- [ ] New feature (non-breaking change that adds functionality)
+- [ ] Breaking change (fix or feature that changes existing behavior)
+- [ ] Performance improvement
+- [ ] Documentation only
 
 ## Spec
 
@@ -10,6 +27,16 @@ observable acceptance checks for non-code changes).
 | Requirement / invariant / error case | Test or acceptance check | Result |
 | --- | --- | --- |
 | | | |
+
+## Behavior and evidence
+
+- Specification, invariants and error cases:
+- Requirement → executable test / independent oracle:
+- Bug root cause, regression and lesson:
+- Adversarial cases and outcomes:
+- Changed-code PIT report; individual surviving/uncovered mutation rationale:
+- Incomplete evidence (timeouts, missing reports, unavailable checks):
+- For hot paths: allocation/work budgets and compiled-path evidence:
 
 ## Mutation testing
 
@@ -26,6 +53,15 @@ observable acceptance checks for non-code changes).
 
 Link the root-cause write-up, failing-before regression test and lesson fragment
 (`docs/lessons.d/<topic>.md`, see [`changelog.d/README.md`](../changelog.d/README.md)).
+
+## Checklist
+
+- [ ] `./gradlew build` passes locally (JDK 25)
+- [ ] Added or updated tests covering the change
+- [ ] For behavioral changes to the storage engine: the relevant invariant in
+      [`docs/formal-verification.md`](../docs/formal-verification.md) is still upheld (and updated/added if needed)
+- [ ] Updated documentation (README / docs) where relevant
+- [ ] No unrelated formatting churn (run Spotless / the `pre-commit` hook)
 
 ## Vision check
 
@@ -61,3 +97,7 @@ A verdict of **does not align** or **cannot tell**, or a contract class of **new
 ## Validation
 
 Commands/checks and results, including required allocation/work budgets for hot-path changes:
+
+## Notes for reviewers
+
+<!-- Anything that needs special attention: trade-offs, follow-ups, areas of uncertainty. -->
