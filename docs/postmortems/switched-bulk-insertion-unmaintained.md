@@ -16,10 +16,11 @@
   and nothing repaired it.
 - Why tests missed it: The tests of the streaming import created resources and never replaced one
   with content, and the replacement tests compared content and settings, not hashes or counts.
-- Regression test: `SwitchedBulkInsertionCountTest` in sirix-core (thresholds 0 and 3, with and
-  without node hashes, against the same inserts in an ordinary transaction) and
+- Regression test: `JsonNodeTrxImplTest.cursorInsertsInSwitchedBulkModeAreMaintained` in sirix-core
+  (thresholds 0 and 3, with and without node hashes, against the same inserts in an ordinary
+  transaction) and
   `RestReplacementCountsAndHashesTest` in sirix-rest-api (a replaced resource against a created
-  one). `./gradlew :sirix-core:test --tests 'io.sirix.access.trx.node.json.SwitchedBulkInsertionCountTest'`.
+  one). `./gradlew :sirix-core:test --tests 'io.sirix.access.trx.node.json.JsonNodeTrxImplTest'`.
   Before the fix both threshold-0 cases fail with a stored count of 0 on the document root where 8
   is expected, and both cases of the REST test fail the same way; with the fix all pass.
 - Lesson: A mode that defers work is safe only for the callers that also run the deferred work. A

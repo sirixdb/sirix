@@ -41,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * not real insertions, so each expected count is the starting count plus the deltas reported on its
  * chain. The transaction is rolled back at the end.
  */
-final class DescendantCountMaintenanceBracketTest {
+final class DescendantCountMaintenanceTest {
 
   @TempDir
   Path temporary;
