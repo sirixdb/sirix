@@ -57,7 +57,7 @@ public final class CountSteps {
    * Whether step 2 has landed: CONF-110, FMT-501, JAPI-112, TXN-901, TXN-902, TXN-906, REST-214/215,
    * QRY-701/702.
    */
-  static final boolean STEP_2_LANDED = false;
+  static final boolean STEP_2_LANDED = true;
 
   /** Whether step 3 has landed: TXN-903, TXN-904, TXN-905. */
   static final boolean STEP_3_LANDED = false;

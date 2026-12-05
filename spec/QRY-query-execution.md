@@ -4,7 +4,8 @@ Spec target: **1.0.0**. Chapter status: **Draft; maintainer decisions of 2026-11
 Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 `master` `e6515a9ffa0a9565db7baa024b1a9a9c42ec63c0` (28 November 2026).
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance. Every
-requirement below remains `proposed`. The named sirix tests now have sources in
+requirement below remains `proposed`, except QRY-701 and QRY-702, which are `partial` since
+descendant-count step 2. The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
 and QRY-502, [the budget test package](../bundles/sirix-query/src/test/java/io/sirix/query/budget).
 Step-dependent checks stay **Planned** until the step that enables them lands:
@@ -481,11 +482,11 @@ both exist, the route MUST stay off by default.
 
 ### QRY-701 — `sdb:descendant-count` answers or refuses
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
-- **Code:** [GetDescendantCount.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetDescendantCount.java):`execute`; [SDBFun.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/SDBFun.java) (error QNames)
-- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [DescendantCountFunctionConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/DescendantCountFunctionConformanceTest.java). No enabled test is mapped yet. **Planned:** `DescendantCountFunctionConformanceTest`, for JSON and XML, on resources with counts on and `hashType` NONE and ROLLING, and with counts off. It calls the function on the document root, on a container and on a leaf, on the latest revision and on an older one opened by revision number. With counts on, it asserts the TXN-901 oracle value, typed `xs:long`. With counts off, it asserts the error code and the message. A `try`/`catch` in the query must see `sdb:SIRIXDBF0007`.
-- **Evidence class:** doc-only
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A). Today the function returns the stored value, which is 0 on every node of a resource without hashes. `SIRIXDBF0007` is the next unused code in the SirixDB function namespaces.
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [GetDescendantCount.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetDescendantCount.java):`execute`; [SDBFun.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/SDBFun.java):`ERR_NO_DESCENDANT_COUNTS` (error QNames)
+- **Verified by:** [DescendantCountFunctionConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/DescendantCountFunctionConformanceTest.java):`answersOrRefuses`, enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). The test runs for JSON and XML, on resources with counts on and `hashType` NONE and ROLLING, and with counts off. It calls the function on the document root, on a container and on a leaf, on the latest revision and on an older one opened by revision number. With counts on, it asserts the TXN-901 oracle value, typed `xs:long`. With counts off, it asserts the error code and that the message names the resource and the `descendantCounts` setting. A `try`/`catch` in the query sees `sdb:SIRIXDBF0007`.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A). Since descendant-count step 2 the function raises `sdb:SIRIXDBF0007` (`SDBFun.ERR_NO_DESCENDANT_COUNTS`) on a resource without counts. Before, it returned the stored value, which was 0 on every node of a resource without hashes. The local name `SIRIXDBF0007` is already used in the `jn:` and `xn:` namespaces for "resource not found"; the `sdb:` code is distinct by its namespace.
 
 On a resource with descendant counts (CONF-110), `sdb:descendant-count($node)` MUST return the
 TXN-901 count of `$node` as `xs:long`: the stored count of a container, and 0 for a leaf. On a
@@ -497,11 +498,11 @@ does not call the function is unaffected by the setting.
 
 ### QRY-702 — Planner estimates never depend on the refusing getter
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [DocumentNodeCount.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/DocumentNodeCount.java):`estimate`; [HistogramCollector.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/HistogramCollector.java):`sampleValues`
-- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [DescendantCountPlannerConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/stats/DescendantCountPlannerConformanceTest.java). No enabled test is mapped yet. **Planned:** `DescendantCountPlannerConformanceTest`, on the same JSON fixture created with counts on and with counts off. With counts on, `DocumentNodeCount.estimate` must return the root's stored count. With counts off, it must return the node-key frontier. With counts off, the histogram sampling stride must be 1, and with counts on it must be the stored count divided by twice the sample size, and at least 1. Neither resource may throw. A set of planner-sensitive queries must return identical results on both resources.
-- **Evidence class:** doc-only
-- **Gap/note:** The fallbacks are those of [the hash-default postmortem](../docs/postmortems/hash-default-consumers.md). Today both readers call `getDescendantCount()` and treat 0 as "unavailable". Under JAPI-112 that call would throw on a resource without counts.
+- **Verified by:** [DescendantCountPlannerConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/stats/DescendantCountPlannerConformanceTest.java):`estimateUsesTheStoredCountOnlyWhenTheResourceHasCounts`, `samplingStrideFollowsTheStoredCountOnlyWithCounts`, `storedCountStrideIsAtLeastOne`, `queryResultsDoNotDependOnCounts`, enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). The test uses the same JSON fixture created with counts on and with counts off. With counts on, `DocumentNodeCount.estimate` returns the root's stored count. With counts off, it returns the node-key frontier. With counts off, the histogram sample is exactly the first values, as stride 1 gives; with counts on it reaches past them, as the stride of the stored count divided by twice the sample size gives, and a stored count below twice the sample size samples every value. Neither resource throws. A set of planner-sensitive queries returns identical results on both resources.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The fallbacks are those of [the hash-default postmortem](../docs/postmortems/hash-default-consumers.md). Since descendant-count step 2 `DocumentNodeCount` uses the stored count where the resource has counts and the node-key frontier otherwise; `HistogramCollector` uses the stored count only with counts and samples every record (stride 1) without. Before, both readers called `getDescendantCount()` and treated 0 as "unavailable"; under JAPI-112 that call throws on a resource without counts.
 
 The planner's size estimates from the document root MUST read the stored count only when
 `hasDescendantCounts()` is true (JAPI-112). This covers `DocumentNodeCount` and the histogram
@@ -549,8 +550,8 @@ None of them is claimed by QRY-101.
 | QRY-503 | counter assertions in every test above | proposed |
 | QRY-504 | `RegionPredicatedAggregateDifferentialTest.composedObjectServesAdminSum`; CONV-302 timed verdict on the Lemire 5M corpus | proposed |
 | QRY-601 | `RegionPredicatedAggregateDifferentialTest` switch-off run; `RegionPredicatedAggregateStartupTest` fresh-JVM switches; default flip carries QRY-501 and QRY-504 evidence | proposed |
-| QRY-701 | See [QRY-701 verification](#qry-701--sdbdescendant-count-answers-or-refuses). | proposed |
-| QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | proposed |
+| QRY-701 | See [QRY-701 verification](#qry-701--sdbdescendant-count-answers-or-refuses). | partial |
+| QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

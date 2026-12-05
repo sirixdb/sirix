@@ -29,6 +29,7 @@
 package io.sirix.node.xml;
 
 import io.sirix.node.AbstractDocumentRootNode;
+import io.sirix.node.DescendantCountCodec;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -36,7 +37,6 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.visitor.VisitResult;
 import io.sirix.api.visitor.XmlNodeVisitor;
 import io.sirix.node.BytesIn;
-import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.NodeKind;
@@ -197,7 +197,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     this.firstChildKey = readDeltaField(NodeFieldLayout.XDOCROOT_FIRST_CHILD_KEY, nk);
     this.lastChildKey = readDeltaField(NodeFieldLayout.XDOCROOT_LAST_CHILD_KEY, nk);
     this.childCount = readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT);
-    this.descendantCount = readSignedLongField(NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT);
+    this.descendantCount = readDescendantCountField();
     this.hash = readLongField(NodeFieldLayout.XDOCROOT_HASH);
     this.ownerPage = null;
     this.page = null;
@@ -262,22 +262,34 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
    * @param childCount the child count
    * @param descendantCount the descendant count
    * @param hash the hash value
+   * @param storeDescendantCount whether the resource stores descendant counts; without them the field
+   *        is absent (FMT-501)
    * @return the total number of bytes written
    */
   public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
       final long nodeKey, final long firstChildKey, final long lastChildKey, final long childCount,
-      final long descendantCount, final long hash) {
+      final long descendantCount, final long hash, final boolean storeDescendantCount) {
     return writeDocumentRootRecord(target, offset, heapOffsets, nodeKey, firstChildKey, lastChildKey, childCount,
-        descendantCount, hash, NodeKind.XML_DOCUMENT);
+        descendantCount, hash, NodeKind.XML_DOCUMENT, storeDescendantCount);
   }
 
   /**
    * Serialize this node from Java fields. Delegates to static writeNewRecord.
    */
   @Override
-  public int serializeToHeap(final MemorySegment target, final long offset) {
+  public int serializeToHeap(final MemorySegment target, final long offset, final boolean storeDescendantCount) {
     return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, firstChildKey, lastChildKey, childCount,
-        descendantCount, hash);
+        descendantCount, hash, storeDescendantCount);
+  }
+
+  /**
+   * Serialize with the count field, as on a resource that stores descendant counts (the default). A
+   * page serializes through {@link #serializeToHeap(MemorySegment, long, boolean)} with its
+   * resource's setting.
+   */
+  @Override
+  public int serializeToHeap(final MemorySegment target, final long offset) {
+    return serializeToHeap(target, offset, true);
   }
 
   @Override
@@ -460,21 +472,27 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
   @Override
   public long getDescendantCount() {
     if (page != null) {
-      return readSignedLongField(NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT);
+      return readDescendantCountField();
     }
     return descendantCount;
   }
 
   @Override
   public void setDescendantCount(long descendantCount) {
+    // TXN-902: a negative count is refused before the record or the page changes.
+    DescendantCountCodec.requireStorable(descendantCount);
     if (page != null) {
       final int fieldOff =
           page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
-      final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
-      final int newWidth = DeltaVarIntCodec.computeSignedLongEncodedWidth(descendantCount);
+      final int currentWidth = (int) (descendantCountFieldEnd() - absOff);
+      if (currentWidth == 0) {
+        // The resource stores no descendant counts (FMT-501): the record has no field to write.
+        return;
+      }
+      final int newWidth = DescendantCountCodec.width(descendantCount);
       if (newWidth == currentWidth) {
-        DeltaVarIntCodec.writeSignedLongToSegment(page, absOff, descendantCount);
+        DescendantCountCodec.write(page, absOff, descendantCount);
         return;
       }
       resizeDescendantCount(descendantCount);
@@ -483,9 +501,24 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     this.descendantCount = descendantCount;
   }
 
+  /**
+   * The bound record's count; zero when the resource stores none and the field is absent (FMT-501).
+   */
+  private long readDescendantCountField() {
+    final long start = dataRegionStart
+        + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT) & 0xFF);
+    return DescendantCountCodec.readField(page, start, descendantCountFieldEnd());
+  }
+
+  /** One past the count field: the start of the field after it. */
+  private long descendantCountFieldEnd() {
+    return dataRegionStart
+        + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.XDOCROOT_PREV_REVISION) & 0xFF);
+  }
+
   private void resizeDescendantCount(final long descendantCount) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT, FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedLongToSegment(target, off, descendantCount));
+        (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
   }
 
   @Override
@@ -533,19 +566,9 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
 
   @Override
   public long getHash() {
+    // The stored value only: computing one here would write into a page a reader may share.
     if (page != null) {
-      final long h = readLongField(NodeFieldLayout.XDOCROOT_HASH);
-      if (h != 0L)
-        return h;
-      if (hashFunction != null) {
-        final long computed = computeHash(Bytes.threadLocalHashBuffer());
-        setHash(computed);
-        return computed;
-      }
-      return 0L;
-    }
-    if (hash == 0L && hashFunction != null) {
-      hash = computeHash(Bytes.threadLocalHashBuffer());
+      return readLongField(NodeFieldLayout.XDOCROOT_HASH);
     }
     return hash;
   }
@@ -640,15 +663,12 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
         ? 0L
         : 1L;
 
-    final long hash;
-    final long descendantCount;
-    if (config.hashType != HashType.NONE) {
-      hash = source.readLong();
-      descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
-    } else {
-      hash = 0L;
-      descendantCount = 0L;
-    }
+    final long hash = config.hashType != HashType.NONE
+        ? source.readLong()
+        : 0L;
+    final long descendantCount = config.hasDescendantCounts()
+        ? DescendantCountCodec.decode(source)
+        : 0L;
 
     this.nodeKey = Fixed.DOCUMENT_NODE_KEY.getStandardProperty();
     this.firstChildKey = firstChildKey;
@@ -673,8 +693,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
       final XmlDocumentRootNode snapshot =
           new XmlDocumentRootNode(nk, readDeltaField(NodeFieldLayout.XDOCROOT_FIRST_CHILD_KEY, nk),
               readDeltaField(NodeFieldLayout.XDOCROOT_LAST_CHILD_KEY, nk),
-              readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT),
-              readSignedLongField(NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT), hashFunction);
+              readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT), readDescendantCountField(), hashFunction);
       snapshot.hash = readLongField(NodeFieldLayout.XDOCROOT_HASH);
       if (deweyIDBytes != null) {
         snapshot.deweyIDBytes = deweyIDBytes.clone();

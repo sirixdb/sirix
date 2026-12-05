@@ -40,9 +40,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (CONV-103); planned until descendant-count step 2 lands ({@link CountSteps}). The same JSON
  * fixture is created with counts on and with counts off ({@code hashType} NONE in both, so the
  * resources differ only in {@code descendantCounts}). The sampling stride is observed from outside:
- * the fixture is an array of {@link #RECORDS} objects whose field {@code v} holds its position, so
- * a stride-1 sample of {@link #SAMPLE} values covers exactly the first {@code SAMPLE} positions,
- * and a larger stride reaches further into the array.
+ * the sampling fixture is one object whose field {@code v} is an array of {@link #VALUES} numbers,
+ * each holding its position, so a stride-1 sample of {@link #SAMPLE} values covers exactly the
+ * first {@code SAMPLE} positions, and a larger stride reaches further into the array. Numbers
+ * inside a named array are the shape the collector samples (as in {@code HistogramCollectorTest});
+ * it never samples the number members of the objects of an array, so the estimate and query-result
+ * cases keep the array-of-objects fixture and the sampling cases use this one.
  */
 final class DescendantCountPlannerConformanceTest {
 
@@ -54,9 +57,12 @@ final class DescendantCountPlannerConformanceTest {
   private static final int RECORDS = 4_300;
 
   /**
-   * Sample size: the stored root count (8,601) divided by twice this is 21. The stride is odd so it
-   * cannot step only over the object records and miss every fused {@code v} member.
+   * Numbers in the sampling fixture's array. With the object and the array itself the stored root
+   * count is 8,601, the same as the array-of-objects fixture's.
    */
+  private static final int VALUES = 2 * RECORDS - 1;
+
+  /** Sample size: the sampling fixture's stored root count (8,601) divided by twice this is 21. */
   private static final int SAMPLE = 200;
 
   @TempDir
@@ -92,8 +98,8 @@ final class DescendantCountPlannerConformanceTest {
   @CountPlanned(step = CountSteps.COUNTS, value = "QRY-702")
   @DisplayName("QRY-702: histogram sampling uses stride 1 without counts and stored count / (2 x sample) with them")
   void samplingStrideFollowsTheStoredCountOnlyWithCounts() {
-    final Path on = create("on", true, fixture(RECORDS));
-    final Path off = create("off", false, fixture(RECORDS));
+    final Path on = create("on", true, samplingFixture(VALUES));
+    final Path off = create("off", false, samplingFixture(VALUES));
 
     final Histogram withoutCounts = assertDoesNotThrow(() -> collect(off, false, SAMPLE),
         "QRY-702: sampling MUST NOT call the refusing getDescendantCount()");
@@ -105,7 +111,7 @@ final class DescendantCountPlannerConformanceTest {
 
     final Histogram withCounts = collect(on, true, SAMPLE);
     assertNotNull(withCounts);
-    final long stride = Math.max(1L, (1 + 2L * RECORDS) / (2L * SAMPLE));
+    final long stride = Math.max(1L, (2L + VALUES) / (2L * SAMPLE));
     assertEquals(21, stride, "the fixture is sized so the stored-count stride is odd and greater than one");
     assertTrue(withCounts.maxValue() >= SAMPLE,
         "QRY-702: with counts the stride is the stored count / (2 x sample size), so the sample reaches past the "
@@ -118,8 +124,8 @@ final class DescendantCountPlannerConformanceTest {
   @DisplayName("QRY-702: the stored-count stride is at least 1")
   void storedCountStrideIsAtLeastOne() {
     final int records = 50;
-    final Path on = create("small-on", true, fixture(records));
-    final Path off = create("small-off", false, fixture(records));
+    final Path on = create("small-on", true, samplingFixture(records));
+    final Path off = create("small-off", false, samplingFixture(records));
     for (final Histogram histogram : List.of(collect(on, true, SAMPLE), collect(off, false, SAMPLE))) {
       assertNotNull(histogram);
       assertEquals(records, histogram.totalCount(),
@@ -157,6 +163,20 @@ final class DescendantCountPlannerConformanceTest {
       json.append("{\"v\":").append(i).append('}');
     }
     return json.append(']').toString();
+  }
+
+  /**
+   * One object whose field {@code v} is an array of {@code values} numbers, each its own position.
+   */
+  private static String samplingFixture(final int values) {
+    final StringBuilder json = new StringBuilder(values * 6).append("{\"v\":[");
+    for (int i = 0; i < values; i++) {
+      if (i != 0) {
+        json.append(',');
+      }
+      json.append(i);
+    }
+    return json.append("]}").toString();
   }
 
   private Path create(final String name, final boolean counts, final String json) {

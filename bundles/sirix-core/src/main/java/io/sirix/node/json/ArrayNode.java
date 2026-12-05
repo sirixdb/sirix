@@ -29,6 +29,7 @@
 package io.sirix.node.json;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.node.DescendantCountCodec;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -60,8 +61,10 @@ import org.jspecify.annotations.Nullable;
 /**
  * JSON Array node.
  *
- * <p>Uses primitive fields for efficient storage with delta+varint encoding.
- * This eliminates MemorySegment/VarHandle overhead and enables compact serialization.</p>
+ * <p>
+ * Uses primitive fields for efficient storage with delta+varint encoding. This eliminates
+ * MemorySegment/VarHandle overhead and enables compact serialization.
+ * </p>
  * 
  * @author Johannes Lichtenberger
  */
@@ -69,7 +72,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
 
   // Node identity (mutable for singleton reuse)
   private long nodeKey;
-  
+
   // Mutable structural fields (updated during tree modifications)
   private long parentKey;
   private long pathNodeKey;
@@ -77,21 +80,21 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   private long leftSiblingKey;
   private long firstChildKey;
   private long lastChildKey;
-  
+
   // Mutable revision tracking
   private int previousRevision;
   private int lastModifiedRevision;
-  
+
   // Mutable counters
   private long childCount;
   private long descendantCount;
-  
+
   // Mutable hash
   private long hash;
-  
+
   // Hash function for computing node hashes (mutable for singleton reuse)
   private LongHashFunction hashFunction;
-  
+
   // DeweyID support (lazily parsed)
   private SirixDeweyID sirixDeweyID;
   private byte[] deweyIDBytes;
@@ -101,6 +104,9 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   private long lazyOffset;
   private boolean lazyFieldsParsed;
   private boolean hasHash;
+
+  /** Whether the lazily parsed codec image carries the count field (FMT-501). */
+  private boolean hasDescendantCount;
   private boolean storeChildCount;
 
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
@@ -126,8 +132,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   private static final int FIELD_COUNT = NodeFieldLayout.ARRAY_FIELD_COUNT;
 
   /**
-   * Constructor for flyweight binding.
-   * All fields except nodeKey and hashFunction will be read from page memory after bind().
+   * Constructor for flyweight binding. All fields except nodeKey and hashFunction will be read from
+   * page memory after bind().
    *
    * @param nodeKey the node key
    * @param hashFunction the hash function from resource config
@@ -138,13 +144,12 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   /**
-   * Primary constructor with all primitive fields.
-   * Used by deserialization (NodeKind.ARRAY.deserialize).
+   * Primary constructor with all primitive fields. Used by deserialization
+   * (NodeKind.ARRAY.deserialize).
    */
-  public ArrayNode(long nodeKey, long parentKey, long pathNodeKey, int previousRevision,
-      int lastModifiedRevision, long rightSiblingKey, long leftSiblingKey, long firstChildKey,
-      long lastChildKey, long childCount, long descendantCount, long hash,
-      LongHashFunction hashFunction, byte[] deweyID) {
+  public ArrayNode(long nodeKey, long parentKey, long pathNodeKey, int previousRevision, int lastModifiedRevision,
+      long rightSiblingKey, long leftSiblingKey, long firstChildKey, long lastChildKey, long childCount,
+      long descendantCount, long hash, LongHashFunction hashFunction, byte[] deweyID) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.pathNodeKey = pathNodeKey;
@@ -163,13 +168,12 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   /**
-   * Constructor with SirixDeweyID instead of byte array.
-   * Used by factory methods when creating new nodes.
+   * Constructor with SirixDeweyID instead of byte array. Used by factory methods when creating new
+   * nodes.
    */
-  public ArrayNode(long nodeKey, long parentKey, long pathNodeKey, int previousRevision,
-      int lastModifiedRevision, long rightSiblingKey, long leftSiblingKey, long firstChildKey,
-      long lastChildKey, long childCount, long descendantCount, long hash,
-      LongHashFunction hashFunction, SirixDeweyID deweyID) {
+  public ArrayNode(long nodeKey, long parentKey, long pathNodeKey, int previousRevision, int lastModifiedRevision,
+      long rightSiblingKey, long leftSiblingKey, long firstChildKey, long lastChildKey, long childCount,
+      long descendantCount, long hash, LongHashFunction hashFunction, SirixDeweyID deweyID) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.pathNodeKey = pathNodeKey;
@@ -190,28 +194,28 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   // ==================== FLYWEIGHT BIND/UNBIND ====================
 
   /**
-   * Bind this node as a flyweight to a page MemorySegment.
-   * When bound, getters/setters read/write directly to page memory via the offset table.
+   * Bind this node as a flyweight to a page MemorySegment. When bound, getters/setters read/write
+   * directly to page memory via the offset table.
    *
-   * @param page       the page MemorySegment
+   * @param page the page MemorySegment
    * @param recordBase absolute byte offset of this record in the page
-   * @param nodeKey    the node key (for delta decoding)
-   * @param slotIndex  the slot index in the page directory
+   * @param nodeKey the node key (for delta decoding)
+   * @param slotIndex the slot index in the page directory
    */
-  public void bind(final MemorySegment page, final long recordBase, final long nodeKey,
-      final int slotIndex) {
+  public void bind(final MemorySegment page, final long recordBase, final long nodeKey, final int slotIndex) {
     this.page = page;
     this.recordBase = recordBase;
     this.nodeKey = nodeKey;
     this.slotIndex = slotIndex;
+    this.detachedRecordLength = 0;
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
     this.lazyFieldsParsed = true; // No lazy state when bound
     this.lazySource = null;
   }
 
   /**
-   * Unbind from page memory and materialize all fields into Java primitives.
-   * After unbind, the node operates in primitive mode.
+   * Unbind from page memory and materialize all fields into Java primitives. After unbind, the node
+   * operates in primitive mode.
    */
   public void unbind() {
     if (page == null) {
@@ -229,7 +233,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
     this.lastModifiedRevision = readSignedField(NodeFieldLayout.ARRAY_LAST_MOD_REVISION);
     this.hash = readLongField(NodeFieldLayout.ARRAY_HASH);
     this.childCount = readSignedLongField(NodeFieldLayout.ARRAY_CHILD_COUNT);
-    this.descendantCount = readSignedLongField(NodeFieldLayout.ARRAY_DESCENDANT_COUNT);
+    this.descendantCount = readDescendantCountField();
     this.page = null;
     this.ownerPage = null;
   }
@@ -292,32 +296,32 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   // ==================== SERIALIZE TO HEAP ====================
 
   /**
-   * Encode an ArrayNode record directly to a MemorySegment from parameter values.
-   * Static -- reads nothing from any instance. Zero field intermediation.
+   * Encode an ArrayNode record directly to a MemorySegment from parameter values. Static -- reads
+   * nothing from any instance. Zero field intermediation.
    *
-   * @param target          the target MemorySegment (reinterpreted slotted page)
-   * @param offset          absolute byte offset to write at
-   * @param heapOffsets     pre-allocated offset array (reused, FIELD_COUNT elements)
-   * @param nodeKey         the node key (delta base for structural keys)
-   * @param parentKey       the parent node key
-   * @param rightSibKey     the right sibling key
-   * @param leftSibKey      the left sibling key
-   * @param firstChildKey   the first child key
-   * @param lastChildKey    the last child key
-   * @param pathNodeKey     the path node key
-   * @param prevRev         the previous revision number
-   * @param lastModRev      the last modified revision number
-   * @param hash            the hash value
-   * @param childCount      the child count
+   * @param target the target MemorySegment (reinterpreted slotted page)
+   * @param offset absolute byte offset to write at
+   * @param heapOffsets pre-allocated offset array (reused, FIELD_COUNT elements)
+   * @param nodeKey the node key (delta base for structural keys)
+   * @param parentKey the parent node key
+   * @param rightSibKey the right sibling key
+   * @param leftSibKey the left sibling key
+   * @param firstChildKey the first child key
+   * @param lastChildKey the last child key
+   * @param pathNodeKey the path node key
+   * @param prevRev the previous revision number
+   * @param lastModRev the last modified revision number
+   * @param hash the hash value
+   * @param childCount the child count
    * @param descendantCount the descendant count
+   * @param storeDescendantCount whether the resource stores descendant counts; without them the field
+   *        is absent (FMT-501)
    * @return the total number of bytes written
    */
-  public static int writeNewRecord(final MemorySegment target, final long offset,
-      final int[] heapOffsets, final long nodeKey,
-      final long parentKey, final long rightSibKey, final long leftSibKey,
-      final long firstChildKey, final long lastChildKey, final long pathNodeKey,
-      final int prevRev, final int lastModRev, final long hash,
-      final long childCount, final long descendantCount) {
+  public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
+      final long nodeKey, final long parentKey, final long rightSibKey, final long leftSibKey, final long firstChildKey,
+      final long lastChildKey, final long pathNodeKey, final int prevRev, final int lastModRev, final long hash,
+      final long childCount, final long descendantCount, final boolean storeDescendantCount) {
     long pos = offset;
 
     // Write nodeKind byte
@@ -372,9 +376,11 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
     heapOffsets[NodeFieldLayout.ARRAY_CHILD_COUNT] = (int) (pos - dataStart);
     pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, childCount);
 
-    // Field 10: descendantCount (signed long varint)
+    // Field 10: descendantCount (FMT-501 unsigned varint; absent without descendant counts)
     heapOffsets[NodeFieldLayout.ARRAY_DESCENDANT_COUNT] = (int) (pos - dataStart);
-    pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, descendantCount);
+    if (storeDescendantCount) {
+      pos += DescendantCountCodec.write(target, pos, descendantCount);
+    }
 
     // Write offset table
     for (int i = 0; i < FIELD_COUNT; i++) {
@@ -387,15 +393,23 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   /**
    * Serialize this node from Java fields. Delegates to static writeNewRecord.
    */
-  public int serializeToHeap(final MemorySegment target, final long offset) {
+  public int serializeToHeap(final MemorySegment target, final long offset, final boolean storeDescendantCount) {
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey,
-        parentKey, rightSiblingKey, leftSiblingKey,
-        firstChildKey, lastChildKey, pathNodeKey,
-        previousRevision, lastModifiedRevision,
-        hash, childCount, descendantCount);
+    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, parentKey, rightSiblingKey, leftSiblingKey,
+        firstChildKey, lastChildKey, pathNodeKey, previousRevision, lastModifiedRevision, hash, childCount,
+        descendantCount, storeDescendantCount);
+  }
+
+  /**
+   * Serialize with the count field, as on a resource that stores descendant counts (the default). A
+   * page serializes through {@link #serializeToHeap(MemorySegment, long, boolean)} with its
+   * resource's setting.
+   */
+  @Override
+  public int serializeToHeap(final MemorySegment target, final long offset) {
+    return serializeToHeap(target, offset, true);
   }
 
   @Override
@@ -404,8 +418,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   /**
-   * Set DeweyID fields directly after creation, bypassing write-through.
-   * The DeweyID is already in the page trailer -- this just sets the Java cache fields.
+   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
+   * the page trailer -- this just sets the Java cache fields.
    */
   public void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
     this.sirixDeweyID = id;
@@ -432,8 +446,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
 
   public void setParentKey(final long parentKey) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_PARENT_KEY) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_PARENT_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(parentKey, nodeKey);
@@ -448,8 +461,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizeParentKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_PARENT_KEY, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_PARENT_KEY,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -493,8 +506,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   @Override
   public void setPreviousRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_PREV_REVISION) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_PREV_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -509,16 +521,16 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_PREV_REVISION, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_PREV_REVISION,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
   }
 
   @Override
   public void setLastModifiedRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_LAST_MOD_REVISION) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_LAST_MOD_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -533,8 +545,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_LAST_MOD_REVISION, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_LAST_MOD_REVISION,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
   }
 
@@ -553,8 +565,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   public void setHash(final long hash) {
     if (page != null) {
       // Hash is ALWAYS in-place (fixed 8 bytes)
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_HASH) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_HASH) & 0xFF;
       DeltaVarIntCodec.writeLongToSegment(page, dataRegionStart + fieldOff, hash);
       return;
     }
@@ -564,9 +575,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   @Override
   public long computeHash(final BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey())
-         .writeLong(getParentKey())
-         .writeByte(getKind().getId());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId());
 
     bytes.writeLong(getChildCount())
          .writeLong(getDescendantCount())
@@ -593,8 +602,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
 
   public void setRightSiblingKey(final long rightSibling) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_RIGHT_SIB_KEY) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_RIGHT_SIB_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(rightSibling, nodeKey);
@@ -609,8 +617,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizeRightSiblingKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_RIGHT_SIB_KEY, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_RIGHT_SIB_KEY,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -624,8 +632,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
 
   public void setLeftSiblingKey(final long leftSibling) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_LEFT_SIB_KEY) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_LEFT_SIB_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(leftSibling, nodeKey);
@@ -640,8 +647,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizeLeftSiblingKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_LEFT_SIB_KEY, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_LEFT_SIB_KEY,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -655,8 +662,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
 
   public void setFirstChildKey(final long firstChild) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_FIRST_CHILD_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_FIRST_CHILD_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(firstChild, nodeKey);
@@ -671,8 +678,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizeFirstChildKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_FIRST_CHILD_KEY, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_FIRST_CHILD_KEY,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -686,8 +693,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
 
   public void setLastChildKey(final long lastChild) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_LAST_CHILD_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_LAST_CHILD_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(lastChild, nodeKey);
@@ -702,8 +709,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizeLastChildKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_LAST_CHILD_KEY, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_LAST_CHILD_KEY,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -720,8 +727,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
 
   public void setChildCount(final long childCount) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_CHILD_COUNT) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_CHILD_COUNT) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedLongEncodedWidth(childCount);
@@ -736,15 +742,15 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizeChildCount(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_CHILD_COUNT, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_CHILD_COUNT,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeSignedLongToSegment(target, off, value));
   }
 
   @Override
   public long getDescendantCount() {
     if (page != null) {
-      return readSignedLongField(NodeFieldLayout.ARRAY_DESCENDANT_COUNT);
+      return readDescendantCountField();
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -753,14 +759,20 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   public void setDescendantCount(final long descendantCount) {
+    // TXN-902: a negative count is refused before the record or the page changes.
+    DescendantCountCodec.requireStorable(descendantCount);
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_DESCENDANT_COUNT) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_DESCENDANT_COUNT) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
-      final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
-      final int newWidth = DeltaVarIntCodec.computeSignedLongEncodedWidth(descendantCount);
+      final int currentWidth = (int) (descendantCountFieldEnd() - absOff);
+      if (currentWidth == 0) {
+        // The resource stores no descendant counts (FMT-501): the record has no field to write.
+        return;
+      }
+      final int newWidth = DescendantCountCodec.width(descendantCount);
       if (newWidth == currentWidth) {
-        DeltaVarIntCodec.writeSignedLongToSegment(page, absOff, descendantCount);
+        DescendantCountCodec.write(page, absOff, descendantCount);
         return;
       }
       resizeDescendantCount(descendantCount);
@@ -769,10 +781,38 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
     this.descendantCount = descendantCount;
   }
 
+  /**
+   * The bound record's count; zero when the resource stores none and the field is absent (FMT-501).
+   */
+  private long readDescendantCountField() {
+    final long start = dataRegionStart
+        + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_DESCENDANT_COUNT) & 0xFF);
+    return DescendantCountCodec.readField(page, start, descendantCountFieldEnd());
+  }
+
+  /**
+   * Length of the record while it is bound outside a slotted page, where no slot directory states it;
+   * zero while bound to a page.
+   */
+  private int detachedRecordLength;
+
+  @Override
+  public void bindDetached(final MemorySegment record, final int recordLength, final long nodeKey,
+      final int slotIndex) {
+    bind(record, 0L, nodeKey, slotIndex);
+    this.detachedRecordLength = recordLength;
+  }
+
+  /** One past the count field: it is the last field, so the end of the record. */
+  private long descendantCountFieldEnd() {
+    return recordBase + (detachedRecordLength != 0
+        ? detachedRecordLength
+        : PageLayout.getRecordOnlyLength(page, slotIndex));
+  }
+
   private void resizeDescendantCount(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_DESCENDANT_COUNT, NodeFieldLayout.ARRAY_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedLongToSegment(target, off, value));
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_DESCENDANT_COUNT,
+        NodeFieldLayout.ARRAY_FIELD_COUNT, (target, off) -> DescendantCountCodec.write(target, off, value));
   }
 
   public long getPathNodeKey() {
@@ -784,8 +824,7 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
 
   public ArrayNode setPathNodeKey(final long pathNodeKey) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.ARRAY_PATH_NODE_KEY) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ARRAY_PATH_NODE_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(pathNodeKey, nodeKey);
@@ -801,8 +840,8 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   private void resizePathNodeKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.ARRAY_PATH_NODE_KEY, NodeFieldLayout.ARRAY_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_PATH_NODE_KEY,
+        NodeFieldLayout.ARRAY_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -878,11 +917,11 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   }
 
   /**
-   * Populate this node from a BytesIn source for singleton reuse.
-   * LAZY OPTIMIZATION: Only parses structural fields immediately (NEW ORDER).
+   * Populate this node from a BytesIn source for singleton reuse. LAZY OPTIMIZATION: Only parses
+   * structural fields immediately (NEW ORDER).
    */
   public void readFrom(final BytesIn<?> source, final long nodeKey, final byte[] deweyId,
-                       final LongHashFunction hashFunction, final ResourceConfiguration config) {
+      final LongHashFunction hashFunction, final ResourceConfiguration config) {
     // Unbind flyweight — ensures getters use Java fields, not stale page reference
     this.page = null;
     this.nodeKey = nodeKey;
@@ -903,25 +942,26 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
     this.lazyOffset = source.position();
     this.lazyFieldsParsed = false;
     this.hasHash = config.hashType != HashType.NONE;
+    this.hasDescendantCount = config.hasDescendantCounts();
     this.storeChildCount = config.storeChildCount();
-    
+
     this.previousRevision = 0;
     this.lastModifiedRevision = 0;
     this.childCount = 0;
     this.hash = 0;
     this.descendantCount = 0;
   }
-  
+
   private void parseLazyFields() {
     if (lazyFieldsParsed) {
       return;
     }
-    
+
     if (lazySource == null) {
       lazyFieldsParsed = true;
       return;
     }
-    
+
     BytesIn<?> bytesIn;
     if (lazySource instanceof MemorySegment segment) {
       bytesIn = new MemorySegmentBytesIn(segment);
@@ -932,26 +972,29 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }
-    
+
     this.previousRevision = DeltaVarIntCodec.decodeSigned(bytesIn);
     this.lastModifiedRevision = DeltaVarIntCodec.decodeSigned(bytesIn);
-    this.childCount = storeChildCount ? DeltaVarIntCodec.decodeSigned(bytesIn) : 0;
+    this.childCount = storeChildCount
+        ? DeltaVarIntCodec.decodeSigned(bytesIn)
+        : 0;
     if (hasHash) {
       this.hash = bytesIn.readLong();
-      this.descendantCount = DeltaVarIntCodec.decodeSigned(bytesIn);
+    }
+    if (hasDescendantCount) {
+      this.descendantCount = DescendantCountCodec.decode(bytesIn);
     }
     this.lazyFieldsParsed = true;
   }
 
   /**
-   * Create a deep copy snapshot of this node.
-   * Forces parsing of all lazy fields since snapshot must be independent.
+   * Create a deep copy snapshot of this node. Forces parsing of all lazy fields since snapshot must
+   * be independent.
    */
   public ArrayNode toSnapshot() {
     if (page != null) {
       // Bound mode: read all fields from page
-      return new ArrayNode(nodeKey,
-          readDeltaField(NodeFieldLayout.ARRAY_PARENT_KEY, nodeKey),
+      return new ArrayNode(nodeKey, readDeltaField(NodeFieldLayout.ARRAY_PARENT_KEY, nodeKey),
           readDeltaField(NodeFieldLayout.ARRAY_PATH_NODE_KEY, nodeKey),
           readSignedField(NodeFieldLayout.ARRAY_PREV_REVISION),
           readSignedField(NodeFieldLayout.ARRAY_LAST_MOD_REVISION),
@@ -959,19 +1002,19 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
           readDeltaField(NodeFieldLayout.ARRAY_LEFT_SIB_KEY, nodeKey),
           readDeltaField(NodeFieldLayout.ARRAY_FIRST_CHILD_KEY, nodeKey),
           readDeltaField(NodeFieldLayout.ARRAY_LAST_CHILD_KEY, nodeKey),
-          readSignedLongField(NodeFieldLayout.ARRAY_CHILD_COUNT),
-          readSignedLongField(NodeFieldLayout.ARRAY_DESCENDANT_COUNT),
-          readLongField(NodeFieldLayout.ARRAY_HASH),
-          hashFunction,
-          getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null);
+          readSignedLongField(NodeFieldLayout.ARRAY_CHILD_COUNT), readDescendantCountField(),
+          readLongField(NodeFieldLayout.ARRAY_HASH), hashFunction, getDeweyIDAsBytes() != null
+              ? getDeweyIDAsBytes().clone()
+              : null);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return new ArrayNode(nodeKey, parentKey, pathNodeKey, previousRevision, lastModifiedRevision,
-        rightSiblingKey, leftSiblingKey, firstChildKey, lastChildKey, childCount,
-        descendantCount, hash, hashFunction,
-        getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null);
+    return new ArrayNode(nodeKey, parentKey, pathNodeKey, previousRevision, lastModifiedRevision, rightSiblingKey,
+        leftSiblingKey, firstChildKey, lastChildKey, childCount, descendantCount, hash, hashFunction,
+        getDeweyIDAsBytes() != null
+            ? getDeweyIDAsBytes().clone()
+            : null);
   }
 
   @Override
@@ -1008,19 +1051,19 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
   @Override
   public String toString() {
     return ToStringHelper.of(this)
-                      .add("nodeKey", nodeKey)
-                      .add("pathNodeKey", pathNodeKey)
-                      .add("parentKey", parentKey)
-                      .add("previousRevision", previousRevision)
-                      .add("lastModifiedRevision", lastModifiedRevision)
-                      .add("rightSibling", rightSiblingKey)
-                      .add("leftSibling", leftSiblingKey)
-                      .add("firstChild", firstChildKey)
-                      .add("lastChild", lastChildKey)
-                      .add("childCount", childCount)
-                      .add("hash", hash)
-                      .add("descendantCount", descendantCount)
-                      .toString();
+                         .add("nodeKey", nodeKey)
+                         .add("pathNodeKey", pathNodeKey)
+                         .add("parentKey", parentKey)
+                         .add("previousRevision", previousRevision)
+                         .add("lastModifiedRevision", lastModifiedRevision)
+                         .add("rightSibling", rightSiblingKey)
+                         .add("leftSibling", leftSiblingKey)
+                         .add("firstChild", firstChildKey)
+                         .add("lastChild", lastChildKey)
+                         .add("childCount", childCount)
+                         .add("hash", hash)
+                         .add("descendantCount", descendantCount)
+                         .toString();
   }
 
   @Override
@@ -1033,7 +1076,6 @@ public final class ArrayNode extends AbstractFlyweightNode implements StructNode
     if (!(obj instanceof final ArrayNode other))
       return false;
 
-    return nodeKey == other.nodeKey
-        && parentKey == other.parentKey;
+    return nodeKey == other.nodeKey && parentKey == other.parentKey;
   }
 }

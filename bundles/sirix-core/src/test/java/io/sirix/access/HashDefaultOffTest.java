@@ -88,8 +88,10 @@ final class HashDefaultOffTest {
         try (final var reader = session.beginNodeReadOnlyTrx()) {
           assertTrue(reader.moveToFirstChild());
           assertEquals(0L, reader.getHash(), "the container of a hashless resource must store no hash");
-          assertEquals(0L, reader.getDescendantCount(),
-              "descendant counts are stored only with hashes, so a hashless container keeps none");
+          // Counts no longer follow the hash kind (CONF-110): the default resource stores them
+          // without hashes. A count is a number of records and confirms no guess at a value.
+          assertEquals(2L, reader.getDescendantCount(),
+              "the object's two members are counted although the resource stores no hashes");
         }
       }
     }

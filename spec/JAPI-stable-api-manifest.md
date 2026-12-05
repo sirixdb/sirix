@@ -1105,6 +1105,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public boolean storeDiffs();
 [internal] public Path getConfigFile();
 [stable] public boolean storeChildCount();
+[stable] public boolean hasDescendantCounts();
 [stable] public boolean aggregateKernel();
 [stable] public boolean storeNodeHistory();
 [stable] public ValidTimeConfig getValidTimeConfig();
@@ -1144,6 +1145,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public Builder storeDiffs(final boolean storeDiffs);
 [stable] public Builder versioningApproach(final VersioningType versioning);
 [stable] public Builder hashKind(final HashType hashKind);
+[stable] public Builder descendantCounts(final boolean descendantCounts);
 [internal] public Builder byteHandlerPipeline(final ByteHandlerPipeline byteHandler);
 [stable] public Builder maxNumberOfRevisionsToRestore(final int revisionsToRestore);
 [stable] public Builder useDeweyIDs(final boolean useDeweyIDs);

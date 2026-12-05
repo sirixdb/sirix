@@ -23,7 +23,6 @@ package io.sirix.node.xml;
 
 import io.sirix.Holder;
 import io.sirix.XmlTestHelper;
-import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.exception.SirixException;
 import io.sirix.node.NodeKind;
@@ -92,9 +91,7 @@ public class PINodeTest {
         config.storeChildCount()
             ? 1L
             : 0L, // childCount
-        config.hashType != HashType.NONE
-            ? 1L
-            : 0L, // descendantCount
+        0L, // descendantCount: a processing instruction is a leaf and stores none (FMT-501)
         0L, // hash
         1L, // pathNodeKey
         14, // prefixKey
@@ -127,7 +124,7 @@ public class PINodeTest {
     assertEquals(17L, node.getFirstChildKey());
     assertEquals(16L, node.getRightSiblingKey());
     assertEquals(22L, node.getLeftSiblingKey());
-    assertEquals(1, node.getDescendantCount());
+    assertEquals(0, node.getDescendantCount());
     assertEquals(1, node.getChildCount());
 
     assertEquals(13, node.getURIKey());

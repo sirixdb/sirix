@@ -239,13 +239,13 @@ final class ChunkedPageGenerator {
         absOffset = page.prepareHeapForDirectWrite(112, deweyLen);
         recordBytes = ObjectNamedObjectNode.writeNewRecord(page.getSlottedPage(), absOffset, heapOffsets, nodeKey,
             parentKey, rightSib, leftSib, nodeKey + 2, nodeKey + 3, nameKey, pathNodeKey,
-            Constants.NULL_REVISION_NUMBER, 1, hash, 2, 4);
+            Constants.NULL_REVISION_NUMBER, 1, hash, 2, 4, true);
       }
       case OBJECT_NAMED_ARRAY -> {
         absOffset = page.prepareHeapForDirectWrite(112, deweyLen);
         recordBytes = ObjectNamedArrayNode.writeNewRecord(page.getSlottedPage(), absOffset, heapOffsets, nodeKey,
             parentKey, rightSib, leftSib, nodeKey + 2, nodeKey + 3, nameKey, pathNodeKey,
-            Constants.NULL_REVISION_NUMBER, 1, hash, 2, 4);
+            Constants.NULL_REVISION_NUMBER, 1, hash, 2, 4, true);
       }
       default -> {
         absOffset = page.prepareHeapForDirectWrite(96, deweyLen);

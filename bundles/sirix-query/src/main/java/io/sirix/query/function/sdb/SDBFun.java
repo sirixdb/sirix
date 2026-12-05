@@ -80,6 +80,12 @@ public final class SDBFun {
 
   public static final QNm ERR_INVALID_INDEX_TYPE = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF004");
 
+  /**
+   * A descendant count was asked of a resource that stores none (QRY-701). Raised by
+   * {@code sdb:descendant-count} and by nothing else.
+   */
+  public static final QNm ERR_NO_DESCENDANT_COUNTS = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF0007");
+
   public static void register() {
     // dummy function to cause static block
     // to be executed exactly once

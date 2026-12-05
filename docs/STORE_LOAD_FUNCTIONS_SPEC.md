@@ -239,6 +239,7 @@ is an object, it is the options object:
 | Member | Value | Meaning |
 | --- | --- | --- |
 | `hashType` | a string naming `NONE` or `ROLLING` | hash kind of every resource the call creates |
+| `descendantCounts` | the boolean `true()` or `false()` | whether every resource the call creates stores descendant counts (CONF-110) |
 | `commitMessage` | a string | commit message, as the string fourth argument |
 | `commitTimestamp` | an `xs:dateTime` or its lexical form | commit timestamp, as the fifth argument |
 
@@ -250,7 +251,9 @@ timestamp arguments are used.
 The whole object MUST be validated before any database, resource or source is touched. A member
 with another name, a `hashType` outside its domain, a value of the wrong kind and an invalid
 timestamp MUST be refused, naming the member; a refused `hashType` also names the rejected value
-and the supported kinds. Nothing is created and no default is substituted. With an options object
+and the supported kinds. `descendantCounts` false together with a `ROLLING` hash kind, whether
+that kind comes from the object or from the store's setting, MUST be refused naming both settings.
+Nothing is created and no default is substituted. With an options object
 the call has four arguments: a fifth argument MUST be refused the same way, because the timestamp
 belongs in the object.
 

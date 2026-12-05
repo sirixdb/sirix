@@ -88,9 +88,10 @@ final class DocumentRootHeapEncodingTest {
   private static void verifyRoot(final AbstractDocumentRootNode root) {
     final StructNode fields = (StructNode) root;
     fields.setHash(0x0807060504030201L);
-    // Persisted heap record contract: kind, seven byte offsets, varints, little-endian hash.
+    // Persisted heap record contract: kind, seven byte offsets, varints, little-endian hash. The
+    // descendant count is an unsigned LEB128 (FMT-501): 3 is the single byte 03.
     final byte[] expected =
-        {root.getKind().getId(), 0, 1, 3, 4, 5, 6, 7, 3, (byte) 0x83, 2, 4, 6, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8};
+        {root.getKind().getId(), 0, 1, 3, 4, 5, 6, 7, 3, (byte) 0x83, 2, 4, 3, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8};
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment heap = arena.allocate(64);
       final int size = root.serializeToHeap(heap, 3);

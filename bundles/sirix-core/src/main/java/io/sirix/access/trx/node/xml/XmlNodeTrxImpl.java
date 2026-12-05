@@ -187,12 +187,14 @@ final class XmlNodeTrxImpl extends
         throw new IllegalStateException("Node to move must exist!");
       }
 
-      final var nodeToMove = node;
-      if (nodeToMove instanceof StructNode && getKind() == NodeKind.ELEMENT) {
+      if (node instanceof StructNode && getKind() == NodeKind.ELEMENT) {
         // Safe to cast (because StructNode is a subtype of Node).
-        checkAncestors((Node) nodeToMove);
+        checkAncestors((Node) node);
         checkAccessAndCommit();
 
+        // Read the moved record after the check: an auto-commit or a storage epoch there releases
+        // the pages a record read before it is bound to.
+        final DataRecord nodeToMove = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final ElementNode nodeAnchor = (ElementNode) nodeReadOnlyTrx.getStructuralNode();
 
         // Check that it's not already the first child.
@@ -409,15 +411,17 @@ final class XmlNodeTrxImpl extends
         throw new IllegalStateException("Node to move must exist: " + fromKey);
       }
 
-      final DataRecord nodeToMove = node;
       final NodeKind anchorKind = getKind();
-      if (nodeToMove instanceof StructNode toMove && anchorKind != NodeKind.ATTRIBUTE
-          && anchorKind != NodeKind.NAMESPACE) {
-        final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
-        checkAncestors(toMove);
+      if (node instanceof StructNode checked && anchorKind != NodeKind.ATTRIBUTE && anchorKind != NodeKind.NAMESPACE) {
+        checkAncestors(checked);
         checkAccessAndCommit();
 
-        if (nodeAnchor.getRightSiblingKey() != nodeToMove.getNodeKey()) {
+        // Read both records after the check: an auto-commit or a storage epoch there releases the
+        // pages a record read before it is bound to.
+        final StructNode toMove = (StructNode) storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
+        final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
+
+        if (nodeAnchor.getRightSiblingKey() != toMove.getNodeKey()) {
           final long movedNodeKey = toMove.getNodeKey();
           pendingStructuralChange = movedNodeKey;
           indexController.notifyBeforeStructuralChange(movedNodeKey);
@@ -835,17 +839,47 @@ final class XmlNodeTrxImpl extends
       final NodeKind currentKind = getKind();
       if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE) {
         checkAccessAndCommit();
+        // Every auto-commit boundary must hold exact hashes and counts: a pass after the shredder
+        // cannot repair an intermediate revision that is already published. An auto-committing
+        // transaction therefore maintains both per insert, as the JSON import does.
+        // The same holds inside a bulk mode the caller switched on, which maintains per insert.
+        final boolean autoCommitHashing = nodeHashing.isAutoCommit();
+        final boolean perInsert = isAutoCommitting() || autoCommitHashing;
+        // Otherwise per-insert maintenance is off while the shredder runs, and the imported records
+        // are counted in one pass below.
+        final boolean countImported = countMaintenance.isEnabled() && !perInsert;
+        final long frontier = getMaxNodeKey();
         nodeHashing.setBulkInsert(true);
+        if (perInsert) {
+          nodeHashing.setAutoCommit(true);
+        }
         final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
         final long nodeKey = currentNode.getNodeKey();
         final XmlShredder shredder = new XmlShredder.Builder(this, reader, insertionPosition).build();
-        shredder.call();
+        // The path nodes the import creates report their count deltas together (TXN-901).
+        beginCountedOperation();
+        try {
+          shredder.call();
+        } finally {
+          endCountedOperation();
+        }
         moveTo(nodeKey);
+        if (countImported) {
+          storeImportedCounts(insertionPosition, frontier);
+          moveTo(nodeKey);
+        }
 
         switch (insertionPosition) {
           case AS_FIRST_CHILD -> {
             moveToFirstChild();
-            nonElementHashes();
+            if (perInsert) {
+              // Same cursor position as the hash pass leaves: the first imported element.
+              while (getKind() != NodeKind.ELEMENT && moveToRightSibling()) {
+                // Skip the leading non-element records.
+              }
+            } else {
+              nonElementHashes();
+            }
           }
           case AS_RIGHT_SIBLING -> moveToRightSibling();
           case AS_LEFT_SIBLING -> moveToLeftSibling();
@@ -854,9 +888,12 @@ final class XmlNodeTrxImpl extends
           // May not happen.
         }
 
-        adaptHashesInPostorderTraversal();
+        if (!perInsert) {
+          adaptHashesInPostorderTraversal();
+        }
 
         nodeHashing.setBulkInsert(false);
+        nodeHashing.setAutoCommit(autoCommitHashing);
 
         if (commit == XmlNodeTrx.Commit.Implicit) {
           commit();
@@ -870,15 +907,38 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  /**
+   * Counts without hashes: counts every top-level record the import added next to the cursor's anchor
+   * (keys above {@code frontier}) and reports the sum to their parent's chain once.
+   */
+  private void storeImportedCounts(final InsertPosition insertionPosition, final long frontier) {
+    final boolean leftwards = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
+    boolean found = switch (insertionPosition) {
+      case AS_FIRST_CHILD -> moveToFirstChild();
+      case AS_RIGHT_SIBLING -> moveToRightSibling();
+      case AS_LEFT_SIBLING -> moveToLeftSibling();
+      default -> false;
+    };
+    long parentKey = Fixed.NULL_NODE_KEY.getStandardProperty();
+    long counted = 0;
+    while (found && getNodeKey() > frontier) {
+      parentKey = getParentKey();
+      counted += storeImportedSubtreeCounts();
+      found = leftwards
+          ? moveToLeftSibling()
+          : moveToRightSibling();
+    }
+    countMaintenance.add(storageEngineWriter, parentKey, counted);
+  }
+
+  /**
+   * The records an import placed before its root element (a comment or a processing instruction):
+   * each gets its hash and is added, hash and count, to every ancestor, exactly like the root
+   * element's subtree after it (TXN-901). Leaves the cursor on the root element.
+   */
   private void nonElementHashes() {
     while (getKind() != NodeKind.ELEMENT) {
-      final ImmutableNode currentNode = nodeReadOnlyTrx.getStructuralNode();
-      final long hashToAdd = currentNode.computeHash(bytes);
-      final Node node =
-          storageEngineWriter.prepareRecordForModification(currentNode.getNodeKey(), IndexType.DOCUMENT, -1);
-      node.setHash(hashToAdd);
-      persistUpdatedRecord(node);
-
+      adaptHashesInPostorderTraversal();
       moveToRightSibling();
     }
   }
@@ -1459,7 +1519,13 @@ final class XmlNodeTrxImpl extends
       final NodeKind kind = getKind();
       if (kind == NodeKind.XML_DOCUMENT) {
         throw new SirixUsageException("Document root can not be removed.");
-      } else if (kind == NodeKind.ATTRIBUTE) {
+      }
+      // One count bracket for the whole removal: the removed subtree, a text record merged away and
+      // every path node the removal drops are applied once per ancestor (TXN-901, TXN-902). It opens
+      // after the last refusal; a failure from here on leaves the removal half done, and the
+      // rollback that has to follow discards the bracket.
+      beginCountedOperation();
+      if (kind == NodeKind.ATTRIBUTE) {
         final AttributeNode node =
             storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
 
@@ -1470,6 +1536,7 @@ final class XmlNodeTrxImpl extends
         persistUpdatedRecord(parent);
         nodeHashing.adaptHashesWithRemove();
         storageEngineWriter.removeRecord(node.getNodeKey(), IndexType.DOCUMENT, -1);
+        endCountedOperation();
         moveToParent();
       } else if (kind == NodeKind.NAMESPACE) {
         final NamespaceNode node =
@@ -1482,6 +1549,7 @@ final class XmlNodeTrxImpl extends
         persistUpdatedRecord(parent);
         nodeHashing.adaptHashesWithRemove();
         storageEngineWriter.removeRecord(node.getNodeKey(), IndexType.DOCUMENT, -1);
+        endCountedOperation();
         moveToParent();
       } else {
         final StructNode node = nodeReadOnlyTrx.getStructuralNode();
@@ -1547,6 +1615,9 @@ final class XmlNodeTrxImpl extends
         nodeReadOnlyTrx.setCurrentNode(xmlNode);
         nodeHashing.adaptHashesWithRemove();
         adaptForRemove(node);
+        // Store the counts before the cursor is placed: a count that changes its width moves its
+        // record, and the cursor must bind to the record where it is now.
+        endCountedOperation();
         nodeReadOnlyTrx.setCurrentNode(xmlNode);
 
         // Set current node (don't remove the moveTo(long) inside the if-clause which is needed
@@ -2023,32 +2094,15 @@ final class XmlNodeTrxImpl extends
     }
     final boolean rollingHash =
         resourceSession.getResourceConfig().hashType == io.sirix.access.trx.node.HashType.ROLLING;
-    if (concatenated) {
-      if (storeChildCount) {
-        parent.decrementChildCount();
-      }
-      // With ROLLING hashes the descendant-count adjustment is done by adaptHashesWithRemove
-      // below (rollingRemove decrements parent+ancestors as part of its walk) — doing it here
-      // too would DOUBLE-decrement.
-      if (!rollingHash) {
-        parent.decrementDescendantCount();
-      }
+    if (concatenated && storeChildCount) {
+      parent.decrementChildCount();
     }
-    final long parentNodeKey = parent.getNodeKey();
-    final boolean parentHasParent = parent.hasParent();
     persistUpdatedRecord(parent);
-    if (concatenated && !rollingHash) {
-      // Adjust descendant count — each ancestor gets its own singleton lifecycle.
-      moveTo(parentNodeKey);
-      boolean hasAncestorParent = parentHasParent;
-      while (hasAncestorParent) {
-        moveToParent();
-        final StructNode ancestor =
-            storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
-        ancestor.decrementDescendantCount();
-        hasAncestorParent = ancestor.hasParent();
-        persistUpdatedRecord(ancestor);
-      }
+    if (concatenated) {
+      // The merged-away right text is one counted record less below the parent (TXN-902). With
+      // ROLLING hashes adaptHashesWithRemove below subtracts it on its own walk; without counts
+      // nothing is modified.
+      countMaintenance.add(storageEngineWriter, parentKey, -1);
     }
 
     // Remove right sibling text node if text nodes have been
@@ -2164,6 +2218,28 @@ final class XmlNodeTrxImpl extends
           "Node to insert must be a structural node (Text, PI, Comment, Document root or Element)!");
     }
 
+    // One publication scope and one count bracket: the copy inserts its records one at a time, and
+    // a count-based auto-commit between two of them would publish half of the copied subtree and
+    // split its count deltas, which are applied once per ancestor (TXN-902). Storage epochs publish
+    // nothing and stay due, so a large copy keeps its memory bound.
+    try {
+      beginAtomicOperation();
+      try {
+        beginCountedOperation();
+        try {
+          copyNode(rtx, insert);
+        } finally {
+          endCountedOperation();
+        }
+      } finally {
+        endAtomicOperation();
+      }
+    } finally {
+      rtx.close();
+    }
+  }
+
+  private void copyNode(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert) {
     final NodeKind kind = rtx.getKind();
     switch (kind) {
       case TEXT -> {
@@ -2195,7 +2271,6 @@ final class XmlNodeTrxImpl extends
       // $CASES-OMITTED$
       default -> new XmlShredder.Builder(this, new StAXSerializer(rtx), insert).build().call();
     }
-    rtx.close();
   }
 
   @Override

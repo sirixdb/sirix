@@ -1862,6 +1862,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   @Override
   public long getDescendantCount() {
     assertNotClosed();
+    if (!resourceConfig.hasDescendantCounts()) {
+      // JAPI-112: no number, for any node kind, on a resource without counts.
+      throw DescendantCountSupport.refusal(resourceConfig);
+    }
     return getStructuralNodeView().getDescendantCount();
   }
 

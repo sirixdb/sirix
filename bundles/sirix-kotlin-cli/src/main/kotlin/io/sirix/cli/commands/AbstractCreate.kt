@@ -5,7 +5,11 @@ import io.sirix.api.Database
 import kotlin.system.exitProcess
 
 
-abstract class AbstractCreate(options: io.sirix.cli.CliOptions, private val dataOptions: DataCommandOptions?) : CliCommand(options) {
+abstract class AbstractCreate(
+    options: io.sirix.cli.CliOptions,
+    private val dataOptions: DataCommandOptions?,
+    private val descendantCounts: Boolean = true
+) : CliCommand(options) {
 
 
     protected abstract fun createDatabase(): Boolean
@@ -15,6 +19,7 @@ abstract class AbstractCreate(options: io.sirix.cli.CliOptions, private val data
     @Throws(IllegalStateException::class)
     override fun execute() {
         requireSupportedHashKind()
+        requireCountsWithHashes(descendantCounts)
 
         if (createDatabase()) {
             cliPrinter.prnLnV("Database '${options.location}' created.")
@@ -31,7 +36,9 @@ abstract class AbstractCreate(options: io.sirix.cli.CliOptions, private val data
 
 
     protected fun createOrRemoveAndCreateResource(database: Database<*>) {
-        val resConfig = ResourceConfiguration.Builder(dataOptions!!.resourceName).build()
+        val resConfig = ResourceConfiguration.Builder(dataOptions!!.resourceName)
+            .descendantCounts(descendantCounts)
+            .build()
         if (!database.createResource(resConfig)) {
             database.removeResource(dataOptions.resourceName)
             database.createResource(resConfig)
