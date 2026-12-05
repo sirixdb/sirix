@@ -12,10 +12,10 @@ reason. No test was written to kill a mutant; each round's survivors were read a
 unasserted behaviour, and the answer was a behaviour test derived from the requirement it belongs
 to.
 
-Run: mutmut 3.8.1 against `evidence_manifest.py` (blob `daabeaefe6d57cc1bc68c74006f671b59b835007`) and `fail_before.py` (blob `cc1f8a4d4a9e8e063f6a28d8e0f37e9bc0c4f51a`),
-with `tests/evidence_fixture.py` (blob `037600b41565010a19f7a55fa565b60c5c1781c7`), `tests/test_evidence_manifest.py` (blob `0b7a18f824d9cac8addc69ce3f745596b5d89ca2`)
-and `tests/test_fail_before.py` (blob `65b5b141fa5d5f325729d5bf4c394bdcde493441`), 153 tests (150 of them in the lane). Totals: **2288 mutants, 2042
-killed, 14 timeouts, 2 killed by the memory cap, 228 survived, 2
+Run: mutmut 3.8.1 against `evidence_manifest.py` (blob `b2e96b20206172aabac4957c4a40b504fe1f8f61`) and `fail_before.py` (blob `4fcacd29c42324867e3e1be4a82cf832cd071307`),
+with `tests/evidence_fixture.py` (blob `037600b41565010a19f7a55fa565b60c5c1781c7`), `tests/test_evidence_manifest.py` (blob `a92d9b842577eb852a8b5a0cea56bdf0d2313ec3`)
+and `tests/test_fail_before.py` (blob `c5635a1a1899e8cea44a277b7a32471fc19054b3`), 169 tests (166 of them in the lane). Totals: **2412 mutants, 2154
+killed, 14 timeouts, 2 killed by the memory cap, 240 survived, 2
 without a covering test in the lane**. The blob IDs identify the exact revision measured; run
 `git hash-object` on a file to check it against this record. Every line of both scripts is a line
 this change wrote, so every survivor is listed here. Mutant names are mutmut's and are valid for
@@ -52,7 +52,8 @@ mutants only it observes are recorded as `killed-out-of-lane` below.
 ## Rounds: what the survivors asked, and what answered them
 
 The first full run left 365 survivors of 2296; the second, 263 of 2297; the third, 229 of 2285;
-the run measured here, 228 of 2288.
+the fourth, 228 of 2288; after the command-line rules of CONV-309 were added, a scoped run of the
+changed functions left 84 of 812; the run measured here, 240 of 2412.
 None was answered by a test aimed at a mutant; each was read as behaviour the suite did not yet
 assert, or as code with no observable effect:
 
@@ -88,6 +89,13 @@ script checks out is peeled (`^{commit}`), and the restore keeps `-f`. CONV-308'
 restore command is printed before the tree moves is held by a test that kills the script from a
 `post-checkout` hook during the base arm's first checkout and finds the command in its output.
 
+The CONV-309 round (the command line is untrusted: allow-listed revisions, `--end-of-options`,
+manifest and ledger paths confined to their roots after links resolve, a heap rebuilt from its
+number) left survivors that asked whether a refusal names the manifest as the operator gave it,
+whether `record-ledger` reads a ledger inside the repository, and whether the heap given is the
+heap Gradle gets (a mutant that turned every `g` into `m` survived). Each is now a test. The guard
+that the heap is a string was removed: the command line always supplies one.
+
 What remains below is killed by the memory cap, killed out of lane, or changes wording, help text
 or nothing observable at all.
 
@@ -112,9 +120,9 @@ These mutants change what the installed program prints or where it looks for its
 | `fail_before.x_run_arm__mutmut_17` | `print('running %s' % shlex.join(command), flush=True)` | `print('running %s' % shlex.join(command), )` |
 | `fail_before.x_run_arm__mutmut_19` | `print('running %s' % shlex.join(command), flush=True)` | `print('XXrunning %sXX' % shlex.join(command), flush=True)` |
 | `fail_before.x_run_arm__mutmut_22` | `print('running %s' % shlex.join(command), flush=True)` | `print('running %s' % shlex.join(command), flush=False)` |
-| `fail_before.x_prove__mutmut_82` | `'git checkout -f %s' % (base, origin), flush=True)` | `'git checkout -f %s' % (base, origin), flush=None)` |
-| `fail_before.x_prove__mutmut_84` | `'git checkout -f %s' % (base, origin), flush=True)` | `'git checkout -f %s' % (base, origin), )` |
-| `fail_before.x_prove__mutmut_90` | `'git checkout -f %s' % (base, origin), flush=True)` | `'git checkout -f %s' % (base, origin), flush=False)` |
+| `fail_before.x_prove__mutmut_81` | `'git checkout -f %s' % (base, origin), flush=True)` | `'git checkout -f %s' % (base, origin), flush=None)` |
+| `fail_before.x_prove__mutmut_83` | `'git checkout -f %s' % (base, origin), flush=True)` | `'git checkout -f %s' % (base, origin), )` |
+| `fail_before.x_prove__mutmut_89` | `'git checkout -f %s' % (base, origin), flush=True)` | `'git checkout -f %s' % (base, origin), flush=False)` |
 
 ### Counterfactuals
 
@@ -123,12 +131,12 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_evidence_manifest.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `TypeError: argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'NoneType'`
-- sources: `.github/scripts/evidence_manifest.py` sha256 `aa022c39baf30b22c08be0ebfe447e98c4a4d5a64713b2e206317a254fcf3a49`, identical after reversal
+- sources: `.github/scripts/evidence_manifest.py` sha256 `d21a82eb7a479ce1dbd0647b21a0b8f7f9ec85720d60ee113ad2f32372c3339b`, identical after reversal
 
 ```diff
 --- .github/scripts/evidence_manifest.py
 +++ .github/scripts/evidence_manifest.py
-@@ -634 +634 @@
+@@ -681 +681 @@
 -    return Path(__file__).resolve().parents[2]
 +    return Path(None).resolve().parents[2]
 ```
@@ -138,12 +146,12 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_evidence_manifest.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `AssertionError: 0 != 2 : ::error::git rev-parse HEAD failed with status 128: fatal: not a git repository (or any of the parent directories): .git`
-- sources: `.github/scripts/evidence_manifest.py` sha256 `aa022c39baf30b22c08be0ebfe447e98c4a4d5a64713b2e206317a254fcf3a49`, identical after reversal
+- sources: `.github/scripts/evidence_manifest.py` sha256 `d21a82eb7a479ce1dbd0647b21a0b8f7f9ec85720d60ee113ad2f32372c3339b`, identical after reversal
 
 ```diff
 --- .github/scripts/evidence_manifest.py
 +++ .github/scripts/evidence_manifest.py
-@@ -634 +634 @@
+@@ -681 +681 @@
 -    return Path(__file__).resolve().parents[2]
 +    return Path(__file__).resolve().parents[3]
 ```
@@ -153,12 +161,12 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_fail_before.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `AssertionError: False is not true : ['> Task :core:test', 'running ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -PtestHeapMin=512m -PtestHeapMax=2g :core:test --rerun --tests a.BugTest', 'moving the `
-- sources: `.github/scripts/fail_before.py` sha256 `934ce091d379a952239b283f77e76cca3253f43acbe7266c12276f8cfdbde893`, identical after reversal
+- sources: `.github/scripts/fail_before.py` sha256 `7a7fd190a228f7686e38e1c8da76121d63c900b11f8c0bae140e6483d75b6e0b`, identical after reversal
 
 ```diff
 --- .github/scripts/fail_before.py
 +++ .github/scripts/fail_before.py
-@@ -165 +165 @@
+@@ -166 +166 @@
 -    print('running %s' % shlex.join(command), flush=True)
 +    print('running %s' % shlex.join(command), flush=None)
 ```
@@ -168,12 +176,12 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_fail_before.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `AssertionError: False is not true : ['> Task :core:test', 'running ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -PtestHeapMin=512m -PtestHeapMax=2g :core:test --rerun --tests a.BugTest', 'moving the `
-- sources: `.github/scripts/fail_before.py` sha256 `934ce091d379a952239b283f77e76cca3253f43acbe7266c12276f8cfdbde893`, identical after reversal
+- sources: `.github/scripts/fail_before.py` sha256 `7a7fd190a228f7686e38e1c8da76121d63c900b11f8c0bae140e6483d75b6e0b`, identical after reversal
 
 ```diff
 --- .github/scripts/fail_before.py
 +++ .github/scripts/fail_before.py
-@@ -165 +165 @@
+@@ -166 +166 @@
 -    print('running %s' % shlex.join(command), flush=True)
 +    print('running %s' % shlex.join(command), )
 ```
@@ -183,12 +191,12 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_fail_before.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `AssertionError: False is not true : ['XXrunning ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -PtestHeapMin=512m -PtestHeapMax=2g :core:test --rerun --tests a.BugTestXX', '> Task :core:test', 'moving `
-- sources: `.github/scripts/fail_before.py` sha256 `934ce091d379a952239b283f77e76cca3253f43acbe7266c12276f8cfdbde893`, identical after reversal
+- sources: `.github/scripts/fail_before.py` sha256 `7a7fd190a228f7686e38e1c8da76121d63c900b11f8c0bae140e6483d75b6e0b`, identical after reversal
 
 ```diff
 --- .github/scripts/fail_before.py
 +++ .github/scripts/fail_before.py
-@@ -165 +165 @@
+@@ -166 +166 @@
 -    print('running %s' % shlex.join(command), flush=True)
 +    print('XXrunning %sXX' % shlex.join(command), flush=True)
 ```
@@ -198,12 +206,12 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_fail_before.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `AssertionError: False is not true : ['> Task :core:test', 'running ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -PtestHeapMin=512m -PtestHeapMax=2g :core:test --rerun --tests a.BugTest', 'moving the `
-- sources: `.github/scripts/fail_before.py` sha256 `934ce091d379a952239b283f77e76cca3253f43acbe7266c12276f8cfdbde893`, identical after reversal
+- sources: `.github/scripts/fail_before.py` sha256 `7a7fd190a228f7686e38e1c8da76121d63c900b11f8c0bae140e6483d75b6e0b`, identical after reversal
 
 ```diff
 --- .github/scripts/fail_before.py
 +++ .github/scripts/fail_before.py
-@@ -165 +165 @@
+@@ -166 +166 @@
 -    print('running %s' % shlex.join(command), flush=True)
 +    print('running %s' % shlex.join(command), flush=False)
 ```
@@ -213,12 +221,12 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_fail_before.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `AssertionError: 'if this process is killed, restore it with: git checkout -f fix' not found in 'running ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -PtestHeapMin=512m -PtestHeapMax=2g :core:test --r`
-- sources: `.github/scripts/fail_before.py` sha256 `934ce091d379a952239b283f77e76cca3253f43acbe7266c12276f8cfdbde893`, identical after reversal
+- sources: `.github/scripts/fail_before.py` sha256 `7a7fd190a228f7686e38e1c8da76121d63c900b11f8c0bae140e6483d75b6e0b`, identical after reversal
 
 ```diff
 --- .github/scripts/fail_before.py
 +++ .github/scripts/fail_before.py
-@@ -252 +252 @@
+@@ -261 +261 @@
 -              'git checkout -f %s' % (base, origin), flush=True)
 +              'git checkout -f %s' % (base, origin), flush=None)
 ```
@@ -228,12 +236,12 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_fail_before.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `AssertionError: 'if this process is killed, restore it with: git checkout -f fix' not found in 'running ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -PtestHeapMin=512m -PtestHeapMax=2g :core:test --r`
-- sources: `.github/scripts/fail_before.py` sha256 `934ce091d379a952239b283f77e76cca3253f43acbe7266c12276f8cfdbde893`, identical after reversal
+- sources: `.github/scripts/fail_before.py` sha256 `7a7fd190a228f7686e38e1c8da76121d63c900b11f8c0bae140e6483d75b6e0b`, identical after reversal
 
 ```diff
 --- .github/scripts/fail_before.py
 +++ .github/scripts/fail_before.py
-@@ -252 +252 @@
+@@ -261 +261 @@
 -              'git checkout -f %s' % (base, origin), flush=True)
 +              'git checkout -f %s' % (base, origin), )
 ```
@@ -243,18 +251,18 @@ These mutants change what the installed program prints or where it looks for its
 - command: `python3 -B -m unittest test_fail_before.CommandLineTest` (in `.github/scripts/tests`)
 - baseline_exit: 0; injected_exit: 1
 - failure: `AssertionError: 'if this process is killed, restore it with: git checkout -f fix' not found in 'running ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -PtestHeapMin=512m -PtestHeapMax=2g :core:test --r`
-- sources: `.github/scripts/fail_before.py` sha256 `934ce091d379a952239b283f77e76cca3253f43acbe7266c12276f8cfdbde893`, identical after reversal
+- sources: `.github/scripts/fail_before.py` sha256 `7a7fd190a228f7686e38e1c8da76121d63c900b11f8c0bae140e6483d75b6e0b`, identical after reversal
 
 ```diff
 --- .github/scripts/fail_before.py
 +++ .github/scripts/fail_before.py
-@@ -252 +252 @@
+@@ -261 +261 @@
 -              'git checkout -f %s' % (base, origin), flush=True)
 +              'git checkout -f %s' % (base, origin), flush=False)
 ```
 
 
-## equivalent (wording): 85
+## equivalent (wording): 86
 
 CONV-307 and CONV-308 fix what a message must carry: the manifest, the entry ID and the cause of a refusal, the verdict of an entry, the paths of a stale entry, the arm that failed. The words around those elements, their letter case and an added `XX` decoration are not specified, and neither is the separator between the elements of a list. Each mutant below keeps every specified element and changes only that wording; none touches a format directive. (`fail_before.py` prints its refusal as `::error::` like its siblings, but it runs in the operator's checkout and CONV-308 specifies no annotation for it.)
 
@@ -264,10 +272,13 @@ CONV-307 and CONV-308 fix what a message must carry: the manifest, the entry ID 
 | `evidence_manifest.x_git_bytes__mutmut_26` | `% (' '.join(arguments), completed.returncode,` | `% ('XX XX'.join(arguments), completed.returncode,` |
 | `evidence_manifest.x_git__mutmut_9` | `raise EvidenceError('the output of "git %s" is not valid UTF-8' % ' '.join(arguments))` | `raise EvidenceError('XXthe output of "git %s" is not valid UTF-8XX' % ' '.join(arguments))` |
 | `evidence_manifest.x_git__mutmut_13` | `raise EvidenceError('the output of "git %s" is not valid UTF-8' % ' '.join(arguments))` | `raise EvidenceError('the output of "git %s" is not valid UTF-8' % 'XX XX'.join(arguments))` |
-| `evidence_manifest.x_require_commit__mutmut_8` | `raise EvidenceError('%s must be a full 40-character lowercase hexadecimal commit ID'` | `raise EvidenceError('%s must be a full 40-character lowercase hexadecimal commit id'` |
-| `evidence_manifest.x_require_commit__mutmut_32` | `raise EvidenceError('%s %s is not a commit in this clone: push the commit the evidence '` | `raise EvidenceError('XX%s %s is not a commit in this clone: push the commit the evidence XX'` |
-| `evidence_manifest.x_require_commit__mutmut_34` | `'ran on, or record the evidence again on the head' % (what, value))` | `'XXran on, or record the evidence again on the headXX' % (what, value))` |
-| `evidence_manifest.x_require_commit__mutmut_35` | `'ran on, or record the evidence again on the head' % (what, value))` | `'RAN ON, OR RECORD THE EVIDENCE AGAIN ON THE HEAD' % (what, value))` |
+| `evidence_manifest.x_require_commit__mutmut_23` | `raise EvidenceError('%s %s is not a commit in this clone: push the commit the evidence '` | `raise EvidenceError('XX%s %s is not a commit in this clone: push the commit the evidence XX'` |
+| `evidence_manifest.x_require_commit__mutmut_25` | `'ran on, or record the evidence again on the head' % (what, value))` | `'XXran on, or record the evidence again on the headXX' % (what, value))` |
+| `evidence_manifest.x_require_commit__mutmut_26` | `'ran on, or record the evidence again on the head' % (what, value))` | `'RAN ON, OR RECORD THE EVIDENCE AGAIN ON THE HEAD' % (what, value))` |
+| `evidence_manifest.x_require_commit__mutmut_30` | `raise EvidenceError('%s must be a full 40-character lowercase hexadecimal commit ID' % what)` | `raise EvidenceError('%s must be a full 40-character lowercase hexadecimal commit id' % what)` |
+| `evidence_manifest.x_require_revision__mutmut_7` | `raise EvidenceError('%s must be a hexadecimal commit ID or a ref name made of letters, digits '` | `raise EvidenceError('XX%s must be a hexadecimal commit ID or a ref name made of letters, digits XX'` |
+| `evidence_manifest.x_require_revision__mutmut_10` | `'and . _ / - that starts with a letter or digit: %r' % (what, value))` | `'XXand . _ / - that starts with a letter or digit: %rXX' % (what, value))` |
+| `evidence_manifest.x_confined__mutmut_15` | `raise EvidenceError('%s %s resolves to %s, which is outside %s'` | `raise EvidenceError('XX%s %s resolves to %s, which is outside %sXX'` |
 | `evidence_manifest.x_validate_entry__mutmut_4` | `raise EvidenceError('%s: every entry must be an object' % label)` | `raise EvidenceError('XX%s: every entry must be an objectXX' % label)` |
 | `evidence_manifest.x_validate_entry__mutmut_16` | `raise EvidenceError('%s: an entry id must match %s' % (label, NAME.pattern))` | `raise EvidenceError('XX%s: an entry id must match %sXX' % (label, NAME.pattern))` |
 | `evidence_manifest.x_validate_entry__mutmut_29` | `raise EvidenceError('%s: unknown kind %r; the kinds are %s'` | `raise EvidenceError('XX%s: unknown kind %r; the kinds are %sXX'` |
@@ -293,40 +304,39 @@ CONV-307 and CONV-308 fix what a message must carry: the manifest, the entry ID 
 | `evidence_manifest.x__kind_problem__mutmut_72` | `return '%s must be an integer or null' % field` | `return 'XX%s must be an integer or nullXX' % field` |
 | `evidence_manifest.x__kind_problem__mutmut_77` | `return '%s must be a non-negative integer or null' % field` | `return 'XX%s must be a non-negative integer or nullXX' % field` |
 | `evidence_manifest.x_parse_manifest__mutmut_8` | `raise EvidenceError('%s is not valid UTF-8' % label)` | `raise EvidenceError('XX%s is not valid UTF-8XX' % label)` |
-| `evidence_manifest.x_parse_manifest__mutmut_13` | `raise EvidenceError('%s is not valid JSON: %s' % (label, error))` | `raise EvidenceError('XX%s is not valid JSON: %sXX' % (label, error))` |
 | `evidence_manifest.x_parse_manifest__mutmut_26` | `raise EvidenceError('%s must be an object with exactly "schema" and "entries"' % label)` | `raise EvidenceError('XX%s must be an object with exactly "schema" and "entries"XX' % label)` |
 | `evidence_manifest.x_parse_manifest__mutmut_38` | `raise EvidenceError('%s: unknown schema %r; this check reads schema %d'` | `raise EvidenceError('XX%s: unknown schema %r; this check reads schema %dXX'` |
 | `evidence_manifest.x_parse_manifest__mutmut_50` | `raise EvidenceError('%s: entries must be a non-empty list' % label)` | `raise EvidenceError('XX%s: entries must be a non-empty listXX' % label)` |
 | `evidence_manifest.x_parse_manifest__mutmut_62` | `raise EvidenceError('%s: id %s appears twice' % (label, entry['id']))` | `raise EvidenceError('XX%s: id %s appears twiceXX' % (label, entry['id']))` |
-| `evidence_manifest.x_load_manifest__mutmut_5` | `raise EvidenceError('%s cannot be read: %s' % (path, error.strerror))` | `raise EvidenceError('XX%s cannot be read: %sXX' % (path, error.strerror))` |
-| `evidence_manifest.x_manifest_target__mutmut_12` | `raise EvidenceError('a manifest is %s<name>.json, the name matching %s and not made of '` | `raise EvidenceError('XXa manifest is %s<name>.json, the name matching %s and not made of XX'` |
-| `evidence_manifest.x_manifest_target__mutmut_14` | `'digits only' % (EVIDENCE_DIRECTORY, NAME.pattern))` | `'XXdigits onlyXX' % (EVIDENCE_DIRECTORY, NAME.pattern))` |
-| `evidence_manifest.x_manifest_target__mutmut_15` | `'digits only' % (EVIDENCE_DIRECTORY, NAME.pattern))` | `'DIGITS ONLY' % (EVIDENCE_DIRECTORY, NAME.pattern))` |
-| `evidence_manifest.x_load_ledger__mutmut_8` | `raise EvidenceError('ledger %s cannot be read: %s' % (path, error.strerror))` | `raise EvidenceError('XXledger %s cannot be read: %sXX' % (path, error.strerror))` |
-| `evidence_manifest.x_load_ledger__mutmut_12` | `raise EvidenceError('ledger %s is not valid UTF-8' % path)` | `raise EvidenceError('XXledger %s is not valid UTF-8XX' % path)` |
-| `evidence_manifest.x_load_ledger__mutmut_25` | `raise EvidenceError('ledger %s line %d is not JSON' % (path, number))` | `raise EvidenceError('XXledger %s line %d is not JSONXX' % (path, number))` |
-| `evidence_manifest.x_load_ledger__mutmut_31` | `raise EvidenceError('ledger %s line %d is not a JSON object' % (path, number))` | `raise EvidenceError('XXledger %s line %d is not a JSON objectXX' % (path, number))` |
+| `evidence_manifest.x_read_manifest__mutmut_10` | `raise EvidenceError('%s cannot be read: %s' % (label, error.strerror))` | `raise EvidenceError('XX%s cannot be read: %sXX' % (label, error.strerror))` |
+| `evidence_manifest.x_manifest_target__mutmut_20` | `raise EvidenceError('a manifest is %s<name>.json, the name matching %s and not made of '` | `raise EvidenceError('XXa manifest is %s<name>.json, the name matching %s and not made of XX'` |
+| `evidence_manifest.x_manifest_target__mutmut_22` | `'digits only' % (EVIDENCE_DIRECTORY, NAME.pattern))` | `'XXdigits onlyXX' % (EVIDENCE_DIRECTORY, NAME.pattern))` |
+| `evidence_manifest.x_manifest_target__mutmut_23` | `'digits only' % (EVIDENCE_DIRECTORY, NAME.pattern))` | `'DIGITS ONLY' % (EVIDENCE_DIRECTORY, NAME.pattern))` |
+| `evidence_manifest.x_load_ledger__mutmut_18` | `raise EvidenceError('ledger %s cannot be read: %s' % (path, error.strerror))` | `raise EvidenceError('XXledger %s cannot be read: %sXX' % (path, error.strerror))` |
+| `evidence_manifest.x_load_ledger__mutmut_22` | `raise EvidenceError('ledger %s is not valid UTF-8' % path)` | `raise EvidenceError('XXledger %s is not valid UTF-8XX' % path)` |
+| `evidence_manifest.x_load_ledger__mutmut_35` | `raise EvidenceError('ledger %s line %d is not JSON' % (path, number))` | `raise EvidenceError('XXledger %s line %d is not JSONXX' % (path, number))` |
+| `evidence_manifest.x_load_ledger__mutmut_41` | `raise EvidenceError('ledger %s line %d is not a JSON object' % (path, number))` | `raise EvidenceError('XXledger %s line %d is not a JSON objectXX' % (path, number))` |
 | `evidence_manifest.x_ledger_mismatch__mutmut_7` | `return 'run %s is not in the ledger' % entry['run']` | `return 'XXrun %s is not in the ledgerXX' % entry['run']` |
 | `evidence_manifest.x_ledger_mismatch__mutmut_36` | `return 'run %s measured %s on %s, not on %s' % (` | `return 'XXrun %s measured %s on %s, not on %sXX' % (` |
 | `evidence_manifest.x_ledger_mismatch__mutmut_53` | `return 'run %s measured %s on a dirty tree' % (entry['run'], entry['arm'])` | `return 'XXrun %s measured %s on a dirty treeXX' % (entry['run'], entry['arm'])` |
 | `evidence_manifest.x_rerun_entry__mutmut_10` | `return 'cannot start %s' % shlex.join(entry['argv'])` | `return 'XXcannot start %sXX' % shlex.join(entry['argv'])` |
-| `evidence_manifest.x_changed_manifests__mutmut_38` | `raise EvidenceError('%s is not a manifest: a manifest is %s<name>.json, the name '` | `raise EvidenceError('XX%s is not a manifest: a manifest is %s<name>.json, the name XX'` |
-| `evidence_manifest.x_changed_manifests__mutmut_40` | `'matching %s and not made of digits only'` | `'XXmatching %s and not made of digits onlyXX'` |
+| `evidence_manifest.x_changed_manifests__mutmut_40` | `raise EvidenceError('%s is not a manifest: a manifest is %s<name>.json, the name '` | `raise EvidenceError('XX%s is not a manifest: a manifest is %s<name>.json, the name XX'` |
+| `evidence_manifest.x_changed_manifests__mutmut_42` | `'matching %s and not made of digits only'` | `'XXmatching %s and not made of digits onlyXX'` |
 | `evidence_manifest.x_judge_entry__mutmut_26` | `problems.append('stale: %d path(s) changed since %s: %s'` | `problems.append('XXstale: %d path(s) changed since %s: %sXX'` |
 | `evidence_manifest.x_judge_entry__mutmut_31` | `% (len(stale), entry['commit'], ', '.join(stale)))` | `% (len(stale), entry['commit'], 'XX, XX'.join(stale)))` |
 | `evidence_manifest.x_judge_entry__mutmut_38` | `notes.append('ledger row not read')` | `notes.append('XXledger row not readXX')` |
-| `evidence_manifest.x_check__mutmut_36` | `raise EvidenceError('--rerun runs at the head, but the checkout is not at %s' % head)` | `raise EvidenceError('XX--rerun runs at the head, but the checkout is not at %sXX' % head)` |
-| `evidence_manifest.x_check__mutmut_82` | `print('%d evidence %s not hold for %s. Record the evidence again on the head, or see '` | `print('XX%d evidence %s not hold for %s. Record the evidence again on the head, or see XX'` |
-| `evidence_manifest.x_check__mutmut_83` | `print('%d evidence %s not hold for %s. Record the evidence again on the head, or see '` | `print('%d evidence %s not hold for %s. record the evidence again on the head, or see '` |
-| `evidence_manifest.x_check__mutmut_85` | `'spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for '` | `'XXspec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for XX'` |
-| `evidence_manifest.x_check__mutmut_86` | `'spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for '` | `'spec/conv-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for '` |
-| `evidence_manifest.x_check__mutmut_87` | `'spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for '` | `'SPEC/CONV-CONVENTIONS.MD#CONV-307--EVIDENCE-MANIFEST-AND-ITS-FRESHNESS-CHECK FOR '` |
-| `evidence_manifest.x_check__mutmut_88` | `'what counts as a neutral change.'` | `'XXwhat counts as a neutral change.XX'` |
-| `evidence_manifest.x_check__mutmut_89` | `'what counts as a neutral change.'` | `'WHAT COUNTS AS A NEUTRAL CHANGE.'` |
-| `evidence_manifest.x_check__mutmut_101` | `print('every evidence entry holds for %s' % head)` | `print('XXevery evidence entry holds for %sXX' % head)` |
+| `evidence_manifest.x_check__mutmut_39` | `raise EvidenceError('--rerun runs at the head, but the checkout is not at %s' % head)` | `raise EvidenceError('XX--rerun runs at the head, but the checkout is not at %sXX' % head)` |
+| `evidence_manifest.x_check__mutmut_88` | `print('%d evidence %s not hold for %s. Record the evidence again on the head, or see '` | `print('XX%d evidence %s not hold for %s. Record the evidence again on the head, or see XX'` |
+| `evidence_manifest.x_check__mutmut_89` | `print('%d evidence %s not hold for %s. Record the evidence again on the head, or see '` | `print('%d evidence %s not hold for %s. record the evidence again on the head, or see '` |
+| `evidence_manifest.x_check__mutmut_91` | `'spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for '` | `'XXspec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for XX'` |
+| `evidence_manifest.x_check__mutmut_92` | `'spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for '` | `'spec/conv-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for '` |
+| `evidence_manifest.x_check__mutmut_93` | `'spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check for '` | `'SPEC/CONV-CONVENTIONS.MD#CONV-307--EVIDENCE-MANIFEST-AND-ITS-FRESHNESS-CHECK FOR '` |
+| `evidence_manifest.x_check__mutmut_94` | `'what counts as a neutral change.'` | `'XXwhat counts as a neutral change.XX'` |
+| `evidence_manifest.x_check__mutmut_95` | `'what counts as a neutral change.'` | `'WHAT COUNTS AS A NEUTRAL CHANGE.'` |
+| `evidence_manifest.x_check__mutmut_107` | `print('every evidence entry holds for %s' % head)` | `print('XXevery evidence entry holds for %sXX' % head)` |
 | `evidence_manifest.x_record_command__mutmut_22` | `raise EvidenceError('cannot start %s' % shlex.join(argv))` | `raise EvidenceError('XXcannot start %sXX' % shlex.join(argv))` |
 | `evidence_manifest.x_record_command__mutmut_44` | `print('recorded %s: exit %d on %s' % (name, status, head))` | `print('XXrecorded %s: exit %d on %sXX' % (name, status, head))` |
-| `evidence_manifest.x_record_ledger__mutmut_44` | `print('recorded %s: ledger run %s, arm %s, on %s' % (name, run, arm, commit))` | `print('XXrecorded %s: ledger run %s, arm %s, on %sXX' % (name, run, arm, commit))` |
+| `evidence_manifest.x_record_ledger__mutmut_47` | `print('recorded %s: ledger run %s, arm %s, on %s' % (name, run, arm, commit))` | `print('XXrecorded %s: ledger run %s, arm %s, on %sXX' % (name, run, arm, commit))` |
 | `evidence_manifest.x_main__mutmut_200` | `raise EvidenceError('record needs the command to run after --')` | `raise EvidenceError('XXrecord needs the command to run after --XX')` |
 | `fail_before.x_parse_test__mutmut_6` | `raise EvidenceError('%s is not a Gradle task path of the form :<project>:<task>'` | `raise EvidenceError('XX%s is not a Gradle task path of the form :<project>:<task>XX'` |
 | `fail_before.x_parse_test__mutmut_16` | `raise EvidenceError('%s names timed work (%s); the proof runs no timed work'` | `raise EvidenceError('XX%s names timed work (%s); the proof runs no timed workXX'` |
@@ -337,16 +347,15 @@ CONV-307 and CONV-308 fix what a message must carry: the manifest, the entry ID 
 | `fail_before.x_parse_test__mutmut_43` | `raise EvidenceError('%r is not a test filter: a class, a method or a pattern with *'` | `raise EvidenceError('XX%r is not a test filter: a class, a method or a pattern with *XX'` |
 | `fail_before.x_read_results__mutmut_58` | `raise EvidenceError('%s is not a readable JUnit report' % report)` | `raise EvidenceError('XX%s is not a readable JUnit reportXX' % report)` |
 | `fail_before.x_run_arm__mutmut_33` | `raise EvidenceError('cannot start %s: %s' % (command[0], error.strerror))` | `raise EvidenceError('XXcannot start %s: %sXX' % (command[0], error.strerror))` |
-| `fail_before.x_prove__mutmut_17` | `raise EvidenceError('--heap must be a size such as 2g or 1536m')` | `raise EvidenceError('XX--heap must be a size such as 2g or 1536mXX')` |
-| `fail_before.x_prove__mutmut_24` | `raise EvidenceError('--base must name a ref or a commit')` | `raise EvidenceError('XX--base must name a ref or a commitXX')` |
-| `fail_before.x_prove__mutmut_48` | `raise EvidenceError('the merge base of %s is the head: there is no change to prove'` | `raise EvidenceError('XXthe merge base of %s is the head: there is no change to proveXX'` |
-| `fail_before.x_prove__mutmut_61` | `raise EvidenceError('the change touches no test source (a path under src/test): there '` | `raise EvidenceError('XXthe change touches no test source (a path under src/test): there XX'` |
-| `fail_before.x_prove__mutmut_63` | `'is no regression test to prove')` | `'XXis no regression test to proveXX')` |
-| `fail_before.x_prove__mutmut_64` | `'is no regression test to prove')` | `'IS NO REGRESSION TEST TO PROVE')` |
-| `fail_before.x_prove__mutmut_155` | `print('%s %s: %s (head exit %s, base exit %s)' % (` | `print('XX%s %s: %s (head exit %s, base exit %s)XX' % (` |
+| `fail_before.x_heap_size__mutmut_21` | `raise EvidenceError('--heap must be a size such as 2g or 1536m')` | `raise EvidenceError('XX--heap must be a size such as 2g or 1536mXX')` |
+| `fail_before.x_prove__mutmut_47` | `raise EvidenceError('the merge base of %s is the head: there is no change to prove'` | `raise EvidenceError('XXthe merge base of %s is the head: there is no change to proveXX'` |
+| `fail_before.x_prove__mutmut_60` | `raise EvidenceError('the change touches no test source (a path under src/test): there '` | `raise EvidenceError('XXthe change touches no test source (a path under src/test): there XX'` |
+| `fail_before.x_prove__mutmut_62` | `'is no regression test to prove')` | `'XXis no regression test to proveXX')` |
+| `fail_before.x_prove__mutmut_63` | `'is no regression test to prove')` | `'IS NO REGRESSION TEST TO PROVE')` |
+| `fail_before.x_prove__mutmut_154` | `print('%s %s: %s (head exit %s, base exit %s)' % (` | `print('XX%s %s: %s (head exit %s, base exit %s)XX' % (` |
 | `fail_before.x_main__mutmut_79` | `print('::error::%s' % error)` | `print('XX::error::%sXX' % error)` |
 
-## equivalent (command-line help text): 68
+## equivalent (command-line help text): 71
 
 The argument parsers' descriptions, help texts and metavariables are not specified behaviour: rewording or dropping one leaves every exit status, every refusal and every written entry unchanged. What is specified - that each subcommand's options are required - is held by `FailClosedTest.test_every_required_option_is_required` and `test_the_scope_options_are_required_and_exclusive`, which assert that the command line names the missing option.
 
@@ -397,8 +406,11 @@ The argument parsers' descriptions, help texts and metavariables are not specifi
 | `fail_before.x_main__mutmut_3` | `parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])` | `parser = argparse.ArgumentParser(description=__doc__.split(None)[0])` |
 | `fail_before.x_main__mutmut_4` | `parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])` | `parser = argparse.ArgumentParser(description=__doc__.split('XX\nXX')[0])` |
 | `fail_before.x_main__mutmut_5` | `parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])` | `parser = argparse.ArgumentParser(description=__doc__.split('\n')[1])` |
+| `fail_before.x_main__mutmut_7` | `parser.add_argument('--base', required=True, help='the target branch, as a ref or commit')` | `parser.add_argument('--base', required=None, help='the target branch, as a ref or commit')` |
 | `fail_before.x_main__mutmut_8` | `parser.add_argument('--base', required=True, help='the target branch, as a ref or commit')` | `parser.add_argument('--base', required=True, help=None)` |
+| `fail_before.x_main__mutmut_10` | `parser.add_argument('--base', required=True, help='the target branch, as a ref or commit')` | `parser.add_argument('--base', help='the target branch, as a ref or commit')` |
 | `fail_before.x_main__mutmut_11` | `parser.add_argument('--base', required=True, help='the target branch, as a ref or commit')` | `parser.add_argument('--base', required=True, )` |
+| `fail_before.x_main__mutmut_14` | `parser.add_argument('--base', required=True, help='the target branch, as a ref or commit')` | `parser.add_argument('--base', required=False, help='the target branch, as a ref or commit')` |
 | `fail_before.x_main__mutmut_15` | `parser.add_argument('--base', required=True, help='the target branch, as a ref or commit')` | `parser.add_argument('--base', required=True, help='XXthe target branch, as a ref or commitXX')` |
 | `fail_before.x_main__mutmut_16` | `parser.add_argument('--base', required=True, help='the target branch, as a ref or commit')` | `parser.add_argument('--base', required=True, help='THE TARGET BRANCH, AS A REF OR COMMIT')` |
 | `fail_before.x_main__mutmut_19` | `help='the evidence manifest the entries are written into')` | `help=None)` |
@@ -429,12 +441,12 @@ The argument parsers' descriptions, help texts and metavariables are not specifi
 |---|---|---|
 | `evidence_manifest.x_git_bytes__mutmut_32` | `completed.stderr.decode('utf-8', 'replace').strip()))` | `completed.stderr.decode('UTF-8', 'replace').strip()))` |
 | `evidence_manifest.x_git__mutmut_6` | `return git_bytes(root, *arguments).decode('utf-8')` | `return git_bytes(root, *arguments).decode('UTF-8')` |
-| `evidence_manifest.x_blob_at__mutmut_31` | `mode, kind, object_id = meta.decode('ascii').split(' ')` | `mode, kind, object_id = meta.decode('ASCII').split(' ')` |
-| `evidence_manifest.x_blob_at__mutmut_41` | `if kind != 'blob' or mode not in REGULAR_MODES or name.decode('utf-8') != path:` | `if kind != 'blob' or mode not in REGULAR_MODES or name.decode('UTF-8') != path:` |
+| `evidence_manifest.x_blob_at__mutmut_33` | `mode, kind, object_id = meta.decode('ascii').split(' ')` | `mode, kind, object_id = meta.decode('ASCII').split(' ')` |
+| `evidence_manifest.x_blob_at__mutmut_43` | `if kind != 'blob' or mode not in REGULAR_MODES or name.decode('utf-8') != path:` | `if kind != 'blob' or mode not in REGULAR_MODES or name.decode('UTF-8') != path:` |
 | `evidence_manifest.x_parse_manifest__mutmut_5` | `manifest = json.loads(data.decode('utf-8'))` | `manifest = json.loads(data.decode('UTF-8'))` |
 | `evidence_manifest.x_write_entries__mutmut_38` | `Path(path).write_text(manifest_text(manifest), encoding='utf-8')` | `Path(path).write_text(manifest_text(manifest), encoding='UTF-8')` |
 | `evidence_manifest.x_comment_free_tokens__mutmut_8` | `return java_tokens(data.decode('utf-8'))` | `return java_tokens(data.decode('UTF-8'))` |
-| `evidence_manifest.x_load_ledger__mutmut_5` | `text = Path(path).read_bytes().decode('utf-8')` | `text = Path(path).read_bytes().decode('UTF-8')` |
+| `evidence_manifest.x_load_ledger__mutmut_15` | `text = Path(path).read_bytes().decode('utf-8')` | `text = Path(path).read_bytes().decode('UTF-8')` |
 | `fail_before.x_project_directories__mutmut_8` | `text = (Path(root) / 'settings.gradle').read_text(encoding='utf-8')` | `text = (Path(root) / 'settings.gradle').read_text(encoding='UTF-8')` |
 | `fail_before.x_starting_point__mutmut_23` | `name = branch.stdout.decode('utf-8').strip()` | `name = branch.stdout.decode('UTF-8').strip()` |
 
@@ -458,18 +470,40 @@ The mutant adds `X` to a character set. In `_is_word` and `_is_operator`, `X` is
 | `evidence_manifest.x__is_operator__mutmut_8` | `return len(token) == 1 and not _is_word(token) and token not in '"\''` | `return len(token) == 1 and not _is_word(token) and token not in 'XX"\'XX'` |
 | `fail_before.x_entry_id__mutmut_19` | `return 'fail-before-' + re.sub(r'[^a-z0-9._]+', '-', words.lower()).strip('-')` | `return 'fail-before-' + re.sub(r'[^a-z0-9._]+', '-', words.lower()).strip('XX-XX')` |
 
-## equivalent (git status letters and pathspecs): 6
+## equivalent (git status letters and pathspecs): 7
 
-`X` is git's *unknown* change class, which neither `git diff` between two commits nor `git status` reports, so adding `X` to a `--diff-filter` value or to the set of rename/copy status letters selects the same paths. The two `git rm` mutants replace the option `-q` or `-f` by an argument that does not begin with `-`, which git reads as a literal pathspec (`--literal-pathspecs`) that `--ignore-unmatch` ignores when no such path exists; the dropped option is equivalent as argued under *quiet* and *checkout*. This holds for every repository without a top-level file literally named `XX-qXX` or `XX-fXX` that the change deletes.
+`X` is git's *unknown* change class, which neither `git diff` between two commits nor `git status` reports, so adding `X` to a `--diff-filter` value or to the set of rename/copy status letters selects the same paths. The two `git rm` mutants replace the option `-q` or `-f` by an argument that does not begin with `-`, which git reads as a literal pathspec (`--literal-pathspecs`) that `--ignore-unmatch` ignores when no such path exists; the dropped option is equivalent as argued under *quiet* and *checkout*. The `ls-tree` mutant turns `--` into a second literal path `XX--XX` after `--end-of-options`, and only the first listed entry is read, whose name must equal the path asked for. This holds for every repository without a top-level file literally named `XX-qXX`, `XX-fXX` or `XX--XX`.
 
 | Mutant | Original | Mutated |
 |---|---|---|
+| `evidence_manifest.x_blob_at__mutmut_21` | `listing = git_bytes(root, 'ls-tree', '-z', END_OF_OPTIONS, commit, '--', path).split(b'\0')[0]` | `listing = git_bytes(root, 'ls-tree', '-z', END_OF_OPTIONS, commit, 'XX--XX', path).split(b'\0')[0]` |
 | `evidence_manifest.x_dirty_paths__mutmut_38` | `if status[0] in 'RC':` | `if status[0] in 'XXRCXX':` |
-| `evidence_manifest.x_changed_manifests__mutmut_31` | `for path in changed_paths(root, merge_base, head, 'AM', EVIDENCE_DIRECTORY):` | `for path in changed_paths(root, merge_base, head, 'XXAMXX', EVIDENCE_DIRECTORY):` |
+| `evidence_manifest.x_changed_manifests__mutmut_33` | `for path in changed_paths(root, merge_base, head, 'AM', EVIDENCE_DIRECTORY):` | `for path in changed_paths(root, merge_base, head, 'XXAMXX', EVIDENCE_DIRECTORY):` |
 | `fail_before.x_test_source_changes__mutmut_10` | `written = [path for path in evidence_manifest.changed_paths(root, base, head, 'AMT')` | `written = [path for path in evidence_manifest.changed_paths(root, base, head, 'XXAMTXX')` |
 | `fail_before.x_test_source_changes__mutmut_22` | `removed = [path for path in evidence_manifest.changed_paths(root, base, head, 'D')` | `removed = [path for path in evidence_manifest.changed_paths(root, base, head, 'XXDXX')` |
 | `fail_before.x_apply_base__mutmut_54` | `evidence_manifest.git(root, 'rm', '-q', '-f', '--ignore-unmatch', '--', *removed)` | `evidence_manifest.git(root, 'rm', 'XX-qXX', '-f', '--ignore-unmatch', '--', *removed)` |
 | `fail_before.x_apply_base__mutmut_56` | `evidence_manifest.git(root, 'rm', '-q', '-f', '--ignore-unmatch', '--', *removed)` | `evidence_manifest.git(root, 'rm', '-q', 'XX-fXX', '--ignore-unmatch', '--', *removed)` |
+
+## equivalent (option terminator before validated values): 6
+
+CONV-309 makes every revision that reaches git either a full commit ID that `require_commit` checked, a ref name or object name that `require_revision` allowed (none begins with `-`), a commit ID git itself printed, or an object ID read from `git ls-tree`; and every path is passed after `--end-of-options`, which already ends option parsing for `ls-tree`. So removing `--end-of-options` before such a value, or the `--` after it in `ls-tree`, changes how git would read a value that cannot occur: no input the contract admits reaches git differently. The terminator stays as the second of two independent defences that CONV-309 requires, and review, not a test, holds it in place.
+
+| Mutant | Original | Mutated |
+|---|---|---|
+| `evidence_manifest.x_blob_at__mutmut_13` | `listing = git_bytes(root, 'ls-tree', '-z', END_OF_OPTIONS, commit, '--', path).split(b'\0')[0]` | `listing = git_bytes(root, 'ls-tree', '-z', commit, '--', path).split(b'\0')[0]` |
+| `evidence_manifest.x_blob_at__mutmut_15` | `listing = git_bytes(root, 'ls-tree', '-z', END_OF_OPTIONS, commit, '--', path).split(b'\0')[0]` | `listing = git_bytes(root, 'ls-tree', '-z', END_OF_OPTIONS, commit, path).split(b'\0')[0]` |
+| `evidence_manifest.x_blob_at__mutmut_53` | `return mode, git_bytes(root, 'cat-file', 'blob', END_OF_OPTIONS, object_id)` | `return mode, git_bytes(root, 'cat-file', 'blob', object_id)` |
+| `evidence_manifest.x_changed_manifests__mutmut_17` | `merge_base = git(root, 'merge-base', END_OF_OPTIONS, base, head).strip()` | `merge_base = git(root, 'merge-base', base, head).strip()` |
+| `evidence_manifest.x_changed_manifests__mutmut_55` | `git_bytes(root, 'show', END_OF_OPTIONS, head + ':' + path), path)))` | `git_bytes(root, 'show', head + ':' + path), path)))` |
+| `fail_before.x_prove__mutmut_39` | `base = evidence_manifest.git(root, 'merge-base', evidence_manifest.END_OF_OPTIONS, base_ref,` | `base = evidence_manifest.git(root, 'merge-base', base_ref,` |
+
+## equivalent (default of an unset state home): 1
+
+When `XDG_STATE_HOME` is unset, its default is replaced by `$HOME/.local/state` because it is not an absolute path. The mutated default `XXXX` is not absolute either, so the same replacement happens.
+
+| Mutant | Original | Mutated |
+|---|---|---|
+| `evidence_manifest.x_ledger_roots__mutmut_6` | `state = os.environ.get(STATE_VARIABLE, '')` | `state = os.environ.get(STATE_VARIABLE, 'XXXX')` |
 
 ## equivalent (git quiet flag): 4
 
@@ -480,7 +514,7 @@ Every git invocation goes through `git_bytes`, which captures its standard outpu
 | `fail_before.x_apply_base__mutmut_9` | `evidence_manifest.git(root, 'checkout', '-q', '-f', '--detach', base + PEEL)` | `evidence_manifest.git(root, 'checkout', '-f', '--detach', base + PEEL)` |
 | `fail_before.x_apply_base__mutmut_29` | `evidence_manifest.git(root, 'checkout', '-q', head + PEEL, '--', *written)` | `evidence_manifest.git(root, 'checkout', head + PEEL, '--', *written)` |
 | `fail_before.x_apply_base__mutmut_47` | `evidence_manifest.git(root, 'rm', '-q', '-f', '--ignore-unmatch', '--', *removed)` | `evidence_manifest.git(root, 'rm', '-f', '--ignore-unmatch', '--', *removed)` |
-| `fail_before.x_prove__mutmut_121` | `evidence_manifest.git(root, 'checkout', '-q', '-f', origin)` | `evidence_manifest.git(root, 'checkout', '-f', origin)` |
+| `fail_before.x_prove__mutmut_120` | `evidence_manifest.git(root, 'checkout', '-q', '-f', origin)` | `evidence_manifest.git(root, 'checkout', '-f', origin)` |
 
 ## equivalent (checkout of the base): 3
 
@@ -498,9 +532,9 @@ Without `capture_output` the `git cat-file -e` probe for a commit that is not in
 
 | Mutant | Original | Mutated |
 |---|---|---|
-| `evidence_manifest.x_require_commit__mutmut_12` | `capture_output=True)` | `capture_output=None)` |
-| `evidence_manifest.x_require_commit__mutmut_14` | `capture_output=True)` | `)` |
-| `evidence_manifest.x_require_commit__mutmut_27` | `capture_output=True)` | `capture_output=False)` |
+| `evidence_manifest.x_require_commit__mutmut_5` | `value + PEEL], capture_output=True)` | `value + PEEL], capture_output=None)` |
+| `evidence_manifest.x_require_commit__mutmut_7` | `value + PEEL], capture_output=True)` | `value + PEEL], )` |
+| `evidence_manifest.x_require_commit__mutmut_18` | `value + PEEL], capture_output=True)` | `value + PEEL], capture_output=False)` |
 
 ## equivalent (unreachable error of `is_ancestor`): 15
 
@@ -508,9 +542,9 @@ Without `capture_output` the `git cat-file -e` probe for a commit that is not in
 
 | Mutant | Original | Mutated |
 |---|---|---|
-| `evidence_manifest.x_is_ancestor__mutmut_3` | `older, newer], capture_output=True)` | `older, newer], capture_output=None)` |
-| `evidence_manifest.x_is_ancestor__mutmut_5` | `older, newer], capture_output=True)` | `older, newer], )` |
-| `evidence_manifest.x_is_ancestor__mutmut_15` | `older, newer], capture_output=True)` | `older, newer], capture_output=False)` |
+| `evidence_manifest.x_is_ancestor__mutmut_3` | `END_OF_OPTIONS, older, newer], capture_output=True)` | `END_OF_OPTIONS, older, newer], capture_output=None)` |
+| `evidence_manifest.x_is_ancestor__mutmut_5` | `END_OF_OPTIONS, older, newer], capture_output=True)` | `END_OF_OPTIONS, older, newer], )` |
+| `evidence_manifest.x_is_ancestor__mutmut_15` | `END_OF_OPTIONS, older, newer], capture_output=True)` | `END_OF_OPTIONS, older, newer], capture_output=False)` |
 | `evidence_manifest.x_is_ancestor__mutmut_19` | `raise EvidenceError('git merge-base --is-ancestor failed: %s' % completed.stderr.decode('utf-8', 'replace').strip())` | `raise EvidenceError(None)` |
 | `evidence_manifest.x_is_ancestor__mutmut_20` | `raise EvidenceError('git merge-base --is-ancestor failed: %s' % completed.stderr.decode('utf-8', 'replace').strip())` | `raise EvidenceError('git merge-base --is-ancestor failed: %s' / completed.stderr.decode('utf-8', 'replace').strip())` |
 | `evidence_manifest.x_is_ancestor__mutmut_21` | `raise EvidenceError('git merge-base --is-ancestor failed: %s'` | `raise EvidenceError('XXgit merge-base --is-ancestor failed: %sXX'` |
@@ -540,7 +574,7 @@ Without `capture_output` the `git cat-file -e` probe for a commit that is not in
 
 | Mutant | Original | Mutated |
 |---|---|---|
-| `evidence_manifest.x_blob_at__mutmut_28` | `mode, kind, object_id = meta.decode('ascii').split(' ')` | `mode, kind, object_id = meta.decode('ascii').split(None)` |
+| `evidence_manifest.x_blob_at__mutmut_30` | `mode, kind, object_id = meta.decode('ascii').split(' ')` | `mode, kind, object_id = meta.decode('ascii').split(None)` |
 
 ## equivalent (search bounds): 5
 
