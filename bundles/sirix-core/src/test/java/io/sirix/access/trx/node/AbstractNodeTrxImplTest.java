@@ -1,0 +1,237 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+
+package io.sirix.access.trx.node;
+
+import io.sirix.api.Database;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineWriter;
+import io.sirix.counts.CountModel;
+import io.sirix.counts.CountSeam;
+import io.sirix.index.IndexType;
+import io.sirix.node.interfaces.StructNode;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.stream.LongStream;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The descendant counts of one write transaction over its life (TXN-901, TXN-906): they are exact
+ * when an operation returns, after a commit the same writer goes on counting, a commit that falls
+ * inside an import publishes exact counts, and a rollback or revert discards what a failed
+ * operation had collected.
+ *
+ * <p>
+ * These are the cases that depend on the transaction itself: it creates the count state for the
+ * document and for the path summary, hands it to the hashing and to the path-summary writer, and
+ * has to do so again whenever a commit, a rollback or a revert replaces those. The fixture and its
+ * numbers are those of {@link CountsAfterRefusedOperationTest}: nine counted records, the top-level
+ * record holds 8, {@code p} 4, {@code q} 2 and {@code t} 2. The conformance tests in
+ * {@code io.sirix.counts} state the same requirements over every operation and setting.
+ */
+final class AbstractNodeTrxImplTest {
+
+  @TempDir
+  Path temporary;
+
+  private static String document(final CountModel model) {
+    return model == CountModel.JSON
+        ? "{\"p\":{\"q\":[1,2],\"k\":true},\"t\":{\"u\":[],\"v\":\"w\"}}"
+        : "<r><p><q><a/><b/></q><k/></p><t><u/><v/></t></r>";
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(CountModel.class)
+  @DisplayName("TXN-901: one writer keeps exact counts through an import, a commit and the operations after it")
+  void oneWriterKeepsExactCountsAcrossCommits(final CountModel model) throws Exception {
+    final String context = model.toString();
+    final Path database =
+        model.create(Files.createDirectories(temporary.resolve("db")), CountModel.Settings.COUNTS_NONE);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      final NodeCursor cursor = (NodeCursor) writer;
+      model.importAsFirstChild(writer, document(model));
+      cursor.moveToDocumentRoot();
+      assertEquals(9, writer.getDescendantCount(), context + ": document root when the import returns");
+      model.assertExact(writer, context + ": writer when the import returns");
+      writer.commit();
+
+      assertTrue(cursor.moveToFirstChild());
+      final long top = cursor.getNodeKey();
+      assertTrue(cursor.moveToFirstChild());
+      final long p = cursor.getNodeKey();
+      assertTrue(cursor.moveToFirstChild());
+      final long q = cursor.getNodeKey();
+      assertTrue(cursor.moveToRightSibling());
+      final long k = cursor.getNodeKey();
+      assertTrue(cursor.moveTo(p));
+      assertTrue(cursor.moveToRightSibling());
+      final long t = cursor.getNodeKey();
+
+      // After the commit the same writer goes on: q moves below t and k is removed.
+      CountsAfterRefusedOperationTest.moveAndRemove(model, writer, top, p, q, k, t, context);
+      writer.commit();
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, context);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeReadOnlyTrx first = session.beginNodeReadOnlyTrx(1);
+        final NodeReadOnlyTrx second = session.beginNodeReadOnlyTrx(2)) {
+      assertEquals(9, first.getDescendantCount(), context + ": document root of revision 1");
+      assertEquals(8, second.getDescendantCount(), context + ": document root of revision 2");
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(CountModel.class)
+  @DisplayName("TXN-901: an operation stores each count it changes once, and none whose records only changed places below it")
+  void anOperationStoresEachChangedCountOnce(final CountModel model) throws Exception {
+    CountSeam.requireDiagnostics("TXN-901");
+    final String context = model.toString();
+    final Path database =
+        model.create(Files.createDirectories(temporary.resolve("db")), CountModel.Settings.COUNTS_NONE);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      final NodeCursor cursor = (NodeCursor) writer;
+
+      // The import adds nine records and a path for each name on three levels, one operation.
+      CountSeam.resetDiagnostics();
+      model.importAsFirstChild(writer, document(model));
+      assertOncePerNode(CountSeam.containerCountModifiedKeys(), context + ": containers the import modified");
+      assertOncePerNode(CountSeam.pathCountModifiedKeys(), context + ": path-summary nodes the import modified");
+      writer.commit();
+      cursor.moveToDocumentRoot();
+      assertTrue(cursor.moveToFirstChild());
+      assertTrue(cursor.moveToFirstChild());
+      final long p = cursor.getNodeKey();
+      assertTrue(cursor.moveToFirstChild());
+      final long q = cursor.getNodeKey();
+      assertTrue(cursor.moveTo(p));
+      assertTrue(cursor.moveToRightSibling());
+      final long t = cursor.getNodeKey();
+
+      // q and the two records below it leave p and arrive in t. The top-level record and the
+      // document root hold what they held, so the move stores the counts of p and t and no other.
+      CountSeam.resetDiagnostics();
+      CountsAfterRefusedOperationTest.moveToFirstChild(model, writer, q);
+      final long[] containers = CountSeam.containerCountModifiedKeys();
+      Arrays.sort(containers);
+      assertArrayEquals(new long[] {Math.min(p, t), Math.max(p, t)}, containers,
+          context + ": containers modified for their count");
+      assertOncePerNode(CountSeam.pathCountModifiedKeys(), context + ": path-summary nodes the move modified");
+      model.assertExact(writer, context + ": writer after the move");
+      writer.commit();
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, context);
+  }
+
+  private static void assertOncePerNode(final long[] modified, final String context) {
+    assertTrue(modified.length > 0, context + ": the operation changed counts");
+    assertEquals(modified.length, LongStream.of(modified).distinct().count(),
+        context + ": " + Arrays.toString(modified));
+  }
+
+  @ParameterizedTest(name = "{0} {1}")
+  @CsvSource({"JSON,KEEP_OPEN", "JSON,KEEP_OPEN_ASYNC_COMMIT", "XML,KEEP_OPEN", "XML,KEEP_OPEN_ASYNC_COMMIT"})
+  @DisplayName("TXN-901: a commit that falls inside an import publishes exact counts for the document and its path summary")
+  void aCommitInsideAnImportPublishesExactCounts(final CountModel model, final AfterCommitState afterCommit)
+      throws Exception {
+    final String context = model + " " + afterCommit;
+    final Path database =
+        model.create(Files.createDirectories(temporary.resolve("db")), CountModel.Settings.COUNTS_NONE);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeTrx writer = model.writer(session, 2, afterCommit)) {
+      model.importAsFirstChild(writer, document(model));
+      ((NodeCursor) writer).moveToDocumentRoot();
+      assertEquals(9, writer.getDescendantCount(), context + ": document root when the import returns");
+      writer.commit();
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, context);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+      assertTrue(session.getMostRecentRevisionNumber() > 2,
+          context + ": the import committed on its way, revisions: " + session.getMostRecentRevisionNumber());
+      assertEquals(9, reader.getDescendantCount(), context + ": document root of the last revision");
+    }
+  }
+
+  @ParameterizedTest(name = "{0} {1} discarded by {2}")
+  @CsvSource({"JSON,COUNTS_NONE,ROLLBACK", "JSON,COUNTS_NONE,REVERT", "JSON,COUNTS_ROLLING,ROLLBACK",
+      "JSON,COUNTS_ROLLING,REVERT", "XML,COUNTS_NONE,ROLLBACK", "XML,COUNTS_NONE,REVERT", "XML,COUNTS_ROLLING,ROLLBACK",
+      "XML,COUNTS_ROLLING,REVERT"})
+  @DisplayName("TXN-906: a removal that fails half-way is discarded with its transaction, and the same writer keeps exact counts")
+  void aHalfDoneRemovalIsDiscarded(final CountModel model, final CountModel.Settings settings, final String discard)
+      throws Exception {
+    final String context = model + " " + settings + " discarded by " + discard;
+    final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      final NodeCursor cursor = (NodeCursor) writer;
+      model.importAsFirstChild(writer, document(model));
+      writer.commit();
+      final int committed = session.getMostRecentRevisionNumber();
+      cursor.moveToDocumentRoot();
+      assertTrue(cursor.moveToFirstChild());
+      final long top = cursor.getNodeKey();
+      assertTrue(cursor.moveToFirstChild());
+      final long p = cursor.getNodeKey();
+      assertTrue(cursor.moveToFirstChild());
+      final long q = cursor.getNodeKey();
+      assertTrue(cursor.moveToRightSibling());
+      final long k = cursor.getNodeKey();
+      assertTrue(cursor.moveTo(p));
+      assertTrue(cursor.moveToRightSibling());
+      final long t = cursor.getNodeKey();
+
+      // The fault, uncommitted: q's right sibling is a record that does not exist. The removal of q
+      // starts, drops q's subtree and fails when it turns to that sibling.
+      final StorageEngineWriter storage = writer.getStorageEngineWriter();
+      final StructNode damaged = storage.prepareRecordForModification(q, IndexType.DOCUMENT, -1);
+      damaged.setRightSiblingKey(k + 1_000);
+      storage.persistRecord(damaged, IndexType.DOCUMENT, -1);
+      assertTrue(cursor.moveTo(q));
+      assertThrows(RuntimeException.class, () -> CountsAfterRefusedOperationTest.remove(model, writer),
+          context + ": the removal fails half-way");
+
+      if (discard.equals("ROLLBACK")) {
+        writer.rollback();
+      } else {
+        writer.revertTo(committed);
+      }
+
+      // The fault and the half-done removal are gone, and nothing of them reaches the next operations:
+      // each stores its counts when it returns.
+      assertEquals(4, CountsAfterRefusedOperationTest.count(writer, p),
+          context + ": p after the failed removal was discarded");
+      assertEquals(2, CountsAfterRefusedOperationTest.count(writer, t),
+          context + ": t after the failed removal was discarded");
+      assertEquals(8, CountsAfterRefusedOperationTest.count(writer, top),
+          context + ": top-level record after the failed removal was discarded");
+      model.assertExact(writer, context + ": writer after the failed removal was discarded");
+
+      CountsAfterRefusedOperationTest.moveAndRemove(model, writer, top, p, q, k, t, context);
+      writer.commit();
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, context);
+  }
+}

@@ -201,71 +201,12 @@ final class CountsAfterRefusedOperationTest {
     model.assertEveryRevisionExactAfterColdReopen(database, context);
   }
 
-  @ParameterizedTest(name = "{0} {1} discarded by {2}")
-  @CsvSource({"JSON,COUNTS_NONE,ROLLBACK", "JSON,COUNTS_NONE,REVERT", "JSON,COUNTS_ROLLING,ROLLBACK",
-      "JSON,COUNTS_ROLLING,REVERT", "XML,COUNTS_NONE,ROLLBACK", "XML,COUNTS_NONE,REVERT", "XML,COUNTS_ROLLING,ROLLBACK",
-      "XML,COUNTS_ROLLING,REVERT"})
-  @DisplayName("TXN-906: a removal that fails half-way is discarded with its transaction, and the same writer keeps exact counts")
-  void aHalfDoneRemovalIsDiscarded(final CountModel model, final CountModel.Settings settings, final String discard)
-      throws Exception {
-    final String context = model + " " + settings + " discarded by " + discard;
-    final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
-    try (final Database<?> db = model.open(database);
-        final ResourceSession<?, ?> session = model.session(db);
-        final NodeTrx writer = session.beginNodeTrx()) {
-      final NodeCursor cursor = (NodeCursor) writer;
-      model.importAsFirstChild(writer, model == CountModel.JSON
-          ? "{\"p\":{\"q\":[1,2],\"k\":true},\"t\":{\"u\":[],\"v\":\"w\"}}"
-          : "<r><p><q><a/><b/></q><k/></p><t><u/><v/></t></r>");
-      writer.commit();
-      final int committed = session.getMostRecentRevisionNumber();
-      cursor.moveToDocumentRoot();
-      assertTrue(cursor.moveToFirstChild());
-      final long top = cursor.getNodeKey();
-      assertTrue(cursor.moveToFirstChild());
-      final long p = cursor.getNodeKey();
-      assertTrue(cursor.moveToFirstChild());
-      final long q = cursor.getNodeKey();
-      assertTrue(cursor.moveToRightSibling());
-      final long k = cursor.getNodeKey();
-      assertTrue(cursor.moveTo(p));
-      assertTrue(cursor.moveToRightSibling());
-      final long t = cursor.getNodeKey();
-
-      // The fault, uncommitted: q's right sibling is a record that does not exist. The removal of q
-      // starts, drops q's subtree and fails when it turns to that sibling.
-      final StorageEngineWriter storage = writer.getStorageEngineWriter();
-      final StructNode damaged = storage.prepareRecordForModification(q, IndexType.DOCUMENT, -1);
-      damaged.setRightSiblingKey(k + 1_000);
-      storage.persistRecord(damaged, IndexType.DOCUMENT, -1);
-      assertTrue(cursor.moveTo(q));
-      assertThrows(RuntimeException.class, () -> remove(model, writer), context + ": the removal fails half-way");
-
-      if (discard.equals("ROLLBACK")) {
-        writer.rollback();
-      } else {
-        writer.revertTo(committed);
-      }
-
-      // The fault and the half-done removal are gone, and nothing of them reaches the next operations:
-      // each stores its counts when it returns.
-      assertEquals(4, count(writer, p), context + ": p after the failed removal was discarded");
-      assertEquals(2, count(writer, t), context + ": t after the failed removal was discarded");
-      assertEquals(8, count(writer, top), context + ": top-level record after the failed removal was discarded");
-      model.assertExact(writer, context + ": writer after the failed removal was discarded");
-
-      moveAndRemove(model, writer, top, p, q, k, t, context);
-      writer.commit();
-    }
-    model.assertEveryRevisionExactAfterColdReopen(database, context);
-  }
-
   /**
    * Moves {@code q} below {@code t} and removes {@code k}, checking the counts the writer shows when
    * each operation returns.
    */
-  private static void moveAndRemove(final CountModel model, final NodeTrx writer, final long top, final long p,
-      final long q, final long k, final long t, final String context) {
+  static void moveAndRemove(final CountModel model, final NodeTrx writer, final long top, final long p, final long q,
+      final long k, final long t, final String context) {
     final NodeCursor cursor = (NodeCursor) writer;
     assertTrue(cursor.moveTo(t));
     moveToFirstChild(model, writer, q);
@@ -284,12 +225,12 @@ final class CountsAfterRefusedOperationTest {
     model.assertExact(writer, context + ": writer after the removal");
   }
 
-  private static long count(final NodeTrx writer, final long key) {
+  static long count(final NodeTrx writer, final long key) {
     assertTrue(((NodeCursor) writer).moveTo(key));
     return writer.getDescendantCount();
   }
 
-  private static void remove(final CountModel model, final NodeTrx writer) {
+  static void remove(final CountModel model, final NodeTrx writer) {
     if (model == CountModel.JSON) {
       ((JsonNodeTrx) writer).remove();
     } else {
@@ -313,7 +254,7 @@ final class CountsAfterRefusedOperationTest {
     }
   }
 
-  private static void moveToFirstChild(final CountModel model, final NodeTrx writer, final long from) {
+  static void moveToFirstChild(final CountModel model, final NodeTrx writer, final long from) {
     if (model == CountModel.JSON) {
       ((JsonNodeTrx) writer).moveSubtreeToFirstChild(from);
     } else {
