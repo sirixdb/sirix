@@ -268,7 +268,7 @@ final class DiffReadTree {
           throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
         }
       }
-      set(row, AGGREGATED_CHILDREN, last - first + 1);
+      set(row, AGGREGATED_CHILDREN, (long) last - first + 1);
       for (int i = first; i <= last; i++) {
         final int child =
             buildNode(children.key(i), children.type(i), children.replacement(i), !retained, false, depth + 1);

@@ -17,7 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Isolated
 final class DiffReadWireAllocationBudgetTest {
   private static final String[] VALUES = {"plain", "a\"b\\c/d\b\f\n\r\t\u0000\u001F", "\u007F\u0080\u009F\u00A0\u00BF",
-      "\u2000\u2030\u20FF\u2100\u2FFF", "é€中😀/\u2028"};
+      "\u2000\u2030\u20FF\u2100\u2FFF", "é€中😀/\u2028", "plain".repeat(32), "é€中😀".repeat(32),
+      "a\"b\\c/d\n\u2028".repeat(32)};
   private static final byte[][] UTF8 = new byte[VALUES.length][];
 
   static {

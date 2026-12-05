@@ -2,7 +2,6 @@ package io.sirix.service.json.serialize;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /** Small streaming writer with reusable integer and nesting scratch. */
@@ -73,16 +72,9 @@ final class DiffReadJsonWriter {
 
   void string(final byte[] value) throws IOException {
     beforeValue();
-    if (!out.tryEmitQuoted(value)) {
-      // API-produced UTF-8 is well formed. Keep the plain read's replacement
-      // behavior for malformed input on the cold fallback, but do not build
-      // decoded/escaped Strings for legitimate values.
-      if (wellFormedUtf8(value)) {
-        quotedEscapedUtf8(value);
-      } else {
-        quote(StringValue.escape(new String(value, StandardCharsets.UTF_8)));
-      }
-    }
+    // Stored names and values are valid UTF-8. The scalar emitter also avoids the
+    // vector prescan's temporary objects on platforms without intrinsic compilation.
+    quotedEscapedUtf8(value);
   }
 
   private void quotedEscapedUtf8(final byte[] value) throws IOException {
@@ -130,39 +122,6 @@ final class DiffReadJsonWriter {
         }
       }
     }
-  }
-
-  private static boolean wellFormedUtf8(final byte[] value) {
-    for (int i = 0; i < value.length;) {
-      final int lead = value[i++] & 0xff;
-      if (lead < 0x80) {
-        continue;
-      }
-      final int remaining;
-      if (lead >= 0xc2 && lead <= 0xdf) {
-        remaining = 1;
-      } else if (lead >= 0xe0 && lead <= 0xef) {
-        remaining = 2;
-      } else if (lead >= 0xf0 && lead <= 0xf4) {
-        remaining = 3;
-      } else {
-        return false;
-      }
-      if (remaining > value.length - i) {
-        return false;
-      }
-      final int second = value[i] & 0xff;
-      if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second > 0x9f) || (lead == 0xf0 && second < 0x90)
-          || (lead == 0xf4 && second > 0x8f)) {
-        return false;
-      }
-      for (int j = 0; j < remaining; j++) {
-        if ((value[i++] & 0xc0) != 0x80) {
-          return false;
-        }
-      }
-    }
-    return true;
   }
 
   void number(final long value) throws IOException {

@@ -485,39 +485,39 @@ tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadR
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCandidates"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadChildren"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadDisplay"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadJsonWriter"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadPageCandidates"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadSerializer"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadTree"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadValues"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadWork"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadWorkObservationAllocationTest"]
+tests = ["io.sirix.service.json.BasicJsonDiffTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadWorkObservationAllocationTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonOutputSink"
@@ -525,23 +525,23 @@ tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.ser
 
 [[association]]
 class = "io.sirix.node.json.NumberNode"
-tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.node.json.NumberNodeTest", "io.sirix.node.json.NumberNodePrimitiveWireTest", "io.sirix.node.json.NumberNodePrimitiveReadTest", "io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.diff.AbstractDiff"
-tests = ["io.sirix.budget.BasicJsonDiffWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.diff.DiffFactory"
-tests = ["io.sirix.budget.BasicJsonDiffWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.diff.JsonDiffSerializer"
-tests = ["io.sirix.budget.BasicJsonDiffWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.BasicJsonDiff"
-tests = ["io.sirix.budget.BasicJsonDiffWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest"]
 
 # CONF-111 / JAPI-113: spec-derived parsing, persisted hashes and creation authorization.
 [[association]]
@@ -572,3 +572,11 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
 tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest"]
+
+[[association]]
+class = "io.sirix.service.json.serialize.DiffReadCursor"
+tests = ["io.sirix.service.json.BasicJsonDiffTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest"]
+
+[[association]]
+class = "io.sirix.service.json.serialize.DiffReadCancelledException"
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest"]

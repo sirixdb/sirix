@@ -427,7 +427,6 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
-    @Disabled("Revised REST-307 side-qualified range coverage in the follow-up suite")
     fun collapsedSubtreeHasNoSizeTerm(storage: StorageType) {
         for (hash in listOf(HashType.NONE, HashType.ROLLING)) {
             val hidden = mutableMapOf<Int, Set<Long>>()

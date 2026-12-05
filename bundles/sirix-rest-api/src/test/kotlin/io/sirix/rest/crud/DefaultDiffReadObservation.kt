@@ -86,9 +86,6 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
         private var allocated = 0L
         private var reads = 0L
         private val positions = HashMap<Long, Long>()
-        private val purposes = EnumMap<DiffReadObservation.ReadPurpose, MutableMap<Long, Long>>(
-            DiffReadObservation.ReadPurpose::class.java
-        ).apply { for (purpose in DiffReadObservation.ReadPurpose.entries) put(purpose, HashMap()) }
         private val byRevision = HashMap<Int, MutableMap<DiffReadObservation.ReadPurpose, MutableMap<Long, Long>>>()
         private var plain = false
         private val files = HashMap<String, Int>()
@@ -128,8 +125,6 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
             reads++
             positions[key] = (positions[key] ?: 0L) + 1
             val readPurpose = DiffReadObservation.ReadPurpose.valueOf(purpose.name)
-            val attributed = purposes.getValue(readPurpose)
-            attributed[key] = (attributed[key] ?: 0L) + 1
             val onRevision = byRevision.getOrPut(revision) {
                 EnumMap<DiffReadObservation.ReadPurpose, MutableMap<Long, Long>>(
                     DiffReadObservation.ReadPurpose::class.java
@@ -173,9 +168,9 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
         override fun awaitFinished() = finished.await()
 
         override fun snapshot(): DiffReadObservation.Counters = synchronized(lock) {
-            DiffReadObservation.Counters(reads, positions.toMap(), purposes.mapValues { it.value.toMap() },
-                files.toMap(), absent.toList(), if (plain) 0 else reads, allocated, readers, writes, compared, atClose,
-                byRevision.mapValues { entry -> entry.value.mapValues { it.value.toMap() } })
+            DiffReadObservation.Counters(reads, positions.toMap(),
+                byRevision.mapValues { entry -> entry.value.mapValues { it.value.toMap() } },
+                files.toMap(), absent.toList(), if (plain) 0 else reads, allocated, readers, writes, compared, atClose)
         }
 
         override fun close() {

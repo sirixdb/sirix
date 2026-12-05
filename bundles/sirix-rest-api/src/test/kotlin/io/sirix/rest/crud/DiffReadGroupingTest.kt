@@ -3,7 +3,6 @@ package io.sirix.rest.crud
 import io.sirix.access.trx.node.HashType
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -84,7 +83,6 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
     }
 
     @Test
-    @Disabled("Revised REST-307 side-qualified range coverage in the follow-up suite")
     fun balancedRangeGroupsIncludeInterveningUnchangedSiblingsAndDrillToLeaves() {
         val keys = mutableListOf<Long>()
         history((0..10).joinToString(prefix = "[", postfix = "]")) {
@@ -119,7 +117,6 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
     }
 
     @Test
-    @Disabled("Revised REST-307 side-qualified range coverage in the follow-up suite")
     fun nineUnchangedSiblingsBecomeOneRunAndEightRemainVisible() {
         val keys = mutableListOf<Long>()
         history((0..17).joinToString(prefix = "[", postfix = "]")) {
@@ -319,7 +316,6 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
     }
 
     @Test
-    @Disabled("Revised REST-307 side-qualified range coverage in the follow-up suite")
     fun singletonChunkKeepsBothSidesOfAReplacement() {
         val old = LongArray(3)
         val fresh = LongArray(3)

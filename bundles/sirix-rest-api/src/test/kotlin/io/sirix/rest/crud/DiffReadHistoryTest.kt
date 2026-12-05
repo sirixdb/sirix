@@ -4,7 +4,6 @@ import io.sirix.access.Databases
 import io.sirix.access.trx.node.HashType
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -36,7 +35,6 @@ internal class DiffReadHistoryTest : DiffReadFixture() {
 
     @RequiresRenameFix
     @Test
-    @Disabled("Revised REST-307 side-qualified range coverage in the follow-up suite")
     fun renamedContainerDoesNotConferItsChangeOnRetainedDescendants() {
         var renamed = -1L
         var middle = -1L
