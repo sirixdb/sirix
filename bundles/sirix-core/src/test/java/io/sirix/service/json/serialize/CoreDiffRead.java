@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.budget.EngineWorkCounters;
 
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
@@ -30,8 +31,6 @@ import java.util.function.BooleanSupplier;
  *
  * <p>
  * Nothing here interprets the response. The cases read the serialized bytes and observer reports.
- * Successful public cursor calls supply an independent floor, not an exact positioning count;
- * REST-309's gap note records the resulting evidence limits.
  */
 final class CoreDiffRead {
   private static final String PACKAGE = "io.sirix.service.json.serialize.";
@@ -132,7 +131,7 @@ final class CoreDiffRead {
       return this;
     }
 
-    /** Report the connection as closed once this many record reads have been observed. */
+    /** Report the connection as closed once the engine has counted this many document positionings. */
     Request cancelAfter(final long reads) {
       cancelAfterReads = reads;
       return this;
@@ -155,7 +154,7 @@ final class CoreDiffRead {
 
   record Observed(Map<Purpose, Map<Long, Long>> byPurpose,
       Map<Integer, Map<Purpose, Map<Long, Long>>> byRevisionAndPurpose, Map<Long, Long> positions, long unattributed,
-      List<Integer> absentOperations, int comparisons, long successfulCalls) {
+      List<Integer> absentOperations, int comparisons) {
     long reads() {
       long total = 0;
       for (final long count : positions.values()) {
@@ -239,7 +238,6 @@ final class CoreDiffRead {
     private final Map<Long, Long> positions = new LinkedHashMap<>();
     private final List<Integer> absent = new ArrayList<>();
     private long unattributed;
-    private long reads;
     private int comparisons;
 
     @Override
@@ -247,7 +245,6 @@ final class CoreDiffRead {
       final String name = method.getName();
       if ("recordRead".equals(name)) {
         final long key = (Long) arguments[0];
-        reads++;
         positions.merge(key, 1L, Long::sum);
         if (arguments.length < 2 || arguments[1] == null) {
           unattributed++;
@@ -282,7 +279,7 @@ final class CoreDiffRead {
       return null;
     }
 
-    Observed observed(final CursorCalls calls) {
+    Observed observed() {
       final Map<Purpose, Map<Long, Long>> copy = new EnumMap<>(Purpose.class);
       byPurpose.forEach((purpose, counts) -> copy.put(purpose, Map.copyOf(counts)));
       final Map<Integer, Map<Purpose, Map<Long, Long>>> sides = new LinkedHashMap<>();
@@ -292,7 +289,7 @@ final class CoreDiffRead {
         sides.put(revision, Collections.unmodifiableMap(side));
       });
       return new Observed(Collections.unmodifiableMap(copy), Collections.unmodifiableMap(sides), Map.copyOf(positions),
-          unattributed, List.copyOf(absent), comparisons, calls.total());
+          unattributed, List.copyOf(absent), comparisons);
     }
   }
 
@@ -337,13 +334,12 @@ final class CoreDiffRead {
     final Recorder recorder = new Recorder();
     final Object observer =
         Proxy.newProxyInstance(observerType.getClassLoader(), new Class<?>[] {observerType}, recorder);
-    final CursorCalls cursorCalls = new CursorCalls();
-    final JsonNodeReadOnlyTrx countedOld = cursorCalls.wrap(oldReader);
-    final JsonNodeReadOnlyTrx countedNew = cursorCalls.wrap(newReader);
+    EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.requireLive();
+    final long start = EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read();
     final long limit = request.cancelAfterReads;
     final BooleanSupplier cancelled = limit < 0
         ? () -> false
-        : () -> recorder.reads >= limit;
+        : () -> EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read() - start >= limit;
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     RuntimeException thrown = null;
     try {
@@ -351,7 +347,7 @@ final class CoreDiffRead {
       final Class<?>[] types = {JsonNodeReadOnlyTrx.class, JsonNodeReadOnlyTrx.class, String.class, String.class,
           long.class, boolean.class, long.class, boolean.class, long.class, boolean.class, long.class, int.class,
           int.class, boolean.class, OutputStream.class, work};
-      final Object[] arguments = {countedOld, countedNew, database, resource, request.nodeId, request.oldSide,
+      final Object[] arguments = {oldReader, newReader, database, resource, request.nodeId, request.oldSide,
           request.first, request.firstOld, request.last, request.lastOld, request.maxLevel, request.budget,
           request.runMin, request.pretty, output, counters};
       final Object serializer;
@@ -376,7 +372,7 @@ final class CoreDiffRead {
     } catch (final ReflectiveOperationException broken) {
       thrown = new IllegalStateException("the core diff-read boundary does not match its contract", broken);
     }
-    return new Attempt(new Response(output.toString(StandardCharsets.UTF_8), recorder.observed(cursorCalls)), thrown);
+    return new Attempt(new Response(output.toString(StandardCharsets.UTF_8), recorder.observed()), thrown);
   }
 
   private static RuntimeException rethrow(final Throwable cause) {

@@ -1,7 +1,9 @@
 package io.sirix.service.json.serialize;
 
 import io.sirix.access.trx.node.HashType;
+import io.sirix.budget.EngineWorkCounters;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.util.Map;
 import java.util.Set;
@@ -15,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * performs at most 4,096 further record reads, writes no file, and leaves no state that changes the
  * next response. No assertion here measures time.
  */
+@Isolated
 final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
   /** REST-310's bound for noticing that the connection closed. */
   private static final long INTERVAL = 4096;
@@ -40,50 +43,45 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
 
   @PlannedCoreDiffRead({"REST-310"})
   @Test
-  void aCancelledCallStopsWithinTheIntervalAndChangesNothing() {
+  void aCancelledCallStopsWithinTheIntervalAndChangesNothing() throws Exception {
     wideFixture();
-    final CoreDiffRead.Response full = read("wide", 1, 2, new CoreDiffRead.Request().maxLevel(1));
-    final long reads = full.work().reads();
-    final long calls = full.work().successfulCalls();
+    final var full = read("wide", 1, 2, new CoreDiffRead.Request().maxLevel(1));
+    final long reads = full.work().of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS);
     // Control: without the flag this comparison reads many times the interval, so a bounded
     // cancelled run is evidence of stopping rather than of a cheap request.
-    assertTrue(reads > 2 * INTERVAL, "observed reads must outgrow the interval: " + reads);
-    assertTrue(calls > 2 * INTERVAL, "successful cursor moves must outgrow the interval: " + calls);
+    assertTrue(reads > 2 * INTERVAL, "engine document positionings must outgrow the interval: " + reads);
     final Set<String> names = fileNames();
     final Map<String, String> operations = recorded("wide");
 
     final long flip = 64;
-    final CoreDiffRead.Attempt attempt =
-        attempt("wide", 1, 2, new CoreDiffRead.Request().maxLevel(1).cancelAfter(flip));
+    final var captured = attempt("wide", 1, 2, new CoreDiffRead.Request().maxLevel(1).cancelAfter(flip));
+    final CoreDiffRead.Attempt attempt = captured.result();
     assertNotNull(attempt.thrown(), "a cancelled call must report it");
     assertTrue(CoreDiffRead.isCancellation(attempt.thrown()), "cancellation is reported as such: " + attempt.thrown());
-    final long cancelled = attempt.response().work().reads();
+    final long cancelled = captured.work().of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS);
     assertTrue(cancelled >= flip, "the cancellation flag must have turned true");
-    // This bound rests on the observed-read contract; the successful-call floor guards gross
-    // under-reporting.
-    assertTrue(cancelled <= flip + INTERVAL, "at most " + INTERVAL + " further reads after the close: " + cancelled);
-    assertTrue(cancelled < reads, "the call stopped before the end in observed reads");
-    assertTrue(attempt.response().work().successfulCalls() < calls,
-        "the call stopped before the end in successful cursor moves");
+    final long afterClose = cancelled - flip;
+    assertTrue(afterClose <= INTERVAL,
+        "at most " + INTERVAL + " further engine document positionings after the close: " + afterClose);
+    assertTrue(cancelled < reads, "the call stopped before the end in engine document positionings");
     assertEquals(names, fileNames(), "a cancelled call creates no file");
     assertEquals(operations, recorded("wide"), "and reads no update-operations file it could rewrite");
 
     // A following call of the same pair answers in full, as if nothing had been cancelled.
-    final CoreDiffRead.Response again = read("wide", 1, 2, new CoreDiffRead.Request().maxLevel(1));
-    assertEquals(full.body(), again.body());
+    final var again = read("wide", 1, 2, new CoreDiffRead.Request().maxLevel(1));
+    assertEquals(full.result().body(), again.result().body());
     assertEquals(names, fileNames(), "and the next call creates none either");
   }
 
   @PlannedCoreDiffRead({"REST-310"})
   @Test
-  void aCallCancelledAtOnceReadsAtMostTheInterval() {
+  void aCallCancelledAtOnceReadsAtMostTheInterval() throws Exception {
     wideFixture();
-    final CoreDiffRead.Attempt attempt = attempt("wide", 1, 2, new CoreDiffRead.Request().cancelAfter(0));
+    final var captured = attempt("wide", 1, 2, new CoreDiffRead.Request().cancelAfter(0));
+    final CoreDiffRead.Attempt attempt = captured.result();
     assertNotNull(attempt.thrown());
     assertTrue(CoreDiffRead.isCancellation(attempt.thrown()), String.valueOf(attempt.thrown()));
-    // This bound rests on the observed-read contract; the successful-call floor guards gross
-    // under-reporting.
-    final long reads = attempt.response().work().reads();
-    assertTrue(reads <= INTERVAL, "a connection already gone stops the call inside the interval: " + reads);
+    captured.work().assertBetween(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 0, INTERVAL,
+        "a connection already gone stops the call inside the engine positioning interval");
   }
 }

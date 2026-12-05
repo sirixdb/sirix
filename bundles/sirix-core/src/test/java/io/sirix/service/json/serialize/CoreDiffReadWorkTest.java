@@ -5,6 +5,7 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * required direct lists alone, bounded on each side by that side's own length and zero where other
  * work already obtained it, and no read below a collapsed record serves sizing or serialization.
  */
+@Isolated
 final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   private static final int WIDTH = 3;
   private static final int DEPTH = 16;
@@ -57,7 +59,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   /** REST-303/304/309.3: exact widths, recovery on the direct lists only, and nothing below them. */
   @PlannedCoreDiffRead({"REST-304", "REST-309"})
   @Test
-  void omittedWidthsAreRecoveredOnDirectListsOnly() {
+  void omittedWidthsAreRecoveredOnDirectListsOnly() throws Exception {
     branchFixture("omitted", false, false);
     final long root = childList("omitted", 1, 0).get(0);
     final long branch = childList("omitted", 1, root).get(0);
@@ -68,7 +70,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
     final Set<Long> direct = new LinkedHashSet<>(oldDirect);
     direct.addAll(newDirect);
     final CoreDiffRead.Response response =
-        read("omitted", 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps("omitted", 1, 2)));
+        read("omitted", 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps("omitted", 1, 2))).result();
     final JsonObject tree = response.json();
     final JsonObject collapsed = children(tree).get(0);
     assertFields(meta(collapsed), "collapsed", true, "change", "unchanged", "changes", 0, "exact", false, "childCount",
@@ -96,14 +98,14 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
     }
     // A computed comparison of the same pair may examine the scope, and still reports the widths
     // exactly: the counts are a function of the two revisions, not of the route to them.
-    final JsonObject computed = read("omitted", 1, 2, new CoreDiffRead.Request().maxLevel(2)).json();
+    final JsonObject computed = read("omitted", 1, 2, new CoreDiffRead.Request().maxLevel(2)).result().json();
     assertFields(meta(children(computed).get(0)), "childCount", newDirect.size(), "oldChildCount", oldDirect.size());
   }
 
   /** REST-309.3: permitted classification reads do not consume a side's recovery allowance. */
   @PlannedCoreDiffRead({"REST-304", "REST-309"})
   @Test
-  void classifiedWidthsRespectTheRecoveryBoundOfEachSide() {
+  void classifiedWidthsRespectTheRecoveryBoundOfEachSide() throws Exception {
     branchFixture("classified", false, true);
     final long root = childList("classified", 1, 0).get(0);
     final long branch = childList("classified", 1, root).get(0);
@@ -114,7 +116,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
     final Set<Long> direct = new LinkedHashSet<>(oldDirect);
     direct.addAll(newDirect);
     final CoreDiffRead.Response response =
-        read("classified", 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps("classified", 1, 2)));
+        read("classified", 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps("classified", 1, 2))).result();
     final JsonObject collapsed = children(response.json()).get(0);
     // Unequal widths reject an old count copied from the new one, and the insert is counted.
     assertFields(meta(collapsed), "collapsed", true, "change", "unchanged", "changes", 1, "childCount",
@@ -142,12 +144,12 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   /** REST-309.3: stored child counts leave the recovery allowance empty. */
   @PlannedCoreDiffRead({"REST-309"})
   @Test
-  void storedWidthsNeedNoRecovery() {
+  void storedWidthsNeedNoRecovery() throws Exception {
     branchFixture("stored", true, false);
     final long root = childList("stored", 1, 0).get(0);
     final long branch = childList("stored", 1, root).get(0);
     final CoreDiffRead.Response response =
-        read("stored", 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps("stored", 1, 2)));
+        read("stored", 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps("stored", 1, 2))).result();
     assertFields(meta(children(response.json()).get(0)), "childCount", WIDTH, "oldChildCount", WIDTH);
     assertEquals(Set.of(), response.work().of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY).keySet());
     assertPerSideRecovery(response.work(), 1, 2, childList("stored", 1, branch), childList("stored", 2, branch));

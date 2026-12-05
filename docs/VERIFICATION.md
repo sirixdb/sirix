@@ -65,12 +65,14 @@ rather than passing on nothing. Their oracles walk the stored nodes themselves a
 count. These are contract cases: the aggregated order and old side, the counts, the cap, the
 budget, the runs, the side-qualified ranges, the identical result of a composed and of a computed
 comparison, the reported purpose partition and the per-side direct-list recovery of REST-309 clause 3,
-and the observer-reported cancellation interval of REST-310. The limits of the recovery and
-accounting evidence are recorded in
+and the engine-counted cancellation interval of REST-310. The suite measures document positionings
+independently of the implementation observer with `EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS`
+around each serializer call alone and reconciles the two exactly. Process-global captures run in
+`@Isolated` classes. The feature evidence status is recorded in
 [REST-309's gap note](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
 The enabled [CoreDiffReadOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadOracleTest.java)
 checks the harness independently of the feature gate; it provides no runtime feature acceptance.
-For the harness regressions and the limits of its recovery, accounting and cancellation evidence,
+For the harness regressions and the history of its recovery, accounting and cancellation evidence,
 see the [diff-read oracle postmortem](postmortems/diff-read-test-oracles.md).
 The work and allocation *budgets* stay in the REST work-budget lane, which is where the bounds in
 resource size belong.

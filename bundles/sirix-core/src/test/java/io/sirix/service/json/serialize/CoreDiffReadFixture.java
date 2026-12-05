@@ -12,6 +12,8 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.budget.EngineWorkCounters;
+import io.sirix.budget.WorkCapture;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.io.TempDir;
@@ -145,25 +147,26 @@ abstract class CoreDiffReadFixture {
   }
 
   /**
-   * Reconciles reported purpose counts with the observer total and checks the successful-call floor.
-   * This does not independently establish REST-309's exact engine-positioning accounting.
+   * Reconciles the reported purpose partition exactly with independently measured document work.
    */
-  CoreDiffRead.Response read(final String resource, final int oldRevision, final int newRevision,
-      final CoreDiffRead.Request request) {
+  WorkCapture.Captured<CoreDiffRead.Response> read(final String resource, final int oldRevision, final int newRevision,
+      final CoreDiffRead.Request request) throws Exception {
     try (var database = Databases.openJsonDatabase(databasePath());
         var session = database.beginResourceSession(resource);
         var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
-      final CoreDiffRead.Response response = CoreDiffRead.serialize(oldReader, newReader, "db", resource, request);
-      assertAccounting(response.work());
-      assertSides(response.work(), oldRevision, newRevision);
-      assertTrue(response.work().reads() > 0, "inactive record counter");
-      return response;
+      final var captured = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS)
+                                      .call(() -> CoreDiffRead.serialize(oldReader, newReader, "db", resource, request));
+      final CoreDiffRead.Observed work = captured.result().work();
+      assertAccounting(work, captured.work().of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS));
+      assertSides(work, oldRevision, newRevision);
+      captured.work().assertAtLeast(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 1, "inactive record counter");
+      return captured;
     }
   }
 
-  static void assertAccounting(final CoreDiffRead.Observed work) {
-    assertTrue(work.reads() >= work.successfulCalls(), "observer total must cover every successful cursor move");
+  static void assertAccounting(final CoreDiffRead.Observed work, final long enginePositionings) {
+    assertEquals(enginePositionings, work.reads(), "observer total must equal every engine document positioning");
     assertEquals(0, work.unattributed(), "every positioning carries its real purpose");
     long attributed = 0;
     for (final Map.Entry<CoreDiffRead.Purpose, Map<Long, Long>> purpose : work.byPurpose().entrySet()) {
@@ -217,8 +220,8 @@ abstract class CoreDiffReadFixture {
       assertEquals(0, recovered,
           "REST-309 clause 3: revision " + revision + " must reuse the length its other work obtained");
     } else {
-      assertTrue(recovered <= direct.size(), "REST-309 clause 3: revision " + revision + " recovery positions="
-          + recovered + " limit=" + direct.size());
+      assertTrue(recovered <= direct.size(), "REST-309 clause 3: revision " + revision
+          + " recovery document positionings=" + recovered + " limit=" + direct.size());
     }
   }
 
@@ -230,26 +233,29 @@ abstract class CoreDiffReadFixture {
       recovered += recovery.getOrDefault(key, 0L);
     }
     final long limit = (long) oldDirect.size() + newDirect.size();
-    assertTrue(recovered <= limit, "REST-309 clause 3: aggregate recovery positions=" + recovered + " limit=" + limit);
+    assertTrue(recovered <= limit,
+        "REST-309 clause 3: aggregate recovery document positionings=" + recovered + " limit=" + limit);
   }
 
   /**
    * Serializes one request that may be cancelled and leaves the readers to be closed here, as the
    * boundary requires of its caller. The attempt reports the bytes written, the work and the throw.
    */
-  CoreDiffRead.Attempt attempt(final String resource, final int oldRevision, final int newRevision,
-      final CoreDiffRead.Request request) {
+  WorkCapture.Captured<CoreDiffRead.Attempt> attempt(final String resource, final int oldRevision, final int newRevision,
+      final CoreDiffRead.Request request) throws Exception {
     try (var database = Databases.openJsonDatabase(databasePath());
         var session = database.beginResourceSession(resource);
         var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
-      final CoreDiffRead.Attempt attempt = CoreDiffRead.attempt(oldReader, newReader, "db", resource, request);
-      assertAccounting(attempt.response().work());
-      assertSides(attempt.response().work(), oldRevision, newRevision);
+      final var captured = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS)
+                                      .call(() -> CoreDiffRead.attempt(oldReader, newReader, "db", resource, request));
+      assertAccounting(captured.result().response().work(),
+          captured.work().of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS));
+      assertSides(captured.result().response().work(), oldRevision, newRevision);
       // The caller owns both readers: a cancelled call leaves them usable until it closes them.
       assertTrue(oldReader.moveToDocumentRoot());
       assertTrue(newReader.moveToDocumentRoot());
-      return attempt;
+      return captured;
     }
   }
 

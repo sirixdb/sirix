@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.sirix.access.trx.node.HashType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
  * types, counts and old side, the depth cap, the change budget, the unchanged runs, the
  * side-qualified child ranges and the identical result of a composed and of a computed comparison.
  */
+@Isolated
 final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
   private static final Set<String> ENVELOPE = Set.of("version", "database", "resource", "old-revision", "new-revision",
       "totalChanges", "totalChangeCounts", "grouped", "hashed");
@@ -24,7 +26,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
   /** REST-302/303/305: a delete and an insert in one gap pair as a replacement by position. */
   @PlannedCoreDiffRead({"REST-301", "REST-302", "REST-303", "REST-304", "REST-305"})
   @Test
-  void aGapPairsByPositionAndKeepsTheOldSide() {
+  void aGapPairsByPositionAndKeepsTheOldSide() throws Exception {
     final long[] old = new long[3];
     final long[] fresh = new long[1];
     final long[] root = new long[1];
@@ -40,7 +42,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
       fresh[0] = writer.getNodeKey();
       writer.commit();
     });
-    final JsonObject response = read("res", 1, 2, new CoreDiffRead.Request()).json();
+    final JsonObject response = read("res", 1, 2, new CoreDiffRead.Request()).result().json();
     final List<JsonObject> records = children(response);
     assertEquals(List.of(old[0], fresh[0], old[1], old[2]), keys(records));
     assertEquals(List.of("replaced-old", "replaced-new", "unchanged", "unchanged"), changes(records));
@@ -72,7 +74,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
    */
   @PlannedCoreDiffRead({"REST-303", "REST-304", "REST-306", "REST-307"})
   @Test
-  void aMovedKeyHoldsTwoRecordsAndEachGroupDrillsByItsOwnSides() {
+  void aMovedKeyHoldsTwoRecordsAndEachGroupDrillsByItsOwnSides() throws Exception {
     final long[] keys = new long[5];
     history("res", HashType.ROLLING, true, "[\"u\",\"a\",\"b\",\"c\",\"d\"]", writer -> {
       for (int index = 0; index < keys.length; index++) {
@@ -92,7 +94,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
     final long a = keys[1];
     final long b = keys[2];
     final long d = keys[4];
-    final JsonObject whole = read("res", 1, 2, new CoreDiffRead.Request()).json();
+    final JsonObject whole = read("res", 1, 2, new CoreDiffRead.Request()).result().json();
     final List<JsonObject> records = children(whole);
     assertEquals(List.of(u, a, b, keys[3], d, a), keys(records));
     assertEquals(List.of("updated", "deleted", "updated", "updated", "unchanged", "inserted"), changes(records));
@@ -100,7 +102,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
         1);
     assertAbsent(meta(records.get(5)), "oldValue", "oldSize", "oldParentKey");
 
-    final JsonObject grouped = read("res", 1, 2, new CoreDiffRead.Request().budget(4)).json();
+    final JsonObject grouped = read("res", 1, 2, new CoreDiffRead.Request().budget(4)).result().json();
     assertFields(diff(grouped), "grouped", true, "totalChanges", 5, "totalChangeCounts", counts(1, 3, 1, 0));
     assertFields(meta(grouped), "change", "unchanged", "changes", 5, "changeCounts", counts(1, 3, 1, 0), "size", 6,
         "oldSize", 6, "descs", 6, "mods", 5, "childCount", 5, "oldChildCount", 5);
@@ -117,14 +119,16 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
         "groupLastSide", "new", "groupedChanges", 3, "changes", 3, "changeCounts", counts(1, 2, 0, 0), "size", 4,
         "descs", 4, "mods", 3);
 
-    final JsonObject left = read("res", 1, 2, new CoreDiffRead.Request().budget(4).range(u, false, a, true)).json();
+    final JsonObject left =
+        read("res", 1, 2, new CoreDiffRead.Request().budget(4).range(u, false, a, true)).result().json();
     assertFields(diff(left), "grouped", false, "totalChanges", 2, "totalChangeCounts", counts(0, 1, 1, 0), "childRange",
         childRange(u, "new", a, "old"));
     assertEquals(records.subList(0, 2), children(left));
     assertFields(meta(left), "change", "unchanged", "changes", 2, "changeCounts", counts(0, 1, 1, 0), "size", 2,
         "oldSize", 3, "descs", 2, "mods", 2, "childCount", 5, "oldChildCount", 5);
 
-    final JsonObject right = read("res", 1, 2, new CoreDiffRead.Request().budget(4).range(b, false, a, false)).json();
+    final JsonObject right =
+        read("res", 1, 2, new CoreDiffRead.Request().budget(4).range(b, false, a, false)).result().json();
     assertFields(diff(right), "grouped", false, "totalChanges", 3, "totalChangeCounts", counts(1, 2, 0, 0),
         "childRange", childRange(b, "new", a, "new"));
     assertEquals(records.subList(2, 6), children(right));
@@ -134,7 +138,8 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
     assertEquals(records, concat(children(left), children(right)));
 
     // One key on both of its sides selects the whole span between its two records.
-    final JsonObject across = read("res", 1, 2, new CoreDiffRead.Request().budget(4).range(a, true, a, false)).json();
+    final JsonObject across =
+        read("res", 1, 2, new CoreDiffRead.Request().budget(4).range(a, true, a, false)).result().json();
     assertEquals(records.subList(1, 6), children(across));
     assertFields(diff(across), "grouped", false, "totalChanges", 4, "totalChangeCounts", counts(1, 2, 1, 0));
     assertFields(meta(across), "changes", 4, "size", 5, "oldSize", 5, "descs", 5, "mods", 4);
@@ -142,7 +147,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
     // The last bound of the first group by its key alone would name a(new), reopen the whole
     // sequence and reproduce both groups: the same response, and no progress.
     final JsonObject reopened =
-        read("res", 1, 2, new CoreDiffRead.Request().budget(4).range(u, false, a, false)).json();
+        read("res", 1, 2, new CoreDiffRead.Request().budget(4).range(u, false, a, false)).result().json();
     assertEquals(groups, children(reopened));
     assertNotEquals(children(left), children(reopened));
   }
@@ -150,24 +155,24 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
   /** REST-306: a cap collapses the record and keeps every hidden entry counted. */
   @PlannedCoreDiffRead({"REST-303", "REST-304", "REST-306"})
   @Test
-  void theDepthCapCollapsesAndStillCountsTheHiddenEntries() {
+  void theDepthCapCollapsesAndStillCountsTheHiddenEntries() throws Exception {
     history("res", HashType.ROLLING, true, "[[7]]", writer -> {
       at(writer, 0, 0);
       writer.remove();
       writer.commit();
     });
-    final JsonObject capped = read("res", 1, 2, new CoreDiffRead.Request().maxLevel(1)).json();
+    final JsonObject capped = read("res", 1, 2, new CoreDiffRead.Request().maxLevel(1)).result().json();
     assertEquals(List.of(), children(capped));
     assertEquals(new JsonArray(), capped.get("value"));
     assertFields(meta(capped), "collapsed", true, "changes", 1, "groupedChanges", 1, "changeCounts", counts(0, 0, 1, 0),
         "descs", 2, "mods", 1);
     assertFields(diff(capped), "grouped", true, "totalChanges", 1);
-    final JsonObject level = read("res", 1, 2, new CoreDiffRead.Request().maxLevel(2)).json();
+    final JsonObject level = read("res", 1, 2, new CoreDiffRead.Request().maxLevel(2)).result().json();
     final JsonObject inner = children(level).get(0);
     assertEquals(new JsonArray(), inner.get("value"));
     assertFields(meta(inner), "collapsed", true, "change", "unchanged", "changes", 1, "groupedChanges", 1,
         "changeCounts", counts(0, 0, 1, 0));
-    final JsonObject full = read("res", 1, 2, new CoreDiffRead.Request()).json();
+    final JsonObject full = read("res", 1, 2, new CoreDiffRead.Request()).result().json();
     final JsonObject ghost = children(children(full).get(0)).get(0);
     assertFields(ghost, "value", 7);
     assertFields(meta(ghost), "change", "deleted", "oldValue", 7);
@@ -177,7 +182,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
   /** REST-306: a run stands for new-revision records only, so both of its bounds are new. */
   @PlannedCoreDiffRead({"REST-306", "REST-307"})
   @Test
-  void anUnchangedRunCarriesItsBoundsOnTheNewSide() {
+  void anUnchangedRunCarriesItsBoundsOnTheNewSide() throws Exception {
     final long[] keys = new long[18];
     history("res", HashType.NONE, true, "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]", writer -> {
       for (int index = 0; index < keys.length; index++) {
@@ -187,7 +192,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
       writer.setNumberValue(42);
       writer.commit();
     });
-    final JsonObject response = read("res", 1, 2, new CoreDiffRead.Request()).json();
+    final JsonObject response = read("res", 1, 2, new CoreDiffRead.Request()).result().json();
     final List<JsonObject> records = children(response);
     assertEquals(10, records.size());
     final JsonObject run = records.get(9);
@@ -196,18 +201,18 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
         "runFirstKey", keys[9], "runFirstSide", "new", "runLastKey", keys[17], "runLastSide", "new", "size", 9, "descs",
         9, "mods", 0, "changes", 0, "changeCounts", counts(0, 0, 0, 0));
     final JsonObject drilled =
-        read("res", 1, 2, new CoreDiffRead.Request().range(keys[9], false, keys[17], false)).json();
+        read("res", 1, 2, new CoreDiffRead.Request().range(keys[9], false, keys[17], false)).result().json();
     assertEquals(List.of(run), children(drilled));
     assertFields(diff(drilled), "totalChanges", 0, "grouped", false, "childRange",
         childRange(keys[9], "new", keys[17], "new"));
-    final JsonObject expanded = read("res", 1, 2, new CoreDiffRead.Request().runMin(100)).json();
+    final JsonObject expanded = read("res", 1, 2, new CoreDiffRead.Request().runMin(100)).result().json();
     assertEquals(18, children(expanded).size());
   }
 
   /** REST-308: the composed commit diffs and the computed comparison answer byte for byte alike. */
   @PlannedCoreDiffRead({"REST-302", "REST-308"})
   @Test
-  void composedAndComputedComparisonsAgreeByteForByte() {
+  void composedAndComputedComparisonsAgreeByteForByte() throws Exception {
     final long[] keys = new long[3];
     history("res", HashType.NONE, true, "[0,[1,2],3]", writer -> {
       keys[0] = at(writer, 0);
@@ -230,8 +235,8 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
     for (final CoreDiffRead.Request probe : probes) {
       for (final int[] pair : new int[][] {{1, 2}, {2, 3}, {1, 3}}) {
         final List<JsonArray> recorded = steps("res", pair[0], pair[1]);
-        final String composed = read("res", pair[0], pair[1], probe.copy().steps(recorded)).body();
-        final String computed = read("res", pair[0], pair[1], probe.copy()).body();
+        final String composed = read("res", pair[0], pair[1], probe.copy().steps(recorded)).result().body();
+        final String computed = read("res", pair[0], pair[1], probe.copy()).result().body();
         assertEquals(computed, composed, "sources differ for revisions " + pair[0] + ".." + pair[1]);
       }
     }

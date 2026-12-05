@@ -5,7 +5,10 @@ import com.google.gson.JsonParser;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.budget.EngineWorkCounters;
+import io.sirix.budget.WorkCapture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -17,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+@Isolated
 final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
   @Test
   void integralFieldsRejectFractionsWithoutRounding() {
@@ -64,18 +68,18 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
   }
 
   @Test
-  void accountingChecksOnlyTheSuccessfulCallFloor() {
-    final Map<Long, Long> understated = Map.of(7L, 1L);
-    final CoreDiffRead.Observed work = new CoreDiffRead.Observed(
-        Map.of(CoreDiffRead.Purpose.CLASSIFICATION, understated),
-        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, understated)), understated, 0, List.of(), 0, 2);
-    assertThrows(AssertionError.class, () -> assertAccounting(work));
-    for (final long reported : new long[] {2, 3, 9, 10_000}) {
+  void accountingRequiresExactlyTheIndependentlyMeasuredPositionings() {
+    for (final long reported : new long[] {0, 1, 3, 9, 10_000}) {
       final Map<Long, Long> positions = Map.of(7L, reported);
-      assertAccounting(new CoreDiffRead.Observed(Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions),
-          Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, List.of(), 0, 2));
+      final CoreDiffRead.Observed work = new CoreDiffRead.Observed(
+          Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions),
+          Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, List.of(), 0);
+      assertThrows(AssertionError.class, () -> assertAccounting(work, 2));
     }
-    assertAccounting(new CoreDiffRead.Observed(Map.of(), Map.of(), Map.of(), 0, List.of(), 0, 0));
+    final Map<Long, Long> positions = Map.of(7L, 2L);
+    assertAccounting(new CoreDiffRead.Observed(Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions),
+        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, List.of(), 0), 2);
+    assertAccounting(new CoreDiffRead.Observed(Map.of(), Map.of(), Map.of(), 0, List.of(), 0), 0);
   }
 
   @Test
@@ -138,14 +142,15 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
 
   private static CoreDiffRead.Observed observed(final Map<CoreDiffRead.Purpose, Map<Long, Long>> byPurpose,
       final Map<Integer, Map<CoreDiffRead.Purpose, Map<Long, Long>>> bySide) {
-    return new CoreDiffRead.Observed(byPurpose, bySide, Map.of(), 0, List.of(), 0, 0);
+    return new CoreDiffRead.Observed(byPurpose, bySide, Map.of(), 0, List.of(), 0);
   }
 
   @Test
-  void cursorCounterDelegatesEveryMovementAndCountsOnlySuccesses() {
+  void cursorCounterDelegatesEveryMovementAndCountsOnlySuccesses() throws Exception {
     history("moves", HashType.NONE, true, "[0,[1]]", writer -> writer.commit());
     final long zero = childList("moves", 1, childList("moves", 1, 0).getFirst()).getFirst();
     final long inner = childList("moves", 1, childList("moves", 1, 0).getFirst()).get(1);
+    final long last = childList("moves", 1, inner).getFirst();
     final CoreDiffRead.CursorCalls calls = new CoreDiffRead.CursorCalls();
     long successful = 0;
     final List<Predicate<JsonNodeReadOnlyTrx>> movements = List.of(JsonNodeReadOnlyTrx::moveToDocumentRoot,
@@ -172,9 +177,35 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
             }
             assertEquals(successful, calls.total());
           }
-          assertTrue(counted.moveTo(inner));
+          assertTrue(counted.moveTo(last));
           assertEquals(++successful, calls.total());
-          assertFalse(counted.moveToNextFollowing());
+          final var following = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS,
+              EngineWorkCounters.REPLAY_RECORD_VISITS).call(counted::moveToNextFollowing);
+          assertFalse(following.result());
+          assertEquals(0, counted.getNodeKey());
+          following.work()
+                   .assertExactly(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 3,
+                       "a failed following step climbs the inner array, root array and document root")
+                   .assertExactly(EngineWorkCounters.REPLAY_RECORD_VISITS, 3,
+                       "all three following-axis positionings are document reads");
+          assertEquals(successful, calls.total());
+          final var sibling = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS,
+              EngineWorkCounters.REPLAY_RECORD_VISITS).call(counted::moveToRightSibling);
+          assertFalse(sibling.result());
+          sibling.work()
+                 .assertExactly(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 0,
+                     "a missing sibling returns before any positioning")
+                 .assertExactly(EngineWorkCounters.REPLAY_RECORD_VISITS, 0,
+                     "a missing sibling performs no storage lookup either");
+          assertEquals(successful, calls.total());
+          final var absent = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS,
+              EngineWorkCounters.REPLAY_RECORD_VISITS).call(() -> counted.moveTo(Long.MAX_VALUE));
+          assertFalse(absent.result());
+          absent.work()
+                .assertExactly(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 1,
+                    "an unsuccessful key seek is one positioning")
+                .assertExactly(EngineWorkCounters.REPLAY_RECORD_VISITS, 1,
+                    "an unsuccessful document key seek is counted among all records");
           assertEquals(successful, calls.total());
         }
       }
