@@ -1613,8 +1613,13 @@ final class XmlNodeTrxImpl extends
         nodeReadOnlyTrx.setCurrentNode(xmlNode);
         nodeHashing.adaptHashesWithRemove();
         adaptForRemove(node);
-        // Store the counts before the cursor is placed: a count that changes its width moves its
-        // record, and the cursor must bind to the record where it is now.
+        // When this removal is the outermost counted operation the counts are stored here, before
+        // the cursor is placed: a count that changes its width moves its record, and the removal
+        // can leave the cursor on the parent, so the cursor must bind to the record where it is
+        // after the store. Inside a compound operation (replaceNode, or any
+        // beginCompoundOperation/endCompoundOperation bracket) the counts are stored when the outer
+        // bracket closes, after this cursor placement; there the cursor ends on a sibling of the
+        // removed node or on the new node, never on a record the outer close stores.
         endCountedOperation();
         nodeReadOnlyTrx.setCurrentNode(xmlNode);
 
