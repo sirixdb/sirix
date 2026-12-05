@@ -1,6 +1,6 @@
-# Unresolved: drained allocation budgets at low thresholds
+# Bug: incomplete draining of allocation measurement paths
 
-- Status: open; no code or test repair retained. Observed on the submitted
+- Initial observation: no code or test repair had been retained. Observed on the submitted
   `77b3df33647404733bbcd4765f384663a322e2ac`, Linux x86-64, Oracle GraalVM 25.0.3.
 - Contract: CONV-306. Zero remains the bound in every measured window; genuinely allocating paths
   must be reported rather than admitted by a tolerance or a selected measurement.
@@ -26,7 +26,7 @@
   establish that the complete drained fork satisfies its contract.
 - Regression: the existing lookup allocation test, run both alone and in the drained fork using
   the effective JVM override below. Its zero assertions already reject the observed behavior.
-- Repair disposition: unresolved. Two zero-only warm-up calls moved the focused failure into the
+- Earlier repair attempts: two zero-only warm-up calls moved the focused failure into the
   single-object control (248 bytes). Warming the allocating variant made the isolated lookup pass
   but left the complete fork's 896-byte failure. Warming the enabled-status query also left that
   failure. Excluding `sun.management.ThreadImpl` from compilation exposed a different 496-byte
@@ -72,7 +72,56 @@ planned compact-image tests were skipped. Scaling 25 passed all 25 selected drai
 132 zero-byte windows. The standing one-byte injections rejected 24 bytes in each of six windows;
 invalid controls were rejected, and forcing the no-top-tier instrument to stop level 4 failed its
 JVM precondition as expected. These are executed test-infrastructure interfaces, not an application
-UI flow. The low-threshold exact-zero failure remains unresolved.
+UI flow. The low-threshold exact-zero failure remained unresolved in those runs.
 
 Diagnostic recordings and build outputs were temporary and removed after extracting these
-observations. No mutation result is claimed: no helper-code change was retained.
+initial observations. That investigation claimed no mutation result because it retained no
+helper-code change.
+
+## Repair: drain method entries and the instrument as well as loop back edges
+
+The focused command above reproduced the 18-entry lookup's 896 bytes in window 4 (exit 1).
+The warm-up had treated invocation thresholds as counts of loop operations: at scaling 0.05,
+one 8,192-operation helper call met its 6,000-operation requirement. An OSR compilation of that
+loop does not establish that the normal method entry is compiled. Nor did a zero-only warm-up
+exercise the control branches. The allocation counter's status-query path was also outside the
+declared drain, leaving its declaring class's string resolution to a later counter read.
+
+CONV-306 now distinguishes helper invocations from back edges. Before reading allocated bytes,
+the instrument exercises the enabled-status query at the live invocation threshold's safety
+multiple, warms all three helper modes with whole batches, then exercises short helper calls
+through both planting branches at that same invocation multiple. Each call receives its own
+preparation; none of this warm-up reads or discards an allocated-byte count. The existing warm-up
+operation cap includes the additional helper calls and control batches. The measured windows,
+their zero assertions, and the 16-byte single-object control bound are unchanged.
+
+Warming only the status query was insufficient: the complete fork instead failed its first
+32-entry lookup with the previously attributed 232-byte vector fallback (exit 1). With both
+drains, the same complete scaling-0.05 fork passed all 25 selected tests (exit 0): every measured
+window was zero and every single-object control was 16 bytes. The existing
+`HOTLeafLookupAllocationTest.cachedLookupsAllocateNothing` is the regression: it executes both
+lookup interfaces against the JDK's unsigned-order oracle and rejects both observed allocations.
+The unchanged comparison budget remains excluded only in the scaled diagnostic runs, in accordance
+with the maintainer's accepted limitation.
+
+Focused verification used `--no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g
+-PtestHeapMin=256m -PtestHeapMax=2g -x verifyNullMarkedPackages` with the Gradle wrapper:
+
+| Check | Result |
+|---|---|
+| Default `topTierAllocationBudgetTest`, all four affected classes | 29 passed; exit 0 |
+| `hotLeafNarrowVectorAllocationTest`, both affected classes | 16 passed; exit 0 |
+| `zeroAllocationBudgetTest --tests io.sirix.budget.ZeroAllocationBudgetTest` | 7 passed; exit 0; each one-byte injection was rejected at 24 bytes |
+| Complete drained fork at scaling 0.05 after restoring the mutations | 25 passed; exit 0; 132 zero-byte windows and 22 single-object controls at 16 bytes |
+| Isolated lookup class at scaling 0.05 | 8 passed; exit 0 |
+| Complete drained fork at scaling 25, using the init script above | 25 passed; exit 0 |
+| Lookup class at scaling 100, using the same init script | All 8 fixtures refused the rounded 39,003,840-operation warm-up before measurement; cap 16,000,000; expected exit 1 |
+
+Manual mutation of the changed test utility (outside PIT's production-class targets): removing
+the helper/control drain while retaining counter initialization failed at 232 bytes; removing
+counter initialization while retaining the helper/control drain independently restored the
+18-entry lookup's 896-byte failure. Both mutants were killed by the existing behavior test in
+the complete scaling-0.05 fork (exit 1). Neither mutation is retained.
+
+Vision check: this repairs measurement of the counted-cost contract without widening a bound or
+changing a runtime default. Contract class: test instrument; CONV-306 clauses 1, 3 and 5.

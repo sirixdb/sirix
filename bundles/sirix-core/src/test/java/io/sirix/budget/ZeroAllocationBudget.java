@@ -126,12 +126,44 @@ public final class ZeroAllocationBudget {
     final int rounds = warmupRounds(lane, operations);
     final ThreadMXBean bean = counter();
     final long thread = Thread.currentThread().threadId();
+    final long invocations;
+    if (lane == Lane.DRAINED_TOP_TIER) {
+      // The counter wrapper's declaring class also resolves strings on its first top-tier request.
+      // Drain its status query without reading (and discarding) an allocation measurement.
+      final HotSpotDiagnosticMXBean vm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+      invocations = Long.parseLong(option(vm, "Tier4InvocationThreshold")) * DRAIN_SAFETY_FACTOR;
+      final long warmupOperations = 6L * rounds * operations + 2 * invocations;
+      assertTrue(warmupOperations <= MAX_WARMUP_OPERATIONS,
+          "CONV-306 clause 1: draining all helper entries and control modes would take " + warmupOperations
+              + " warm-up operations, over the " + MAX_WARMUP_OPERATIONS + " this budget allows");
+      boolean enabled = true;
+      for (long invocation = 0; invocation < invocations; invocation++) {
+        enabled &= bean.isThreadAllocatedMemoryEnabled();
+      }
+      assertTrue(enabled, "the allocation counter must remain enabled during initialization");
+    } else {
+      invocations = 0;
+    }
 
     // CONV-306 clause 3: the declared warm-up runs the measured helper itself, and nothing reads the
     // counter. In a drained lane it is also what makes the top-tier compile requests.
     for (int round = 0; round < rounds; round++) {
       workload.prepare(2 * operations);
       workload.run(2 * operations, 0);
+      if (lane == Lane.DRAINED_TOP_TIER) {
+        workload.prepare(2 * operations);
+        workload.run(2 * operations, 1);
+        workload.prepare(2 * operations);
+        workload.run(2 * operations, 2 * operations);
+      }
+    }
+    // Back edges can compile an OSR entry without compiling the helper's normal entry. Exercise
+    // both branches before measurement so the first control does not invalidate zero-only code.
+    for (long invocation = 0; invocation < invocations; invocation++) {
+      workload.prepare(1);
+      workload.run(1, 1);
+      workload.prepare(1);
+      workload.run(1, 0);
     }
 
     final long[] results = new long[2 * pairs];

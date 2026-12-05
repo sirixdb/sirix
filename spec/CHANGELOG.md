@@ -48,6 +48,8 @@
   compilation lane it names and checks — no top tier by default, or a top tier drained during the
   warm-up where the zero holds only in top-tier code — and asserts every window after a declared
   warm-up at two sizes, with a single-object and a per-operation control. The requirement carries the
+  separate helper-entry and back-edge drains, including the control modes, and initializes the
+  counter's status-query path without reading allocated bytes. It also carries the
   inventory of those suites. Budgets with a tolerance, a slope or an arm-to-arm comparison stay
   outside it. The MEM-102, MEM-301 and FMT-214 evidence entries now name the lane their exact-zero
   budget is measured in.

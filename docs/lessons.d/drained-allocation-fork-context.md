@@ -5,5 +5,7 @@ kind: note
 
 Isolating a workload changes JIT profiles and cumulative allocation-counter calls. Attribute both
 workload and counter allocations, then verify the complete affected fork before accepting a warm-up
-repair. An isolated pass does not resolve a failure elsewhere in that fork.
-See the [unresolved low-threshold investigation](postmortems/2026-12-drained-low-threshold-allocations.md).
+repair. Count helper invocations separately from loop back edges, and exercise the control branches
+before measurement; an OSR-compiled loop does not establish that the normal entry is compiled.
+Initialize the counter's status-query path without discarding allocation measurements.
+See the [low-threshold investigation and repair](postmortems/2026-12-drained-low-threshold-allocations.md).

@@ -670,7 +670,8 @@ position among the measured windows follows compiler load and timing.
      JVM, holds only in top-tier code, such as one whose vectors or whose scalar replacement the top
      tier provides. The JVM MUST keep tiered compilation and a top tier, and MUST compile in the
      requesting call (`-Xbatch`), and the warm-up MUST run at least three times the JVM's live
-     top-tier thresholds in operations, so every top-tier compile request of the measured path is
+     top-tier back-edge threshold in operations and invocation threshold in helper calls, including
+     both allocating control modes, so every top-tier compile request of the measured path is
      made, and completed, before the first window. A JVM whose thresholds make that warm-up longer
      than the budget allows MUST be refused rather than measured.
 2. **Why a top tier needs a reason.** A budget MUST NOT use the drained lane to admit allocation the
@@ -678,7 +679,10 @@ position among the measured windows follows compiler load and timing.
    figures holds only in top-tier code.
 3. **Declared warm-up, then every window counts.** The suite MUST first run the measured helper, with
    no counter read, for the whole warm-up its lane requires, and MUST then assert every window it
-   measures. It MUST NOT measure a window whose figure no assertion reads.
+   measures. The drained lane MUST also initialize the allocation counter's status-query path before
+   the workload warm-up, without reading allocated bytes, so the counter itself cannot request its
+   first top-tier compilation inside a window. It MUST NOT measure a window whose figure no
+   assertion reads.
 4. **Two sizes.** The path MUST be measured at N and at 2N operations, in at least one pair, and
    every window MUST read zero.
 5. **Controls on the same instrument.** In the same JVM and through the same helper, one escaping
