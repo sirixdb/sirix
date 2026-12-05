@@ -39,11 +39,11 @@ final class DescendantCountCodecTest {
   private static final HexFormat HEX = HexFormat.of();
 
   @ParameterizedTest(name = "{0} is {1}")
-  @CsvSource({"0,00", "1,01", "127,7f", "128,8001", "16383,ff7f", "16384,808001", "2097151,ffff7f",
-      "2097152,80808001", "268435455,ffffff7f", "268435456,8080808001", "34359738367,ffffffff7f",
-      "34359738368,808080808001", "4398046511103,ffffffffff7f", "4398046511104,80808080808001",
-      "562949953421311,ffffffffffff7f", "562949953421312,8080808080808001", "72057594037927935,ffffffffffffff7f",
-      "72057594037927936,808080808080808001", "9223372036854775807,ffffffffffffffff7f"})
+  @CsvSource({"0,00", "1,01", "127,7f", "128,8001", "16383,ff7f", "16384,808001", "2097151,ffff7f", "2097152,80808001",
+      "268435455,ffffff7f", "268435456,8080808001", "34359738367,ffffffff7f", "34359738368,808080808001",
+      "4398046511103,ffffffffff7f", "4398046511104,80808080808001", "562949953421311,ffffffffffff7f",
+      "562949953421312,8080808080808001", "72057594037927935,ffffffffffffff7f", "72057594037927936,808080808080808001",
+      "9223372036854775807,ffffffffffffffff7f"})
   @DisplayName("FMT-501: a count is written as its minimal LEB128 bytes and read back, by both encoders and decoders")
   void countsRoundTripAsMinimalLeb128(final long count, final String expectedHex) {
     final byte[] expected = HEX.parseHex(expectedHex);
@@ -134,8 +134,8 @@ final class DescendantCountCodecTest {
       final IllegalStateException refusal =
           assertThrows(IllegalStateException.class, () -> DescendantCountCodec.read(page, 1, 1 + field.length));
       assertTrue(refusal.getMessage().contains(fault), name + ": " + refusal.getMessage());
-      final IllegalStateException viaField = assertThrows(IllegalStateException.class,
-          () -> DescendantCountCodec.readField(page, 1, 1 + field.length));
+      final IllegalStateException viaField =
+          assertThrows(IllegalStateException.class, () -> DescendantCountCodec.readField(page, 1, 1 + field.length));
       assertTrue(viaField.getMessage().contains(fault), name + ": " + viaField.getMessage());
     }
   }

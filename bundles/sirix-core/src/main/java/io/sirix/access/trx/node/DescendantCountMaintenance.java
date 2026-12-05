@@ -250,7 +250,7 @@ public final class DescendantCountMaintenance {
         return;
       }
       final long parent = container.getParentKey();
-      store(writer, container, key, delta);
+      store(container, key, delta);
       key = parent;
     }
   }
@@ -286,7 +286,7 @@ public final class DescendantCountMaintenance {
         if (delta != 0) {
           final long key = entryKeys.getLong(entry);
           final StructNode container = writer.prepareRecordForModification(key, indexType, index);
-          store(writer, container, key, delta);
+          store(container, key, delta);
         }
       }
     } finally {
@@ -347,14 +347,17 @@ public final class DescendantCountMaintenance {
     return first;
   }
 
-  private void store(final StorageEngineWriter writer, final StructNode container, final long key, final long delta) {
+  /**
+   * Stores the changed count in {@code container}, a record prepared for modification: such a record
+   * is changed in place and serialized with its page at commit, so nothing is written back here.
+   */
+  private void store(final StructNode container, final long key, final long delta) {
     final long count = container.getDescendantCount();
     final long updated = count + delta;
     if (updated < 0) {
       throw refuseNegative(key, count, delta);
     }
     container.setDescendantCount(updated);
-    writer.persistRecord(container, indexType, index);
     if (indexType == IndexType.DOCUMENT) {
       DescendantCountDiagnostics.containerCountModified(key);
     } else {

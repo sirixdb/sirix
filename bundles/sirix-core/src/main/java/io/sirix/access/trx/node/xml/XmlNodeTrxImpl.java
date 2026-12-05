@@ -843,8 +843,7 @@ final class XmlNodeTrxImpl extends
         // cannot repair an intermediate revision that is already published. An auto-committing
         // transaction therefore maintains both per insert, as the JSON import does.
         // The same holds inside a bulk mode the caller switched on, which maintains per insert.
-        final boolean autoCommitHashing = nodeHashing.isAutoCommit();
-        final boolean perInsert = isAutoCommitting() || autoCommitHashing;
+        final boolean perInsert = isAutoCommitting() || nodeHashing.isAutoCommit();
         // Otherwise per-insert maintenance is off while the shredder runs, and the imported records
         // are counted in one pass below.
         final boolean countImported = countMaintenance.isEnabled() && !perInsert;
@@ -893,7 +892,6 @@ final class XmlNodeTrxImpl extends
         }
 
         nodeHashing.setBulkInsert(false);
-        nodeHashing.setAutoCommit(autoCommitHashing);
 
         if (commit == XmlNodeTrx.Commit.Implicit) {
           commit();

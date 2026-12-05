@@ -266,8 +266,7 @@ final class MoveAndCopyPositionCountTest {
     }
   }
 
-  private static void assertParent(final NodeReadOnlyTrx trx, final long key, final long parent,
-      final String context) {
+  private static void assertParent(final NodeReadOnlyTrx trx, final long key, final long parent, final String context) {
     final NodeCursor cursor = (NodeCursor) trx;
     assertTrue(cursor.moveTo(key));
     assertEquals(parent, cursor.getParentKey(), context + ": parent of record " + key);

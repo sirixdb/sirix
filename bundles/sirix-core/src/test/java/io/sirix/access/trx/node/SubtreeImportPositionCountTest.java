@@ -9,8 +9,10 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSeam;
+import io.sirix.node.NodeKind;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -39,13 +41,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * The expected counts are written out by hand from the definition: every JSON record counts once
  * and an object member is one record with its value; XML elements, texts and comments count,
- * attributes do not. The fragment has five counted JSON records
- * ({@code {"x":[true,null],"y":{}}}: the object, {@code x}, {@code true}, {@code null}, {@code y})
- * and four counted XML records ({@code <i q="v"><j>z</j><!--k--></i>}: {@code i}, {@code j},
- * {@code z}, the comment). An XML import may bring a comment before its root element, which is
- * one more top-level record of the import; the first-child cases also run with such a comment and
- * then have five. The whole document is also checked against
- * {@link io.sirix.counts.CountOracle}, which reads no stored count.
+ * attributes do not. The fragment has five counted JSON records ({@code {"x":[true,null],"y":{}}}:
+ * the object, {@code x}, {@code true}, {@code null}, {@code y}) and four counted XML records
+ * ({@code <i q="v"><j>z</j><!--k--></i>}: {@code i}, {@code j}, {@code z}, the comment). An XML
+ * import may bring a comment before its root element, which is one more top-level record of the
+ * import; the first-child cases also run with such a comment and then have five. The whole document
+ * is also checked against {@link io.sirix.counts.CountOracle}, which reads no stored count.
  *
  * <p>
  * An XML text may also start with comments and processing instructions, as files with a licence
@@ -96,10 +97,9 @@ final class SubtreeImportPositionCountTest {
       final Position position, final int maxNodes, final boolean leadingComment) throws Exception {
     CountSeam.requireDiagnostics("TXN-901");
     final boolean json = model == CountModel.JSON;
-    final String context = model + " " + settings + " " + position + " maxNodes=" + maxNodes
-        + (leadingComment
-            ? " with a leading comment"
-            : "");
+    final String context = model + " " + settings + " " + position + " maxNodes=" + maxNodes + (leadingComment
+        ? " with a leading comment"
+        : "");
     final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
 
     // JSON: seven records, the anchor [2,3] holds two. XML: six records, the anchor <b> holds one.
@@ -209,8 +209,7 @@ final class SubtreeImportPositionCountTest {
   /** Imports {@code document} into a new resource and returns the document root's stored hash. */
   private long importedRootHash(final CountModel.Settings settings, final int maxNodes, final String document,
       final long records, final String context) throws Exception {
-    final Path database =
-        CountModel.XML.create(Files.createTempDirectory(temporary, "lead"), settings);
+    final Path database = CountModel.XML.create(Files.createTempDirectory(temporary, "lead"), settings);
     final long hash;
     try (final Database<?> db = CountModel.XML.open(database);
         final ResourceSession<?, ?> session = CountModel.XML.session(db);
@@ -219,6 +218,9 @@ final class SubtreeImportPositionCountTest {
             : session.beginNodeTrx(maxNodes)) {
       CountModel.XML.importAsFirstChild(writer, document);
       final NodeCursor cursor = (NodeCursor) writer;
+      // The import leaves the cursor on its root element, not on the record before it.
+      assertEquals(NodeKind.ELEMENT, cursor.getKind(), context + ": cursor after the import");
+      assertEquals("r", ((XmlNodeReadOnlyTrx) writer).getName().getLocalName(), context + ": cursor after the import");
       cursor.moveToDocumentRoot();
       assertEquals(records, writer.getDescendantCount(), context + ": document root");
       CountModel.XML.assertExact(writer, context + ": writer view");
@@ -231,9 +233,8 @@ final class SubtreeImportPositionCountTest {
     return hash;
   }
 
-  private static void assertCounts(final NodeReadOnlyTrx trx, final long top, final long anchor,
-      final long baseRecords, final long anchorCount, final long fragmentRecords, final Position position,
-      final String context) {
+  private static void assertCounts(final NodeReadOnlyTrx trx, final long top, final long anchor, final long baseRecords,
+      final long anchorCount, final long fragmentRecords, final Position position, final String context) {
     final NodeCursor cursor = (NodeCursor) trx;
     cursor.moveToDocumentRoot();
     assertEquals(baseRecords + fragmentRecords, trx.getDescendantCount(), context + ": document root");
