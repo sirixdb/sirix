@@ -531,7 +531,7 @@ class FailClosedTest(ProofRepository):
 class CommandLineTest(ProofRepository):
     """CONV-308 as a program: it finds its repository, and each run line precedes the run."""
 
-    def test_the_installed_script_proves_in_its_own_repository(self):
+    def install(self):
         scripts = self.repository.root / '.github' / 'scripts'
         scripts.mkdir(parents=True)
         for module in (fail_before, evidence):
@@ -540,10 +540,16 @@ class CommandLineTest(ProofRepository):
         self.repository.commit('install')
         self.repository.git('branch', '-f', 'main', self.repository.head())
         self.fix({'a.BugTest': 'expect: fixed\n'})
-        completed = subprocess.run(
-            [sys.executable, '-B', str(scripts / 'fail_before.py'), '--base', 'main',
+        return scripts / 'fail_before.py'
+
+    def run_installed(self, script):
+        return subprocess.run(
+            [sys.executable, '-B', str(script), '--base', 'main',
              '--manifest', '.github/evidence/fix.json', '--test', ':core:test', 'a.BugTest'],
             capture_output=True, text=True, cwd=str(self.repository.root))
+
+    def test_the_installed_script_proves_in_its_own_repository(self):
+        completed = self.run_installed(self.install())
         self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
         lines = completed.stdout.splitlines()
         self.assertTrue(lines[0].startswith('running '), lines)
@@ -551,6 +557,16 @@ class CommandLineTest(ProofRepository):
         self.assertTrue(any(line.startswith('moving the working tree') for line in lines), lines)
         self.assertEqual('proven', self.entries()['a.BugTest']['verdict'])
 
+    def test_the_restore_command_survives_a_kill_while_the_tree_moves(self):
+        script = self.install()
+        # Killed by the first checkout of the base arm, as an operator's interrupt would.
+        hook = self.repository.root / '.git' / 'hooks' / 'post-checkout'
+        hook.write_text('#!/bin/sh\nkill -9 "$(ps -o ppid= -p "$PPID" | tr -d " ")"\n')
+        hook.chmod(0o755)
+        completed = self.run_installed(script)
+        self.assertEqual(-9, completed.returncode, completed.stdout + completed.stderr)
+        self.assertIn('if this process is killed, restore it with: git checkout -f fix',
+                      completed.stdout)
 
 
 if __name__ == '__main__':
