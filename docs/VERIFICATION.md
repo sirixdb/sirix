@@ -789,6 +789,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
+                           --tests 'io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest' \
                            --tests 'io.sirix.index.projection.*WorkBudgetTest' \
                            --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest'
 # To run all exact-zero allocation forks directly, including the narrow-vector lane (CONV-306):
