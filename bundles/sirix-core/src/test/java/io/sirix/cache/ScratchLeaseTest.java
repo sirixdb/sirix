@@ -3,7 +3,6 @@
  */
 package io.sirix.cache;
 
-import com.sun.management.ThreadMXBean;
 import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.node.SegmentAccess;
@@ -15,7 +14,6 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
-import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -36,7 +34,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Scratch buffers of the frame-slot allocator: one owner for every transient buffer, rounded to a

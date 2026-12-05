@@ -215,8 +215,7 @@ final class HOTCommitAllocationBudgetTest {
         final PageReference dirty = ref(root);
         writer.getLog().put(dirty, PageContainer.getInstance(root, root));
         ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "a clean-root normalization no-op",
-            ITERATIONS, PAIRS,
-            normalizationWorkload(clean, root, writer, scratch));
+            ITERATIONS, PAIRS, normalizationWorkload(clean, root, writer, scratch));
         ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
             "visiting a resident dirty page without folding", ITERATIONS, PAIRS,
             normalizationWorkload(dirty, root, writer, scratch));
@@ -312,7 +311,8 @@ final class HOTCommitAllocationBudgetTest {
   /** The spine-metadata refresh, through the private entry point the route reaches in a commit. */
   // Keep the loop at the observed workload entry: a trivial forwarding lambda can stay in C1.
   private static ZeroAllocationBudget.Workload refreshWorkload(final AbstractHOTIndexWriter<byte[]> indexWriter,
-      final AbstractHOTIndexWriter.LeafNavigationResult route, final HOTIndirectPage parent, final PageReference dirty) {
+      final AbstractHOTIndexWriter.LeafNavigationResult route, final HOTIndirectPage parent,
+      final PageReference dirty) {
     return new ZeroAllocationBudget.Workload() {
       @Override
       public long run(final int operations, final int plantedObjects) {

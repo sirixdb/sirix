@@ -26,11 +26,11 @@ import jdk.jfr.consumer.RecordedMethod;
 import jdk.jfr.consumer.RecordingFile;
 
 /**
- * The instrument every exact-zero allocation budget in this repository is measured on, and the only
- * place its measurement contract lives: CONV-306. A suite hands one measured path to
- * {@link #assertAllocatesNothing}, which refuses a JVM the lane does not describe, warms the path
- * up without reading the counter, then measures N and 2N windows and requires every one of them to
- * read zero, with a single-object and a per-operation control on the same instrument.
+ * The shared instrument implementing CONV-306, which owns the repository's exact-zero allocation
+ * measurement contract. A suite hands one measured path to {@link #assertAllocatesNothing}, which
+ * refuses a JVM the lane does not describe, warms the path up without reading the counter, then
+ * measures N and 2N windows and requires every one of them to read zero, with a single-object and a
+ * per-operation control on the same instrument.
  *
  * <p>
  * The reason a lane exists at all: before HotSpot queues a C2 or JVMCI compilation, the thread that
@@ -242,8 +242,7 @@ public final class ZeroAllocationBudget {
         "CONV-306 clause 1: a drained top-tier lane is for a zero that holds only in top-tier code,"
             + " so it must have a top tier; this JVM has TieredCompilation=" + tiered + " and TieredStopAtLevel="
             + stopAtLevel);
-    assertTrue(Boolean.parseBoolean(tiered),
-        "CONV-306 clause 1: a drained top-tier lane keeps tiered compilation");
+    assertTrue(Boolean.parseBoolean(tiered), "CONV-306 clause 1: a drained top-tier lane keeps tiered compilation");
     final String background = option(vm, "BackgroundCompilation");
     assertFalse(Boolean.parseBoolean(background),
         "CONV-306 clause 1: a drained top-tier lane must compile in the requesting call (-Xbatch), or a request made"
@@ -251,8 +250,8 @@ public final class ZeroAllocationBudget {
   }
 
   /**
-   * Observe the platform's completed compilations rather than estimating readiness from thresholds.
-   * A round exercises normal entries, loop back edges, every control mode and the counter's declaring
+   * Observe the platform's completed compilations rather than estimating readiness from thresholds. A
+   * round exercises normal entries, loop back edges, every control mode and the counter's declaring
    * classes. No allocated-byte counter is read until this precondition succeeds.
    */
   private static void drainTopTier(final String what, final int operations, final Workload workload,
@@ -288,9 +287,10 @@ public final class ZeroAllocationBudget {
           return;
         }
       }
-      fail("CONV-306 clause 1: could not establish "
-          + (compilations.entries.contains(entry) ? "a quiescent top-tier warm-up round" : "completed top-tier entry " + entry)
-          + " for " + what + " within " + MAX_WARMUP_OPERATIONS + " warm-up operations");
+      fail("CONV-306 clause 1: could not establish " + (compilations.entries.contains(entry)
+          ? "a quiescent top-tier warm-up round"
+          : "completed top-tier entry " + entry) + " for " + what + " within " + MAX_WARMUP_OPERATIONS
+          + " warm-up operations");
     } finally {
       Files.deleteIfExists(events);
     }
@@ -305,8 +305,8 @@ public final class ZeroAllocationBudget {
       compiledInRound = false;
     }
 
-    void completed(final String owner, final String method, final int level, final boolean succeeded,
-        final boolean osr, final boolean inRound) {
+    void completed(final String owner, final String method, final int level, final boolean succeeded, final boolean osr,
+        final boolean inRound) {
       if (level != TOP_COMPILATION_TIER || !succeeded) {
         return;
       }

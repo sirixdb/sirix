@@ -44,15 +44,9 @@
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
     favours accumulation only on a CONV-302 improvement verdict.
 - Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
-  allocation budget in the repository: each is measured on one shared instrument, in a JVM whose
-  compilation lane it names and checks — no top tier by default, or a top tier drained during the
-  warm-up where the zero holds only in top-tier code — and asserts every window after a declared
-  warm-up at two sizes, with a single-object and a per-operation control. The requirement carries the
-  separate helper-entry and back-edge drains, including the control modes, and initializes the
-  counter's status-query path without reading allocated bytes. It also carries the
-  inventory of those suites. Budgets with a tolerance, a slope or an arm-to-arm comparison stay
-  outside it. The MEM-102, MEM-301 and FMT-214 evidence entries now name the lane their exact-zero
-  budget is measured in.
+  allocation budget in the repository. That requirement owns the shared instrument's measurement
+  contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and
+  FMT-214 evidence entries now reference the applicable measurement contract.
 
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.

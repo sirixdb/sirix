@@ -254,10 +254,12 @@ nothing, or twice, fails rather than passing on a figure of zero.
 ### Mutation evidence for the instrument
 
 Everything this change adds is test code, and the PR mutation lane mutates only the production
-classes its target list names, so it has nothing to report on this diff. The instrument's own logic
-was mutated by hand instead, each mutant compiled over the suite's classes and the test run below
-rerun against it. Eight of eleven died; the three survivors are recorded here with their reason,
-because all three are guards that another guard of the same clause already catches.
+classes its target list names, so it has nothing to report on this diff. The instrument's earlier
+threshold-derived logic was mutated by hand instead, each mutant compiled over the suite's classes
+and the test run below rerun against it. The outcomes and survivor rationales are recorded below.
+The [observed-compilation repair](2026-12-drained-low-threshold-allocations.md#follow-up-observe-the-compiled-state-instead-of-estimating-it)
+supersedes the threshold calculations and their mutation dispositions (M3–M5), and owns the later
+mutation evidence.
 
 | # | Mutant | Verdict |
 |---|---|---|
@@ -273,5 +275,5 @@ because all three are guards that another guard of the same clause already catch
 | M10 | the per-operation control need only not shrink | **survived**: the plant count is checked first, and every plant allocates the same object, so a control whose figure fails to scale has already failed its count |
 | M11 | a control need not plant exactly what it was asked for | **survived**: the single-object guards catch every wrong count that changes the figures; a workload that reaches this check alone would have to plant correctly in one control and not in another |
 
-The three surviving guards are kept: each states one property of clause 5 or 3 and gives the precise
-failure message for it, and no suite could write a workload that trips one without tripping another.
+The surviving plant/control guards (M8, M10 and M11) are kept: each states one property of clause 5
+or 3 and gives its precise failure message. Their recorded dispositions are in the table above.

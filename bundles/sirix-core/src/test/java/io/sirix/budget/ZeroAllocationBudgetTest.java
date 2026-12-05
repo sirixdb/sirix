@@ -69,7 +69,8 @@ final class ZeroAllocationBudgetTest {
     progress.completed(entry, "run(II)J", 4, true, true, true);
     progress.completed(entry, "prepare(I)V", 4, true, false, true);
     progress.beginRound();
-    assertFalse(progress.ready(entry), "C1, failed compilation, OSR and another method do not establish the workload entry");
+    assertFalse(progress.ready(entry),
+        "C1, failed compilation, OSR and another method do not establish the workload entry");
     progress.completed(entry, "run(II)J", 4, true, false, true);
     assertFalse(progress.ready(entry), "the round that compiles the entry is not quiescent");
     progress.beginRound();

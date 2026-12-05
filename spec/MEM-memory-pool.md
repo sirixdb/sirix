@@ -55,7 +55,7 @@ bytes returned success (MEM-104), and MUST be re-charged before a returned slot 
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `acquireSlot`, `popRecycledSlot`, `releaseSlot`, `acquireVersion`, `validateVersion`
-- **Verified by:** `FrameReuseSyscallFreeTest`: a warmed allocate/release cycle within one class, and a cycle that refills from the class's own recycled set, issue zero `VirtualMemory` calls (recording fake). `FrameReuseAllocationBudgetTest` (CONV-301, and CONV-306's drained top-tier lane for its exact zero): zero bytes per allocate/release and per `readStamp`/`validateStamp`. The CONV-302 comparison of step 1.
+- **Verified by:** `FrameReuseSyscallFreeTest`: a warmed allocate/release cycle within one class, and a cycle that refills from the class's own recycled set, issue zero `VirtualMemory` calls (recording fake). `FrameReuseAllocationBudgetTest`: cycle allocation is bounded by the returned handles and an independent JDK segment control; `readStamp`/`validateStamp` allocate exactly zero under CONV-306's drained top-tier lane. The suite documents its fixture and handle allowance. The CONV-302 comparison of step 1.
 - **Evidence class:** doc-only
 - **Gap/note:** —
 

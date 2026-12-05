@@ -122,9 +122,9 @@ separate from the engine's retained state.
 contracts owned by
 [CONV-306](../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets).
 Run `./gradlew :sirix-query:bitemporalLoaderAllocationTest` for its isolated JVM;
-the normal query test task also invokes it. The suite prints parser-pass and
-interval-window allocation figures, including operation counts for interval
-windows, to the Gradle console.
+the normal query test task also invokes it. The shared instrument prints
+`ZERO_ALLOCATION` lines for both paths, with the lane, window, operation count
+and allocated bytes, followed by their allocation-control figures.
 
 The loader emits `SIRIX_COMMIT` lines with epoch, resource, event count and
 separate apply/commit milliseconds. For E1–E24, `apply_ms` excludes time spent
