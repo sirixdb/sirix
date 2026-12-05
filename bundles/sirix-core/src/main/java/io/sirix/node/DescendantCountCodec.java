@@ -130,7 +130,7 @@ public final class DescendantCountCodec {
     if (width > MAX_WIDTH) {
       throw tooLong();
     }
-    if (width < 1) {
+    if (width <= 0) {
       throw truncated();
     }
     long count = 0;

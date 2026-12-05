@@ -445,7 +445,7 @@ tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.i
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
-tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest"]
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.node.XmlResourceOptionsTest"]
 
 [[association]]
 class = "io.sirix.query.function.FunUtil"
@@ -711,7 +711,7 @@ tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCol
 
 [[association]]
 class = "io.sirix.query.node.XmlStoreOptions"
-tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest"]
+tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlResourceOptionsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest"]
 
 [[association]]
 class = "io.sirix.service.json.replay.JsonReplayGraphValidator"
