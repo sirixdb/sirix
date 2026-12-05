@@ -628,12 +628,12 @@ final class CompactImagePoolTest {
           at);
       assertEquals(evicted, pool.evictedImageBytes(), at);
       assertTrue(pool.slabBytes() <= 3 * UNIT, at);
-      final long pooledLive = guards.entrySet()
-                                    .stream()
-                                    .filter(e -> !e.getKey().scratchBacked()
-                                        && (cached.get(keyOf.getOrDefault(e.getKey(), -1L)) == e.getKey()
-                                            || e.getValue() > 0))
-                                    .count();
+      final long pooledLive =
+          guards.entrySet()
+                .stream()
+                .filter(e -> !e.getKey().scratchBacked()
+                    && (cached.get(keyOf.getOrDefault(e.getKey(), -1L)) == e.getKey() || e.getValue() > 0))
+                .count();
       assertEquals(pooledLive, pool.leasedBlockCount(), at + ": pooled images hold exactly the leased blocks");
     }
     for (final Held release : held) {
