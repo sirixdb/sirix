@@ -1,6 +1,5 @@
 package io.sirix.service.json.serialize;
 
-import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
@@ -39,9 +38,7 @@ final class DiffReadPageCandidates {
   }
 
   static DiffReadCandidates tryBuild(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,
-      final DiffReadWork work) {
-    // A narrow/range scope never walks unrelated pages. On whole-document
-    // reads physical identity works regardless of the resource's hash mode.
+      final DiffReadWork work, final boolean wholeDocument, final boolean withCounts) {
     final StorageEngineReader oldStorage = oldReader.getStorageEngineReader();
     final StorageEngineReader newStorage = newReader.getStorageEngineReader();
     final var oldRoot = oldStorage.getActualRevisionRootPage();
@@ -50,15 +47,26 @@ final class DiffReadPageCandidates {
     if (height != newRoot.getCurrentMaxLevelOfDocumentIndexIndirectPages()) {
       return null;
     }
+    final boolean namesSame = sameReference(oldRoot.getNamePageReference(), newRoot.getNamePageReference());
+    if (sameReference(oldRoot.getIndirectDocumentIndexPageReference(),
+        newRoot.getIndirectDocumentIndexPageReference())) {
+      return namesSame
+          ? new DiffReadCandidates()
+          : null;
+    }
+    if (!wholeDocument) {
+      return null;
+    }
     final DiffReadPageCandidates comparison = new DiffReadPageCandidates(oldStorage, newStorage, work);
     if (!comparison.changedLeaves(oldRoot.getIndirectDocumentIndexPageReference(),
         newRoot.getIndirectDocumentIndexPageReference(), height, 0)) {
       return null;
     }
     if (comparison.dirty.isEmpty()) {
-      return new DiffReadCandidates();
+      return namesSame
+          ? new DiffReadCandidates()
+          : null;
     }
-    final boolean namesSame = sameReference(oldRoot.getNamePageReference(), newRoot.getNamePageReference());
     final LongArrayList keys =
         comparison.dirtyKeys(oldReader.getRevisionNumber(), newReader.getRevisionNumber(), namesSame);
     if (keys.isEmpty()) {
@@ -68,11 +76,10 @@ final class DiffReadPageCandidates {
     // closure. Prefer a direct traversal for dense changes. Without counts,
     // the maximum key is only an upper bound; all candidates below are real
     // or conservatively unresolved endpoint records, not arbitrary empty slots.
-    final boolean counts = newReader.getResourceSession().getResourceConfig().hashType == HashType.ROLLING;
-    final long oldSize = counts
+    final long oldSize = withCounts
         ? documentSize(oldReader, work)
         : oldReader.getMaxNodeKey() + 1;
-    final long newSize = counts
+    final long newSize = withCounts
         ? documentSize(newReader, work)
         : newReader.getMaxNodeKey() + 1;
     if (!comparison.sharedPageEvidence && (long) keys.size() > Math.min(oldSize, newSize) / 4) {

@@ -1,5 +1,7 @@
 package io.sirix.service.json.serialize;
 
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
 
@@ -39,6 +41,7 @@ public final class DiffReadSerializer {
   private final long last;
   private final boolean firstOld;
   private final boolean lastOld;
+  private final boolean hashed;
   private final DiffReadTree tree;
   private final DiffReadDisplay display;
   private final DiffReadJsonWriter writer;
@@ -72,20 +75,25 @@ public final class DiffReadSerializer {
     this.firstOld = firstOld;
     this.lastOld = lastOld;
     this.work = Objects.requireNonNull(work);
+    final ResourceConfiguration config = newReader.getResourceSession().getResourceConfig();
+    hashed = config.hashType != HashType.NONE;
+    final boolean withCounts = countsAvailable(config);
     DiffReadCandidates affected = candidates;
     if (affected == null) {
       work.comparison();
-      if (nodeId == 0 && first < 0) {
-        affected = DiffReadPageCandidates.tryBuild(oldReader, newReader, work);
-      }
+      affected = DiffReadPageCandidates.tryBuild(oldReader, newReader, work, nodeId == 0 && first < 0, withCounts);
     }
     if (affected != null) {
       affected.resolve(oldReader, newReader, work);
     }
-    tree = new DiffReadTree(oldReader, newReader, work, affected, maxLevel, runMin);
+    tree = new DiffReadTree(oldReader, newReader, work, affected, maxLevel, runMin, withCounts);
     tree.build(nodeId, oldSide, first, firstOld, last, lastOld);
     display = new DiffReadDisplay(tree, maxLevel, budget, runMin, work);
     writer = new DiffReadJsonWriter(Objects.requireNonNull(output), pretty);
+  }
+
+  private static boolean countsAvailable(final ResourceConfiguration config) {
+    return config.hashType != HashType.NONE;
   }
 
   public void serialize() {
@@ -153,7 +161,7 @@ public final class DiffReadSerializer {
     }
     writer.field("type", kind.name());
     if (container) {
-      if (hash != 0) {
+      if (tree.withCounts) {
         writer.field("descendantCount", reader.getDescendantCount());
       }
       writer.field("childCount", childCount(reader, key, tree.get(source, CHILD_COUNT)));
@@ -306,7 +314,7 @@ public final class DiffReadSerializer {
     writer.name("totalChangeCounts");
     counts(inserted, updated, deleted, replaced);
     writer.field("grouped", display.grouped);
-    writer.field("hashed", tree.withCounts);
+    writer.field("hashed", hashed);
     writer.endObject();
   }
 
