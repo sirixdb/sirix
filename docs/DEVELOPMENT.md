@@ -357,9 +357,9 @@ the ledger run and the full commit it ran on
 ([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)):
 
 ```bash
-# a command, run in a clean tree at the head; --rerun marks it cheap enough to repeat
+# a command, run in a clean tree at the head; add --rerun when it is cheap enough to repeat
 python3 .github/scripts/evidence_manifest.py record --manifest .github/evidence/<topic>.json \
-  --id core-alloc --rerun -- ./gradlew --no-daemon :sirix-core:zeroAllocationBudgetTest
+  --id core-alloc -- ./gradlew --no-daemon :sirix-core:zeroAllocationBudgetTest
 # a timed run, recorded by its ledger run ID and never run again by the check
 python3 .github/scripts/evidence_manifest.py record-ledger --manifest .github/evidence/<topic>.json \
   --id leaf-gate --run <run ID> --arm candidate --commit <40-hex commit>
