@@ -45,6 +45,16 @@
   pass, as do all 13 Python persisted-hash/rejection cases against the final server jar. The full
   client run passes 371 cases; five authentication-specific cases fail with the local server's
   development-only `auth.mode=none`, so Keycloak-backed coverage remains with the CI lane.
+- Fragment follow-up: CI run 47463623301 rejected the changelog fragment with exit code 2 because
+  both this fix's changelog and lesson fragments were plain prose without required front matter.
+  Application and mutation tests do not consume these files; the fragment check was omitted from
+  local verification. Add `section: Fixed` and `kind: note` respectively, preserving both bodies.
+  The regression acceptance check is
+  `python3 .github/scripts/changelog_fragments.py check --base-sha 01680c31aa1be8805e71aeb3b1509a0706ccef9c`:
+  it reproduces the reported failure before the correction and must pass afterward. Existing
+  `ParseFragment.test_missing_front_matter_is_rejected` covers the rejection contract; the
+  fragment suite also covers collection into changelog sections and lesson notes. Validate both
+  fragment directories, since the first invalid file masks later failures.
 - Vision check: preserves the specified single hash-kind domain and tests persisted behavior without
   changing defaults, storage format or node-maintenance behavior.
 - Lesson: [fragment](../lessons.d/hash-kind-ci-contracts.md); collected into
