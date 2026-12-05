@@ -18,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +33,7 @@ import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -148,9 +150,19 @@ abstract class CoreDiffReadFixture {
    */
   CoreDiffRead.Response read(final String resource, final int oldRevision, final int newRevision,
       final CoreDiffRead.Request request) {
-    final CoreDiffRead.Response response = call(resource, oldRevision, newRevision, request);
-    final CoreDiffRead.Observed work = response.work();
-    assertTrue(work.reads() > 0, "inactive record counter");
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession(resource);
+        var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
+        var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
+      final CoreDiffRead.Response response = CoreDiffRead.serialize(oldReader, newReader, "db", resource, request);
+      assertAccounting(response.work());
+      assertTrue(response.work().reads() > 0, "inactive record counter");
+      return response;
+    }
+  }
+
+  static void assertAccounting(final CoreDiffRead.Observed work) {
+    assertEquals(work.reads(), work.reportedReads(), "observer total must equal independent cursor positionings");
     assertEquals(0, work.unattributed(), "every positioning carries its real purpose");
     long attributed = 0;
     for (final Map.Entry<CoreDiffRead.Purpose, Map<Long, Long>> purpose : work.byPurpose().entrySet()) {
@@ -160,18 +172,6 @@ abstract class CoreDiffReadFixture {
       }
     }
     assertEquals(work.reads(), attributed, "the purposes partition every record read");
-    return response;
-  }
-
-  /** Serializes one request without the reconciliation, for cancelled and refused calls. */
-  CoreDiffRead.Response call(final String resource, final int oldRevision, final int newRevision,
-      final CoreDiffRead.Request request) {
-    try (var database = Databases.openJsonDatabase(databasePath());
-        var session = database.beginResourceSession(resource);
-        var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
-        var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
-      return CoreDiffRead.serialize(oldReader, newReader, "db", resource, request);
-    }
   }
 
   /**
@@ -185,6 +185,7 @@ abstract class CoreDiffReadFixture {
         var oldReader = session.beginNodeReadOnlyTrx(oldRevision);
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
       final CoreDiffRead.Attempt attempt = CoreDiffRead.attempt(oldReader, newReader, "db", resource, request);
+      assertAccounting(attempt.response().work());
       // The caller owns both readers: a cancelled call leaves them usable until it closes them.
       assertTrue(oldReader.moveToDocumentRoot());
       assertTrue(newReader.moveToDocumentRoot());
@@ -232,7 +233,9 @@ abstract class CoreDiffReadFixture {
   }
 
   static long key(final JsonObject record) {
-    return meta(record).get("nodeKey").getAsLong();
+    final BigDecimal key = numeric(meta(record).get("nodeKey"), "nodeKey");
+    assertTrue(key.stripTrailingZeros().scale() <= 0, "nodeKey must be integral: " + key);
+    return assertDoesNotThrow(key::longValueExact, "nodeKey must fit a long");
   }
 
   static String change(final JsonObject record) {
@@ -288,14 +291,41 @@ abstract class CoreDiffReadFixture {
       switch (expected) {
         case null -> assertEquals(JsonNull.INSTANCE, actual, name);
         case Number number -> {
-          assertTrue(actual.isJsonPrimitive() && actual.getAsJsonPrimitive().isNumber(),
-              name + " must be a number: " + actual);
-          assertEquals(number.longValue(), actual.getAsLong(), name);
+          assertNumber(new BigDecimal(number.toString()), actual, name);
         }
         case Boolean flag -> assertEquals(new JsonPrimitive(flag), actual, name);
         case String text -> assertEquals(new JsonPrimitive(text), actual, name);
+        case JsonElement element -> assertJson(element, actual, name);
         default -> assertEquals(expected, actual, name);
       }
+    }
+  }
+
+  private static BigDecimal numeric(final JsonElement actual, final String name) {
+    assertTrue(actual != null && actual.isJsonPrimitive() && actual.getAsJsonPrimitive().isNumber(),
+        name + " must be a number: " + actual);
+    return actual.getAsBigDecimal();
+  }
+
+  private static void assertNumber(final BigDecimal expected, final JsonElement actual, final String name) {
+    final BigDecimal number = numeric(actual, name);
+    if (expected.stripTrailingZeros().scale() <= 0) {
+      assertTrue(number.stripTrailingZeros().scale() <= 0, name + " must be integral: " + actual);
+    }
+    assertEquals(0, expected.compareTo(number), name);
+  }
+
+  private static void assertJson(final JsonElement expected, final JsonElement actual, final String name) {
+    if (expected.isJsonPrimitive() && expected.getAsJsonPrimitive().isNumber()) {
+      assertNumber(expected.getAsBigDecimal(), actual, name);
+    } else if (expected.isJsonObject()) {
+      assertTrue(actual.isJsonObject(), name);
+      assertEquals(expected.getAsJsonObject().keySet(), actual.getAsJsonObject().keySet(), name);
+      for (final Map.Entry<String, JsonElement> field : expected.getAsJsonObject().entrySet()) {
+        assertJson(field.getValue(), actual.getAsJsonObject().get(field.getKey()), name + "." + field.getKey());
+      }
+    } else {
+      assertEquals(expected, actual, name);
     }
   }
 

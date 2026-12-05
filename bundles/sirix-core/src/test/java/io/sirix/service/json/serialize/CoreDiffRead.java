@@ -154,8 +154,8 @@ final class CoreDiffRead {
 
   /** What the observer saw during one call. */
   record Observed(Map<Purpose, Map<Long, Long>> byPurpose, Map<Long, Long> positions, long unattributed,
-      List<Integer> absentOperations, int comparisons) {
-    long reads() {
+      List<Integer> absentOperations, int comparisons, long reads) {
+    long reportedReads() {
       long total = 0;
       for (final long count : positions.values()) {
         total += count;
@@ -234,19 +234,35 @@ final class CoreDiffRead {
       return null;
     }
 
-    long total() {
-      long reads = 0;
-      for (final long count : positions.values()) {
-        reads += count;
-      }
-      return reads;
-    }
-
-    Observed observed() {
+    Observed observed(final long reads) {
       final Map<Purpose, Map<Long, Long>> copy = new EnumMap<>(Purpose.class);
       byPurpose.forEach((purpose, counts) -> copy.put(purpose, Map.copyOf(counts)));
       return new Observed(Collections.unmodifiableMap(copy), Map.copyOf(positions), unattributed, List.copyOf(absent),
-          comparisons);
+          comparisons, reads);
+    }
+  }
+
+  static final class CursorReads {
+    private long reads;
+
+    long total() {
+      return reads;
+    }
+
+    JsonNodeReadOnlyTrx wrap(final JsonNodeReadOnlyTrx reader) {
+      return (JsonNodeReadOnlyTrx) Proxy.newProxyInstance(JsonNodeReadOnlyTrx.class.getClassLoader(),
+          new Class<?>[] {JsonNodeReadOnlyTrx.class}, (proxy, method, arguments) -> {
+            final Object result;
+            try {
+              result = method.invoke(reader, arguments);
+            } catch (final InvocationTargetException invoked) {
+              throw invoked.getCause();
+            }
+            if (method.getName().startsWith("moveTo") && Boolean.TRUE.equals(result)) {
+              reads++;
+            }
+            return result;
+          });
     }
   }
 
@@ -267,10 +283,13 @@ final class CoreDiffRead {
     final Recorder recorder = new Recorder();
     final Object observer =
         Proxy.newProxyInstance(observerType.getClassLoader(), new Class<?>[] {observerType}, recorder);
+    final CursorReads cursorReads = new CursorReads();
+    final JsonNodeReadOnlyTrx countedOld = cursorReads.wrap(oldReader);
+    final JsonNodeReadOnlyTrx countedNew = cursorReads.wrap(newReader);
     final long limit = request.cancelAfterReads;
     final BooleanSupplier cancelled = limit < 0
         ? () -> false
-        : () -> recorder.total() >= limit;
+        : () -> cursorReads.total() >= limit;
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     RuntimeException thrown = null;
     try {
@@ -278,7 +297,7 @@ final class CoreDiffRead {
       final Class<?>[] types = {JsonNodeReadOnlyTrx.class, JsonNodeReadOnlyTrx.class, String.class, String.class,
           long.class, boolean.class, long.class, boolean.class, long.class, boolean.class, long.class, int.class,
           int.class, boolean.class, OutputStream.class, work};
-      final Object[] arguments = {oldReader, newReader, database, resource, request.nodeId, request.oldSide,
+      final Object[] arguments = {countedOld, countedNew, database, resource, request.nodeId, request.oldSide,
           request.first, request.firstOld, request.last, request.lastOld, request.maxLevel, request.budget,
           request.runMin, request.pretty, output, counters};
       final Object serializer;
@@ -303,7 +322,8 @@ final class CoreDiffRead {
     } catch (final ReflectiveOperationException broken) {
       thrown = new IllegalStateException("the core diff-read boundary does not match its contract", broken);
     }
-    return new Attempt(new Response(output.toString(StandardCharsets.UTF_8), recorder.observed()), thrown);
+    return new Attempt(new Response(output.toString(StandardCharsets.UTF_8), recorder.observed(cursorReads.total())),
+        thrown);
   }
 
   private static RuntimeException rethrow(final Throwable cause) {

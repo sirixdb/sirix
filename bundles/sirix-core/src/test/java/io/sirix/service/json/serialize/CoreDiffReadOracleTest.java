@@ -1,0 +1,111 @@
+package io.sirix.service.json.serialize;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.sirix.access.Databases;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
+  @Test
+  void integralFieldsRejectFractionsWithoutRounding() {
+    for (final String field : List.of("value", "oldValue", "nodeKey", "oldParentKey", "oldLeftSiblingKey", "replacedBy",
+        "replaces", "size", "oldSize", "descs", "mods", "changes", "childCount", "oldChildCount", "groupFirst",
+        "groupLast", "groupedChanges", "runLength", "runFirstKey", "runLastKey", "version", "old-revision",
+        "new-revision", "totalChanges")) {
+      for (final String wrong : List.of("9.9", "9.0000000000000000001", "18446744073709551625")) {
+        final JsonObject object = JsonParser.parseString("{\"" + field + "\":" + wrong + "}").getAsJsonObject();
+        assertThrows(AssertionError.class, () -> assertFields(object, field, 9), field + "=" + wrong);
+      }
+      assertFields(JsonParser.parseString("{\"" + field + "\":9e0}").getAsJsonObject(), field, 9);
+    }
+  }
+
+  @Test
+  void fractionalAndLargeNumbersCompareExactly() {
+    final BigDecimal fraction = new BigDecimal("9.1234567890123456789");
+    final JsonObject object =
+        JsonParser.parseString("{\"value\":9.1234567890123456789,\"nodeKey\":9007199254740993}").getAsJsonObject();
+    assertFields(object, "value", fraction, "nodeKey", 9007199254740993L);
+    assertThrows(AssertionError.class, () -> assertFields(object, "value", new BigDecimal("9.1234567890123456788")));
+    assertThrows(AssertionError.class, () -> assertFields(object, "nodeKey", 9007199254740992L));
+    final JsonObject record = new JsonObject();
+    record.add("metadata", object);
+    assertEquals(9007199254740993L, key(record));
+    for (final String wrong : List.of("9.9", "9.0000000000000000001", "9223372036854775808", "\"9\"")) {
+      final JsonObject invalid = JsonParser.parseString("{\"metadata\":{\"nodeKey\":" + wrong + "}}").getAsJsonObject();
+      assertThrows(AssertionError.class, () -> key(invalid));
+    }
+  }
+
+  @Test
+  void nestedNumericContractsRejectFractionalCountsAndBounds() {
+    final JsonObject object = JsonParser
+                                        .parseString("{\"totalChangeCounts\":{\"inserted\":1.0000000000000000001,"
+                                            + "\"updated\":0,\"deleted\":0,\"replaced\":0}}")
+                                        .getAsJsonObject();
+    assertThrows(AssertionError.class, () -> assertFields(object, "totalChangeCounts", counts(1, 0, 0, 0)));
+    final JsonObject range = childRange(9, "old", 10, "new");
+    range.addProperty("firstChildKey", new BigDecimal("9.0000000000000000001"));
+    final JsonObject ranged = new JsonObject();
+    ranged.add("childRange", range);
+    assertThrows(AssertionError.class, () -> assertFields(ranged, "childRange", childRange(9, "old", 10, "new")));
+  }
+
+  @Test
+  void accountingRejectsMissingAndDuplicateObserverEvents() {
+    for (final long reported : new long[] {1, 3}) {
+      final Map<Long, Long> positions = Map.of(7L, reported);
+      final CoreDiffRead.Observed work = new CoreDiffRead.Observed(
+          Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions), positions, 0, List.of(), 0, 2);
+      assertThrows(AssertionError.class, () -> assertAccounting(work));
+    }
+    final Map<Long, Long> positions = Map.of(7L, 2L);
+    assertAccounting(new CoreDiffRead.Observed(Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions), positions, 0,
+        List.of(), 0, 2));
+  }
+
+  @Test
+  void cursorCounterDelegatesEveryMovementAndCountsOnlySuccesses() {
+    history("moves", HashType.NONE, true, "[0,[1]]", writer -> writer.commit());
+    final long zero = childList("moves", 1, childList("moves", 1, 0).getFirst()).getFirst();
+    final CoreDiffRead.CursorReads reads = new CoreDiffRead.CursorReads();
+    long successful = 0;
+    final List<Predicate<JsonNodeReadOnlyTrx>> movements = List.of(JsonNodeReadOnlyTrx::moveToDocumentRoot,
+        JsonNodeReadOnlyTrx::moveToFirstChild, JsonNodeReadOnlyTrx::moveToFirstChild,
+        JsonNodeReadOnlyTrx::moveToRightSibling, JsonNodeReadOnlyTrx::moveToFirstChild,
+        JsonNodeReadOnlyTrx::moveToParent, JsonNodeReadOnlyTrx::moveToLastChild, JsonNodeReadOnlyTrx::moveToPrevious,
+        reader -> reader.moveTo(zero), JsonNodeReadOnlyTrx::moveToNext, JsonNodeReadOnlyTrx::moveToNextFollowing,
+        reader -> reader.moveTo(zero), JsonNodeReadOnlyTrx::moveToNextFollowing, JsonNodeReadOnlyTrx::moveToLeftSibling,
+        JsonNodeReadOnlyTrx::moveToParent, JsonNodeReadOnlyTrx::moveToDocumentRoot,
+        reader -> reader.moveTo(Long.MAX_VALUE), JsonNodeReadOnlyTrx::moveToParent);
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession("moves")) {
+      for (final int revision : new int[] {1, 2}) {
+        try (var reader = session.beginNodeReadOnlyTrx(revision);
+            var reference = session.beginNodeReadOnlyTrx(revision)) {
+          final var counted = reads.wrap(reader);
+          for (final Predicate<JsonNodeReadOnlyTrx> movement : movements) {
+            final boolean moved = movement.test(reference);
+            assertEquals(moved, movement.test(counted));
+            assertEquals(reference.getNodeKey(), counted.getNodeKey());
+            assertEquals(reference.getKind(), counted.getKind());
+            if (moved) {
+              successful++;
+            }
+            assertEquals(successful, reads.total());
+          }
+        }
+      }
+    }
+  }
+}
