@@ -364,13 +364,14 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode
   }
 
   /**
-   * Serialize with the count field, as on a resource that stores descendant counts (the default). A
-   * page serializes through {@link #serializeToHeap(MemorySegment, long, boolean)} with its
-   * resource's setting.
+   * Refused: a counted record's image depends on the resource's {@code descendantCounts} setting
+   * (FMT-501), which this form does not carry. A page serializes through
+   * {@link #serializeToHeap(MemorySegment, long, boolean)} with its resource's setting.
    */
   @Override
   public int serializeToHeap(final MemorySegment target, final long offset) {
-    return serializeToHeap(target, offset, true);
+    throw new UnsupportedOperationException(
+        "A counted record's image needs the resource's descendantCounts setting: use the three-argument form");
   }
 
   @Override
