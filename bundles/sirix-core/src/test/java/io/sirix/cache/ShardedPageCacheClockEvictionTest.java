@@ -157,6 +157,24 @@ final class ShardedPageCacheClockEvictionTest {
   }
 
   @Test
+  @DisplayName("MEM-202: byte relief leaves the cache's eviction open to other threads")
+  void byteReliefReleasesTheEvictionLock() throws Exception {
+    final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(NO_CAP);
+    final ClockPage[] pages = fill(cache, 2);
+    cool(pages);
+    assertEquals(PAGE_BYTES, cache.evictBytesUnderPressure(PAGE_BYTES));
+
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      final Future<Long> elsewhere = executor.submit(() -> cache.evictBytesUnderPressure(PAGE_BYTES));
+      assertEquals(PAGE_BYTES, elsewhere.get(10, TimeUnit.SECONDS));
+    } finally {
+      executor.shutdownNow();
+    }
+    assertEquals(2, closed(pages));
+  }
+
+  @Test
   @DisplayName("MEM-202: byte relief continues where the previous relief stopped")
   void byteReliefContinuesFromTheClockHand() {
     final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(NO_CAP);

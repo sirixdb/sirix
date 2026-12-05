@@ -84,7 +84,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private Iterator<PageReference> clockHand;
   private final RetirementFailures clockFailures = new RetirementFailures();
   private long clockFreedBytes;
-  private boolean clockEvicted;
   private boolean clockProgress;
   private boolean clockIgnoresHotBits;
   private final long maxWeightBytes;
@@ -1357,7 +1356,8 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * <ul>
    * <li><b>Over the cap (&lt; 110% of it):</b> non-blocking {@code tryLock}; a recently used page
    * keeps its second chance. A put that finds another thread evicting leaves the excess to that
-   * thread, which evicts down to the cap and looks again after it has released the lock.</li>
+   * thread, which evicts down to the cap; excess that arrives as that thread finishes goes with the
+   * next put or the next pass of the {@link ClockSweeper}.</li>
    * <li><b>Severe (&ge; 110% of the cap):</b> blocking {@code lock}, and the hot bit is ignored: at
    * high concurrency the bit gets re-set between visits, and eviction that waits for it never catches
    * up.</li>
@@ -1375,21 +1375,10 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     if (maxWeightBytes <= 0) {
       return;
     }
-    while (evictOverTheCap()) {
-      // A put that found the lock taken left its excess behind: look again.
-    }
-  }
 
-  /**
-   * One round of {@link #evictIfOverBudget}.
-   *
-   * @return whether a page was evicted; when none was, what is left is guarded, or another thread is
-   *         evicting down to the cap
-   */
-  private boolean evictOverTheCap() {
     final long currentWeight = currentWeightBytes.get();
     if (currentWeight <= maxWeightBytes) {
-      return false;
+      return;
     }
 
     // 10% over-budget threshold matches the retry budget we allow the allocator
@@ -1399,14 +1388,12 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     if (severe) {
       evictionLock.lock();
     } else if (!evictionLock.tryLock()) {
-      return false; // The thread holding the lock evicts down to the cap.
+      return; // The thread holding the lock evicts down to the cap.
     }
 
-    final boolean evicted;
     final Throwable failure;
     try {
       evictInClockOrder(Long.MAX_VALUE, maxWeightBytes, severe);
-      evicted = clockEvicted;
       failure = clockFailures.take();
 
       // If we still exceed budget and diagnostics enabled, log a small sample of guarded pages.
@@ -1417,7 +1404,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       evictionLock.unlock();
     }
     logEvictionRetirementFailure("evictIfOverBudget", failure);
-    return evicted;
   }
 
   /**
@@ -1451,8 +1437,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   /**
    * Evict unguarded pages from the clock hand on, until the native memory they retain covers
    * {@code bytes} or the cache weighs no more than {@code weightFloor}. The caller holds the eviction
-   * lock, reads {@link #clockEvicted} and takes what {@link #clockFailures} retained before releasing
-   * it.
+   * lock and takes what {@link #clockFailures} retained before releasing it.
    *
    * <p>
    * The hand stays where the previous eviction stopped, so successive evictions walk the whole cache
@@ -1468,7 +1453,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    */
   private long evictInClockOrder(final long bytes, final long weightFloor, final boolean ignoreHotBits) {
     clockIgnoresHotBits = ignoreHotBits;
-    clockEvicted = false;
     clockProgress = false;
     // Keys, not entries: an entry iterator allocates a snapshot entry for every step.
     Iterator<PageReference> hand = clockHand;
@@ -1513,7 +1497,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
     // Read before the page is retired: a closed page retains nothing.
     clockFreedBytes = page.getActualMemorySize();
-    clockEvicted = true;
     retireAndUnchargeEvictedPage(reference, page, clockFailures);
     return null;
   }
