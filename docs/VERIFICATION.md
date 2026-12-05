@@ -646,6 +646,40 @@ python3 -B -m unittest discover -s .github/scripts/tests -p 'test_private_text_g
 python3 .github/scripts/private_text_gate.py check --base-sha "$(git rev-parse origin/main)"
 ```
 
+## Evidence manifest
+
+`Evidence manifest` in [gradle.yml](../.github/workflows/gradle.yml) binds evidence that is not a
+CI check to the commit it was produced on. A pull request may carry manifests under
+`.github/evidence/`: JSON files whose entries each name a command (with its exit status), a timed
+run of the results ledger, or a fail-before proof, and the full commit it ran on. The job judges
+the manifests the pull request adds or changes against the pull request's **head** (not the merge
+revision): an entry is fresh when it was produced on the head, or on a commit that differs from it
+only in neutral paths - `docs/`, `changelog.d/`, `.github/evidence/`, Markdown outside source
+trees, and Java or Python files whose tokens without comments are unchanged. Anything else makes
+the entry stale and the job red, naming every path that is not neutral. A pull request without a
+manifest passes.
+
+[`evidence_manifest.py`](../.github/scripts/evidence_manifest.py) implements
+[CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check), and
+[`fail_before.py`](../.github/scripts/fail_before.py) implements
+[CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof): a named regression
+test must pass at the head and fail at the merge base with only the head's test sources applied, and
+a run that leaves no JUnit results (a compile failure, a filter that matches nothing) is no
+failure. The job executes nothing from a manifest; cheap commands are re-run by `check --rerun` on
+the operator's machine, and timed runs are never re-run, only compared by commit and, where the
+ledger is readable, against its run row. Both scripts fail closed (exit 2) on input they cannot
+judge. Their tests run in the `Python mutation tooling` lane, and both are mutation-tested with
+mutmut; the record is
+[`MUTATION_DISPOSITIONS_EVIDENCE.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md).
+The workflow for contributors is in
+[DEVELOPMENT.md](DEVELOPMENT.md#evidence-that-is-not-a-ci-check). Locally:
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_evidence_manifest.py'
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_fail_before.py'
+python3 .github/scripts/evidence_manifest.py check --base-sha "$(git rev-parse origin/main)"
+```
+
 ## HOT leaf encoding release acceptance
 
 Use the [paired read and allocation gate](../bundles/sirix-benchmarks/scripts/HOT_LEAF_CODEC_GATE.md)
