@@ -2746,10 +2746,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (singleFragmentFastPath) {
       // The only site that loads lazily. One fragment, so no combine will consume this page whole,
       // and a point lookup wants exactly one of its records — see getRecordPage(IndexLogKey,
-      // boolean). The loader runs on this thread inside the cache's compute, so a page another
-      // thread is already loading is never loaded twice with two different policies: whoever wins
-      // the compute decides, and the loser reads whatever that produced. Both answers are correct;
-      // they differ only in when the records get expanded.
+      // boolean). The loader runs on this thread under the cache's load lock for the key, so a
+      // page another thread is already loading is never loaded twice with two different policies:
+      // whoever wins the lock decides, and the loser reads whatever that produced. Both answers are
+      // correct; they differ only in when the records get expanded.
       KeyValueLeafPage page =
           resourceBufferManager.getRecordPageCache()
                                .getOrLoadAndGuard(pageReferenceToRecordPage, pointLookup

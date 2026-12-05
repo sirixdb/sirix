@@ -122,19 +122,32 @@ guide has always asked for remains a safe setting for the server.
 
 ## 4. Cache budgets
 
-Sirix's `BufferManager` is a multi-tier cache. The defaults are computed as
-fractions of the **effective process allocator allowance**, or fixed entry counts,
-and can be overridden via startup system properties.
+Sirix's `BufferManager` is a multi-tier cache. The caches that hold page frames share
+one budget, the frame budget of the **effective process allocator allowance**; the
+metadata caches have fixed entry counts. Startup system properties change both.
 
 | Cache | Default | Property | Purpose |
 |---|---|---|---|
-| `RecordPageCache` | 50% of budget | `sirix.cache.recordPage` | Most-recent record-page versions — primary data cache |
-| `RecordPageFragmentCache` | 18.75% of budget | `sirix.cache.recordPageFragment` | Older revision fragments needed to reconstruct historical records |
+| `RecordPageCache` | no cap: shares the frame budget | `sirix.cache.recordPage` | Most-recent record-page versions — primary data cache |
+| `RecordPageFragmentCache` | no cap: shares the frame budget | `sirix.cache.recordPageFragment` | Older revision fragments needed to reconstruct historical records |
 | `PageCache` | 50,000 entries | `sirix.cache.page.max.entries` | Metadata pages, not records; count cap rather than a heap byte limit |
 | `RevisionRootPageCache` | 20,000 entries | `sirix.cache.revisionRoot.max.entries` | Revision root pointers |
 | `HOTLookupCache` | [Budget-derived and heap-share bounded](HOT_INDEX_SPECIFICATION.md#61-behaviour) | `sirix.hotLookupCache.maxEntries` | Memoized committed-revision point lookups (`0` disables) |
 | `NamesCache` | 500 entries (fixed) | — | Interned QName / property-name strings |
 | `PathSummaryCache` | 20 entries (fixed) | — | Per-resource path-summary readers |
+
+The record-page cache, the record-fragment cache and the HOT leaf caches (complete leaves and the
+native half of the leaf-fragment cache) hold allocator frames and have no cap of their own. Together
+they may fill the frame budget, which is the allocator allowance less the execution floor and the
+oversized headroom (13 GiB of the default 16 GiB), in whatever proportion the workload reads. When
+the allocator refuses a request, the caches evict unguarded pages in a fixed order: combined record
+pages first, then HOT leaves, then the fragments of both kinds in proportion to what each holds.
+They evict only what the request is short of, rounded up to 2 MiB, so a cache is never emptied by a
+quarter because another one grew. `sirix.cache.recordPage` and `sirix.cache.recordPageFragment` are
+optional maximum caps: set one to keep its cache below a size whatever the others need. Setting
+`sirix.cache.recordPage` also caps the HOT caches, at a quarter of it. The
+[memory-pool specification](../spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)
+owns these rules.
 
 The budget is not the caches' alone. Transient buffers (reads, serialization, commits, imports) and the
 working memory of grouped scans (their group tables) are borrowed from the same allocator and counted by the
@@ -172,7 +185,7 @@ takes precedence over the constructor estimate. The default remains 50,000 entri
 explicit entry count fails rather than silently restoring the default. Estimates that would exceed
 2,147,483,647 entries also fail; use the explicit entry cap instead.
 
-Set byte counts for record caches and entry counts for metadata:
+To cap a record cache, set a byte count; metadata takes entry counts:
 
 ```
 -Dsirix.cache.recordPage=8589934592   # 8 GB
@@ -184,10 +197,12 @@ Initial sizing log line (look for it in startup output):
 
 ```
 INFO  io.sirix.access.Databases - Initializing global BufferManager with effective allocator allowance: 17179869184 bytes
-INFO  io.sirix.access.Databases -   - RecordPageCache: 8589934592 bytes (8192 MB) (default: 50% of budget)
-INFO  io.sirix.access.Databases -   - RecordPageFragmentCache: 3221225472 bytes (3072 MB) (default: 18.75% of budget)
+INFO  io.sirix.access.Databases -   - RecordPageCache: no cap (shares the allocator's frame budget)
+INFO  io.sirix.access.Databases -   - RecordPageFragmentCache: no cap (shares the allocator's frame budget)
 INFO  io.sirix.cache.PageCache - PageCache created with maxEntries: 50000
 ```
+
+A cache with a cap reports it instead, as `8589934592 bytes (8192 MB) (user-configured)`.
 
 Arena lifetime is also a startup policy: HotSpot uses `shared` (explicit close); native images
 use `auto` (GC reclamation, for Vector API compatibility). `sirix.arena.strategy=global` and
@@ -293,9 +308,9 @@ embedders can wire the same gauges into their own registry by implementing
 | `sirix_active_node_read_write_transactions` | gauge | `TransactionMetrics` |
 | `sirix_node_read_only_transactions_opened_total` | counter | `TransactionMetrics` |
 | `sirix_node_read_write_transactions_opened_total` | counter | `TransactionMetrics` |
-| `sirix_record_page_cache_size_bytes` / `_max_bytes` | gauge | `BufferManagerImpl` |
-| `sirix_record_page_fragment_cache_size_bytes` / `_max_bytes` | gauge | `BufferManagerImpl` |
-| `sirix_hot_leaf_page_cache_size_bytes` / `_max_bytes` | gauge | `BufferManagerImpl` |
+| `sirix_record_page_cache_size_bytes` / `_max_bytes` | gauge | `BufferManagerImpl`; `_max_bytes` is the cap, `0` while the cache has none (§ 4) |
+| `sirix_record_page_fragment_cache_size_bytes` / `_max_bytes` | gauge | `BufferManagerImpl`; `_max_bytes` as above |
+| `sirix_hot_leaf_page_cache_size_bytes` / `_max_bytes` | gauge | `BufferManagerImpl`; `_max_bytes` as above |
 | `sirix_allocator_physical_memory_bytes` | gauge | the active allocator (`Allocators.getInstance()`) |
 | `sirix_allocator_scratch_lent_bytes` / `_idle_bytes` | gauge | `ScratchStats`: scratch buffers lent now / kept resident for the next borrow |
 | `sirix_allocator_scratch_requested_bytes_total` / `_rounded_bytes_total` | gauge (cumulative total) | `ScratchStats`: bytes borrows asked for / were served with |
@@ -481,8 +496,8 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 | `IllegalAccessError` on startup | mandatory JVM flags (§ 2). |
 | `unsupported format version` on resource open | check the [format baseline](../spec/FMT-disk-format.md#fmt-401--10-format-baseline) for the version named in the error. |
 | `OutOfMemoryError: Direct buffer memory` | raise `-XX:MaxDirectMemorySize` (§ 3). |
-| `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR shrink record-page cache (§ 4). |
-| Page cache hit rate < 50 % | look at the working-set size in the startup log; raise `sirix.cache.recordPage`. |
+| `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR cap the record-page cache (§ 4). |
+| Page cache hit rate < 50 % | compare the working set with the frame budget (§ 4); raise `sirix.allocator.maxSize`, and raise or remove a `sirix.cache.recordPage` cap if one is set. |
 | Long GC pauses | confirm ZGC is engaged (`-Xlog:gc*=info`); avoid G1 on heaps > 8 GB. |
 | Slow LZ77 decompression | confirm `libsirix_lz77.so` extracted (look for `SirixLZ77NativeDecoder loaded` at INFO). |
 | `No read-write transaction available` (5s timeout) | another writer is open on this resource session — close it first (§ 10.1). |

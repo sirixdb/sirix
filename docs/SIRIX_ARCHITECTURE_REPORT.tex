@@ -2218,8 +2218,8 @@ override precedence are owned by \code{docs/operations.md}, section 4 (Cache bud
 \dcap{The buffer pool: what is cached, and roughly how much}
 \begin{diagramS}
 cache                        holds                                             rough share / cap
-  record-page cache          KeyValueLeafPages (the primary data)              ~50 % of budget
-  record-page-fragment cache single fragments, for sliding-snapshot rebuild    ~18.75 %
+  record-page cache          KeyValueLeafPages (the primary data)              shared frame budget
+  record-page-fragment cache single fragments, for sliding-snapshot rebuild    shared frame budget
   page cache (Caffeine)      metadata pages: uber, revision-root, indirect, …   entry cap; see owner
   revision-root cache        RevisionRootPage by (resource, revision)           entry cap; see owner
   index-node cache           secondary-index tree nodes                         50 000 entries
@@ -2233,8 +2233,8 @@ cache                        holds                                             r
   c/.style={draw=slate!55,fill=layerbg,rounded corners=2pt,minimum width=2.8cm,minimum height=0.75cm,align=center},
   sw/.style={draw=ember!70!black,fill=ember!10,rounded corners=2pt,align=center}]
   \node[font=\bfseries\color{ember}] at (3.4,2.55) {JVM-wide buffer pool};
-  \node[c] (rp) at (0,1.55)   {record-page\\$\sim$50\%};
-  \node[c] (fr) at (3.4,1.55) {fragment\\$\sim$19\%};
+  \node[c] (rp) at (0,1.55)   {record-page\\shared frames};
+  \node[c] (fr) at (3.4,1.55) {fragment\\shared frames};
   \node[c] (pc) at (6.8,1.55) {metadata page\\entry cap};
   \node[c] (rr) at (0,0.45)   {revision-root};
   \node[c] (ix) at (3.4,0.45) {index-node};
@@ -2244,17 +2244,21 @@ cache                        holds                                             r
   \draw[->,ember!70!black,dashed] (cs.north) to[bend left=11] (rp.south);
   \draw[->,ember!70!black,dashed] (cs.north) -- (fr.south);
 \end{tikzpicture}
-\caption{The buffer pool is shared by all resources. Record caches use allocator memory and background
-clock sweeping; metadata uses a Caffeine entry cap. A sweeper skips any page a live reader has
+\caption{The buffer pool is shared by all resources. Record caches share the allocator's frame budget
+and evict in clock order; metadata uses a Caffeine entry cap. Eviction skips any page a live reader has
 \emph{guarded} (\S\ref{sec:reclaim}), so the lock-free read guarantee holds under memory pressure.}
 \label{fig:bufferpool}
 \end{figure}
 
-Eviction runs in the background, PostgreSQL-bgwriter style. A set of \textbf{clock-sweeper} threads
-(one per sharded page cache) wake every 100\,ms, scan about a tenth of their entries per cycle from a
-persistent clock hand, and give each frame a second chance, clearing a \emph{hot} bit on the first pass
-and reclaiming the frame on the second; a synchronous pressure listener evicts on the spot if the
-off-heap allocator is exhausted. What keeps this safe under a concurrent reader is the subject of the
+The caches that hold page frames (record pages, record fragments, HOT leaves) have no size of their
+own: together they may fill the allocator's frame budget, in whatever proportion the workload reads.
+Eviction is on demand. When the allocator refuses a request, a synchronous \textbf{pressure listener}
+evicts by priority (combined record pages, then HOT leaves, then fragments) and only as much as the
+request is short of, rounded up to one 2\,MiB batch. Within a cache it walks a persistent clock hand
+and gives each frame a second chance, clearing a \emph{hot} bit on the first visit and reclaiming the
+frame on the next. A cache that the operator has capped also evicts on its own, PostgreSQL-bgwriter
+style: a \textbf{clock-sweeper} thread wakes every 100\,ms once the cache nears its cap and scans
+about a tenth of its entries per cycle. What keeps this safe under a concurrent reader is the subject of the
 next section. Because pages are keyed by offset and not by revision, a fragment shared by many revisions
 is cached once and served to all of them.
 

@@ -878,6 +878,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
 | `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
 | `sirix-core` `CompactImageAllocationBudgetTest` (MEM step 3) | warm pool lease, release and decode | no top tier |
+| `sirix-core` `PressureReliefAllocationBudgetTest` | relieving a byte shortfall from the record-page cache, and from the two fragment caches | no top tier |
 | `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
 | `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |

@@ -176,7 +176,7 @@ class HOTLeafWriterGuardTest {
 
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     try {
-      final Future<?> eviction = executor.submit(cache::evictUnderPressure);
+      final Future<?> eviction = executor.submit(() -> cache.evictBytesUnderPressure(Long.MAX_VALUE));
       assertTrue(evictionObservedZero.await(5, TimeUnit.SECONDS));
       final Future<HOTLeafPage> copy =
           executor.submit(() -> invokeCow(new TestIndexWriter(storageEngineWriter), reference, retired.page()));
@@ -209,7 +209,7 @@ class HOTLeafWriterGuardTest {
 
     when(source.page().copyForRevision(anyInt())).thenAnswer(_ -> {
       assertEquals(1, source.guards().get(), "the combined source must be guarded before copy allocation");
-      cache.evictUnderPressure();
+      cache.evictBytesUnderPressure(Long.MAX_VALUE);
       assertNull(cache.get(reference), "the index writer must own the versioning source before copy");
       return modified;
     });

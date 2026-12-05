@@ -42,7 +42,7 @@ final class ConfigurationStartupTest {
   void persistedRequestsCannotResizeTheProcessAndLogsDescribeEffectiveCaps() {
     assertEquals(128L << 20, DatabaseConfiguration.defaultSegmentAllocationSize(),
         "the launcher cap must also be the pre-database cache startup request");
-    // Odd allowance exercises the remainder of floor(3 * allowance / 16), not just aligned grants.
+    // An odd allowance: no frame cache may take a rounded share of it for a cap.
     final long allowance = (64L << 20) + 7;
     Allocators.getInstance().init(allowance);
     final Logger logger = (Logger) LoggerFactory.getLogger(Databases.class);
@@ -58,8 +58,17 @@ final class ConfigurationStartupTest {
       assertTrue(
           Databases.createJsonDatabase(new DatabaseConfiguration(first).setMaxSegmentAllocationSize(128L << 20)));
       assertEquals(allowance, Allocators.getInstance().getMaxBufferSize());
-      assertEquals(33_554_435L, ((ShardedPageCache<?>) manager.getRecordPageCache()).getMaxWeightBytes());
-      assertEquals(12_582_913L, ((ShardedPageCache<?>) manager.getRecordPageFragmentCache()).getMaxWeightBytes());
+      // MEM-201: no frame cache has a cap by default; the allocator's frame budget bounds them jointly.
+      final BufferManagerImpl shared = (BufferManagerImpl) manager;
+      assertEquals(0L, shared.getRecordPageCacheMaxWeightBytes());
+      assertEquals(0L, shared.getRecordPageFragmentCacheMaxWeightBytes());
+      assertEquals(0L, shared.getHOTLeafPageCacheMaxWeightBytes());
+      assertEquals(0L, shared.getNativeHOTLeafFragmentCacheMaxWeightBytes());
+      // The heap-only HOT caches keep the bounds they had while record pages took half the allowance:
+      // a quarter of that half is the HOT allowance, less the 2 MiB fragment share, of which the
+      // resolved slots take 1/16 and the verified blobs half as much again.
+      assertEquals(393_216L, shared.getHOTMiniPageCacheMaxWeightBytes());
+      assertEquals(196_608L, shared.getProjectionBlobCache().getMaxWeightBytes());
       assertEquals(7, ((PageCache) manager.getPageCache()).maxEntries());
       for (final String expected : new String[] {
           "Initializing global BufferManager with effective allocator allowance: 67108871 bytes",
@@ -74,14 +83,13 @@ final class ConfigurationStartupTest {
           events.list.stream()
                      .anyMatch(
                          event -> event.getFormattedMessage()
-                                       .equals(
-                                           "  - RecordPageCache: 33554435 bytes (32 MB) (default: 50% of budget)")));
+                                       .equals("  - RecordPageCache: no cap (shares the allocator's frame budget)")));
       assertTrue(
           events.list.stream()
                      .anyMatch(
                          event -> event.getFormattedMessage()
                                        .equals(
-                                           "  - RecordPageFragmentCache: 12582913 bytes (12 MB) (default: 18.75% of budget)")));
+                                           "  - RecordPageFragmentCache: no cap (shares the allocator's frame budget)")));
       try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(first)) {
         assertTrue(
             Databases.createJsonDatabase(new DatabaseConfiguration(second).setMaxSegmentAllocationSize(256L << 20)));
@@ -108,6 +116,23 @@ final class ConfigurationStartupTest {
                                                                .getRecordPageFragmentCache()).getMaxWeightBytes());
         Databases.reinitializeBufferManagerForTesting(48L << 20, 8L << 20);
         assertEquals(50_000, ((PageCache) Databases.getGlobalBufferManager().getPageCache()).maxEntries());
+        final BufferManagerImpl capped = (BufferManagerImpl) Databases.getGlobalBufferManager();
+        assertEquals(12L << 20,
+            capped.getHOTLeafPageCacheMaxWeightBytes() + capped.getNativeHOTLeafFragmentCacheMaxWeightBytes()
+                + capped.getHOTMiniPageCacheMaxWeightBytes() + capped.getProjectionBlobCache().getMaxWeightBytes(),
+            "a record-page cap sizes the HOT caches at a quarter of it");
+        // A non-positive weight is no cap: what a test saved from the default manager restores it.
+        Databases.reinitializeBufferManagerForTesting(0L, 8L << 20);
+        final BufferManagerImpl restored = (BufferManagerImpl) Databases.getGlobalBufferManager();
+        assertEquals(0L, restored.getRecordPageCacheMaxWeightBytes());
+        assertEquals(8L << 20, restored.getRecordPageFragmentCacheMaxWeightBytes());
+        assertEquals(0L, restored.getHOTLeafPageCacheMaxWeightBytes());
+        assertEquals(393_216L, restored.getHOTMiniPageCacheMaxWeightBytes());
+        Databases.reinitializeBufferManagerForTesting(48L << 20, 0L);
+        assertEquals(48L << 20,
+            ((BufferManagerImpl) Databases.getGlobalBufferManager()).getRecordPageCacheMaxWeightBytes());
+        assertEquals(0L,
+            ((BufferManagerImpl) Databases.getGlobalBufferManager()).getRecordPageFragmentCacheMaxWeightBytes());
         for (final String expected : new String[] {"  - RecordPageCache: 50331648 bytes (48 MB)",
             "  - RecordPageFragmentCache: 8388608 bytes (8 MB)",
             "  - PageCache legacy estimate: 3000 bytes; effective entry cap logged by PageCache",

@@ -1,5 +1,6 @@
 package io.sirix.cache;
 
+import io.sirix.access.Databases;
 import io.sirix.cache.CompactImagePool.Relief;
 import io.sirix.cache.HeapCacheBudget.Limit;
 import io.sirix.cache.HeapCacheBudget.Pool;
@@ -13,6 +14,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.interfaces.Page;
+import io.sirix.utils.ConfigurationProperties;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -258,10 +260,61 @@ public final class BufferManagerImpl implements BufferManager {
   private final @Nullable Relief engineRelief;
 
   /**
+   * Revision-root pages cached when {@link Databases#PROP_REVISION_ROOT_CACHE_ENTRIES} is not set.
+   */
+  public static final int DEFAULT_REVISION_ROOT_CACHE_ENTRIES = 20_000;
+
+  /** Name entries cached; fixed. */
+  public static final int NAMES_CACHE_ENTRIES = 500;
+
+  /** Path summaries cached; fixed. */
+  public static final int PATH_SUMMARY_CACHE_ENTRIES = 20;
+
+  /**
+   * The caps of the frame-holding caches (MEM-201). A non-positive cap is no cap: the cache then
+   * shares the allocator's frame budget and shrinks only when the pressure listener asks.
+   *
+   * @param recordPages the cap of the record-page cache
+   * @param recordFragments the cap of the record-fragment cache
+   * @param hotSizingBytes the record-page budget the HOT allowance is a quarter of; it sizes the
+   *        heap-only HOT caches, and the HOT leaf and native HOT fragment caps when {@code hotCapped}
+   * @param hotCapped whether the HOT leaf and native HOT fragment caches are capped at their part of
+   *        that allowance
+   */
+  private record FrameCacheCaps(long recordPages, long recordFragments, long hotSizingBytes, boolean hotCapped) {
+
+    /** Explicit weights: every frame cache is capped, the HOT caches from the record-page weight. */
+    static FrameCacheCaps explicit(final long recordPages, final long recordFragments) {
+      return new FrameCacheCaps(recordPages, recordFragments, recordPages, true);
+    }
+
+    /**
+     * The optional caps of MEM-201: {@link Databases#PROP_RECORD_PAGE_CACHE} and
+     * {@link Databases#PROP_RECORD_PAGE_FRAGMENT_CACHE} cap their cache when set, and the HOT caps
+     * derive from the record-page cap when, and only when, it is set.
+     */
+    static FrameCacheCaps optional(final HeapCacheBudget.PropertyLookup properties, final long recordPageSizingBytes) {
+      final long recordPages = cap(properties, Databases.PROP_RECORD_PAGE_CACHE);
+      final long recordFragments = cap(properties, Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE);
+      return recordPages > 0
+          ? new FrameCacheCaps(recordPages, recordFragments, recordPages, true)
+          : new FrameCacheCaps(0L, recordFragments, recordPageSizingBytes, false);
+    }
+
+    private static long cap(final HeapCacheBudget.PropertyLookup properties, final String property) {
+      final String value = properties.valueOf(property);
+      return value == null
+          ? 0L
+          : ConfigurationProperties.parsePositiveBytes(property, value);
+    }
+  }
+
+  /**
    * Create a BufferManagerImpl with specified cache sizes.
    * <p>
-   * Record cache sizes are in bytes. Metadata uses a legacy estimate of 1,000 bytes per entry; the
-   * explicit entry-count property takes precedence (see {@link PageCache}).
+   * Record cache sizes are in bytes and are caps: each frame-holding cache evicts on its own above
+   * its weight. Metadata uses a legacy estimate of 1,000 bytes per entry; the explicit entry-count
+   * property takes precedence (see {@link PageCache}).
    *
    * @param maxPageCacheWeight estimated bytes for the count-based metadata cache (1,000 bytes per
    *        entry)
@@ -283,8 +336,44 @@ public final class BufferManagerImpl implements BufferManager {
   public BufferManagerImpl(final long maxPageCacheWeight, final long maxRecordPageCacheWeight,
       final long maxRecordPageFragmentCacheWeight, final int maxRevisionRootPageCache, final int maxNamesCacheSize,
       final int maxPathSummaryCacheSize, final HeapCacheBudget heapBudget) {
-    this(maxPageCacheWeight, maxRecordPageCacheWeight, maxRecordPageFragmentCacheWeight, maxRevisionRootPageCache,
-        maxNamesCacheSize, maxPathSummaryCacheSize, heapBudget, true);
+    this(maxPageCacheWeight, FrameCacheCaps.explicit(maxRecordPageCacheWeight, maxRecordPageFragmentCacheWeight),
+        maxRevisionRootPageCache, maxNamesCacheSize, maxPathSummaryCacheSize, heapBudget, true);
+  }
+
+  /**
+   * A buffer manager whose frame-holding caches (record pages, record fragments, HOT leaves, native
+   * HOT fragments) share the allocator's one frame budget (MEM-201): none has a cap of its own, the
+   * allocator bounds their joint frame use, and its pressure listener evicts by priority up to what a
+   * refused request is short of (MEM-202). {@link Databases#PROP_RECORD_PAGE_CACHE} and
+   * {@link Databases#PROP_RECORD_PAGE_FRAGMENT_CACHE}, read from {@code properties}, cap their cache
+   * when set; the HOT caps derive from the record-page cap when, and only when, it is set.
+   *
+   * @param maxPageCacheWeight estimated bytes for the count-based metadata cache
+   * @param recordPageSizingBytes the record-page share the heap-only HOT caches (mini pages,
+   *        projection blobs, lookups) are sized from while no record-page cap is set: half the
+   *        allocator budget, the share they were sized from before the frame caches lost their caps
+   * @param maxRevisionRootPageCache maximum number of revision root pages to cache
+   * @param properties looks the optional caps up; answers {@code null} for a cap that is not set
+   * @param heapBudget the retained-heap ceilings of the heap-only caches
+   * @throws IllegalArgumentException for a cap that is set but is not a positive byte count
+   */
+  public BufferManagerImpl(final long maxPageCacheWeight, final long recordPageSizingBytes,
+      final int maxRevisionRootPageCache, final HeapCacheBudget.PropertyLookup properties,
+      final HeapCacheBudget heapBudget) {
+    this(maxPageCacheWeight, FrameCacheCaps.optional(properties, recordPageSizingBytes), maxRevisionRootPageCache,
+        NAMES_CACHE_ENTRIES, PATH_SUMMARY_CACHE_ENTRIES, heapBudget, true);
+  }
+
+  /**
+   * Policy seam for deterministic memory-budget tests: the shared-budget manager for a frame budget
+   * of {@code frameBudgetBytes}, with the metadata caches at their defaults.
+   */
+  BufferManagerImpl(final long frameBudgetBytes, final HeapCacheBudget.PropertyLookup properties,
+      final HeapCacheBudget heapBudget) {
+    // At the default reserves the frame budget is 13/16 of the allocator budget, and the heap-only
+    // HOT caches are sized from half of that budget.
+    this(PageCache.DEFAULT_MAX_ENTRIES * PageCache.LEGACY_BYTES_PER_ENTRY, frameBudgetBytes / 13 * 8,
+        DEFAULT_REVISION_ROOT_CACHE_ENTRIES, properties, heapBudget);
   }
 
   /**
@@ -299,6 +388,70 @@ public final class BufferManagerImpl implements BufferManager {
     hotLeafFragmentCache.nativeImages().evictOneFrameOfClass(classIdx);
   }
 
+  /**
+   * Byte relief (MEM-202): evict unguarded entries until the freed bytes cover {@code shortfall}
+   * rounded up to whole batches, tier by tier: combined record pages, then HOT leaves, then the two
+   * fragment caches. A later tier is asked only for what every earlier tier could not give, so it
+   * keeps its entries while an earlier one still holds an unguarded entry.
+   */
+  private void relieveByteShortfall(final long shortfall) {
+    final long batch = FrameSlotAllocator.TRANSFER_BATCH_BYTES;
+    final long target = shortfall > Long.MAX_VALUE - batch
+        ? Long.MAX_VALUE
+        : (shortfall + batch - 1) / batch * batch;
+    long freed = recordPageCache.evictBytesUnderPressure(target);
+    if (freed < target) {
+      freed += hotLeafPageCache.evictBytesUnderPressure(target - freed);
+    }
+    if (freed < target) {
+      relieveFromFragments(target - freed);
+    }
+  }
+
+  /**
+   * The fragments tier of {@link #relieveByteShortfall}: the record-fragment and native HOT fragment
+   * caches each give {@code bytes} in proportion to its current weight (MEM-202). What one of them
+   * cannot give, because the rest of it is guarded, the other gives.
+   */
+  private void relieveFromFragments(final long bytes) {
+    final ShardedPageCache<HOTLeafPage> hotFragments = hotLeafFragmentCache.nativeImages();
+    final long recordWeight = recordPageFragmentCache.getCurrentWeightBytes();
+    final long hotWeight = hotFragments.getCurrentWeightBytes();
+    final long tierWeight = recordWeight + hotWeight;
+    if (tierWeight <= 0) {
+      return;
+    }
+    // Floating point keeps bytes * weight from overflowing; the share is exact to well below one entry.
+    final long recordShare = (long) ((double) bytes * recordWeight / tierWeight);
+    long freed = recordPageFragmentCache.evictBytesUnderPressure(recordShare);
+    freed += hotFragments.evictBytesUnderPressure(bytes - recordShare);
+    if (freed < bytes) {
+      freed += recordPageFragmentCache.evictBytesUnderPressure(bytes - freed);
+    }
+    if (freed < bytes) {
+      hotFragments.evictBytesUnderPressure(bytes - freed);
+    }
+  }
+
+  /**
+   * Relieve a refused allocator request (MEM-103, MEM-202) and log what each tier freed (MEM-402).
+   */
+  private void relievePressure(final FrameSlotAllocator.ShortfallKind kind, final long amount,
+      final int requestingClass) {
+    // Relief is routine once the frame caches share one budget: no snapshot unless it is logged.
+    final long[] before = LOGGER.isDebugEnabled()
+        ? frameTierWeights()
+        : null;
+    if (kind == FrameSlotAllocator.ShortfallKind.SLOTS && requestingClass >= 0) {
+      relieveSlotShortfall(requestingClass);
+    } else {
+      relieveByteShortfall(amount);
+    }
+    if (before != null) {
+      logPressure(kind, amount, requestingClass, before);
+    }
+  }
+
   /** The frame-holding tiers' current weights, for the bytes each freed (MEM-402). */
   private long[] frameTierWeights() {
     return new long[] {recordPageCache.getCurrentWeightBytes(), recordPageFragmentCache.getCurrentWeightBytes(),
@@ -307,31 +460,38 @@ public final class BufferManagerImpl implements BufferManager {
 
   /**
    * The pressure log of MEM-402: the shortfall kind, its amount, the requesting frame class and the
-   * bytes each frame tier freed since {@code before}.
+   * bytes each frame tier freed since {@code before}. Called only while debug logging is on.
    */
   private void logPressure(final FrameSlotAllocator.ShortfallKind kind, final long amount, final int requestingClass,
       final long[] before) {
-    if (LOGGER.isDebugEnabled()) {
-      final long[] after = frameTierWeights();
-      LOGGER.debug(
-          "Allocator pressure relieved: {} shortfall of {} for frame class {}; freed recordPage {} B, "
-              + "fragment {} B, hotLeaf {} B, hotFragment {} B",
-          kind, amount, requestingClass, before[0] - after[0], before[1] - after[1], before[2] - after[2],
-          before[3] - after[3]);
-    }
+    final long[] after = frameTierWeights();
+    // Held-vs-cap for every cache backed by the exhausted arena: the caches can be nowhere near a
+    // cap of their own and still hold every frame, and nothing else reports the numbers side by side.
+    LOGGER.debug(
+        "Allocator pressure: held recordPage {}/{} B ({} entries), fragment {}/{} B, hotLeaf {}/{} B, "
+            + "hotFragment {}/{} B",
+        before[0], recordPageCache.getMaxWeightBytes(), recordPageCache.size(), before[1],
+        recordPageFragmentCache.getMaxWeightBytes(), before[2], hotLeafPageCache.getMaxWeightBytes(), before[3],
+        hotLeafFragmentCache.nativeImages().getMaxWeightBytes());
+    LOGGER.debug(
+        "Allocator pressure relieved: {} shortfall of {} for frame class {}; freed recordPage {} B, "
+            + "fragment {} B, hotLeaf {} B, hotFragment {} B",
+        kind, amount, requestingClass, before[0] - after[0], before[1] - after[1], before[2] - after[2],
+        before[3] - after[3]);
   }
 
   public static BufferManagerImpl forVerification() {
-    return new BufferManagerImpl(1 << 20, 1 << 20, 1 << 20, 16, 16, 16, HeapCacheBudget.global(), false);
+    return new BufferManagerImpl(1 << 20, FrameCacheCaps.explicit(1 << 20, 1 << 20), 16, 16, 16,
+        HeapCacheBudget.global(), false);
   }
 
-  private BufferManagerImpl(final long maxPageCacheWeight, final long maxRecordPageCacheWeight,
-      final long maxRecordPageFragmentCacheWeight, final int maxRevisionRootPageCache, final int maxNamesCacheSize,
-      final int maxPathSummaryCacheSize, final HeapCacheBudget heapBudget, final boolean registerPressureListener) {
+  private BufferManagerImpl(final long maxPageCacheWeight, final FrameCacheCaps caps,
+      final int maxRevisionRootPageCache, final int maxNamesCacheSize, final int maxPathSummaryCacheSize,
+      final HeapCacheBudget heapBudget, final boolean registerPressureListener) {
     // Use simplified ShardedPageCache (single HashMap) for KeyValueLeafPage caches
     // ShardedPageCache uses long for maxWeightBytes - supports > 2GB caches
-    recordPageCache = new ShardedPageCache<>(maxRecordPageCacheWeight);
-    recordPageFragmentCache = new ShardedPageCache<>(maxRecordPageFragmentCacheWeight);
+    recordPageCache = new ShardedPageCache<>(caps.recordPages());
+    recordPageFragmentCache = new ShardedPageCache<>(caps.recordFragments());
 
     // Budget-aware HOT caches, together capped at a quarter of the record-page budget.
     // That ceiling is SPLIT between combined leaves and raw fragments, not granted to each: giving
@@ -358,7 +518,10 @@ public final class BufferManagerImpl implements BufferManager {
     // the HOT budget so a small configured budget cannot starve the combined-leaf read cache, and it
     // is skipped entirely when the record-page cache is disabled (budget 0), where ShardedPageCache
     // reads a non-positive maximum as "unbounded" and a floor would create an uncapped cache.
-    final long hotLeafBudget = maxRecordPageCacheWeight / 4;
+    //
+    // Without a record-page cap the two frame-holding HOT caches have no cap either (MEM-201): the
+    // arithmetic below then only sizes the heap-only caches, from the share they had before.
+    final long hotLeafBudget = caps.hotSizingBytes() / 4;
     final long hotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
     if (CompactImagePool.effectiveShareBytes(hotHeapBudget) != hotHeapBudget) {
       final Limit hotImages = heapBudget.metrics().pools().get(Pool.HOT_IMAGES);
@@ -396,48 +559,24 @@ public final class BufferManagerImpl implements BufferManager {
     projectionBlobCache = blobBudget == 0
         ? ProjectionBlobCache.disabled()
         : new ProjectionBlobCache(blobBudget);
-    hotLeafPageCache = new ShardedPageCache<>(combinedBudget - miniBudget - blobBudget);
-    hotLeafFragmentCache = new HOTFragmentCache(hotFragmentBudget, hotHeapBudget);
+    hotLeafPageCache = new ShardedPageCache<>(caps.hotCapped()
+        ? combinedBudget - miniBudget - blobBudget
+        : 0L);
+    hotLeafFragmentCache = new HOTFragmentCache(caps.hotCapped()
+        ? hotFragmentBudget
+        : 0L, hotHeapBudget);
 
     // PageCache uses Caffeine which internally uses long for weights
     pageCache = new PageCache(maxPageCacheWeight);
 
-    // Register a pressure listener that evicts the page caches on allocator
-    // exhaustion. Synchronous eviction avoids the 500 ms ClockSweeper cadence
-    // under hot-scan pressure that otherwise surfaces as OutOfMemoryError
-    // in MemorySegmentAllocator.allocate.
-    // A byte shortfall sheds every frame-holding cache; the allocator then moves the freed frames'
-    // budget to the requesting class (MEM-103). A slot shortfall evicts one frame of the requesting
-    // class only.
-    final FrameSlotAllocator.PressureListener pressureListener = (kind, amount, requestingClass) -> {
-      final long[] before = frameTierWeights();
-      if (kind == FrameSlotAllocator.ShortfallKind.SLOTS && requestingClass >= 0) {
-        relieveSlotShortfall(requestingClass);
-        logPressure(kind, amount, requestingClass, before);
-        return;
-      }
-      // Held-vs-budget for every cache backed by the exhausted arena. Without it, an arena OOM is
-      // uninterpretable: the caches can be nowhere near their own budgets and still be pinning every
-      // frame, and nothing else reports the two numbers side by side.
-      LOGGER.debug(
-          "Allocator pressure: recordPage {}/{} B ({} entries), fragment {}/{} B, hotLeaf {}/{} B, "
-              + "hotFragment {}/{} B",
-          recordPageCache.getCurrentWeightBytes(), recordPageCache.getMaxWeightBytes(), recordPageCache.size(),
-          recordPageFragmentCache.getCurrentWeightBytes(), recordPageFragmentCache.getMaxWeightBytes(),
-          hotLeafPageCache.getCurrentWeightBytes(), hotLeafPageCache.getMaxWeightBytes(),
-          hotLeafFragmentCache.nativeImages().getCurrentWeightBytes(),
-          hotLeafFragmentCache.nativeImages().getMaxWeightBytes());
-      recordPageCache.evictUnderPressure();
-      recordPageFragmentCache.evictUnderPressure();
-      hotLeafPageCache.evictUnderPressure();
-      hotLeafFragmentCache.evictUnderPressure();
-      hotMiniPageCache.evictUnderPressure();
-      projectionBlobCache.clear();
-      pageCache.clear();
-      logPressure(kind, amount, requestingClass, before);
-    };
+    // Register a pressure listener that evicts the frame caches on allocator exhaustion, on the
+    // refused thread: waiting for the ClockSweeper cadence under hot-scan pressure otherwise surfaces
+    // as OutOfMemoryError in MemorySegmentAllocator.allocate. A byte shortfall evicts by priority up to
+    // the shortfall; the allocator then moves the freed frames' budget to the requesting class
+    // (MEM-103). A slot shortfall evicts one frame of the requesting class only. The heap-only caches
+    // hold no frame and are left alone.
     if (registerPressureListener) {
-      FrameSlotAllocator.setPressureListener(pressureListener);
+      FrameSlotAllocator.setPressureListener(this::relievePressure);
       // A compact-image lease the pool refuses evicts one compact image of the requested block class
       // from this cache's compact half, the owner of the pool's images (MEM-301). A disabled compact
       // half owns none, so it never becomes the pool's relief.
@@ -453,8 +592,7 @@ public final class BufferManagerImpl implements BufferManager {
 
     revisionRootPageCache = new RevisionRootPageCache(maxRevisionRootPageCache);
     final String configuredHotLookupEntries = System.getProperty(HOT_LOOKUP_CACHE_ENTRIES_PROPERTY);
-    final HotLookupSize requestedHotLookup =
-        hotLookupCacheEntries(maxRecordPageCacheWeight, configuredHotLookupEntries);
+    final HotLookupSize requestedHotLookup = hotLookupCacheEntries(caps.hotSizingBytes(), configuredHotLookupEntries);
     final long affordableHotLookups = heapBudget.bytes(Pool.HOT_LOOKUPS) / HOT_LOOKUP_WORST_CASE_ENTRY_BYTES;
     final int boundedHotLookups = (int) Math.min(requestedHotLookup.entries(), affordableHotLookups);
     // HOTLookupCache rounds a positive capacity below its eight-way associativity UP to eight.
@@ -479,8 +617,11 @@ public final class BufferManagerImpl implements BufferManager {
 
     LOGGER.info("Heap cache allocation: {}", heapBudget.metrics());
     LOGGER.info("BufferManagerImpl initialized with large cache support:");
-    LOGGER.info("  - RecordPageCache: {} MB", maxRecordPageCacheWeight / (1024 * 1024));
-    LOGGER.info("  - RecordPageFragmentCache: {} MB", maxRecordPageFragmentCacheWeight / (1024 * 1024));
+    LOGGER.info("  - RecordPageCache: {}", describeCap(recordPageCache.getMaxWeightBytes()));
+    LOGGER.info("  - RecordPageFragmentCache: {}", describeCap(recordPageFragmentCache.getMaxWeightBytes()));
+    LOGGER.info("  - HOTLeafPageCache: {}", describeCap(hotLeafPageCache.getMaxWeightBytes()));
+    LOGGER.info("  - Native HOTLeafFragmentCache: {}",
+        describeCap(hotLeafFragmentCache.nativeImages().getMaxWeightBytes()));
     LOGGER.info("  - PageCache: {} entries", pageCache.maxEntries());
     // Reported alongside its siblings, in the same units they are budgeted in. Without this the one
     // cache an operator can size by system property was also the only one whose effective size never
@@ -495,6 +636,13 @@ public final class BufferManagerImpl implements BufferManager {
         hotLookupSlots * HOT_LOOKUP_WORST_CASE_ENTRY_BYTES / (1024 * 1024), hotLookupSize.fromProperty()
             ? " (set by " + HOT_LOOKUP_CACHE_ENTRIES_PROPERTY + "=" + configuredHotLookupEntries + ')'
             : " (bounded by record-page and heap-envelope shares)");
+  }
+
+  /** A frame cache's cap for the startup log; a non-positive maximum is no cap (MEM-201). */
+  private static String describeCap(final long maxWeightBytes) {
+    return maxWeightBytes > 0
+        ? maxWeightBytes / (1024 * 1024) + " MB"
+        : "no cap (shares the allocator's frame budget)";
   }
 
   @Override

@@ -121,7 +121,7 @@ final class HOTLeafUseAfterCloseTest {
 
         // Maximum-rate eviction concurrent with the scan, modelling severe memory pressure.
         // The hammer closes every *unguarded* cached HOT leaf — exactly what
-        // ShardedPageCache.evictUnderPressure does, just without the budget gate — so a leaf
+        // ShardedPageCache.evictBytesUnderPressure does, at maximum rate — so a leaf
         // the reader resolved but has not yet guarded gets yanked from under it. Poison
         // zero-fills the freed slot, so reading a leaf after it was evicted is unambiguous.
         FrameSlotAllocator.setPoisonOnReleaseForTesting(true);
@@ -172,9 +172,9 @@ final class HOTLeafUseAfterCloseTest {
   }
 
   /**
-   * Evict cached HOT leaves exactly as {@code ShardedPageCache.evictUnderPressure} does —
-   * guard-respecting, with the {@code isHot()} second-chance — but without the budget gate so it
-   * sheds at maximum rate. A guarded or recently-touched (hot) leaf is spared, so the reproduction
+   * Evict cached HOT leaves as {@code ShardedPageCache.evictBytesUnderPressure} does —
+   * guard-respecting, with the {@code isHot()} second-chance — but without a byte target, so it sheds
+   * at maximum rate. A guarded or recently-touched (hot) leaf is spared, so the reproduction
    * exercises the genuine navigate-then-guard race that real memory pressure produces, not an
    * unfaithfully harsh close of leaves the reader is actively using.
    */
@@ -186,7 +186,7 @@ final class HOTLeafUseAfterCloseTest {
         continue;
       }
       // Second chance: acquireGuard() marks a leaf hot, so a leaf the reader is actively
-      // using survives one cycle — mirrors evictUnderPressure / the ClockSweeper.
+      // using survives one cycle — mirrors evictBytesUnderPressure / the ClockSweeper.
       if (leaf.isHot()) {
         leaf.clearHot();
         continue;

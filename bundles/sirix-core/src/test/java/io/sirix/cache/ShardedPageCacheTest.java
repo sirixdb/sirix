@@ -39,8 +39,8 @@ import static org.mockito.ArgumentMatchers.any;
  * <ul>
  * <li>{@link ShardedPageCache#removePage} — instance-granular removal without close, used by the
  * transaction-intent log to shield a dirty, transaction-private page from eviction.</li>
- * <li>The HOT-bit second chance added to {@link ShardedPageCache#evictUnderPressure()} so it
- * matches {@code ClockSweeper.sweep()} / {@code evictIfOverBudget()}.</li>
+ * <li>The HOT-bit second chance of {@link ShardedPageCache#evictBytesUnderPressure(long)}, as under
+ * {@code ClockSweeper.sweep()}.</li>
  * </ul>
  */
 @DisplayName("ShardedPageCache eviction-protection Tests")
@@ -319,8 +319,7 @@ class ShardedPageCacheTest {
       final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1024L * 1024L);
       final HOTLeafPage page = hotLeaf(arena, 50, 0);
       cache.put(keyFor(50), page);
-      cache.evictUnderPressure(); // consume the HOT-bit second chance
-      cache.evictUnderPressure();
+      cache.evictBytesUnderPressure(Long.MAX_VALUE);
       assertNull(cache.asMap().get(keyFor(50)), "the unguarded page must be evicted");
       assertNull(page.lastCacheKey(), "eviction must forget the key");
       assertTrue(page.isClosed());
@@ -599,12 +598,11 @@ class ShardedPageCacheTest {
       cache.put(key, page);
       key.setPage(page);
 
-      cache.evictUnderPressure(); // consume HOT second chance
       // Budget evictions run on behalf of operations on UNRELATED pages that already succeeded:
       // the retirement failure stays LOUD (monotonic counter + ERROR log) without failing that
       // caller. Owner paths (clear/remove/put) keep their throw — see the clear test below.
       final long failuresBefore = ShardedPageCache.evictionRetirementFailureCount();
-      cache.evictUnderPressure();
+      cache.evictBytesUnderPressure(Long.MAX_VALUE);
       assertTrue(ShardedPageCache.evictionRetirementFailureCount() >= failuresBefore + 1,
           "the retirement failure must surface through the eviction-failure counter, not vanish");
       assertTrue(page.isClosed());
@@ -755,9 +753,9 @@ class ShardedPageCacheTest {
     final FakePage page = new FakePage(403);
     cache.put(key, page);
 
-    cache.evictUnderPressure(); // consume the page's HOT-bit second chance
+    page.clearHot(); // the page's HOT-bit second chance is spent
     page.acquireGuardAfterNextZeroObservation();
-    cache.evictUnderPressure();
+    cache.evictBytesUnderPressure(PAGE_BYTES);
 
     assertEquals(0L, cache.size(), "the cache must relinquish the orphaned mapping immediately");
     assertEquals(0L, cache.getCurrentWeightBytes(), "the detached page must no longer consume cache budget");
@@ -909,39 +907,29 @@ class ShardedPageCacheTest {
   }
 
   @Test
-  @DisplayName("evictUnderPressure gives every HOT page a one-pass second chance")
-  void evictUnderPressureHonoursHotBit() {
-    // Budget 8 KiB; 7 pages of 1 KiB = 7 KiB. 7 KiB <= 1.1*budget so put() does not pre-evict,
-    // and 7 KiB > 0.75*budget (= 6 KiB) so evictUnderPressure is active.
-    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(8192L);
-    final FakePage[] pages = new FakePage[7];
+  @DisplayName("byte relief gives a HOT page a second chance while cold pages cover the request")
+  void byteReliefHonoursHotBit() {
+    // No cap: put() never evicts, so only the relief under test does.
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0L);
+    final FakePage[] pages = new FakePage[8];
     for (int i = 0; i < pages.length; i++) {
       pages[i] = new FakePage(i);
-      pages[i].markAccessed(); // sets the HOT bit
-      cache.put(keyFor(i), pages[i]);
+      cache.put(keyFor(i), pages[i]); // put() sets the HOT bit
     }
-    for (final FakePage p : pages) {
-      assertTrue(p.isHot() && !p.isClosed(), "precondition: all pages hot and live");
-    }
-
-    // First pass: every page is HOT → all survive, all HOT bits cleared (second chance consumed).
-    cache.evictUnderPressure();
-    for (final FakePage p : pages) {
-      assertTrue(cache.containsPage(p), "a HOT page must survive the first evictUnderPressure pass");
-      assertFalse(p.isHot(), "the HOT bit must be cleared (second chance consumed)");
+    for (int i = 0; i < pages.length; i += 2) {
+      pages[i].clearHot(); // every other page is cold
     }
 
-    // Second pass: bits are cold now → eviction proceeds down to the 3/4-budget target.
-    cache.evictUnderPressure();
-    int closed = 0;
-    for (final FakePage p : pages) {
-      if (p.isClosed()) {
-        closed++;
-      }
+    // The four cold pages cover the request: whatever the clock order, no HOT page has to go.
+    assertEquals(4 * PAGE_BYTES, cache.evictBytesUnderPressure(4 * PAGE_BYTES));
+    for (int i = 0; i < pages.length; i++) {
+      assertEquals(i % 2 == 0, pages[i].isClosed(), "cold pages go, HOT pages get their second chance: page " + i);
     }
-    assertTrue(closed >= 1, "with no HOT reprieve, evictUnderPressure must now evict a page");
-    assertTrue(cache.getCurrentWeightBytes() <= 8192L * 3 / 4,
-        "evictUnderPressure must bring the cache down to its 3/4 target");
+    assertEquals(4 * PAGE_BYTES, cache.getCurrentWeightBytes());
+
+    // Nothing cold is left: the request is served from the pages whose second chance is spent.
+    assertEquals(PAGE_BYTES, cache.evictBytesUnderPressure(PAGE_BYTES));
+    assertEquals(3 * PAGE_BYTES, cache.getCurrentWeightBytes());
   }
 
   /** Minimal {@link CacheablePage} test double — fixed 1 KiB weight, software HOT bit + guards. */

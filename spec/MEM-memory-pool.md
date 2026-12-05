@@ -6,8 +6,9 @@ Code baseline: `bf3e95c7fbb61c2a054d0af90da3c3f20f6bd64c`
 conformance. Step 1 (MEM-101 to MEM-109, MEM-401, MEM-402) is implemented and `partial`: its
 acceptance tests in [the cache test package](../bundles/sirix-core/src/test/java/io/sirix/cache) are
 enabled and pass, and the status stays below `enforced` until the trace tooling of CONV-104 records a
-default-lane result. Step 3 (MEM-301, MEM-302) is implemented and `partial` on the same terms.
-Step 2 remains `proposed`; its planned scenarios still await implementation and passing evidence.
+default-lane result. Step 2's MEM-201 and MEM-202 are implemented and `partial` on the same terms;
+MEM-203, the step's acceptance, stays `proposed` until its CONV-302 comparison is recorded. Step 3
+(MEM-301, MEM-302) is implemented and `partial` on the same terms.
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their step
 enablement and forced-execution option; test-source presence alone establishes no conformance.
 
@@ -212,11 +213,11 @@ admitted bytes, preserving MEM-101.
 
 ### MEM-201 — One frame budget, optional caps
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
-- **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) constructor; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`
-- **Verified by:** **Planned:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): with no cap properties set, the record-page cache alone can hold frames up to *L_f*, then the HOT leaf cache alone; MEM-109 verifies every class's address-space capacity for that promise. With `sirix.cache.recordPage` set, the record-page cache never holds more than that cap. Existing cache-budget tests that encode the 1/2, 3/16 and 1/8 shares are updated to the cap semantics, not deleted.
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) shared-budget constructors and `FrameCacheCaps`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`; [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictIfOverBudget`
+- **Verified by:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): with no cap properties set, the record-page cache alone can hold frames up to *L_f*, then the HOT leaf cache alone; MEM-109 verifies every class's address-space capacity for that promise. With `sirix.cache.recordPage` set, the record-page cache never holds more than that cap. `MemoryConfigurationTest`: the caps apply only when set. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds, a record-page cap sizes the HOT caches as an explicit record-page weight does, and a cap that is not a positive byte count fails configuration. `ShardedPageCacheClockEvictionTest`: a cap is a maximum after every put, also when a concurrent put finds an eviction running. The existing cache-budget tests that encoded the 1/2, 3/16 and 1/8 shares are updated to the cap semantics, not deleted: `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest`, `CacheSizeMetricsIntegrationTest`.
 - **Evidence class:** doc-only
-- **Gap/note:** Today: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16 (`Databases.java:863-865`, `BufferManagerImpl.java:302-331`).
+- **Gap/note:** Until step 2: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16. The heap-only HOT caches are still sized from that former record-page share, half of *B*, while no record-page cap is set. A cache without a cap reports a maximum of 0, also through its `_max_bytes` gauge.
 
 The frame-holding caches (record pages, record fragments, HOT leaves, the native half of the HOT
 fragment cache) MUST have no default weight cap; their joint frame use MUST be bounded only by *L_f*,
@@ -228,11 +229,11 @@ images) keep their current bounds.
 
 ### MEM-202 — Priority eviction up to the shortfall
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
-- **Code:** `FrameSlotAllocator.PressureListener`, [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictUnderPressure`, [HOTFragmentCache.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/cache/HOTFragmentCache.java)
-- **Verified by:** **Planned:** `PriorityEvictionTest`: with all three tiers populated and a byte shortfall of one frame, only combined record pages are evicted; with a byte shortfall larger than the unguarded record pages, HOT leaves are evicted next, then fragments, the two fragment caches each shedding in proportion to its weight (within one entry); freed frame bytes are ≥ the byte shortfall and ≤ byte shortfall + one batch. With class *c* exhausted and budget left (bounded-capacity fake), only class-*c* frames are eligible in that tier order; eviction stops once one slot of *c* is recycled and other classes retain their frames. A guarded entry is never evicted; a cache under its cap is not shed by 25%. *Existing:* all work-budget tests (`docs/VERIFICATION.md` *Work budgets* block).
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `FrameSlotAllocator.PressureListener`, [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) `relievePressure`, [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictBytesUnderPressure`, [HOTFragmentCache.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/cache/HOTFragmentCache.java)
+- **Verified by:** `PriorityEvictionTest`: with all three tiers populated and a byte shortfall of one frame, only combined record pages are evicted; with a byte shortfall larger than the unguarded record pages, HOT leaves are evicted next, then fragments, the two fragment caches each shedding in proportion to its weight (within one entry); freed frame bytes are ≥ the byte shortfall and ≤ byte shortfall + one batch. With class *c* exhausted and budget left (bounded-capacity fake), only class-*c* frames are eligible in that tier order; eviction stops once one slot of *c* is recycled and other classes retain their frames. A guarded entry is never evicted; a cache under its cap is not shed by 25%. `BufferManagerImplPressureTest`: byte relief leaves the heap-only caches alone, what one fragment cache cannot give the other gives, and a shortfall beyond every unguarded frame evicts them all. `ShardedPageCacheClockEvictionTest`: the clock hand continues where the previous relief stopped and wraps, a recently used page gets one second chance, and pages kept hot cannot starve the request (MEM-108). `ShardedPageCacheLoadReliefTest`: relief requested by a page load evicts from the cache that is loading and keeps the loaded page, and relief by another thread does not wait for a running load. `PressureReliefAllocationBudgetTest`: relief allocates nothing (CONV-306). *Existing:* all work-budget tests (`docs/VERIFICATION.md` *Work budgets* block).
 - **Evidence class:** doc-only
-- **Gap/note:** Replaces today's blanket shed of a quarter of every cache (`ShardedPageCache.java:1359-1367`).
+- **Gap/note:** Replaced the blanket shed of a quarter of every cache. Byte relief no longer clears the heap-only caches: they hold no frame, and relief is routine once the frame caches share one budget. Because a load's own refused allocation is relieved on the loading thread, a cache loads a page under a per-key lock outside its map ([write-up](../docs/postmortems/cache-load-relief-reentrancy.md)).
 
 The pressure listener MUST receive the shortfall kind, byte amount or slot count, and requesting
 class for frame requests, and MUST evict unguarded entries in this order:

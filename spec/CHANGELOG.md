@@ -221,6 +221,16 @@
     carries `data` is refused and the computed diff served.
   - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
     SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
+- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-optional-caps) and
+  [MEM-202](MEM-memory-pool.md#mem-202--priority-eviction-up-to-the-shortfall) of step 2 as
+  implemented, moving them from `proposed` to `partial` without changing requirement text: the
+  frame-holding caches have no default cap and share the frame budget, `sirix.cache.recordPage` and
+  `sirix.cache.recordPageFragment` are maximum caps when set, and a byte shortfall evicts by priority
+  up to the shortfall rounded up to one batch. Their *Verified by* entries name the spec-derived
+  tests, which are enabled and pass, and the tests added with the implementation; their gap notes
+  record what the implementation settled. [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback)
+  stays `proposed` until its timed comparison is recorded. CONV-306's inventory gains
+  `PressureReliefAllocationBudgetTest`.
 - Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
   allocation budget in the repository. That requirement owns the shared instrument's measurement
   contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and

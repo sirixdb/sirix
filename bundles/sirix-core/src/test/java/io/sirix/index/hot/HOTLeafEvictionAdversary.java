@@ -190,10 +190,10 @@ final class HOTLeafEvictionAdversary implements InvocationHandler {
     final ShardedPageCache<HOTLeafPage> cache =
         (ShardedPageCache<HOTLeafPage>) engine.getBufferManager().getHOTLeafPageCache();
     final int before = cache.asMap().size();
-    // One pass sheds a quarter of what the cache holds and gives a recently used leaf a second
-    // chance, so a full sweep takes several passes. Guarded leaves stay however many are made.
+    // One relief evicts every leaf that is unguarded when its clock hand passes; a leaf released in
+    // between takes another. Guarded leaves stay however many are made.
     for (int pass = 0; pass < 1_024 && holdsAnUnguardedLeaf(cache); pass++) {
-      cache.evictUnderPressure();
+      cache.evictBytesUnderPressure(Long.MAX_VALUE);
     }
     return before - cache.asMap().size();
   }

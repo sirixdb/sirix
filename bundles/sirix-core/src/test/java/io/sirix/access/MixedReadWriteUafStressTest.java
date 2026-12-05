@@ -43,6 +43,8 @@ public final class MixedReadWriteUafStressTest {
   private static final int READERS = 8;
   private static final long DURATION_MS = Long.getLong("sirix.uaf.stress.ms", 15_000);
 
+  /** Whether the caps below were saved; zero is a saved value too: a cache without a cap. */
+  private boolean budgetsSaved;
   private long previousRecordCacheBytes;
   private long previousFragmentCacheBytes;
 
@@ -55,6 +57,7 @@ public final class MixedReadWriteUafStressTest {
     if (Databases.getGlobalBufferManager() instanceof io.sirix.cache.BufferManagerImpl bm) {
       previousRecordCacheBytes = bm.getRecordPageCacheMaxWeightBytes();
       previousFragmentCacheBytes = bm.getRecordPageFragmentCacheMaxWeightBytes();
+      budgetsSaved = true;
     }
     // 8 record pages + 8 fragment pages of budget — the latest-revision working set does not
     // fit, so eviction runs continuously while readers traverse.
@@ -64,7 +67,7 @@ public final class MixedReadWriteUafStressTest {
   @AfterEach
   public void tearDown() {
     JsonTestHelper.closeEverything();
-    if (previousRecordCacheBytes > 0) {
+    if (budgetsSaved) {
       Databases.reinitializeBufferManagerForTesting(previousRecordCacheBytes, previousFragmentCacheBytes);
     }
   }
