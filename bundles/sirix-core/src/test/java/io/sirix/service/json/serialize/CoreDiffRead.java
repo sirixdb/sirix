@@ -88,7 +88,7 @@ final class CoreDiffRead {
     private int budget = 5000;
     private int runMin = 8;
     private boolean pretty;
-    private long cancelAfterReads = -1;
+    private long cancelAfterCalls = -1;
     private List<JsonArray> steps;
 
     Request scope(final long key, final boolean old) {
@@ -131,9 +131,9 @@ final class CoreDiffRead {
       return this;
     }
 
-    /** Report the connection as closed once this many positionings have been observed. */
-    Request cancelAfter(final long reads) {
-      cancelAfterReads = reads;
+    /** Report the connection as closed once this many cursor moves have been attempted. */
+    Request cancelAfter(final long calls) {
+      cancelAfterCalls = calls;
       return this;
     }
 
@@ -143,7 +143,7 @@ final class CoreDiffRead {
                                         .maxLevel(maxLevel)
                                         .budget(budget)
                                         .runMin(runMin)
-                                        .cancelAfter(cancelAfterReads)
+                                        .cancelAfter(cancelAfterCalls)
                                         .steps(steps);
       if (pretty) {
         copy.pretty();
@@ -152,10 +152,16 @@ final class CoreDiffRead {
     }
   }
 
-  /** What the observer saw during one call. */
+  record Position(boolean oldSide, long nodeKey) {
+  }
+
   record Observed(Map<Purpose, Map<Long, Long>> byPurpose, Map<Long, Long> positions, long unattributed,
-      List<Integer> absentOperations, int comparisons, long reads) {
-    long reportedReads() {
+      List<Integer> absentOperations, int comparisons, Map<Position, Long> cursorCalls, long oldCalls, long newCalls) {
+    long calls() {
+      return oldCalls + newCalls;
+    }
+
+    long reads() {
       long total = 0;
       for (final long count : positions.values()) {
         total += count;
@@ -234,32 +240,56 @@ final class CoreDiffRead {
       return null;
     }
 
-    Observed observed(final long reads) {
+    Observed observed(final CursorCalls calls) {
       final Map<Purpose, Map<Long, Long>> copy = new EnumMap<>(Purpose.class);
       byPurpose.forEach((purpose, counts) -> copy.put(purpose, Map.copyOf(counts)));
       return new Observed(Collections.unmodifiableMap(copy), Map.copyOf(positions), unattributed, List.copyOf(absent),
-          comparisons, reads);
+          comparisons, calls.positions(), calls.calls(true), calls.calls(false));
     }
   }
 
-  static final class CursorReads {
-    private long reads;
+  static final class CursorCalls {
+    private final Map<Position, Long> positions = new LinkedHashMap<>();
+    private long oldCalls;
+    private long newCalls;
 
     long total() {
-      return reads;
+      return oldCalls + newCalls;
     }
 
-    JsonNodeReadOnlyTrx wrap(final JsonNodeReadOnlyTrx reader) {
+    long calls(final boolean oldSide) {
+      return oldSide
+          ? oldCalls
+          : newCalls;
+    }
+
+    Map<Position, Long> positions() {
+      return Map.copyOf(positions);
+    }
+
+    JsonNodeReadOnlyTrx wrap(final JsonNodeReadOnlyTrx reader, final boolean oldSide) {
       return (JsonNodeReadOnlyTrx) Proxy.newProxyInstance(JsonNodeReadOnlyTrx.class.getClassLoader(),
           new Class<?>[] {JsonNodeReadOnlyTrx.class}, (proxy, method, arguments) -> {
+            final boolean movement = method.getName().startsWith("moveTo");
             final Object result;
             try {
               result = method.invoke(reader, arguments);
             } catch (final InvocationTargetException invoked) {
               throw invoked.getCause();
+            } finally {
+              if (movement) {
+                if (oldSide) {
+                  oldCalls++;
+                } else {
+                  newCalls++;
+                }
+              }
             }
-            if (method.getName().startsWith("moveTo") && Boolean.TRUE.equals(result)) {
-              reads++;
+            if (movement) {
+              final long key = method.getName().equals("moveTo")
+                  ? (Long) arguments[0]
+                  : reader.getNodeKey();
+              positions.merge(new Position(oldSide, key), 1L, Long::sum);
             }
             return result;
           });
@@ -283,13 +313,13 @@ final class CoreDiffRead {
     final Recorder recorder = new Recorder();
     final Object observer =
         Proxy.newProxyInstance(observerType.getClassLoader(), new Class<?>[] {observerType}, recorder);
-    final CursorReads cursorReads = new CursorReads();
-    final JsonNodeReadOnlyTrx countedOld = cursorReads.wrap(oldReader);
-    final JsonNodeReadOnlyTrx countedNew = cursorReads.wrap(newReader);
-    final long limit = request.cancelAfterReads;
+    final CursorCalls cursorCalls = new CursorCalls();
+    final JsonNodeReadOnlyTrx countedOld = cursorCalls.wrap(oldReader, true);
+    final JsonNodeReadOnlyTrx countedNew = cursorCalls.wrap(newReader, false);
+    final long limit = request.cancelAfterCalls;
     final BooleanSupplier cancelled = limit < 0
         ? () -> false
-        : () -> cursorReads.total() >= limit;
+        : () -> cursorCalls.total() >= limit;
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     RuntimeException thrown = null;
     try {
@@ -322,8 +352,7 @@ final class CoreDiffRead {
     } catch (final ReflectiveOperationException broken) {
       thrown = new IllegalStateException("the core diff-read boundary does not match its contract", broken);
     }
-    return new Attempt(new Response(output.toString(StandardCharsets.UTF_8), recorder.observed(cursorReads.total())),
-        thrown);
+    return new Attempt(new Response(output.toString(StandardCharsets.UTF_8), recorder.observed(cursorCalls)), thrown);
   }
 
   private static RuntimeException rethrow(final Throwable cause) {

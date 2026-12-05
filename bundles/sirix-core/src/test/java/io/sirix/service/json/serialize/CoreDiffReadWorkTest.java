@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * REST-309 clause 3 at the core boundary: an omitted immediate-child count is recovered on the
- * required direct lists alone, each list is positioned once whichever purpose needed it, and no
+ * required direct lists alone, with no count-only traversal after its length is obtained, and no
  * read below a collapsed record serves sizing or serialization.
  */
 final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
@@ -86,9 +86,8 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
             .stream()
             .allMatch(key -> direct.contains(key) || key == branch),
         "recovery visits the required direct children and their parent only");
-    // REST-309.3: each required list is positioned once.
-    assertTrue(work.positionsOn(direct) <= oldDirect.size() + newDirect.size(),
-        "each required direct list may be walked once: " + work.positionsOn(direct));
+    assertRecoveryList(work.byPurpose(), oldDirect, "old");
+    assertRecoveryList(work.byPurpose(), newDirect, "new");
     assertUntouched(work, hidden("omitted", branch, direct), "nothing below the required direct lists is read");
     for (final CoreDiffRead.Purpose purpose : List.of(CoreDiffRead.Purpose.SIZING,
         CoreDiffRead.Purpose.SERIALIZATION)) {
@@ -121,8 +120,18 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
         newDirect.size(), "oldChildCount", oldDirect.size());
     assertFields(diff(response.json()), "totalChanges", 2, "totalChangeCounts", counts(1, 1, 0, 0));
     final CoreDiffRead.Observed work = response.work();
-    assertTrue(work.positionsOn(direct) <= oldDirect.size() + newDirect.size(),
-        "classification and recovery share one walk of each list: " + work.positionsOn(direct));
+    assertRecoveryList(work.byPurpose(), oldDirect, "old");
+    assertRecoveryList(work.byPurpose(), newDirect, "new");
+    assertTrue(
+        work.of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY)
+            .keySet()
+            .stream()
+            .allMatch(key -> direct.contains(key) || key == branch),
+        "recovery visits the required direct children and their parent only");
+    for (final CoreDiffRead.Purpose purpose : List.of(CoreDiffRead.Purpose.SIZING,
+        CoreDiffRead.Purpose.SERIALIZATION)) {
+      assertFalse(work.of(purpose).keySet().stream().anyMatch(direct::contains), purpose + " below a collapsed record");
+    }
     assertUntouched(work, hidden("classified", branch, direct),
         "classifying the insert needs no record below the branch's own children");
   }

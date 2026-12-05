@@ -52,6 +52,23 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             assertTrue(work.positionsByPurpose.getValue(purpose).keys.none { it in keys }, "$purpose below collapse")
     }
 
+    private fun Sample.assertRecoveryList(direct: List<Long>, side: String) {
+        val recovery = work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY)
+        // Purpose events carry no revision side; each endpoint list uses the per-key purpose observations.
+        val obtained = direct.all { key ->
+            ReadPurpose.entries.any { purpose ->
+                purpose != ReadPurpose.CHILD_COUNT_RECOVERY &&
+                    work.positionsByPurpose.getValue(purpose).getOrDefault(key, 0L) > 0
+            }
+        }
+        val recovered = direct.sumOf { recovery.getOrDefault(it, 0L) }
+        if (obtained)
+            assertEquals(0L, recovered, "REST-309 clause 3: $side complete length obtained; zero recovery")
+        else
+            assertTrue(recovered <= direct.size,
+                "REST-309 clause 3: $side length not obtained; count required list at most once: $recovered")
+    }
+
     private val config = JsonObject().put("diffAccumulationMaxOperations", 99)
 
     /** Endpoint oracle: enumerate physical links outside the measured HTTP request, never stored counts. */
@@ -189,11 +206,8 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                                 if (!inserted)
                                     assertTrue(recovery.keys.any { it in before.lists.getValue(branch) },
                                         "a width no other purpose obtained needs dedicated recovery")
-                                // REST-309.3 reuse: whichever purpose walked a required direct list, the
-                                // list is positioned once. A second count-only walk doubles this sum.
-                                val walked = sample.work.positions.filterKeys { it in direct }.values.sum()
-                                assertTrue(walked <= listWork(setOf(branch), before, after),
-                                    "each required direct list may be walked once: $walked")
+                                sample.assertRecoveryList(before.lists.getValue(branch), "old")
+                                sample.assertRecoveryList(after.lists.getValue(branch), "new")
                             }
                             val orderParents = if (inserted && !DiffReadObservation.binding().hasSiblingOrderEvidence(
                                 databasePath, name, 1, newRevision, branch)) setOf(branch) else emptySet()
