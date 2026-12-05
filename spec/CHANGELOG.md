@@ -22,6 +22,7 @@
 - Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
   (all requirements are proposed, and no product behaviour changes with this entry):
   (all requirements are proposed or open, and no product behaviour changes with this entry):
+  (see the REST chapter for current implementation and conformance status):
   - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
     the existing read with full metadata, its refusals, the `diff` member and the unchanged flat
     `/diff`.
