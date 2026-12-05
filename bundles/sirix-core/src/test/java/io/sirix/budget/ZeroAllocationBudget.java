@@ -8,11 +8,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.sun.management.HotSpotDiagnosticMXBean;
 import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.Set;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordedEvent;
+import jdk.jfr.consumer.RecordedMethod;
+import jdk.jfr.consumer.RecordingFile;
 
 /**
  * The instrument every exact-zero allocation budget in this repository is measured on, and the only
@@ -43,11 +54,13 @@ public final class ZeroAllocationBudget {
   static final int NO_TOP_TIER_WARMUP_ROUNDS = 2;
 
   /**
-   * Warm-up units a drained lane runs per unit of the live tier threshold. Tiered thresholds also
-   * rise with the length of the compile queue, so warming up to the bare threshold would leave the
-   * request at the edge of the first window.
+   * A full observation round includes entry profiling, not just a short quiet gap between compiles.
+   * This granularity is independent of scaled thresholds; only recorded compilation grants readiness.
    */
-  static final int DRAIN_SAFETY_FACTOR = 3;
+  private static final int ENTRY_CALLS_PER_ROUND = 262_144;
+
+  /** Completed normal-entry compilations observed in earlier warm-ups in this isolated JVM. */
+  private static final CompilationProgress compilations = new CompilationProgress();
 
   /** Most warm-up operations a drained lane may ask for before the suite refuses the JVM instead. */
   static final long MAX_WARMUP_OPERATIONS = 16_000_000;
@@ -75,7 +88,7 @@ public final class ZeroAllocationBudget {
      * A top tier whose compile requests for the measured path are all made, and completed, during the
      * warm-up. Only for a path whose zero holds only in top-tier code, such as one whose vectors or
      * scalar replacement the top tier provides. The lane must disable background compilation, and the
-     * warm-up is sized from the JVM's live tier thresholds.
+     * warm-up observes completed top-tier compilation and then a quiescent round.
      */
     DRAINED_TOP_TIER
   }
@@ -123,47 +136,17 @@ public final class ZeroAllocationBudget {
       final int pairs, final Workload workload) throws Exception {
     assertTrue(operations > 0, "a measured size must be positive");
     assertTrue(pairs > 0, "CONV-306 clause 3: a budget must measure at least one N/2N pair");
-    final int rounds = warmupRounds(lane, operations);
+    assertTrue(operations <= Integer.MAX_VALUE / 2, "2N must fit in an operation count");
+    checkLane(lane);
     final ThreadMXBean bean = counter();
     final long thread = Thread.currentThread().threadId();
-    final long invocations;
     if (lane == Lane.DRAINED_TOP_TIER) {
-      // The counter wrapper's declaring class also resolves strings on its first top-tier request.
-      // Drain its status query without reading (and discarding) an allocation measurement.
-      final HotSpotDiagnosticMXBean vm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
-      invocations = Long.parseLong(option(vm, "Tier4InvocationThreshold")) * DRAIN_SAFETY_FACTOR;
-      final long warmupOperations = 6L * rounds * operations + 2 * invocations;
-      assertTrue(warmupOperations <= MAX_WARMUP_OPERATIONS,
-          "CONV-306 clause 1: draining all helper entries and control modes would take " + warmupOperations
-              + " warm-up operations, over the " + MAX_WARMUP_OPERATIONS + " this budget allows");
-      boolean enabled = true;
-      for (long invocation = 0; invocation < invocations; invocation++) {
-        enabled &= bean.isThreadAllocatedMemoryEnabled();
-      }
-      assertTrue(enabled, "the allocation counter must remain enabled during initialization");
+      drainTopTier(what, operations, workload, bean);
     } else {
-      invocations = 0;
-    }
-
-    // CONV-306 clause 3: the declared warm-up runs the measured helper itself, and nothing reads the
-    // counter. In a drained lane it is also what makes the top-tier compile requests.
-    for (int round = 0; round < rounds; round++) {
-      workload.prepare(2 * operations);
-      workload.run(2 * operations, 0);
-      if (lane == Lane.DRAINED_TOP_TIER) {
+      for (int round = 0; round < NO_TOP_TIER_WARMUP_ROUNDS; round++) {
         workload.prepare(2 * operations);
-        workload.run(2 * operations, 1);
-        workload.prepare(2 * operations);
-        workload.run(2 * operations, 2 * operations);
+        workload.run(2 * operations, 0);
       }
-    }
-    // Back edges can compile an OSR entry without compiling the helper's normal entry. Exercise
-    // both branches before measurement so the first control does not invalidate zero-only code.
-    for (long invocation = 0; invocation < invocations; invocation++) {
-      workload.prepare(1);
-      workload.run(1, 1);
-      workload.prepare(1);
-      workload.run(1, 0);
     }
 
     final long[] results = new long[2 * pairs];
@@ -242,11 +225,8 @@ public final class ZeroAllocationBudget {
     return bytes;
   }
 
-  /**
-   * CONV-306 clauses 1 and 2: refuse a JVM this lane does not describe, and say how many warm-up
-   * rounds of 2N operations the lane needs before the first window.
-   */
-  static int warmupRounds(final Lane lane, final int operations) {
+  /** CONV-306 clauses 1 and 2: refuse a JVM this lane does not describe. */
+  static void checkLane(final Lane lane) {
     final HotSpotDiagnosticMXBean vm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
     final String tiered = option(vm, "TieredCompilation");
     final String stopAtLevel = option(vm, "TieredStopAtLevel");
@@ -256,26 +236,108 @@ public final class ZeroAllocationBudget {
           "CONV-306 clause 1: an exact-zero allocation budget must run without a top-tier compiler; this JVM has"
               + " TieredCompilation=" + tiered + " and TieredStopAtLevel=" + stopAtLevel
               + ". Run the suite's own verification task, or pass -XX:TieredStopAtLevel=1.");
-      return NO_TOP_TIER_WARMUP_ROUNDS;
+      return;
     }
     assertTrue(topTier,
         "CONV-306 clause 1: a drained top-tier lane is for a zero that holds only in top-tier code,"
             + " so it must have a top tier; this JVM has TieredCompilation=" + tiered + " and TieredStopAtLevel="
             + stopAtLevel);
     assertTrue(Boolean.parseBoolean(tiered),
-        "CONV-306 clause 1: a drained top-tier lane keeps tiered compilation, whose thresholds size its warm-up");
+        "CONV-306 clause 1: a drained top-tier lane keeps tiered compilation");
     final String background = option(vm, "BackgroundCompilation");
     assertFalse(Boolean.parseBoolean(background),
         "CONV-306 clause 1: a drained top-tier lane must compile in the requesting call (-Xbatch), or a request made"
             + " in the warm-up is still running when the first window opens");
-    // The live values already carry CompileThresholdScaling: HotSpot scales these flags at startup.
-    final long threshold = Math.max(Long.parseLong(option(vm, "Tier4InvocationThreshold")),
-        Long.parseLong(option(vm, "Tier4BackEdgeThreshold")));
-    final long units = threshold * DRAIN_SAFETY_FACTOR;
-    assertTrue(units <= MAX_WARMUP_OPERATIONS,
-        "CONV-306 clause 1: draining this JVM's top tier would take " + units + " warm-up operations, over the "
-            + MAX_WARMUP_OPERATIONS + " this budget allows; its top-tier threshold is " + threshold);
-    return (int) Math.max(1, (units + 2L * operations - 1) / (2L * operations));
+  }
+
+  /**
+   * Observe the platform's completed compilations rather than estimating readiness from thresholds.
+   * A round exercises normal entries, loop back edges, every control mode and the counter's declaring
+   * classes. No allocated-byte counter is read until this precondition succeeds.
+   */
+  private static void drainTopTier(final String what, final int operations, final Workload workload,
+      final ThreadMXBean bean) throws Exception {
+    // JFR uses a dot for the hidden-class separator that Class.getName renders as a slash.
+    final String entry = workload.getClass().getName().replace('/', '.');
+    final long roundWork = 6L * operations + 3L * ENTRY_CALLS_PER_ROUND;
+    final Path events = Files.createTempFile("allocation-compilations-", ".jfr");
+    try (Recording recording = new Recording()) {
+      recording.enable("jdk.Compilation").withThreshold(Duration.ZERO).withoutStackTrace();
+      recording.start();
+      for (long work = 0; work <= MAX_WARMUP_OPERATIONS - roundWork; work += roundWork) {
+        final Instant start = Instant.now();
+        warmupRound(operations, workload, bean);
+        final Instant end = Instant.now();
+        recording.dump(events);
+        compilations.beginRound();
+        try (RecordingFile file = new RecordingFile(events)) {
+          while (file.hasMoreEvents()) {
+            final RecordedEvent event = file.readEvent();
+            if (!event.getEventType().getName().equals("jdk.Compilation")) {
+              continue;
+            }
+            final RecordedMethod method = event.getValue("method");
+            compilations.completed(method.getType().getName(), method.getName() + method.getDescriptor(),
+                event.getInt("compileLevel"), event.getBoolean("succeded"), event.getBoolean("isOsr"),
+                !event.getEndTime().isBefore(start) && !event.getEndTime().isAfter(end));
+          }
+        }
+        if (compilations.ready(entry)) {
+          System.out.println("ZERO_ALLOCATION warm-up " + what + " operations=" + (work + roundWork)
+              + " observed top-tier entry=" + entry + " and a quiescent round");
+          return;
+        }
+      }
+      fail("CONV-306 clause 1: could not establish "
+          + (compilations.entries.contains(entry) ? "a quiescent top-tier warm-up round" : "completed top-tier entry " + entry)
+          + " for " + what + " within " + MAX_WARMUP_OPERATIONS + " warm-up operations");
+    } finally {
+      Files.deleteIfExists(events);
+    }
+  }
+
+  /** Acceptance of the platform completion-event protocol, shared across repeated fixtures. */
+  static final class CompilationProgress {
+    private final Set<String> entries = new HashSet<>();
+    private boolean compiledInRound;
+
+    void beginRound() {
+      compiledInRound = false;
+    }
+
+    void completed(final String owner, final String method, final int level, final boolean succeeded,
+        final boolean osr, final boolean inRound) {
+      if (level != TOP_COMPILATION_TIER || !succeeded) {
+        return;
+      }
+      if (!osr && method.equals("run(II)J")) {
+        entries.add(owner);
+      }
+      compiledInRound |= inRound;
+    }
+
+    boolean ready(final String entry) {
+      return entries.contains(entry) && !compiledInRound;
+    }
+  }
+
+  private static void warmupRound(final int operations, final Workload workload, final ThreadMXBean bean)
+      throws Exception {
+    workload.prepare(2 * operations);
+    workload.run(2 * operations, 0);
+    workload.prepare(2 * operations);
+    workload.run(2 * operations, 1);
+    workload.prepare(2 * operations);
+    workload.run(2 * operations, 2 * operations);
+    boolean enabled = true;
+    for (int invocation = 0; invocation < ENTRY_CALLS_PER_ROUND; invocation++) {
+      enabled &= bean.isThreadAllocatedMemoryEnabled();
+      workload.prepare(1);
+      workload.run(1, 0);
+      workload.prepare(1);
+      workload.run(1, 1);
+    }
+    assertTrue(enabled, "the allocation counter must remain enabled during initialization");
   }
 
   /**

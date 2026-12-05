@@ -384,9 +384,9 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
 }
 
 // CONV-306, the drained top-tier lane: these classes keep a top tier, because their exact zero, or a
-// bounded budget measured in the same JVM, holds only in top-tier code. Blocking compilation plus a
-// warm-up sized from the JVM's live tier thresholds makes every top-tier compile request of the
-// measured path before the first window opens.
+// bounded budget measured in the same JVM, holds only in top-tier code. With blocking compilation,
+// the instrument observes a completed top-tier workload entry and a quiescent warm-up round before
+// the first measured window opens.
 def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', Test) {
     group = 'verification'
     description = 'Checks allocation budgets whose zero holds only in top-tier code, in a clean JVM.'

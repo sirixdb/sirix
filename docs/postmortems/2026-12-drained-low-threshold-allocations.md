@@ -125,3 +125,99 @@ the complete scaling-0.05 fork (exit 1). Neither mutation is retained.
 
 Vision check: this repairs measurement of the counted-cost contract without widening a bound or
 changing a runtime default. Contract class: test instrument; CONV-306 clauses 1, 3 and 5.
+
+## Follow-up: observe the compiled state instead of estimating it
+
+The complete scaling-0.05 fork reproduced the 18-entry lookup's 896-byte fourth N window again
+(exit 1), despite the earlier passing repair runs above. The threshold-based repair remained a
+measurement defect: HotSpot scales the live tier thresholds at startup, so an earlier-compiling
+JVM received a shorter warm-up. Neither a count of back edges nor a count of invocations proves
+that the measured method has reached the top tier.
+
+The instrument now records completed `jdk.Compilation` events during warm-up. It requires a
+successful level-4 normal-entry compilation of the workload's `run` method and a subsequent whole
+warm-up round with no further successful level-4 compilation. Earlier observations of the same
+workload class are retained for repeated fixtures in the isolated JVM. Each round exercises whole
+zero, single-object and per-operation batches, short calls through both planting branches, and
+the allocation counter's status query. The 16-million-operation cap bounds the total warm-up work;
+if compilation or quiescence cannot be established, the failure names the missing precondition.
+No allocated-byte reading is made during warm-up, and no measured window is discarded or retried.
+
+The cold vector fallback is a different mechanism from the counter's late string resolution.
+With ordinary object headers, the three vector call sites allocate eight objects totaling 256
+bytes, as detailed in the [original write-up's follow-up](2026-12-loader-budget-compile-request-strings.md#follow-up-the-rule-for-every-exact-zero-allocation-budget).
+The earlier 232-byte attribution used a different header layout. No deoptimization event named
+`findEntry` in the later attribution: those vector operations had not yet been intrinsified.
+CONV-306 now explicitly states that its zero describes compiled, steady-state execution; the
+pre-existing incubator Vector API fallback has no non-allocating form before the top tier.
+
+Vision check: the change restores measurement of the counted-cost contract, preserves every zero
+and control bound, and changes no runtime default. Contract class: restore (test instrument).
+
+The observation initially refused forwarding lambdas as well: the normalizer's batch method was
+hot while its tiny forwarding entry could remain in C1. The normalization and spine-refresh
+workloads now contain those same batch loops directly in their `run` entries, so the observed
+compilation belongs to the method that performs the measured operations. Their operations,
+controls and zero assertions are unchanged. Hidden lambda names are normalized to the dotted
+class names used by Flight Recorder.
+
+The readiness protocol has a requirement-derived behavior test,
+`readinessRequiresSuccessfulNormalEntryCompilationAndAQuiescentRound`: unsuccessful, C1, OSR and
+unrelated-method events cannot establish an entry; its compiling round cannot be accepted as
+quiescent; compilation elsewhere in a round prevents readiness; an observed entry remains known
+for repeated fixtures. The existing allocation suites remain the end-to-end regression tests.
+
+Nine manual mutations of this new protocol were independently rejected by that behavior test
+(each executed one test, failed with an assertion, and exited 1):
+
+| Mutation | Rejected behavior |
+|---|---|
+| Ignore compilation level | C1 establishes the normal entry |
+| Ignore compilation success | a failed compilation establishes the normal entry |
+| Accept OSR as a normal entry | only the loop, rather than the next invocation, is compiled |
+| Accept another method of the class | a compiled preparation method establishes the workload entry |
+| Drop entry evidence | an unseen entry is accepted |
+| Drop quiescence | the compiling round is accepted |
+| Do not reset the round | a later quiet round is rejected |
+| Ignore compilation of other methods | a compiling counter wrapper is treated as quiescent |
+| Clear entry history each round | repeated fixtures lose completed compilation evidence |
+
+The threshold-derived warm-up and its old mutation dispositions are superseded by this observed
+precondition; none of those threshold calculations remains in the instrument.
+
+Observation granularity matters as well as the readiness predicate. The first observed design used
+8,192 short-call iterations per round. At scaling 25 it accepted a quiet gap before a newly reached
+short-vector branch had finished compiling: the 10-entry lookup then read 1,310,848 bytes in an N
+window (exit 1). Requiring every profiled callee to obtain its own top-tier entry instead refused
+valid inlined code, including segment offsets and vector accessors. Those tentative callee guards
+were removed. A complete observation round now includes 262,144 short-call iterations in addition
+to the three whole batches. This fixed granularity is independent of JVM thresholds; reaching its
+work count never establishes readiness. The recorded normal-entry compilation and a subsequent
+whole round without further top-tier compilation remain mandatory, under the same total-work cap.
+
+With compilation of the lookup workload's `run` entry explicitly excluded, the 18-entry lookup
+refused measurement at the cap and named the missing compiled entry (one test failed, exit 1),
+without opening any measured window. The same fixture with compilation allowed passed (one test,
+exit 0), with six zero-byte windows and a 16-byte single-object control.
+
+
+### Final focused verification
+
+Linux x86-64, Oracle GraalVM 25.0.3. All Gradle runs used the wrapper with `--no-daemon
+--console=plain -Dorg.gradle.jvmargs=-Xmx2g -PtestHeapMin=256m -PtestHeapMax=2g
+-x verifyNullMarkedPackages` and reran the selected allocation tasks only.
+
+| Check | Final result |
+|---|---|
+| Core `zeroAllocationBudgetTest`, `topTierAllocationBudgetTest`, `hotLeafNarrowVectorAllocationTest`; query `zeroAllocationBudgetTest`, `bitemporalLoaderAllocationTest` | Exit 0; 93 passed, three planned compact-image skips; all 330 non-instrument windows zero, all 55 single-object controls 16 bytes |
+| Complete drained fork, scaling 25, using the override above | Exit 0; 25 passed; all 132 windows zero, all 22 single-object controls 16 bytes |
+| Complete drained fork, scaling 0.05, using the same override | Exit 0; 25 passed; all 132 windows zero, all 22 single-object controls 16 bytes |
+| `ZeroAllocationBudgetTest`, including the new readiness test | Eight passed; every one-byte injection rejected at 24 bytes; missing, excessive and oversized controls rejected |
+| Force no-top-tier budgets into default-top-tier or untiered JVMs; force drained budgets into a no-top-tier or background-compiling JVM | Each selected test exited 1 with its explicit lane refusal |
+| Exclude the lookup workload entry from compilation | One selected test exited 1 at the warm-up cap; no measured window opened; the compilation-enabled control passed |
+| Nine readiness-protocol mutations, with the original instrument as a passing control | All nine killed by assertion failures; no surviving new mutant |
+
+The codec comparison budget stayed unchanged and excluded only from the scaled runs. No product
+source changed, no zero assertion or control allowance changed, and no failed window was retried
+or discarded. Temporary recordings, launchers, caches, native binaries and build outputs were
+removed after extracting the results.

@@ -53,10 +53,32 @@ final class ZeroAllocationBudgetTest {
 
   @Test
   void theNoTopTierLaneIsTheOneThisSuiteRunsIn() {
-    assertEquals(ZeroAllocationBudget.NO_TOP_TIER_WARMUP_ROUNDS,
-        ZeroAllocationBudget.warmupRounds(Lane.NO_TOP_TIER, OPERATIONS));
-    assertThrows(AssertionError.class, () -> ZeroAllocationBudget.warmupRounds(Lane.DRAINED_TOP_TIER, OPERATIONS),
+    ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
+    assertThrows(AssertionError.class, () -> ZeroAllocationBudget.checkLane(Lane.DRAINED_TOP_TIER),
         "a drained top-tier lane must refuse a JVM that has no top tier");
+  }
+
+  @Test
+  void readinessRequiresSuccessfulNormalEntryCompilationAndAQuiescentRound() {
+    // CONV-306 clause 1: the platform's completion events are the input, readiness is the output.
+    final ZeroAllocationBudget.CompilationProgress progress = new ZeroAllocationBudget.CompilationProgress();
+    final String entry = "the measured workload";
+    assertFalse(progress.ready(entry), "a cold entry has no compilation evidence");
+    progress.completed(entry, "run(II)J", 3, true, false, true);
+    progress.completed(entry, "run(II)J", 4, false, false, true);
+    progress.completed(entry, "run(II)J", 4, true, true, true);
+    progress.completed(entry, "prepare(I)V", 4, true, false, true);
+    progress.beginRound();
+    assertFalse(progress.ready(entry), "C1, failed compilation, OSR and another method do not establish the workload entry");
+    progress.completed(entry, "run(II)J", 4, true, false, true);
+    assertFalse(progress.ready(entry), "the round that compiles the entry is not quiescent");
+    progress.beginRound();
+    assertTrue(progress.ready(entry), "a later round without further compilation establishes readiness");
+    assertFalse(progress.ready("another workload"), "an unrelated entry cannot borrow compilation evidence");
+    progress.completed("the allocation counter", "isEnabled()Z", 4, true, false, true);
+    assertFalse(progress.ready(entry), "quiescence includes compilation outside the workload class");
+    progress.beginRound();
+    assertTrue(progress.ready(entry), "previously observed entries remain known in later warm-ups");
   }
 
   @Test

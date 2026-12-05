@@ -213,17 +213,35 @@ them read megabytes in that lane, because the path's zero is a property of the c
 | `HOTCommitAllocationBudgetTest` | the three exact zeros hold; 5 of its bounded fold and publication budgets fail | those budgets count one owned graph per fold, which the top tier scalar-replaces |
 | `FrameReuseAllocationBudgetTest` | the exact zero holds; its two relative reuse budgets fail at 1,441,792 against 1,310,720 bytes | the handle allowance is what the top tier removes |
 
-So CONV-306 has two lanes. The default has no top tier. The second keeps one and drains it: the
-lane disables background compilation, and the instrument sizes the warm-up from the JVM's live
-`Tier4InvocationThreshold` and `Tier4BackEdgeThreshold`, so every top-tier compile request of the
-measured path is made, and completed, before the first window. That makes the request's position
-independent of compiler load, which is what the diagnosis above shows the old design lacked: on
-`main` it was the default thresholds that happened to put the request before the asserted windows.
+So CONV-306 has two lanes. The default has no top tier. The second keeps one and drains it:
+background compilation is disabled, and the instrument now observes completed top-tier compilation
+of the workload entry followed by a whole warm-up round without further top-tier compilation.
+The earlier warm-up estimate used live tier thresholds, which HotSpot scales at startup. At
+`CompileThresholdScaling=0.05`, this shortened warm-up enough to admit non-intrinsified vector
+operations and later counter-wrapper compilation. Threshold arithmetic did not establish the
+compiled steady state; the new precondition fails closed under a fixed work cap instead.
+
+The allocation attribution also defines the scope of the zero: a cold `findEntry` call through
+`pextSearch` reaches three vector operations in `HOTLeafPage.simdEqualitySearchBytes`. With the
+lane's ordinary object headers, the fallback objects are:
+
+| Call site | Objects | Bytes |
+|---|---|---|
+| `ByteVector.broadcast` | species lambda (24), backing `byte[]` (48), `Byte256Vector` (24) | 96 |
+| `ByteVector.fromArray` | `Byte256Vector` (24), backing `byte[]` (48) | 72 |
+| `Byte256Vector.compare` | comparison lambda (16), `Byte256Mask` (24), backing `boolean[]` (48) | 88 |
+
+These eight objects total 256 bytes per fallback call. No recorded deoptimization named
+`findEntry`: the operations had not yet been intrinsified in that window. This is pre-existing
+incubator Vector API behavior, with no non-allocating fallback before the top tier. CONV-306
+specifies the compiled, steady-state hot path; cold execution is outside this requirement and
+this repair. No product implementation or codec comparison allowance was changed.
 
 The drained lane was checked against the same stress arm as the fix: with
 `-XX:CompileThresholdScaling=25`, where the old `HOTLeafLookupAllocationTest` design depended on the
-request falling before pass 11, the new one derives 367 warm-up rounds instead of 15 and all eight
-cases read zero in every window. `-XX:MaxVectorSize=16 -XX:-UseJVMCICompiler`, the narrow-vector
+request falling before pass 11, the earlier threshold-derived instrument ran 367 warm-up rounds instead of 15 and all eight
+cases read zero in every window. This historical result did not establish the low-threshold
+precondition, which is why the instrument now observes compilation instead. `-XX:MaxVectorSize=16 -XX:-UseJVMCICompiler`, the narrow-vector
 fork's configuration, also reads zero in every window.
 
 The planted-allocation proof is now standing rather than one-off: the instrument's single-object

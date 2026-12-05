@@ -216,10 +216,10 @@ final class HOTCommitAllocationBudgetTest {
         writer.getLog().put(dirty, PageContainer.getInstance(root, root));
         ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "a clean-root normalization no-op",
             ITERATIONS, PAIRS,
-            (operations, plantedObjects) -> normalizeBatch(clean, root, writer, scratch, operations, plantedObjects));
+            normalizationWorkload(clean, root, writer, scratch));
         ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
             "visiting a resident dirty page without folding", ITERATIONS, PAIRS,
-            (operations, plantedObjects) -> normalizeBatch(dirty, root, writer, scratch, operations, plantedObjects));
+            normalizationWorkload(dirty, root, writer, scratch));
         final long controlStart = bean.getThreadAllocatedBytes(thread);
         for (int i = 0; i < ITERATIONS; i++)
           sink = new byte[32];
@@ -232,8 +232,8 @@ final class HOTCommitAllocationBudgetTest {
         final AbstractHOTIndexWriter.LeafNavigationResult route = new AbstractHOTIndexWriter.LeafNavigationResult(a, ar,
             new HOTIndirectPage[] {parent}, new PageReference[] {ref(parent)}, new int[] {0}, 1);
         ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
-            "per-key growth and shrink propagation on a resident owned spine", ITERATIONS, PAIRS, (operations,
-                plantedObjects) -> refreshBatch(indexWriter, route, parent, dirty, operations, plantedObjects));
+            "per-key growth and shrink propagation on a resident owned spine", ITERATIONS, PAIRS,
+            refreshWorkload(indexWriter, route, parent, dirty));
         assertEquals(2, parent.getHeight());
         trx.rollback();
       }
@@ -310,39 +310,48 @@ final class HOTCommitAllocationBudgetTest {
   }
 
   /** The spine-metadata refresh, through the private entry point the route reaches in a commit. */
-  private static long refreshBatch(final AbstractHOTIndexWriter<byte[]> indexWriter,
-      final AbstractHOTIndexWriter.LeafNavigationResult route, final HOTIndirectPage parent, final PageReference dirty,
-      final int operations, final int plantedObjects) {
-    long propagated = 0;
-    try {
-      for (int i = 0; i < operations; i++) {
-        parent.setHeightForWrite(1);
-        REFRESH.invokeExact(indexWriter, route, 1, dirty, 0);
-        parent.setHeightForWrite(3);
-        REFRESH.invokeExact(indexWriter, route, 1, dirty, 2);
-        propagated++;
-        if (i < plantedObjects) {
-          ZeroAllocationBudget.plant();
+  // Keep the loop at the observed workload entry: a trivial forwarding lambda can stay in C1.
+  private static ZeroAllocationBudget.Workload refreshWorkload(final AbstractHOTIndexWriter<byte[]> indexWriter,
+      final AbstractHOTIndexWriter.LeafNavigationResult route, final HOTIndirectPage parent, final PageReference dirty) {
+    return new ZeroAllocationBudget.Workload() {
+      @Override
+      public long run(final int operations, final int plantedObjects) {
+        long propagated = 0;
+        try {
+          for (int i = 0; i < operations; i++) {
+            parent.setHeightForWrite(1);
+            REFRESH.invokeExact(indexWriter, route, 1, dirty, 0);
+            parent.setHeightForWrite(3);
+            REFRESH.invokeExact(indexWriter, route, 1, dirty, 2);
+            propagated++;
+            if (i < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+          }
+        } catch (final Throwable thrown) {
+          throw new AssertionError("the spine refresh must not throw", thrown);
         }
+        return propagated;
       }
-    } catch (final Throwable thrown) {
-      throw new AssertionError("the spine refresh must not throw", thrown);
-    }
-    return propagated;
+    };
   }
 
-  private static long normalizeBatch(final PageReference reference, final HOTIndirectPage root,
-      final StorageEngineWriter writer, final HOTCommitNormalizer.Scratch scratch, final int operations,
-      final int plantedObjects) {
-    long normalized = 0;
-    for (int i = 0; i < operations; i++) {
-      sink = HOTCommitNormalizer.normalize(reference, root, writer, scratch);
-      normalized++;
-      if (i < plantedObjects) {
-        ZeroAllocationBudget.plant();
+  private static ZeroAllocationBudget.Workload normalizationWorkload(final PageReference reference,
+      final HOTIndirectPage root, final StorageEngineWriter writer, final HOTCommitNormalizer.Scratch scratch) {
+    return new ZeroAllocationBudget.Workload() {
+      @Override
+      public long run(final int operations, final int plantedObjects) {
+        long normalized = 0;
+        for (int i = 0; i < operations; i++) {
+          sink = HOTCommitNormalizer.normalize(reference, root, writer, scratch);
+          normalized++;
+          if (i < plantedObjects) {
+            ZeroAllocationBudget.plant();
+          }
+        }
+        return normalized;
       }
-    }
-    return normalized;
+    };
   }
 
   private static HOTIndirectPage ownedOutput(final int childBit, final byte[] positions, final long[] masks,

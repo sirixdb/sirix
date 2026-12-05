@@ -625,14 +625,15 @@ from I/O.
 - **Status:** enforced
 - **Since:** 1.0
 - **Code:** [ZeroAllocationBudget.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudget.java)
-  `assertAllocatesNothing`, `assertZeroInBothWindows`, `warmupRounds`, `hasTopTierCompiler`, `plant`,
+  `assertAllocatesNothing`, `assertZeroInBothWindows`, `checkLane`, `drainTopTier`, `hasTopTierCompiler`, `plant`,
   `counter`; the lanes [sirix-core/build.gradle](../bundles/sirix-core/build.gradle)
   `zeroAllocationBudgetTest`, `topTierAllocationBudgetTest`, `hotLeafNarrowVectorAllocationTest` and
   [sirix-query/build.gradle](../bundles/sirix-query/build.gradle) `zeroAllocationBudgetTest`,
   `bitemporalLoaderAllocationTest`
 - **Verified by:** [ZeroAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudgetTest.java):
   `topTierDetectionRejectsDefaultAndUntieredJvms` and `theNoTopTierLaneIsTheOneThisSuiteRunsIn`
-  (clauses 1 and 2), `anAllocationFreePathPassesAtBothSizesWithItsControls` (clauses 3 and 4),
+  (clauses 1 and 2), `readinessRequiresSuccessfulNormalEntryCompilationAndAQuiescentRound` (clause 1),
+  `anAllocationFreePathPassesAtBothSizesWithItsControls` (clauses 3 and 4),
   `oneByteInAnySingleMeasuredWindowFailsTheBudget` (clause 3), `aControlThatPlantsNothingOrTooMuchIsRejected`
   and `aControlThatAllocatesMoreThanItsOneObjectIsRejected` (clause 5),
   `theBudgetRequiresZeroInBothWindowsAndAcceptsNoAllowance` (clause 6); and, for the paths
@@ -649,7 +650,11 @@ from I/O.
 An **exact-zero allocation budget** is a test that requires a measured window of a path to read
 exactly zero bytes on a thread's allocated-bytes counter. Every one of them in this repository MUST
 be measured through `ZeroAllocationBudget`, which is where clauses 3 to 6 live; a suite states its
-path, its two sizes and its lane, and inherits the rest.
+path, its two sizes and its lane, and inherits the rest. This is a contract about the compiled,
+steady-state hot path. Cold or not-yet-intrinsified code may allocate: a `findEntry` call through
+the incubator Vector API fallback allocates eight objects (256 bytes) before its vector operations
+are intrinsified. That pre-existing fallback has no non-allocating form before the top tier; cold
+execution is outside this exact-zero requirement and this measurement change.
 
 The mechanism the lanes exist for: before HotSpot queues a C2 or JVMCI compilation, the thread that
 requests it resolves every string constant of the class that declares the method, which allocates a
@@ -669,19 +674,21 @@ position among the measured windows follows compiler load and timing.
    - *Drained top tier* — only for a path whose zero, or whose sibling budget measured in the same
      JVM, holds only in top-tier code, such as one whose vectors or whose scalar replacement the top
      tier provides. The JVM MUST keep tiered compilation and a top tier, and MUST compile in the
-     requesting call (`-Xbatch`), and the warm-up MUST run at least three times the JVM's live
-     top-tier back-edge threshold in operations and invocation threshold in helper calls, including
-     both allocating control modes, so every top-tier compile request of the measured path is
-     made, and completed, before the first window. A JVM whose thresholds make that warm-up longer
-     than the budget allows MUST be refused rather than measured.
+     requesting call (`-Xbatch`). Before opening the first window, warm-up MUST observe completed
+     top-tier compilation of the measured path through the platform's compilation events and a
+     subsequent whole warm-up round with no further top-tier compilation. Warm-up exercises both
+     allocating control modes and the counter's status-query path without reading allocated bytes.
+     Readiness MUST NOT be inferred from scaled compilation thresholds. Total warm-up work MUST
+     have an upper bound; reaching it without establishing compilation and quiescence MUST fail,
+     naming the missing precondition. No measured window may be discarded, retried or remeasured.
 2. **Why a top tier needs a reason.** A budget MUST NOT use the drained lane to admit allocation the
    no-top-tier lane would count. Each suite that uses it says, in its own documentation, which of its
    figures holds only in top-tier code.
 3. **Declared warm-up, then every window counts.** The suite MUST first run the measured helper, with
    no counter read, for the whole warm-up its lane requires, and MUST then assert every window it
    measures. The drained lane MUST also initialize the allocation counter's status-query path before
-   the workload warm-up, without reading allocated bytes, so the counter itself cannot request its
-   first top-tier compilation inside a window. It MUST NOT measure a window whose figure no
+   the first measured window, as part of the observed warm-up and without reading allocated bytes,
+   so the counter itself cannot request its first top-tier compilation inside a window. It MUST NOT measure a window whose figure no
    assertion reads.
 4. **Two sizes.** The path MUST be measured at N and at 2N operations, in at least one pair, and
    every window MUST read zero.
