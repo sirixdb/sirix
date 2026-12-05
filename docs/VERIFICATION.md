@@ -28,6 +28,8 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 The REST offline suite runs the byte-compatibility check and the available conformance cases.
 `DiffReadFeature.implemented()` is enabled; cases requiring the independent CONF-110 count
 option remain separately gated for the approved staged delivery.
+The existing large-subtree HTTP allocation prototype also remains gated; the core
+scoped-work budgets and the dedicated UTF-8 writer allocation fork run independently.
 `RetainedMemberRename.ownerPageFixLanded()` separately enables rename operations in the
 generated histories and the two rename-specific tests after the named-node owner-page fix.
 For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
