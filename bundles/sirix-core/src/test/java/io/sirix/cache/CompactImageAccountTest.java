@@ -60,35 +60,29 @@ final class CompactImageAccountTest {
   }
 
   /**
-   * MEM-302 watermark: mapped pool slabs and the commitment behind them stay reserved until shutdown,
-   * so neither may ever be below what an earlier step of the same sequence observed. A per-close
+   * MEM-302 watermark: mapped pool slabs stay reserved until shutdown,
+   * so mapped bytes may never be below what an earlier step of the same sequence observed. A per-close
    * comparison alone would accept a pool that shrinks four idle slabs to one during a later lease or
    * decode.
    */
   static final class SlabWitness {
     private long peakSlabBytes;
-    private long peakSlabCharge;
 
-    void observe(final FrameSlotAllocator allocator, final MemCompactSeam.Pool pool, final String after) {
+    void observe(final MemCompactSeam.Pool pool, final String after) {
       final long slabBytes = pool.slabBytes();
-      final long slabCharge = slabChargeBytes(allocator, pool);
-      assertSlabsNeverShrink(peakSlabBytes, slabBytes, peakSlabCharge, slabCharge, after);
+      assertSlabsNeverShrink(peakSlabBytes, slabBytes, after);
       peakSlabBytes = Math.max(peakSlabBytes, slabBytes);
-      peakSlabCharge = Math.max(peakSlabCharge, slabCharge);
     }
   }
 
   /**
-   * MEM-302: mapped pool slabs and their charge stay reserved until shutdown. Both gauges are
+   * MEM-302: mapped pool slabs stay reserved until shutdown. Mapped bytes are
    * compared against the highest value seen so far, not against the value of the preceding step, so a
    * shrink is caught wherever in the sequence it happens.
    */
-  static void assertSlabsNeverShrink(final long peakSlabBytes, final long slabBytes, final long peakSlabCharge,
-      final long slabCharge, final String after) {
+  static void assertSlabsNeverShrink(final long peakSlabBytes, final long slabBytes, final String after) {
     assertTrue(slabBytes >= peakSlabBytes, "MEM-302 mapped slabs shrank from " + peakSlabBytes + " to " + slabBytes
         + " bytes before shutdown, after " + after);
-    assertTrue(slabCharge >= peakSlabCharge, "MEM-302 the slab commitment shrank from " + peakSlabCharge + " to "
-        + slabCharge + " bytes before shutdown, after " + after);
   }
 
   /**
@@ -105,7 +99,7 @@ final class CompactImageAccountTest {
     assertEquals(0L, pool.slabBytes() % unit,
         "MEM-301 the account is reserved in slab-sized units, got " + pool.slabBytes() + " after " + after);
     assertPoolCharge(allocator, pool, after);
-    witness.observe(allocator, pool, after);
+    witness.observe(pool, after);
   }
 
   /**
@@ -124,11 +118,6 @@ final class CompactImageAccountTest {
   static long poolCommittedBytes(final FrameSlotAllocator allocator) {
     return allocator.getPhysicalMemoryBytes() - FrameBudgetOracle.chargedFrameBytes(allocator)
         - chargedScratchBytes(allocator);
-  }
-
-  /** The commitment behind the pool's slabs: its own charge without the other account parts. */
-  private static long slabChargeBytes(final FrameSlotAllocator allocator, final MemCompactSeam.Pool pool) {
-    return poolCommittedBytes(allocator) - pool.fallbackImageBytes() - pool.metadataBytes();
   }
 
   private static void assertPoolCharge(final FrameSlotAllocator allocator, final MemCompactSeam.Pool pool,
@@ -160,18 +149,16 @@ final class CompactImageAccountTest {
     assertEquals(mapped, pool.slabBytes(), "MEM-302 releasing a lease keeps every mapped slab");
     assertEquals(charged, allocator.getPhysicalMemoryBytes(), "MEM-302 releasing a lease keeps its charge");
     assertPoolCharge(allocator, pool, "releasing a lease");
-    witness.observe(allocator, pool, "releasing a lease");
+    witness.observe(pool, "releasing a lease");
   }
 
   private static void closeDecodeKeepingSlabs(final FrameSlotAllocator allocator, final MemCompactSeam.Pool pool,
       final SlabWitness witness, final Object decoded) {
     final long mapped = pool.slabBytes();
-    final long charged = slabChargeBytes(allocator, pool);
     pool.closeDecoded(decoded);
     assertEquals(mapped, pool.slabBytes(), "MEM-302 closing a decode keeps every mapped slab");
-    assertEquals(charged, slabChargeBytes(allocator, pool), "MEM-302 closing a decode keeps its slab charge");
     assertPoolCharge(allocator, pool, "closing a decode");
-    witness.observe(allocator, pool, "closing a decode");
+    witness.observe(pool, "closing a decode");
   }
 
   /** Own every byte of the frame budget the allocator can still hand out, largest class first. */
@@ -257,8 +244,6 @@ final class CompactImageAccountTest {
       decodes.clear();
       quiesce(allocator);
       assertAccount(allocator, pool, unit, witness, "closing everything");
-      assertEquals(pool.accountBytes(), allocator.getPhysicalMemoryBytes(),
-          "MEM-301 with nothing else live, committedBytes is exactly the account");
     } finally {
       leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, witness, lease));
       decodes.forEach(decoded -> closeDecodeKeepingSlabs(allocator, pool, witness, decoded));

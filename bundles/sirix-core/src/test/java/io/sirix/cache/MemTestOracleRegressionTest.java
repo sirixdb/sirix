@@ -139,14 +139,28 @@ final class MemTestOracleRegressionTest {
   }
 
   @Test
-  @DisplayName("MEM-302 oracle rejects slabs or slab charges that shrink before shutdown")
+  @DisplayName("MEM-302 oracle rejects mapped slabs that shrink before shutdown")
   void idleSlabsMayNotShrinkBeforeShutdown() {
-    assertDoesNotThrow(() -> CompactImageAccountTest.assertSlabsNeverShrink(8192L, 8192L, 8192L, 8192L, "a release"));
-    assertDoesNotThrow(() -> CompactImageAccountTest.assertSlabsNeverShrink(8192L, 16384L, 8192L, 16384L, "a lease"));
+    assertDoesNotThrow(() -> CompactImageAccountTest.assertSlabsNeverShrink(8192L, 8192L, "a release"));
+    assertDoesNotThrow(() -> CompactImageAccountTest.assertSlabsNeverShrink(8192L, 16384L, "a lease"));
     assertThrows(AssertionError.class,
-        () -> CompactImageAccountTest.assertSlabsNeverShrink(16384L, 4096L, 16384L, 16384L, "a later decode"));
+        () -> CompactImageAccountTest.assertSlabsNeverShrink(16384L, 4096L, "a later decode"));
+  }
+
+  @Test
+  @DisplayName("MEM-301 reservation headroom may fund metadata while mapped slabs stay charged")
+  void reservationHeadroomMayPayForMetadata() {
+    final long unit = 1024L * 1024L;
+    final long nonPool = 3L * unit;
+    final long committed = nonPool + 2L * unit;
+    assertDoesNotThrow(() -> CompactImageAccountTest.assertPoolChargeCoverage(committed, nonPool,
+        unit + 4096L, "initial metadata"));
+    assertDoesNotThrow(() -> CompactImageAccountTest.assertSlabsNeverShrink(unit, unit, "metadata growth"));
+    assertDoesNotThrow(() -> CompactImageAccountTest.assertPoolChargeCoverage(committed, nonPool,
+        unit + 8192L, "metadata growth within the reservation"));
     assertThrows(AssertionError.class,
-        () -> CompactImageAccountTest.assertSlabsNeverShrink(16384L, 16384L, 16384L, 8192L, "a later decode"));
+        () -> CompactImageAccountTest.assertPoolChargeCoverage(committed - unit, nonPool,
+            unit + 8192L, "slab commitment incorrectly refunded"));
   }
 
   @Test
@@ -163,11 +177,17 @@ final class MemTestOracleRegressionTest {
     assertDoesNotThrow(
         () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released, released + run, run, false),
         "with reclaimed backing only the first touch can raise the footprint");
+    assertDoesNotThrow(() -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released,
+        released - run / 4L, released + run * 3L / 4L, run, false),
+        "unrelated memory may be released before reclaimed backing is touched");
+    assertDoesNotThrow(() -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released,
+        released + run, released + run * 3L / 4L, run, true),
+        "unrelated memory may be released after advice while both required deltas still hold");
     assertThrows(AssertionError.class,
         () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released, released, run, false),
         "a footprint that never rises fails MEM-106's first-touch contract");
     assertThrows(AssertionError.class, () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released,
-        released + run, released + run / 4L, run, true), "a footprint that falls after the first touch is rejected");
+        released + run, released + run / 4L, run, true), "an insufficient first-touch delta is rejected");
   }
 
   private static boolean invokePrimitive(final RecordingVirtualMemory recording, final String operation,

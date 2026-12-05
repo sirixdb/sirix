@@ -153,7 +153,8 @@ macOS lane is still required; a successful Linux compilation is not evidence of 
   earlier subtraction it moves by 131072 bytes. `idleSlabsMayNotShrinkBeforeShutdown` and
   `rechargeOracleSeparatesAdviceAccountingFromFirstTouch` execute the two new shared oracles,
   including the no-op re-charge of resident backing and the reclaimed-backing case. The acceptance
-  tests now carry a slab watermark (mapped bytes and their charge) across every step until shutdown,
+  tests now carry a mapped-slab watermark across every step until shutdown and check current
+  charge coverage of the whole account after independently subtracting frame and scratch charges,
   constrain each admitted decode through values sampled before it (one new cache entry, its bytes, no
   scratch borrow, no eviction while every entry is guarded), and prove the refused-reservation
   scenario by freeing only the frames and requiring the same lease to be admitted with a grown slab
@@ -171,3 +172,39 @@ passes all nine scenarios, including a variant that prepays a small share whole 
 each faulty variant is rejected by the oracle named for it, and the earlier scratch subtraction fails
 six of the nine against the compliant pool. Such a fake is never committed, because the seam resolves
 the pool by name and its presence would turn planned tests into a false conformance claim.
+
+## Follow-up: reservation slack and post-recharge residency
+
+- Fix / issue: ORACLE-1, ORACLE-2 and ORACLE-3 in the follow-up acceptance oracles.
+- Symptom: A compliant pool spending prepaid reservation slack on metadata failed the derived
+  slab-charge watermark; a correct macOS recharge could fail after backing was reclaimed between
+  the residency sample and the advice, or after unrelated process memory was returned.
+- Trigger: Reserve 2 MiB for a 1 MiB slab and 4 KiB metadata, then grow metadata to 8 KiB without
+  another reservation; reclaim released pages after a pre-recharge residency sample; return 1 MiB
+  of unrelated process memory between otherwise valid footprint samples for a 4 MiB run.
+- Root cause: Subtracting metadata and fallback usage from reserved commitment also leaves unused
+  whole-unit reservation slack, so that remainder is not a slab-charge invariant. MEM-301 permits
+  that slack to fund later metadata growth. The seeded cleanup's exact account/commitment equality
+  likewise forbade valid slack. A residency sample before recharge could become stale before the
+  advice ran. Exact monotonicity of process-wide footprint incorrectly attributed unrelated memory
+  changes to the tested run.
+- Why tests missed it: The oracle regressions assumed exact reservation usage, unchanged backing
+  between sampling and advice, and no unrelated process-footprint decreases.
+- Regression tests: `MemTestOracleRegressionTest.reservationHeadroomMayPayForMetadata` accepts the
+  worked whole-unit reservation example while rejecting a slab-sized refund that leaves the
+  mapped account uncovered. `idleSlabsMayNotShrinkBeforeShutdown` still rejects shrinking mapped
+  slabs. `rechargeOracleSeparatesAdviceAccountingFromFirstTouch` accepts a 1 MiB unrelated decrease
+  before touch with reclaimed backing or after advice with resident backing, while rejecting
+  resident no-op advice and an insufficient first-touch delta. The focused command is
+  `./gradlew :sirix-core:test --tests io.sirix.cache.MemTestOracleRegressionTest --tests io.sirix.cache.CompactImageAccountTest --tests io.sirix.cache.PlatformReleaseSemanticsTest`.
+  These are test-only changes, outside PIT's production-code mutation targets; no pre-fix run is
+  claimed for these additions.
+- Correction: Only mapped slab bytes have a watermark; current account coverage is checked after
+  every observed transition and close. Lease release still preserves commitment as required for a
+  warm pool. The macOS test now samples residency after recharge and before any touch, so backing
+  reclaimed before advice cannot activate the resident-only assertion. Both footprint delta checks
+  retain their existing slack, and the first-touch check remains unconditional. Real macOS behavior
+  still requires the macOS lane; step-3 scenarios remain planned and gated.
+- Lesson: Preserve the specified resource, not unused reservation headroom; sample a prerequisite
+  after the operation when that operation cannot recreate it; bound process-wide deltas without
+  demanding exact monotonicity from unrelated memory owners.
