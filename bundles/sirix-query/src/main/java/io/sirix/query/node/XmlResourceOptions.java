@@ -33,6 +33,18 @@ record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boo
         : resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit);
   }
 
+  /**
+   * These settings with the choices of one store or load call applied; a choice the call does not
+   * make keeps this store's setting.
+   */
+  XmlResourceOptions with(final XmlStoreOptions call) {
+    final HashType chosen = call.hashType();
+    return chosen == null || chosen == hashType
+        ? this
+        : new XmlResourceOptions(storageType, buildPathSummary, buildPathStatistics, storeDeweyIds, chosen,
+            versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
+  }
+
   ResourceConfiguration create(final String resourceName, final @Nullable Instant commitTimestamp) {
     return ResourceConfiguration.newBuilder(resourceName)
                                 .useDeweyIDs(storeDeweyIds)

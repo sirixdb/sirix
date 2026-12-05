@@ -17,13 +17,13 @@ import io.sirix.access.ResourceConfiguration
 import io.sirix.access.ReplacementNames
 import io.sirix.access.ValidTimeConfig
 import io.sirix.access.User
-import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
@@ -83,7 +83,7 @@ class JsonCreate(
 
             database.use {
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
-                val hashType = ctx.queryParam("hashType").getOrNull(0) ?: "NONE"
+                val hashKind = requestedHashKind(ctx)
                 val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
 
                 // Valid time configuration for bitemporal queries
@@ -102,7 +102,7 @@ class JsonCreate(
                 val resConfigOf: (String) -> ResourceConfiguration = { name ->
                     val resConfigBuilder = ResourceConfiguration.Builder(name)
                         .useDeweyIDs(useDeweyIDs)
-                        .hashKind(HashType.valueOf(hashType.uppercase()))
+                        .hashKind(hashKind)
                         .customCommitTimestamps(commitTimestampAsString != null)
 
                     if (validTimeConfig != null) {

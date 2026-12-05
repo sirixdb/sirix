@@ -23,9 +23,7 @@ import java.util.Set;
  * <p>
  * 1.0 removed the flag: these functions only ever add a resource, and replacing one is
  * {@code jn:replace-resource}/{@code xn:replace-resource}. A call that still passes the flag must
- * be refused rather than reinterpreted — its fourth argument now means the commit options
- * ({@code jn}) or the commit message ({@code xn}), so reading it as one would silently change what
- * the call does.
+ * be refused rather than reinterpreted, which could silently change the call's effect.
  * </p>
  *
  * <p>

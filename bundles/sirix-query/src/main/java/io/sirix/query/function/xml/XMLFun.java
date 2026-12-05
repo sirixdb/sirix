@@ -88,8 +88,7 @@ public final class XMLFun {
     Functions.predefine(
         new SortByDocOrder(SortByDocOrder.SORT, new Signature(SequenceType.ITEM_SEQUENCE, SequenceType.ITEM_SEQUENCE)));
 
-    // store: adds a resource; the retired $create-new argument is gone, so the fourth argument is
-    // the commit message and the fifth its timestamp (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+    // Store/load argument contracts: docs/STORE_LOAD_FUNCTIONS_SPEC.md.
     Functions.predefine(new Store(Store.STORE));
     Functions.predefine(new Store(Store.STORE, Store.commitMessageSignature()));
     Functions.predefine(new Store(Store.STORE, Store.commitTimestampSignature()));

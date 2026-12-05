@@ -12,11 +12,11 @@ import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.User
-import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
@@ -43,12 +43,12 @@ class XmlCreate(
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
             Databases.openXmlDatabase(dbFile, sirixDBUser).use { database ->
-                val hashType = ctx.queryParam("hashType").getOrNull(0) ?: "NONE"
+                val hashKind = requestedHashKind(ctx)
                 val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
                 val resConfigOf: (String) -> ResourceConfiguration = { name ->
                     ResourceConfiguration.Builder(name)
-                        .hashKind(HashType.valueOf(hashType.uppercase()))
+                        .hashKind(hashKind)
                         .useDeweyIDs(useDeweyIDs)
                         .customCommitTimestamps(commitTimestampAsString != null).build()
                 }

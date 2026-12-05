@@ -4,6 +4,7 @@ import io.brackit.query.jdm.Stream
 import io.brackit.query.node.parser.NodeSubtreeParser
 import io.sirix.query.node.XmlDBCollection
 import io.sirix.query.node.XmlDBStore
+import io.sirix.query.node.XmlStoreOptions
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.Authorization
 import io.vertx.ext.auth.authorization.AuthorizationProvider
@@ -72,6 +73,8 @@ class XmlSessionDBStoreAuthTest {
         assertForbidden { store.create(DB, parserStream) }
         assertForbidden { store.create(DB, "res", parser) }
         assertForbidden { store.create(DB, "res", parser, "message", null) }
+        assertForbidden { store.create(DB, "res", parser, XmlStoreOptions.none()) }
+        assertForbidden { store.create(DB, parserStream, XmlStoreOptions.none()) }
         assertForbidden { store.makeDir(DB) }
         assertForbidden { store.drop(DB) }
 
@@ -107,7 +110,15 @@ class XmlSessionDBStoreAuthTest {
         assertForbidden { guarded.add("res", parser) }
         assertForbidden { guarded.add("res", parser, "message", null) }
         assertForbidden { guarded.add(parser) }
+        assertForbidden { guarded.importResource("res", parser, null, null) }
+        assertForbidden { guarded.importResource("res", parser, XmlStoreOptions.none()) }
+        assertForbidden { guarded.addAll(listOf(parser)) }
+        assertForbidden { guarded.addAll(listOf(parser), XmlStoreOptions.none()) }
 
+        Mockito.verify(wrapped, Mockito.never()).importResource("res", parser, null, null)
+        Mockito.verify(wrapped, Mockito.never()).importResource("res", parser, XmlStoreOptions.none())
+        Mockito.verify(wrapped, Mockito.never()).addAll(listOf(parser))
+        Mockito.verify(wrapped, Mockito.never()).addAll(listOf(parser), XmlStoreOptions.none())
         Mockito.verify(wrapped, Mockito.never()).delete()
         Mockito.verify(wrapped, Mockito.never()).remove(Mockito.anyLong())
         Mockito.verify(wrapped, Mockito.never()).add(Mockito.any(NodeSubtreeParser::class.java))

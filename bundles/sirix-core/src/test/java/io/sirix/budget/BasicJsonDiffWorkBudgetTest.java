@@ -37,7 +37,7 @@ final class BasicJsonDiffWorkBudgetTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = HashType.class, names = {"ROLLING", "POSTORDER"})
+  @EnumSource(value = HashType.class, names = {"ROLLING"})
   void unchangedPublicDiffSkipsTheEqualSubtree(final HashType hashType) throws Exception {
     for (final boolean deweyIDs : new boolean[] {false, true}) {
       JsonTestHelper.deleteEverything();
@@ -147,7 +147,7 @@ final class BasicJsonDiffWorkBudgetTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = HashType.class, names = {"ROLLING", "POSTORDER"})
+  @EnumSource(value = HashType.class, names = {"ROLLING"})
   void smallEditSkipsUnchangedSibling(final HashType hashType) throws Exception {
     for (final boolean deweyIDs : new boolean[] {false, true}) {
       JsonTestHelper.deleteEverything();

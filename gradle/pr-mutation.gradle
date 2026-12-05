@@ -54,6 +54,14 @@ configure(mutationProject) {
                     inherited.add("-D${key}=${value}".toString())
                 }
             }
+            // test.doFirst does not run in PIT: give clean query subprocesses the same classpath.
+            if (mutationModule == 'sirix-query') {
+                inherited.add("-Dsirix.qry.testClasspath=${sourceSets.test.runtimeClasspath.asPath}".toString())
+            }
+            if (mutationModule == 'sirix-rest-api') {
+                // Gradle omits java.io.tmpdir from systemProperties; use the standard test's scope.
+                inherited.add("-Djava.io.tmpdir=${standardTest.temporaryDir.absolutePath}".toString())
+            }
             // Evaluate after configuration, including the query native-image test properties.
             // Protect both transports: PIT's comma-separated CLI and its Java launcher argfile.
             inherited.collect { argument ->
@@ -92,7 +100,9 @@ configure(mutationProject) {
             // Timed loops measure instrumentation overhead, not mutant correctness. Keep the
             // same classes' untagged round-trip and dispatch assertions in the baseline.
             excludedGroups = ['benchmark']
-            threads = 2
+            // REST's HTTP fixtures snapshot shared upload/temp directories; separate PIT JVMs
+            // must not observe another mutant's staged files as their own request's side effect.
+            threads = mutationModule == 'sirix-rest-api' ? 1 : 2
             timestampedReports = false
             // The controlling-JVM agent drains units in completion order: PIT 1.25.5
             // otherwise waits for earlier units before delivering STREAM callbacks.

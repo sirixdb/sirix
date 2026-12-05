@@ -133,11 +133,23 @@ public final class BasicXmlDBStore implements XmlDBStore {
      * {@link ResourceConfiguration#DEFAULT_HASH_TYPE} ({@link HashType#NONE} unless overridden with
      * {@code -Dsirix.hashType}), so node hashing is an explicit choice here as well — see that field
      * for why hashes are off by default. The {@code -DhashType} property keeps overriding it for this
-     * store only.
+     * store only. Both properties accept only NONE and ROLLING (CONF-111): an unsupported value in
+     * either one fails the builder, even where the other property would have decided the kind.
      */
-    private HashType hashType = System.getProperty("hashType") != null
-        ? HashType.fromString(System.getProperty("hashType"))
-        : ResourceConfiguration.DEFAULT_HASH_TYPE;
+    private HashType hashType = processHashType();
+
+    /**
+     * The hash kind the process properties select. The engine default is read first, so an unsupported
+     * {@code sirix.hashType} is refused here, before this store creates a database, instead of when the
+     * first resource configuration is built.
+     */
+    private static HashType processHashType() {
+      final HashType engineDefault = ResourceConfiguration.DEFAULT_HASH_TYPE;
+      final String override = System.getProperty("hashType");
+      return override == null
+          ? engineDefault
+          : HashType.fromString(override);
+    }
 
     /**
      * Determines the versioning type.
@@ -343,28 +355,38 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
   @Override
   public XmlDBCollection create(final String collName, final NodeSubtreeParser parser) {
-    return createCollection(collName, null, parser, null, null);
+    return createCollection(collName, null, parser, XmlStoreOptions.none());
   }
 
   @Override
   public XmlDBCollection create(final String collName, final NodeSubtreeParser parser, final String commitMessage,
       final Instant commitTimestamp) {
-    return createCollection(collName, null, parser, commitMessage, commitTimestamp);
+    return createCollection(collName, null, parser, XmlStoreOptions.ofCommit(commitMessage, commitTimestamp));
   }
 
   @Override
   public XmlDBCollection create(final String collName, final String optResName, final NodeSubtreeParser parser) {
-    return createCollection(collName, optResName, parser, null, null);
+    return createCollection(collName, optResName, parser, XmlStoreOptions.none());
   }
 
   @Override
   public XmlDBCollection create(final String collName, final @Nullable String optResName,
       final NodeSubtreeParser parser, final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
-    return createCollection(collName, optResName, parser, commitMessage, commitTimestamp);
+    return createCollection(collName, optResName, parser, XmlStoreOptions.ofCommit(commitMessage, commitTimestamp));
+  }
+
+  @Override
+  public XmlDBCollection create(final String collName, final @Nullable String optResName,
+      final NodeSubtreeParser parser, final XmlStoreOptions options) {
+    return createCollection(collName, optResName, parser, requireNonNull(options));
   }
 
   private XmlDBCollection createCollection(final String collName, final @Nullable String optResName,
-      final NodeSubtreeParser parser, final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
+      final NodeSubtreeParser parser, final XmlStoreOptions options) {
+    // The call's choices apply to the resource it creates; the collection keeps the store's.
+    final XmlResourceOptions created = resourceOptions.with(options);
+    final String commitMessage = options.commitMessage();
+    final Instant commitTimestamp = options.commitTimestamp();
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     try (var gate = MutationGate.acquireDatabase(dbPath)) {
@@ -374,14 +396,14 @@ public final class BasicXmlDBStore implements XmlDBStore {
       final String resName = optResName != null
           ? optResName
           : "resource" + (database.listResources().size() + 1);
-      if (!database.createResource(resourceOptions.create(resName, commitTimestamp))) {
+      if (!database.createResource(created.create(resName, commitTimestamp))) {
         MutationAuthorization.requireStore(collName, resName, true);
       }
       final XmlDBCollection collection = new XmlDBCollectionImpl(collName, database, resourceOptions);
       collections.put(database, collection);
 
       try (final XmlResourceSession resourceSession = database.beginResourceSession(resName);
-          final XmlNodeTrx wtx = resourceOptions.beginImportTrx(resourceSession)) {
+          final XmlNodeTrx wtx = created.beginImportTrx(resourceSession)) {
         parser.parse(new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
         wtx.commit(commitMessage, commitTimestamp);
       }
@@ -397,7 +419,14 @@ public final class BasicXmlDBStore implements XmlDBStore {
    */
   @Override
   public XmlDBCollection create(final String collName, final @Nullable Stream<NodeSubtreeParser> parsers) {
+    return create(collName, parsers, XmlStoreOptions.none());
+  }
+
+  @Override
+  public XmlDBCollection create(final String collName, final @Nullable Stream<NodeSubtreeParser> parsers,
+      final XmlStoreOptions options) {
     requireNonNull(collName);
+    final XmlResourceOptions created = resourceOptions.with(requireNonNull(options));
     if (parsers == null) {
       return null;
     }
@@ -417,12 +446,12 @@ public final class BasicXmlDBStore implements XmlDBStore {
         while ((parser = parsers.next()) != null) {
           final NodeSubtreeParser nextParser = parser;
           final String resourceName = "resource" + i++;
-          if (!database.createResource(resourceOptions.create(resourceName, null))) {
+          if (!database.createResource(created.create(resourceName, null))) {
             MutationAuthorization.requireStore(collName, resourceName, true);
           }
           imports.add(importPool.submit(() -> {
             try (final XmlResourceSession resourceSession = database.beginResourceSession(resourceName);
-                final XmlNodeTrx wtx = resourceOptions.beginImportTrx(resourceSession)) {
+                final XmlNodeTrx wtx = created.beginImportTrx(resourceSession)) {
               nextParser.parse(
                   new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
               wtx.commit();

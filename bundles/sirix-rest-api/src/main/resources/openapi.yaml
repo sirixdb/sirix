@@ -1125,7 +1125,7 @@ components:
         [erasure preparation](https://github.com/sirixdb/sirix/blob/main/docs/ERASURE_PREPARATION.md).
       schema:
         type: string
-        enum: [NONE, ROLLING, POSTORDER]
+        enum: [NONE, ROLLING]
         default: NONE
     useDeweyIDs:
       name: useDeweyIDs

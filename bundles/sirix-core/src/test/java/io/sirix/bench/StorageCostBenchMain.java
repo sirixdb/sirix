@@ -56,7 +56,7 @@ import java.util.TreeMap;
  * <ul>
  * <li>{@code -Dbench.label=...} — tag printed into every CSV line</li>
  * <li>{@code -Dbench.storeDiffs=true|false} (default true)</li>
- * <li>{@code -Dbench.hashKind=ROLLING|POSTORDER|NONE} (default ROLLING)</li>
+ * <li>{@code -Dbench.hashKind=ROLLING|NONE} (default ROLLING)</li>
  * <li>{@code -Dbench.buildPathSummary=true|false} (default true)</li>
  * <li>{@code -Dbench.storeNodeHistory=true|false} (default true)</li>
  * <li>{@code -Dbench.storeChildCount=true|false} (default true)</li>

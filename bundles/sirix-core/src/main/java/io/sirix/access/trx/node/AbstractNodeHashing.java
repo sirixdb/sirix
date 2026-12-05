@@ -12,7 +12,6 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
-import io.sirix.node.xml.ElementNode;
 
 public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends NodeCursor & NodeReadOnlyTrx> {
 
@@ -92,7 +91,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (!bulkInsert || autoCommit) {
       switch (hashType) {
         case ROLLING -> rollingAdd(startNodeKey);
-        case POSTORDER -> postorderAdd();
         case NONE -> {
         }
       }
@@ -108,7 +106,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (!bulkInsert || autoCommit) {
       switch (hashType) {
         case ROLLING -> rollingRemove();
-        case POSTORDER -> postorderRemove();
         case NONE -> {
         }
       }
@@ -125,84 +122,10 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (!bulkInsert || autoCommit) {
       switch (hashType) {
         case ROLLING -> rollingUpdate(oldHash);
-        case POSTORDER -> postorderAdd();
         case NONE -> {
         }
       }
     }
-  }
-
-  /**
-   * Removal operation for postorder hash computation.
-   *
-   * @throws SirixIOException if anything weird happens
-   */
-  private void postorderRemove() {
-    nodeReadOnlyTrx.moveTo(nodeReadOnlyTrx.getParentKey());
-    postorderAdd();
-  }
-
-  /**
-   * Adapting the structure with a rolling hash for all ancestors only with insert.
-   *
-   * @throws SirixIOException if anything weird happened
-   */
-  private void postorderAdd() {
-    // start with hash to add
-    final Node startNode =
-        storageEngineWriter.prepareRecordForModification(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
-    final long startNodeKey = startNode.getNodeKey();
-    // long for adapting the hash of the parent
-    long hashCodeForParent;
-    // adapting the parent if the current node is no structural one.
-    if (!(startNode instanceof StructNode)) {
-      final Node node =
-          storageEngineWriter.prepareRecordForModification(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
-      node.setHash(node.computeHash(bytes));
-      persistNode(node);
-      nodeReadOnlyTrx.moveTo(nodeReadOnlyTrx.getParentKey());
-    }
-    // Cursor to root
-    StructNode cursorToRoot;
-    do {
-      cursorToRoot =
-          storageEngineWriter.prepareRecordForModification(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
-      hashCodeForParent = cursorToRoot.computeHash(bytes);
-      // Caring about attributes and namespaces if node is an element.
-      if (cursorToRoot.getKind() == NodeKind.ELEMENT) {
-        final ElementNode currentElement = (ElementNode) cursorToRoot;
-        // setting the attributes and namespaces
-        final int attCount = ((ElementNode) cursorToRoot).getAttributeCount();
-        for (int i = 0; i < attCount; i++) {
-          nodeReadOnlyTrx.moveTo(currentElement.getAttributeKey(i));
-          final Node attributeNode =
-              storageEngineWriter.prepareRecordForModification(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
-          hashCodeForParent = attributeNode.computeHash(bytes) + hashCodeForParent * PRIME;
-        }
-        final int nspCount = ((ElementNode) cursorToRoot).getNamespaceCount();
-        for (int i = 0; i < nspCount; i++) {
-          nodeReadOnlyTrx.moveTo(currentElement.getNamespaceKey(i));
-          final Node namespaceNode =
-              storageEngineWriter.prepareRecordForModification(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
-          hashCodeForParent = namespaceNode.computeHash(bytes) + hashCodeForParent * PRIME;
-        }
-        nodeReadOnlyTrx.moveTo(cursorToRoot.getNodeKey());
-      }
-
-      // Caring about the children of a node
-      if (nodeReadOnlyTrx.moveTo(getStructuralNode().getFirstChildKey())) {
-        do {
-          hashCodeForParent = nodeReadOnlyTrx.getHash() + hashCodeForParent * PRIME;
-        } while (nodeReadOnlyTrx.moveTo(getStructuralNode().getRightSiblingKey()));
-        nodeReadOnlyTrx.moveTo(getStructuralNode().getParentKey());
-      }
-
-      // setting hash and resetting hash
-      cursorToRoot.setHash(hashCodeForParent);
-      persistNode(cursorToRoot);
-    } while (nodeReadOnlyTrx.moveTo(cursorToRoot.getParentKey()));
-
-    nodeReadOnlyTrx.moveTo(startNodeKey);
   }
 
   protected abstract StructNode getStructuralNode();
@@ -427,8 +350,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         }
         persistNode(parentNode);
         break;
-      case POSTORDER:
-        break;
       case NONE:
       default:
     }
@@ -484,7 +405,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         }
         nodeReadOnlyTrx.moveTo(startNodeKey);
       }
-      case POSTORDER -> postorderAdd();
       case NONE -> {
       }
     }

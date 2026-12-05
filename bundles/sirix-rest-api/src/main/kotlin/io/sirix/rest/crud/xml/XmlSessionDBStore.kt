@@ -6,6 +6,7 @@ import io.sirix.rest.crud.SessionMutationAuthorizer
 import io.sirix.query.MutationAuthorizer
 import io.sirix.query.node.XmlDBCollection
 import io.sirix.query.node.XmlDBStore
+import io.sirix.query.node.XmlStoreOptions
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
 import io.vertx.ext.auth.User
@@ -82,6 +83,20 @@ class XmlSessionDBStore(
         Auth.checkIfAuthorized(user, dbName, AuthRole.CREATE, authz)
 
         return MutationAuthorization.where(this).call<XmlDBCollection, RuntimeException> { wrap(dbStore.create(dbName, resourceName, parser, commitMessage, commitTimestamp)) }
+    }
+
+    override fun create(
+        dbName: String, resourceName: String?, parser: NodeSubtreeParser, options: XmlStoreOptions
+    ): XmlDBCollection {
+        Auth.checkIfAuthorized(user, dbName, AuthRole.CREATE, authz)
+
+        return MutationAuthorization.where(this).call<XmlDBCollection, RuntimeException> { wrap(dbStore.create(dbName, resourceName, parser, options)) }
+    }
+
+    override fun create(name: String, parsers: Stream<NodeSubtreeParser>, options: XmlStoreOptions): XmlDBCollection {
+        Auth.checkIfAuthorized(user, name, AuthRole.CREATE, authz)
+
+        return MutationAuthorization.where(this).call<XmlDBCollection, RuntimeException> { wrap(dbStore.create(name, parsers, options)) }
     }
 
     override fun drop(name: String) {
