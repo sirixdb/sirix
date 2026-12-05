@@ -83,6 +83,13 @@
   instruction is placed below the cursor, a defect present before descendant counts; with
   `hashKind` NONE its counts are exact for the tree as stored, with ROLLING its counts and its
   ancestors' hashes are wrong until the placement is fixed.
+- Record step 3 of [MEM](MEM-memory-pool.md) (MEM-301, MEM-302) as implemented, moving both from
+  `proposed` to `partial` without changing requirement text: compact HOT-leaf images decode into
+  blocks of one compact-image pool whose slabs are reserved from the allocator budget in 256 KiB
+  units, never above the `HOT_IMAGES` share, and stay mapped and charged until the allocator shuts
+  down; a refused lease evicts one compact image of its class, then decodes into an uncached scratch
+  lease. Their *Verified by* entries name the spec-derived tests, which exist and pass, plus the
+  pool's and the engine's own tests. A note records that slabs keep their size class in 1.0.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:

@@ -22,30 +22,31 @@ import java.util.concurrent.atomic.AtomicReference;
  * <h2>One account</h2>
  *
  * Every native byte this pool holds is a slab it mapped itself, and every slab is reserved from the
- * {@link FrameSlotAllocator}'s budget <em>before</em> it is mapped, in whole {@link #slabUnitBytes()
- * slab units}, through the same admission path as any other content commitment (so a shortfall first
- * claims recycled frames, MEM-103). The account is {@code slabBytes + fallbackImageBytes +
+ * {@link FrameSlotAllocator}'s budget <em>before</em> it is mapped, in whole
+ * {@link #slabUnitBytes() slab units}, through the same admission path as any other content
+ * commitment (so a shortfall first claims recycled frames, MEM-103). The account is
+ * {@code slabBytes + fallbackImageBytes +
  * metadataBytes}; it never exceeds {@link #shareBytes()}, the owner's share (in the engine, the
  * heap-derived {@code HOT_IMAGES} ceiling). This pool has no fallback images and no native metadata
  * of its own: an image it cannot place in a block is served from a scratch lease outside the
- * account, and block bookkeeping lives on the Java heap. A refused reservation makes the pool refuse
- * the lease; nothing is mapped and nothing is charged for it.
+ * account, and block bookkeeping lives on the Java heap. A refused reservation makes the pool
+ * refuse the lease; nothing is mapped and nothing is charged for it.
  *
  * <h2>Slabs are not elastic</h2>
  *
  * A mapped slab stays mapped and charged until {@link #shutdown()}: releasing a lease returns its
  * block to the class's free stack, never the slab to the allocator, and the allocator's cross-class
- * transfer only claims recycled frames, never these slabs (MEM-302). A slab is carved into blocks of
- * one size class when it is mapped and keeps that class; a class that needs a block when the account
- * is full and none of its own blocks is free or evictable is refused, and its decode lands in
- * scratch.
+ * transfer only claims recycled frames, never these slabs (MEM-302). A slab is carved into blocks
+ * of one size class when it is mapped and keeps that class; a class that needs a block when the
+ * account is full and none of its own blocks is free or evictable is refused, and its decode lands
+ * in scratch.
  *
  * <h2>Size classes</h2>
  *
  * Blocks from {@value #MIN_BLOCK_BYTES} bytes to {@value #MAX_BLOCK_BYTES} bytes: multiples of
- * {@value #MIN_BLOCK_BYTES} up to {@value #SUBDIVIDED_FROM}, then eight classes per power of two, so
- * a block's slack stays under an eighth of it. A class's slab is the smallest multiple of the slab
- * unit that holds two of its blocks.
+ * {@value #MIN_BLOCK_BYTES} up to {@value #SUBDIVIDED_FROM}, then eight classes per power of two,
+ * so a block's slack stays under an eighth of it. A class's slab is the smallest multiple of the
+ * slab unit that holds two of its blocks.
  *
  * <h2>The pool half: {@link #lease(long)}</h2>
  *
@@ -57,8 +58,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <h2>The cache half: {@link #decode(long, long)}</h2>
  *
- * A keyed cache of images held in blocks. A hit returns the cached image with one more guard; a miss
- * takes a free block of the image's class, grows the class if the account admits a slab, and
+ * A keyed cache of images held in blocks. A hit returns the cached image with one more guard; a
+ * miss takes a free block of the image's class, grows the class if the account admits a slab, and
  * otherwise evicts the least recently released unguarded image of the same class, whose block
  * covers exactly the shortfall. If every image of that class is guarded, the decode lands uncached
  * in a scratch lease, which neither touches the account nor evicts anything. A closed image stays
@@ -68,8 +69,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * <h2>Reuse is dirty</h2>
  *
  * Nothing zeroes a reused block, exactly as for frame slots: the writer overwrites the bytes it
- * uses, and no reader may read past them. A consumer that lets optimistic readers touch a block must
- * invalidate them before it releases the block.
+ * uses, and no reader may read past them. A consumer that lets optimistic readers touch a block
+ * must invalidate them before it releases the block.
  *
  * <h2>Shutdown</h2>
  *
@@ -105,6 +106,15 @@ public final class CompactImagePool {
   static final int CLASS_COUNT = CLASSES_PER_OCTAVE * (LAST_OCTAVE - FIRST_OCTAVE + 2);
 
   private static final int INITIAL_TABLE_CAPACITY = 64;
+
+  /**
+   * The engine's eviction source for a refused class: in a running engine, the HOT fragment cache's
+   * compact half, registered by the buffer manager. {@code null} when nothing is registered.
+   */
+  private static volatile @Nullable Relief engineRelief;
+
+  /** Test seam; see {@link #setRefuseEngineLeasesForTesting(boolean)}. */
+  private static volatile boolean refuseEngineLeases;
 
   private final FrameSlotAllocator allocator;
 
@@ -316,6 +326,88 @@ public final class CompactImagePool {
     slabBytes.addAndGet(-bytes);
   }
 
+  // ===== The engine's decoded images =====
+
+  /**
+   * Evicts one cached image whose block belongs to a given class, so that a refused lease of that
+   * class can be served from the freed block: the engine's eviction up to the shortfall (MEM-301).
+   */
+  @FunctionalInterface
+  public interface Relief {
+    /**
+     * Evict one unguarded image holding a block of class {@code classIndex}.
+     *
+     * @return whether an image was evicted
+     */
+    boolean evictOneImageOfClass(int classIndex);
+  }
+
+  /**
+   * Register the cache whose images back this process's pool, or {@code null} to clear it. The buffer
+   * manager registers its HOT fragment cache's compact half.
+   */
+  public static void setEngineRelief(final @Nullable Relief relief) {
+    engineRelief = relief;
+  }
+
+  /**
+   * A block for a decoded image of {@code bytes} from the process allocator's pool. When the class
+   * has no free block and the account cannot grow, one cached image of the same class is evicted
+   * first, which covers exactly the shortfall, and the lease is retried once.
+   *
+   * @param bytes the image size; a zero-length image takes the smallest block
+   * @return the block, or {@code null} when the account still refuses: the caller then decodes into
+   *         {@link #scratchImage(long)} and must not let a cache retain that image
+   */
+  public static @Nullable Block leaseImage(final long bytes) {
+    return refuseEngineLeases
+        ? null
+        : leaseImage(FrameSlotAllocator.getInstance().compactImages(), engineRelief, bytes);
+  }
+
+  /** {@link #leaseImage(long)} on {@code pool}, relieved by {@code relief} when it is not null. */
+  static @Nullable Block leaseImage(final CompactImagePool pool, final @Nullable Relief relief, final long bytes) {
+    final long size = Math.max(1L, bytes);
+    final Block block = pool.lease(size);
+    if (block != null || relief == null || size > MAX_BLOCK_BYTES) {
+      return block;
+    }
+    return relief.evictOneImageOfClass(classIndexFor((int) size))
+        ? pool.lease(size)
+        : null;
+  }
+
+  /**
+   * Test seam: make {@link #leaseImage(long)} refuse every lease, so a decoder's scratch fallback
+   * runs as it does when the account is full.
+   */
+  public static void setRefuseEngineLeasesForTesting(final boolean refuse) {
+    refuseEngineLeases = refuse;
+  }
+
+  /**
+   * An uncached image of {@code bytes} in a scratch lease of the process allocator, for a decode the
+   * account refused: outside the account, never GC-owned (MEM-301). Its owner releases the lease
+   * once.
+   *
+   * @param bytes the image size; a zero-length image takes the smallest buffer
+   * @throws OutOfMemoryError when the budget cannot serve the lease
+   */
+  public static ScratchImage scratchImage(final long bytes) {
+    final ScratchLease lease = new ScratchLease(FrameSlotAllocator.getInstance());
+    lease.acquire(Math.max(1L, bytes), ScratchUse.PAGE);
+    return new ScratchImage(lease);
+  }
+
+  /** Blocks currently leased or holding a cached image; for shutdown's liveness check. Cold. */
+  int leasedBlockCount() {
+    int leased = 0;
+    for (final SizeClass sizeClass : classes) {
+      leased += sizeClass.leasedBlockCount();
+    }
+    return leased;
+  }
+
   // ===== The cache half =====
 
   /**
@@ -351,7 +443,7 @@ public final class CompactImagePool {
         detach(cached, slot);
       }
       return imageBytes > MAX_BLOCK_BYTES
-          ? scratchImage(imageBytes)
+          ? scratchBackedImage(imageBytes)
           : pooledImage(key, imageBytes);
     }
   }
@@ -368,7 +460,7 @@ public final class CompactImagePool {
       // same class, whose block is exactly the shortfall, and reuse both its block and its handle.
       image = lruHeads[sizeClass.index];
       if (image == null) {
-        return scratchImage(imageBytes);
+        return scratchBackedImage(imageBytes);
       }
       unlinkLru(image);
       removeFromTable(image);
@@ -380,7 +472,7 @@ public final class CompactImagePool {
     return image;
   }
 
-  private Image scratchImage(final long imageBytes) {
+  private Image scratchBackedImage(final long imageBytes) {
     final Image image = spareImage();
     if (image.scratch == null) {
       image.scratch = new ScratchLease(allocator);
@@ -665,6 +757,11 @@ public final class CompactImagePool {
       release();
     }
 
+    /** The index of this block's size class, as {@link Relief#evictOneImageOfClass(int)} names it. */
+    public int classIndex() {
+      return sizeClass.index;
+    }
+
     /** Whether a holder currently owns this block. */
     public boolean isLeased() {
       return state.get() == LEASED;
@@ -762,6 +859,33 @@ public final class CompactImagePool {
   }
 
   /**
+   * An uncached image in a scratch lease, and its own releaser: what a decode the account refused
+   * lands in. Allocated only on that refusal path.
+   */
+  public static final class ScratchImage implements Runnable {
+
+    private final ScratchLease lease;
+
+    private final MemorySegment segment;
+
+    ScratchImage(final ScratchLease lease) {
+      this.lease = lease;
+      this.segment = lease.segment();
+    }
+
+    /** The scratch buffer: at least the image size, not zeroed. */
+    public MemorySegment segment() {
+      return segment;
+    }
+
+    /** Return the scratch lease. Idempotent. */
+    @Override
+    public void run() {
+      lease.close();
+    }
+  }
+
+  /**
    * One block size: its slabs, its block directory and a lock-free stack of its free blocks. Growth
    * is the only path that takes this monitor.
    */
@@ -801,6 +925,17 @@ public final class CompactImagePool {
       this.blockBytes = blockBytes;
       this.slabBytes = slabBytesOfClass(blockBytes);
       this.blocksPerSlab = (int) (slabBytes / blockBytes);
+    }
+
+    /** Carved blocks not on the free stack. Walks the stack: cold, and exact only when quiescent. */
+    synchronized int leasedBlockCount() {
+      final Block[] directory = blocks.get();
+      int free = 0;
+      for (int top = (int) (freeStack.get() & INDEX_MASK) - 1; top >= 0 && free < blockCount; top =
+          directory[top].nextFree) {
+        free++;
+      }
+      return blockCount - free;
     }
 
     /** Pop a free block, growing the class once when none is free; {@code null} when refused. */

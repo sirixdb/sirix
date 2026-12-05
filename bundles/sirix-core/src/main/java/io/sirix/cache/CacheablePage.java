@@ -119,6 +119,14 @@ public interface CacheablePage {
     return false;
   }
 
+  /**
+   * Whether evicting this page would free a compact-image pool block of class {@code classIndex} —
+   * what a refused compact-image lease asks for (MEM-301: evict compact images up to the shortfall).
+   */
+  default boolean holdsCompactImageBlockOfClass(final int classIndex) {
+    return false;
+  }
+
   int getRevision();
 
   IndexType getIndexType();

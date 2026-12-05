@@ -1402,27 +1402,47 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    *
    * @return whether a page was evicted
    */
+  public boolean evictOneFrameOfClass(final int classIdx) {
+    return evictOneOfClass(classIdx, false, "evictOneFrameOfClass");
+  }
+
+  /**
+   * Compact-image relief (MEM-301): evict one unguarded page holding a compact-image pool block of
+   * class {@code classIndex}, in the same clock order and with the same second-chance reprieve as
+   * {@link #evictOneFrameOfClass(int)}, so that a refused lease of that class finds the freed block.
+   * Runs only after the pool refused a lease.
+   *
+   * @return whether a page was evicted
+   */
+  public boolean evictOneCompactImageOfClass(final int classIndex) {
+    return evictOneOfClass(classIndex, true, "evictOneCompactImageOfClass");
+  }
+
   // The first pass clears hot bits, so the second call can evict after the first returns false.
   @SuppressWarnings("IdentityBinaryExpression")
-  public boolean evictOneFrameOfClass(final int classIdx) {
+  private boolean evictOneOfClass(final int classIdx, final boolean compactBlock, final String operation) {
     final RetirementFailures failures = new RetirementFailures();
     final boolean evicted;
     evictionLock.lock();
     try {
-      evicted = evictOneFrameOfClassPass(classIdx, failures) || evictOneFrameOfClassPass(classIdx, failures);
+      evicted = evictOneOfClassPass(classIdx, compactBlock, failures)
+          || evictOneOfClassPass(classIdx, compactBlock, failures);
     } finally {
       evictionLock.unlock();
     }
-    failures.logIfPresent("evictOneFrameOfClass");
+    failures.logIfPresent(operation);
     return evicted;
   }
 
-  private boolean evictOneFrameOfClassPass(final int classIdx, final RetirementFailures failures) {
+  private boolean evictOneOfClassPass(final int classIdx, final boolean compactBlock,
+      final RetirementFailures failures) {
     final boolean[] evicted = new boolean[1];
     final var iterator = map.entrySet().iterator();
     while (!evicted[0] && iterator.hasNext()) {
       map.compute(iterator.next().getKey(), (key, page) -> {
-        if (page == null || page.getGuardCount() > 0 || !page.holdsFrameOfClass(classIdx)) {
+        if (page == null || page.getGuardCount() > 0 || !(compactBlock
+            ? page.holdsCompactImageBlockOfClass(classIdx)
+            : page.holdsFrameOfClass(classIdx))) {
           return page;
         }
         if (page.isHot()) {

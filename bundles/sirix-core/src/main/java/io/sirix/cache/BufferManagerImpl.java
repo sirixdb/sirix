@@ -331,9 +331,10 @@ public final class BufferManagerImpl implements BufferManager {
     //
     // The record-page budget is derived from the allocator's OFF-HEAP budget, so it sizes every
     // cache of allocator frames correctly: the combined leaves, and the native half of the fragment
-    // cache, which keeps that share in full. Compact fragments own GC-managed native bytes and mini
-    // pages own heap bytes; neither can release allocator frames. Their separate heap-derived
-    // ceiling is documented with HOT_HEAP_CACHE_BYTES_PROPERTY and spends no allocator allowance.
+    // cache, which keeps that share in full. Compact fragments live in compact-image pool blocks and
+    // mini pages own heap bytes; neither can release allocator frames. Their separate heap-derived
+    // ceiling is documented with HOT_HEAP_CACHE_BYTES_PROPERTY; the pool reserves its slabs from the
+    // allocator budget, up to the same HOT_IMAGES share, as its own account (MEM-301).
     //
     // The split is 3:1 in favour of the combined leaves, not even. Combined leaves back every HOT
     // read, and their working set is the whole live index; fragments back only the copy-on-write
@@ -414,6 +415,9 @@ public final class BufferManagerImpl implements BufferManager {
     };
     if (registerPressureListener) {
       FrameSlotAllocator.setPressureListener(pressureListener);
+      // A compact-image lease the pool refuses evicts one compact image of the requested block class
+      // from this cache's compact half, the owner of the pool's images (MEM-301).
+      CompactImagePool.setEngineRelief(hotLeafFragmentCache.compactImages()::evictOneCompactImageOfClass);
     }
 
     revisionRootPageCache = new RevisionRootPageCache(maxRevisionRootPageCache);

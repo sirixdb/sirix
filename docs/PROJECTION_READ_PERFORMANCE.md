@@ -59,8 +59,12 @@ The newest image supplies the side-page reference even when an older fragment su
 Every raw image is guarded through its use, and raw images have a separate cache from complete
 leaves. A requested-slot result never becomes a complete-leaf swizzle.
 
-`FileChannelReader` decodes these images into independently GC-owned native storage without
-allocating a writable allocator frame or building routing metadata. Mode-zero images have an
+`FileChannelReader` decodes these images into compact-image pool blocks without allocating a
+writable allocator frame or building routing metadata. The page owns its block and returns it from
+its teardown, which publishes the page closed and invalidates its stamp binding first; the page sees
+exactly its image, never the slack of its block. When the pool's account refuses a block, the image
+is decoded into a scratch lease that the fragment cache does not retain
+([MEM-301](../spec/MEM-memory-pool.md#mem-301--one-account-for-the-compact-images)). Mode-zero images have an
 exact-size `char[]` directory; packed images retain the directory, metadata and slots together.
 Scalar misses in one fragment-chain walk share one freshly captured committed file extent. Complete reconstruction retains coalesced batch I/O and copies older projection values
 straight into its private result. Compact images are immutable; writable copies restore full
@@ -73,7 +77,8 @@ under all four versioning policies.
 
 Cache accounting charges the entire native allocation a leaf retains and releases, including
 allocator size-class rounding and a transferred decompression buffer's bytes outside its parsed
-view. An exact-size GC-owned compact image is charged its retained body bytes. Per-page heap
+view. A compact image is charged its exact body bytes; its pool block, class slack included, is
+charged to the compact-image pool's own account in the allocator budget. Per-page heap
 accounting is additional. `HOTLeafPage.getActualMemorySize` implements this rule;
 `HOTCompactFragmentReadTest` checks both cache copies and transferred backing buffers against the
 allocator's allocation size.
@@ -155,23 +160,27 @@ HOT cache sweepers skip guarded images.
 The raw-fragment cache is split by allocation ownership. A committed fragment decodes
 into an allocator frame on every backend that does not implement the compact reads — `MEMORY_MAPPED`,
 anything reached through a plain `Reader` default — and on any byte pipeline whose handler has no
-memory-segment support; on `FILE_CHANNEL` with a segment-capable pipeline, it uses independently
-GC-owned packed native bytes. One budget cannot bound both honestly, so `HOTFragmentCache` holds two
+memory-segment support; on `FILE_CHANNEL` with a segment-capable pipeline, it uses a block of the
+compact-image pool. One budget cannot bound both honestly, so `HOTFragmentCache` holds two
 separately weighted halves and consults both on lookup, routing compact images and any heap-backed
 images to `compactImages()`, and allocator-frame images to `nativeImages()`. The allocator-frame half
 keeps the pre-existing off-heap fragment share in full, with the allocator pressure listener still
 behind it, so native capacity on `MEMORY_MAPPED` or a non-segment pipeline is
 unchanged. For a positive HOT allowance `q = maxRecordPageCacheWeight / 4`, the native fragment
 share is `min(q/2, max(q/4, 32 × 64 KiB))`; the remainder is the complete-leaf allowance before
-reserving mini pages and sorted payloads. The compact half retains GC-owned native bytes plus heap
+reserving mini pages and sorted payloads. The compact half retains pool-block native bytes plus heap
 metadata; the mini cache retains heap bytes. Each is charged its packed bytes plus the page's
 conservative fixed per-page heap estimate. Compact images and mini pages have disjoint shares
 of the shared heap envelope; `sirix.hotHeapCache.maxBytes` bounds compact images and also caps
 the mini share. Overrides accept non-negative decimal byte counts, are capped by their shares,
 and zero disables retention. Malformed values fail configuration. See
 [Derived query-cache memory](DERIVED_QUERY_CACHES.md) for the allocation table. The compact half spends no native fragment allowance; the mini reservation comes from the
-complete-leaf share described above. Compact allocations have independent lifetimes, so retaining
-one image cannot pin unrelated images' storage. Neither compact fragments nor mini pages hold an
+complete-leaf share described above. The compact-image pool reserves its slabs from the allocator
+budget, in 256 KiB units and never above the same `HOT_IMAGES` share, and keeps them until the
+allocator shuts down; a block freed by an evicted image is reused by the next image of its size
+class. When a class has no free block and the account cannot grow, the decoder evicts one unguarded
+compact image of that class from the compact half and retries before it falls back to scratch.
+Retaining one image pins only its own block. Neither compact fragments nor mini pages hold an
 allocator frame, so these caches have their own clock sweepers rather than relying on allocator
 pressure. Point fragment walks,
 including walks answered from cached raw images, contribute to `EngineWorkCounters.HOT_LEAF_LOADS`;
