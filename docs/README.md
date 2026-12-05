@@ -1,120 +1,210 @@
 # SirixDB Documentation
 
-Start here. This index groups the docs by audience so you don't have to read a flat
-list of files.
+Start here. This index groups every document in `docs/` by the question it answers, and says in
+the Status column how far the document can be trusted, so a reader does not have to guess whether
+a page is current guidance or the record of a decision that was made years ago.
 
 > Start with the [project README](../README.md) for installation and common usage,
 > or the [REST quickstart](QUICKSTART.md) for a server walkthrough.
 > The hosted docs site is at <https://sirix.io/docs/index.html>.
 
-## For users & operators
+Status of a document:
 
-| Doc | What it covers |
-|-----|----------------|
-| [QUICKSTART.md](QUICKSTART.md) | Start the REST server, query versioned data, diff and revert an edit. |
-| [AGENT_QUICKSTART.md](AGENT_QUICKSTART.md) | Reversible JVM, REST and JSONiq workflows, timestamp selection and retention. |
-| [DIFF_READ.md](DIFF_READ.md) | The diff-annotated JSON resource read: requesting two revisions at once, navigating collapsed subtrees and grouped changes, the three change sources and what this staged delivery does and does not verify. |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | How SirixDB works: the node-tree encoding, copy-on-write page layout, sliding-snapshot versioning, indexes, and the bitemporal model. The best single doc for understanding the system. |
-| [operations.md](operations.md) | Running SirixDB in production: configuration, memory/JVM tuning, supported environments, and deployment guidance. |
-| [BULK_IMPORT.md](BULK_IMPORT.md) | The sequential and parallel bulk JSON loaders: API, the configurations they refuse, which index families they maintain in the load's single pass, verification guarantees, tuning knobs, and measured numbers. |
-| [ERASURE_PREPARATION.md](ERASURE_PREPARATION.md) | Why node hashes are off by default, what a resource that keeps them remembers about deleted values, and what erasure still needs. |
-| [NATIVE_IMAGE.md](NATIVE_IMAGE.md) | Building and running the GraalVM native binaries (instant startup for the CLI, shell, and REST server). |
-| [MCP_SERVER_DESIGN.md](MCP_SERVER_DESIGN.md) | The Model Context Protocol server for AI agents: tools, snapshot/diff workflow, and security model. |
+| Status | Meaning |
+|--------|---------|
+| Guide | Current, written for someone who wants to use or operate SirixDB. |
+| Reference | Current contract that the code is held to. Quote it rather than paraphrase it. |
+| Spec | Normative for the functions or format it names, and the source of their tests. |
+| Design | Current design of one subsystem, kept next to the code it describes. |
+| Report | A measurement, audit or campaign record. Evidence, not a promise about the code. |
+| Archive | Historical. Kept to explain how a decision was reached. Not current documentation. |
 
-## Correctness
+Every markdown file under `docs/` is either listed below or sits under a directory that is listed
+here, so the index stays a complete map of the directory. A new document needs a row, and
+`python3 .github/scripts/docs_index.py check` (also `just docs-index`) fails until it has one.
 
-| Doc | What it covers |
-|-----|----------------|
-| [DEVELOPMENT.md](DEVELOPMENT.md) | How SirixDB is developed and why: the specification as the source of truth, tests derived from requirements, behaviour-only tests, mutation testing, coverage as a diagnostic, work budgets and the benchmark protocol, review against the written intent, and one on-disk format. |
-| [VERIFICATION.md](VERIFICATION.md) | Every verification layer, the bug class it catches and how to run it — property tests, model-based oracles, invariant harnesses, crash injection, work budgets, mutation testing and static analysis — plus the PR mutation lane. |
-| [formal-verification.md](formal-verification.md) | The invariant catalog: load-bearing invariants of the engine stated as pre/post-conditions, each with a proof sketch and a pointer to the CI test that discharges it. |
-| [cost-based-optimizer-design.md](cost-based-optimizer-design.md) | Design of the cost-based query optimizer (PathSummary statistics, selectivity/cardinality estimation, predicate pushdown, join ordering). |
-| [QUERY_MEMBERSHIP_OPTIMIZATION.md](QUERY_MEMBERSHIP_OPTIMIZATION.md) | The equality membership rule that plans single-equality semi/anti-joins as a hash lookup: admission conditions, value-comparison semantics it preserves, its amortised work bound, and the SH1 Q12 evidence. |
-| [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) | Every disabled test in `sirix-core`, why it is off, and the tracking artifact — so a real correctness gap is never mistaken for a benchmark that is simply not run in CI. |
+## For users and operators
 
-## Projection indexes
+| Doc | Status | What it covers |
+|-----|--------|----------------|
+| [QUICKSTART.md](QUICKSTART.md) | Guide | Start the REST server, query versioned data, diff and revert an edit. |
+| [AGENT_QUICKSTART.md](AGENT_QUICKSTART.md) | Guide | Reversible JVM, REST and JSONiq workflows, timestamp selection and retention. |
+| [DIFF_READ.md](DIFF_READ.md) | Guide | The diff-annotated JSON resource read: requesting two revisions at once, navigating collapsed subtrees and grouped changes, the three change sources and what this staged delivery does and does not verify. |
+| [WHY-SIRIX.md](WHY-SIRIX.md) | Guide | Why a versioned document store: history as the data model, what it buys a caller, and where the trade-offs sit. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Guide | How SirixDB works: the node-tree encoding, copy-on-write page layout, sliding-snapshot versioning, indexes, and the bitemporal model. The best single doc for understanding the system. |
+| [operations.md](operations.md) | Guide | Running SirixDB in production: configuration, memory/JVM tuning, supported environments, and deployment guidance. |
+| [API_COMPATIBILITY.md](API_COMPATIBILITY.md) | Reference | The current REST surface and the caveats it carries, next to the 1.0 baseline that the REST specification owns. |
+| [BACKUP.md](BACKUP.md) | Guide | Backing up and restoring resources: which files to copy, what a copy taken while no writer runs preserves, and what it cannot. |
+| [BULK_IMPORT.md](BULK_IMPORT.md) | Guide | The sequential and parallel bulk JSON loaders: API, the configurations they refuse, which index families they maintain in the load's single pass, verification guarantees, tuning knobs, and measured numbers. |
+| [ERASURE_PREPARATION.md](ERASURE_PREPARATION.md) | Reference | Why node hashes are off by default, what a resource that keeps them remembers about deleted values, and what erasure still needs. |
+| [NATIVE_IMAGE.md](NATIVE_IMAGE.md) | Guide | Building and running the GraalVM native binaries (instant startup for the CLI, shell, and REST server). |
+| [shell-presentation.md](shell-presentation.md) | Reference | The shell's presentation contract: what its terminal adapter may change without touching queries, updates, transaction lifetimes or result values. |
+| [hooks.md](hooks.md) | Reference | The database hook and notification contract: when pre- and post-commit hooks run, what they may do inside a transaction, and how a failure surfaces. |
+| [MCP_SERVER_DESIGN.md](MCP_SERVER_DESIGN.md) | Design | The Model Context Protocol server for AI agents: tools, snapshot/diff workflow, and security model. |
+| [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) | Reference | Every disabled test in `sirix-core`, why it is off, and the tracking artifact, so a real correctness gap is never mistaken for a benchmark that is simply not run in CI. |
 
-| Doc | What it covers |
-|-----|----------------|
-| [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
-| [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) | Declaring and maintaining versioned grouped point aggregates over a covering projection, with admission and fallback rules. |
-| [INDEX_ROUTED_ROW_SOURCE.md](INDEX_ROUTED_ROW_SOURCE.md) | Admission and fallback contract for index-selected projection rows, grouped computed lets and column-side joins. |
-| [PROJECTION_INDEX_DEEP_DIVE.md](PROJECTION_INDEX_DEEP_DIVE.md) | One dataset walked through every layer — JSON rows to columnar leaves to semantic segments to the bytes on disk to the SIMD kernels — and back up through maintenance and time travel. |
-| [PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md) | Normative contract for the V0 storage format: exact record lookup, document-order routing, and local update/delete/insert/move maintenance. |
-| [SEGMENT_PROJECTION_INDEXES.md](SEGMENT_PROJECTION_INDEXES.md) | Specification of the projection storage format, dictionaries, sorted views, read structures, query routes and I/O layer, with the 2026 ClickBench/JSONBench campaign record, its measured results and open questions. |
+## Query, store and index contracts
 
-The remaining `PROJECTION_INDEX_*.md` files are storage-format design notes; the deep dive cites
-them where they matter. Plans for shrinking what these indexes store are working notes of the
-ClickBench 100M campaign, indexed under [Design notes & development archive](#design-notes--development-archive).
+These documents are normative. Where one of them disagrees with the code, it is the code that has
+to change or the document that has to be revised deliberately, never a reader's guess.
 
-## Benchmarks
+| Doc | Status | What it covers |
+|-----|--------|----------------|
+| [STORE_LOAD_FUNCTIONS_SPEC.md](STORE_LOAD_FUNCTIONS_SPEC.md) | Spec | The store, load, replace and drop functions for JSON and XML: behaviour, refusals and the tests that hold them. |
+| [TEMPORAL_FUNCTIONS_SPEC.md](TEMPORAL_FUNCTIONS_SPEC.md) | Spec | The temporal navigation functions (`jn:first`, `jn:last`, `jn:previous`, `jn:next`, `jn:past`, `jn:future`, `jn:all-times`). |
+| [DISK_FORMAT.md](DISK_FORMAT.md) | Reference | The V0 on-disk format: pages, superblock, binary encoding, and the byte-level contract a format version has to keep. |
+| [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
+| [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
+| [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) | Guide | Declaring and maintaining versioned grouped point aggregates over a covering projection, with admission and fallback rules. |
+| [PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md) | Reference | Normative contract for the V0 storage format: exact record lookup, document-order routing, and local update/delete/insert/move maintenance. |
+| [SEGMENT_PROJECTION_INDEXES.md](SEGMENT_PROJECTION_INDEXES.md) | Reference | Specification of the projection storage format, dictionaries, sorted views, read structures, query routes and I/O layer, with the 2026 ClickBench/JSONBench campaign record, its measured results and open questions. |
+| [INDEX_ROUTED_ROW_SOURCE.md](INDEX_ROUTED_ROW_SOURCE.md) | Reference | Admission and fallback contract for index-selected projection rows, grouped computed lets and column-side joins. |
+| [PROJECTION_INDEX_DEEP_DIVE.md](PROJECTION_INDEX_DEEP_DIVE.md) | Design | One dataset walked through every layer: JSON rows to columnar leaves to semantic segments to the bytes on disk to the SIMD kernels, and back up through maintenance and time travel. |
+| [PROJECTION_INDEX_HYBRID_INLINE_SEGMENTS.md](PROJECTION_INDEX_HYBRID_INLINE_SEGMENTS.md) | Reference | The current segment-slot layout: where a persisted segment and an open row-group tail are written. |
+| [PROJECTION_INDEX_HYBRID_EXPLAINED.md](PROJECTION_INDEX_HYBRID_EXPLAINED.md) | Design | That layout in plain English, for a reader who wants the idea before the byte map. |
+| [PROJECTION_INDEX_WHY_NOT_SUBSLOT_SEGMENTS.md](PROJECTION_INDEX_WHY_NOT_SUBSLOT_SEGMENTS.md) | Design | Why a segment is not split across many HOT slots, and the measurements that settled it. |
+| [PROJECTION_READ_PERFORMANCE.md](PROJECTION_READ_PERFORMANCE.md) | Design | The projection read routes, the stored metadata and column encodings each of them depends on, and what they are not allowed to special-case. |
+| [PROJECTION_OPEN_ROW_GROUP_TAIL_VERIFICATION.md](PROJECTION_OPEN_ROW_GROUP_TAIL_VERIFICATION.md) | Report | The verification record for open row-group tails: the JSONBench replay and the earlier campaign evidence. |
 
-| Doc | What it covers |
-|-----|----------------|
-| [BENCHMARKS.md](BENCHMARKS.md) | REST-API behavior under concurrency and a 10,000-commit large-history run, with the environment and raw-log provenance for every number. |
-| [CLICKBENCH.md](CLICKBENCH.md) | The ClickBench port: the 43 queries translated SQL → JSONiq, the JSON encoding, how to run the load/query/differential gates, and the engine defects the port uncovered. |
-| [BENCHMARK_CAMPAIGNS.md](BENCHMARK_CAMPAIGNS.md) | Every change made in the ClickBench and JSONBench performance campaigns, written to be readable without prior knowledge of SirixDB internals. |
+## Storage engine internals
 
-## Design notes & development archive
+Design notes for the parts of the engine that a user never sees directly. Each of these is kept
+next to the code it describes, and each states its own status at the top; the Status column here
+repeats it so the index can be read at a glance.
 
-These are engineering working-notes kept for transparency and future reference. They document
-*how* some of the harder subsystems were designed, proven, and hardened — especially the **HOT
-(Height-Optimized Trie)** index. They are not required reading to use SirixDB, and some describe
-superseded iterations; treat them as an archive of the design process rather than current
-user-facing documentation.
+| Doc | Status | What it covers |
+|-----|--------|----------------|
+| [COLUMNAR_RECORD_SERIALIZATION.md](COLUMNAR_RECORD_SERIALIZATION.md) | Design | Column-backed record answers: the joined row route, its sort, and what the returned columns retain. |
+| [DERIVED_QUERY_CACHES.md](DERIVED_QUERY_CACHES.md) | Design | Where decoded lanes, masked selections and packed join sides live, and the allocator slab each query image owns. |
+| [DEPENDENT_NUMERIC_GROUP_KEYS.md](DEPENDENT_NUMERIC_GROUP_KEYS.md) | Design | Count-ordered group keys whose expressions all depend on one numeric column, and how the executor reduces them. |
+| [SEGMENT_DICTIONARY_DESIGN.md](SEGMENT_DICTIONARY_DESIGN.md) | Design | The approved design for dictionary scoping: one lane for document pages and projection leaves, superseding the two-lane and pre-pass routes. |
+| [SEGMENT_TRANSFORM_GROUPS.md](SEGMENT_TRANSFORM_GROUPS.md) | Design | Grouping by a deterministic transform of segment values, such as regex-replacement keys, over the existing dictionaries. |
+| [SEGMENT_LIKE_GROUPS.md](SEGMENT_LIKE_GROUPS.md) | Report | The remaining work for segment LIKE groups and the 100M CPU and allocation comparison behind it. |
+| [VALID_TIME_KEY_SLICES.md](VALID_TIME_KEY_SLICES.md) | Design | How the valid-time index answers point and range predicates from its key sequence without reading candidate objects. |
+| [RUNTIME_REVISION_CAS.md](RUNTIME_REVISION_CAS.md) | Design | Revision routing for `jn:open` timestamps and `jn:doc` revisions, evaluated per input tuple inside a query. |
+| [JSON_UPDATE_DIFFS.md](JSON_UPDATE_DIFFS.md) | Design | Resolving array positions in JSON update diffs by memoizing the left-sibling walk. |
+| [JSON_MOVE_LAST_CHILD_FOLLOWUP.md](JSON_MOVE_LAST_CHILD_FOLLOWUP.md) | Design | The child-chain invariant for moving a node in `JsonNodeTrxImpl`, and the regression test that holds it. |
+| [LET_MATERIALIZATION_VERIFICATION.md](LET_MATERIALIZATION_VERIFICATION.md) | Report | Evidence that a repeatedly referenced, pure let-bound FLWOR result is materialised once. |
+| [UPDATE_DIFF_INGEST_POSITIONS.md](UPDATE_DIFF_INGEST_POSITIONS.md) | Report | The measurement, and then the design, of transient ingest positions for update diffs. |
+| [RECORD_PATH_DEPINNING.md](RECORD_PATH_DEPINNING.md) | Design | Replacing page pinning on the record path with the stamp-validated optimistic reads the HOT readers already use. |
+| [WRITER_HEAP_RETENTION.md](WRITER_HEAP_RETENTION.md) | Design | How a closed storage engine stays reachable through a revision's cached index controller, and the bound that prevents it. |
+| [ASYNC_COMMIT_DESIGN.md](ASYNC_COMMIT_DESIGN.md) | Design | Asynchronous durable commits: the phase 1 pipeline, ownership of buffers and teardown, and what phase 2 would background. |
+| [NAME_DICTIONARY_RECONSTRUCTION_PLAN.md](NAME_DICTIONARY_RECONSTRUCTION_PLAN.md) | Design | The plan for the residual name-dictionary leak, after the sizing half was fixed. |
+| [TAMPER_EVIDENCE_PLAN.md](TAMPER_EVIDENCE_PLAN.md) | Design | A proposal for a tamper-evident ledger mode, with the two reviews it went through and what is still unimplemented. |
+| [ZERO_COPY_PLAN.md](ZERO_COPY_PLAN.md) | Design | Zero-copy page deserialization: the profiling evidence and the plan it led to. |
+| [ROWSTORE_RANGED_DECODE_PLAN.md](ROWSTORE_RANGED_DECODE_PLAN.md) | Design | A chunked body format that decodes one record without decoding the whole page. |
+| [BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md](BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md) | Report | The audit of the binary encoding's forward compatibility: what was found, what was fixed, and what stays open. |
+| [STORAGE_COST.md](STORAGE_COST.md) | Report | The 2026-06 baseline decomposition of per-revision storage cost, and the reductions measured against it. |
+| [HOT_HISTORY_READ_VERIFICATION.md](HOT_HISTORY_READ_VERIFICATION.md) | Report | The verification of historical HOT last-key reads, including the accepted parent p99 straddle. |
 
-- **HOT index — current specification (start here):**
-  [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) specifies the code as it stands and lists
-  which of the documents below are stale.
-- **HOT index — foundations & invariants:**
-  [HOT_FORMAL_FOUNDATION.md](HOT_FORMAL_FOUNDATION.md),
-  [HOT_INVARIANTS_CATALOG.md](HOT_INVARIANTS_CATALOG.md),
-  [HOT_OPERATIONS_INVARIANTS_MATRIX.md](HOT_OPERATIONS_INVARIANTS_MATRIX.md),
-  [DEWEYID_HOT_INDEX_FORMAL_PROOF.md](DEWEYID_HOT_INDEX_FORMAL_PROOF.md),
-  [HOT_PAPER_IMPOSSIBILITY.md](HOT_PAPER_IMPOSSIBILITY.md)
-- **HOT index — design & implementation:**
-  [HOT_FIX_DESIGN.md](HOT_FIX_DESIGN.md),
-  [HOT_FIX_DESIGN_V2.md](HOT_FIX_DESIGN_V2.md),
-  [HOT_STRICT_BINNA_DESIGN.md](HOT_STRICT_BINNA_DESIGN.md),
-  [HOT_ROUTING_ENCODING_REWRITE.md](HOT_ROUTING_ENCODING_REWRITE.md),
-  [HOT_OPTION_B_PHASE_5_DESIGN.md](HOT_OPTION_B_PHASE_5_DESIGN.md),
-  [HOT_PHASE_7_DESIGN.md](HOT_PHASE_7_DESIGN.md),
-  [HOT_PHASE_7Q_DESIGN.md](HOT_PHASE_7Q_DESIGN.md),
-  [HOT_INCREMENTAL_PORT_PLAN.md](HOT_INCREMENTAL_PORT_PLAN.md),
-  [HOT_BULK_BUILD.md](HOT_BULK_BUILD.md)
-- **HOT index — verification, audits & results:**
-  [HOT_INCREMENTAL_SPLIT_VERIFICATION.md](HOT_INCREMENTAL_SPLIT_VERIFICATION.md),
-  [HOT_EXISTING_CODE_AUDIT.md](HOT_EXISTING_CODE_AUDIT.md),
-  [HOT_WRITER_GETRECORD_AUDIT.md](HOT_WRITER_GETRECORD_AUDIT.md),
-  [HOT_EMPIRICAL_FAILURE_TABLE.md](HOT_EMPIRICAL_FAILURE_TABLE.md),
-  [HOT_PHASE_4B_DIAGNOSIS.md](HOT_PHASE_4B_DIAGNOSIS.md),
-  [HOT_CAMPAIGN_RESULTS.md](HOT_CAMPAIGN_RESULTS.md),
-  [HOT_ADDENTRY_STRADDLE_FIX.md](HOT_ADDENTRY_STRADDLE_FIX.md),
-  [HOT_STRADDLE_GUARD_REMOVAL_PLAN.md](HOT_STRADDLE_GUARD_REMOVAL_PLAN.md),
-  [HOT_BETAISDISCBIT_REBUILD_ELIMINATION_PLAN.md](HOT_BETAISDISCBIT_REBUILD_ELIMINATION_PLAN.md),
-  [HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md](HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md)
-- **Other subsystem plans:**
-  [COST_BASED_QUERY_OPTIMIZER_PLAN.md](COST_BASED_QUERY_OPTIMIZER_PLAN.md),
-  [ZERO_COPY_PLAN.md](ZERO_COPY_PLAN.md),
-  [NAME_DICTIONARY_RECONSTRUCTION_PLAN.md](NAME_DICTIONARY_RECONSTRUCTION_PLAN.md),
-  [ROWSTORE_RANGED_DECODE_PLAN.md](ROWSTORE_RANGED_DECODE_PLAN.md)
+## Benchmarks and comparisons
 
-### ClickBench 100M storage & speed campaign
+| Doc | Status | What it covers |
+|-----|--------|----------------|
+| [BENCHMARKS.md](BENCHMARKS.md) | Report | REST-API behavior under concurrency and a 10,000-commit large-history run, with the environment and raw-log provenance for every number. |
+| [CLICKBENCH.md](CLICKBENCH.md) | Report | The ClickBench port: the 43 queries translated SQL to JSONiq, the JSON encoding, how to run the load/query/differential gates, and the engine defects the port uncovered. |
+| [BENCHMARK_CAMPAIGNS.md](BENCHMARK_CAMPAIGNS.md) | Report | Every change made in the ClickBench and JSONBench performance campaigns, written to be readable without prior knowledge of SirixDB internals. |
+| [BENCHMARK_DESIGN.md](BENCHMARK_DESIGN.md) | Report | What a database comparison has to get right, written from the four defects found in the first PostgreSQL comparison. |
+| [COMPARISON_POSTGRES.md](COMPARISON_POSTGRES.md) | Report | A same-machine comparison with the standard PostgreSQL pattern for versioned JSON documents. |
+| [COMPARISON_POSTGRES_BULK.md](COMPARISON_POSTGRES_BULK.md) | Report | The 2 GB bulk JSON comparison, run because the smaller corpus could not support any storage claim. |
+| [COMPARISON_DUCKDB.md](COMPARISON_DUCKDB.md) | Report | The head-to-head with DuckDB on the analytical fast paths at 100M records. |
+| [bench/CONDITIONS.md](bench/CONDITIONS.md) | Reference | The dated record of every measurement condition a timed result depends on. |
+| [performance/cheap-first/README.md](performance/cheap-first/README.md) | Design | The cheap-first conjunction ordering pass: what it reorders, its switch, and the evidence kept with it. |
+| [performance/fast-timestamp/README.md](performance/fast-timestamp/README.md) | Design | The stored timestamp fast path: which spellings it accepts, what it memoizes, and what falls back. |
+| [performance/routed-membership-codefactor.md](performance/routed-membership-codefactor.md) | Report | The CodeFactor repair evidence for the routed-membership change, with the method-level CSV beside it. |
+| [NUMERIC_COMPOSITE_GROUP_MEASUREMENTS.md](NUMERIC_COMPOSITE_GROUP_MEASUREMENTS.md) | Report | Measured costs and discarded folds for numeric composite grouping, kept as single-query diagnostics rather than a scored suite. |
+| [CLICKBENCH_GROUP_AGGREGATION_2026-09-08.md](CLICKBENCH_GROUP_AGGREGATION_2026-09-08.md) | Report | Shared aggregation: the correctness validation, with the performance effect explicitly left unverified. |
+| [CLICKBENCH_STRING_DECODE_2026-09-08.md](CLICKBENCH_STRING_DECODE_2026-09-08.md) | Report | Moving dictionary decoding and canonical row mapping onto segment workers, delivered on correctness evidence alone. |
+| [CLICKBENCH_RIG_VARIANCE_2026-09-08.md](CLICKBENCH_RIG_VARIANCE_2026-09-08.md) | Report | The fixed-50-W variance study: twenty unchanged legs, the spread they span, and the detectable effect they imply. |
+| [CLICKBENCH_RIG_VARIANCE_ATTRIBUTION_2026-09-08.md](CLICKBENCH_RIG_VARIANCE_ATTRIBUTION_2026-09-08.md) | Report | Where the full-suite measurement variance sits, query by query, and how much of it is shared run state. |
+| [CLICKBENCH_RIG_THERMAL_FINDINGS_2026-09-08.md](CLICKBENCH_RIG_THERMAL_FINDINGS_2026-09-08.md) | Report | What the rig's throttling did to the campaign, recorded when work was paused. |
+| [CLICKBENCH_RIG_FAST_TRIES_2026-09-08.md](CLICKBENCH_RIG_FAST_TRIES_2026-09-08.md) | Report | The additional-try study for the fast queries, and the queries it could not stabilise. |
+| [CLICKBENCH_RIG_SPLIT_2026-09-08.md](CLICKBENCH_RIG_SPLIT_2026-09-08.md) | Report | The split cooldown protocol study: whether splitting a composite improved measurement resolution. |
+| [CLICKBENCH_RIG_JIT_GC_2026-09-08.md](CLICKBENCH_RIG_JIT_GC_2026-09-08.md) | Report | GC and compilation during the timed tries, read as measurement mechanisms rather than as a case for a new JVM policy. |
+| [CLICKBENCH_RIG_JVM_DIAGNOSTIC_2026-09-08.md](CLICKBENCH_RIG_JVM_DIAGNOSTIC_2026-09-08.md) | Report | The JFR and compilation-log diagnostic of one unchanged-runtime full-suite process. |
+
+## Correctness and development
+
+| Doc | Status | What it covers |
+|-----|--------|----------------|
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Reference | How SirixDB is developed and why: the specification as the source of truth, tests derived from requirements, behaviour-only tests, mutation testing, coverage as a diagnostic, work budgets and the benchmark protocol, review against the written intent, and one on-disk format. |
+| [VERIFICATION.md](VERIFICATION.md) | Reference | Every verification layer, the bug class it catches and how to run it: property tests, model-based oracles, invariant harnesses, crash injection, work budgets, mutation testing and static analysis, plus the PR mutation lane. |
+| [formal-verification.md](formal-verification.md) | Reference | The invariant catalog: load-bearing invariants of the engine stated as pre/post-conditions, each with a proof sketch and a pointer to the CI test that discharges it. |
+| [cost-based-optimizer-design.md](cost-based-optimizer-design.md) | Design | Design of the cost-based query optimizer: PathSummary statistics, selectivity and cardinality estimation, predicate pushdown, join ordering. |
+| [QUERY_MEMBERSHIP_OPTIMIZATION.md](QUERY_MEMBERSHIP_OPTIMIZATION.md) | Design | The equality membership rule that plans single-equality semi/anti-joins as a hash lookup: admission conditions, the value-comparison semantics it preserves, its work bound, and the SH1 Q12 evidence. |
+| [LESSONS.md](LESSONS.md) | Reference | The collected lessons from bug write-ups: the broken assumption, what to do next time, and the repository evidence. |
+| [postmortems/](postmortems/) | Report | One write-up per bug, with the root cause, why the tests missed it, the failing-before regression and the lesson. Start from [TEMPLATE.md](postmortems/TEMPLATE.md). |
+| [lessons.d/](lessons.d/) | Reference | The lesson fragments a release collects into [LESSONS.md](LESSONS.md), and the convention they follow. |
+| [CI_CORE_HEADROOM.md](CI_CORE_HEADROOM.md) | Report | Core CI timings and the measured plan for keeping the lanes inside their budget. |
+
+## Design notes and development archive
+
+These documents are kept for transparency and for the future reader who asks why a subsystem looks
+the way it does. They record how the harder parts of the engine were designed, proven and
+hardened, and several describe iterations that were superseded. They are not required reading to
+use SirixDB, and nothing here overrides a Guide, Reference or Spec above.
+
+### HOT index campaign
+
+The **HOT (Height-Optimized Trie)** index was built through a long, heavily documented campaign.
+[HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) above is the current specification and
+lists which of these documents are stale; the rest are the design process itself.
+
+| Doc | Status | What it covers |
+|-----|--------|----------------|
+| [HOT_FORMAL_FOUNDATION.md](HOT_FORMAL_FOUNDATION.md) | Archive | The routing formal foundation and the verification plan the campaign worked from. |
+| [HOT_INVARIANTS_CATALOG.md](HOT_INVARIANTS_CATALOG.md) | Archive | The catalog of HOT invariants from the multi-session verification campaign. |
+| [HOT_OPERATIONS_INVARIANTS_MATRIX.md](HOT_OPERATIONS_INVARIANTS_MATRIX.md) | Archive | Which operations preserve which invariant, operation by operation. |
+| [DEWEYID_HOT_INDEX_FORMAL_PROOF.md](DEWEYID_HOT_INDEX_FORMAL_PROOF.md) | Archive | The formal proof that a HOT secondary index can replace the DeweyID storage, and the corner cases it had to clear. |
+| [HOT_PAPER_IMPOSSIBILITY.md](HOT_PAPER_IMPOSSIBILITY.md) | Archive | The campaign's failure evidence written up as the structural cost of fitting Binna's HOT to disk-page-sized leaves. |
+| [HOT_STRICT_BINNA_DESIGN.md](HOT_STRICT_BINNA_DESIGN.md) | Archive | The multi-session project plan for strict Binna conformance. |
+| [HOT_FIX_DESIGN.md](HOT_FIX_DESIGN.md) | Archive | The per-bug fix design from stage F of the campaign. |
+| [HOT_FIX_DESIGN_V2.md](HOT_FIX_DESIGN_V2.md) | Archive | The rework of that design, and why the per-bug route was a dead end. |
+| [HOT_ROUTING_ENCODING_REWRITE.md](HOT_ROUTING_ENCODING_REWRITE.md) | Archive | The routing-encoding rewrite that the last marginal invariant violation forced. |
+| [HOT_OPTION_B_PHASE_5_DESIGN.md](HOT_OPTION_B_PHASE_5_DESIGN.md) | Archive | Phase 5 of option B: integrated constancy-aware insertion. |
+| [HOT_PHASE_7_DESIGN.md](HOT_PHASE_7_DESIGN.md) | Archive | Phase 7: leaf-owned bits metadata. |
+| [HOT_PHASE_7Q_DESIGN.md](HOT_PHASE_7Q_DESIGN.md) | Archive | Phase 7q: the structural lift design. |
+| [HOT_INCREMENTAL_PORT_PLAN.md](HOT_INCREMENTAL_PORT_PLAN.md) | Archive | The detailed plan for porting incremental insert into the HOT path. |
+| [HOT_BULK_BUILD.md](HOT_BULK_BUILD.md) | Archive | The reasoning behind the HOT bulk-construction path, including the memory arithmetic that shaped it. |
+| [HOT_INCREMENTAL_SPLIT_VERIFICATION.md](HOT_INCREMENTAL_SPLIT_VERIFICATION.md) | Archive | The formal verification pass over incremental split. |
+| [HOT_EXISTING_CODE_AUDIT.md](HOT_EXISTING_CODE_AUDIT.md) | Archive | The audit of the existing HOT code against Binna's thesis and reference implementation. |
+| [HOT_WRITER_GETRECORD_AUDIT.md](HOT_WRITER_GETRECORD_AUDIT.md) | Archive | The writer-side `getRecord` caller audit that preceded dropping child snapshots. |
+| [HOT_EMPIRICAL_FAILURE_TABLE.md](HOT_EMPIRICAL_FAILURE_TABLE.md) | Archive | The table of empirical failures from stage E, one row per failing case. |
+| [HOT_PHASE_4B_DIAGNOSIS.md](HOT_PHASE_4B_DIAGNOSIS.md) | Archive | Phase 4b's concrete diagnosis of the failure and the fix plan it produced. |
+| [HOT_CAMPAIGN_RESULTS.md](HOT_CAMPAIGN_RESULTS.md) | Archive | The engineering results of the strict-Binna conformance campaign. |
+| [HOT_ADDENTRY_STRADDLE_FIX.md](HOT_ADDENTRY_STRADDLE_FIX.md) | Archive | The addEntry straddle fix, superseded by the straddle-guard removal. |
+| [HOT_STRADDLE_GUARD_REMOVAL_PLAN.md](HOT_STRADDLE_GUARD_REMOVAL_PLAN.md) | Archive | The plan that removed the straddle guard, with its review record and the minimum-height argument later withdrawn. |
+| [HOT_BETAISDISCBIT_REBUILD_ELIMINATION_PLAN.md](HOT_BETAISDISCBIT_REBUILD_ELIMINATION_PLAN.md) | Archive | Eliminating the betaIsDiscBit rebuild on top of the straddle-guard removal. |
+| [HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md](HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md) | Archive | The rebuild-fallback elimination plan, whose height-minimality arguments were withdrawn after the lost-outer-spine regression. |
+
+### Handoffs, lifecycles and older designs
+
+| Doc | Status | What it covers |
+|-----|--------|----------------|
+| [PROJECTION_INDEX_STORAGE_REDESIGN.md](PROJECTION_INDEX_STORAGE_REDESIGN.md) | Archive | The projection storage redesign record, including the intermediate designs that were rejected and why. |
+| [HANDOFF_COMMIT_READ_PATH.md](HANDOFF_COMMIT_READ_PATH.md) | Archive | A working handoff note for the commit protocol and read-path work, written for whoever picked it up. |
+| [HANDOFF_SEGMENT_LANE_2026-09-06.md](HANDOFF_SEGMENT_LANE_2026-09-06.md) | Archive | The handoff note for the ClickBench segment-lane work of 2026-09-06. |
+| [async-commit-failure-design.md](async-commit-failure-design.md) | Archive | The round-by-round record of the async commit failure and recovery work; current contracts live in [ASYNC_COMMIT_DESIGN.md](ASYNC_COMMIT_DESIGN.md). |
+| [lifecycle-fence-review.md](lifecycle-fence-review.md) | Archive | The historical review-round notes for the lifecycle fences. |
+| [lifecycle-mutation-accounting.md](lifecycle-mutation-accounting.md) | Archive | Mutation accounting across the lifecycle branch's rounds, kept as the rebase evidence record. |
+| [COST_BASED_QUERY_OPTIMIZER_PLAN.md](COST_BASED_QUERY_OPTIMIZER_PLAN.md) | Archive | The original cost-based optimizer plan, mapped to the academic work it draws on. |
+
+### ClickBench 100M storage and speed campaign
 
 Working notes from the campaign to shrink the 100M-row ClickBench database without giving up query
-speed. [CLICKBENCH.md](CLICKBENCH.md) above owns the benchmark itself and its published numbers;
-these documents record the plans, the arithmetic, and the verdicts — including the levers that were
+speed. [CLICKBENCH.md](CLICKBENCH.md) owns the benchmark itself and its published numbers; these
+documents record the plans, the arithmetic and the verdicts, including the levers that were
 measured and rejected.
 
-| Doc | What it covers |
-|-----|----------------|
-| [CAMPAIGN_PROGRESS.md](CAMPAIGN_PROGRESS.md) | The campaign's running ledger: every session's measurements, gates, dead ends and verdicts in chronological order. The briefs below cite it for raw numbers. |
-| [CLICKBENCH_100M_RESUMPTION_PLAN.md](CLICKBENCH_100M_RESUMPTION_PLAN.md) | The correctness + HFT plan the campaign resumed from after the 2026-08-29 crash: root cause, the failures it had to clear, and the measurement protocol. |
-| [STORAGE_AND_SPEED_PLAN.md](STORAGE_AND_SPEED_PLAN.md) | Plan of record for cutting storage and latency together, including the generality contract every lever must satisfy — triggered by data, statistics or configuration, never by a column name or query id. |
-| [STORAGE_FOOTPRINT_REDUCTION_PLAN.md](STORAGE_FOOTPRINT_REDUCTION_PLAN.md) | Measurement-gated plan for shrinking the primary tree, projection segments and global dictionaries without giving up direct SIMD execution or incremental copy-on-write updates. |
-| [STORAGE_TO_MID_TABLE.md](STORAGE_TO_MID_TABLE.md) | Where the bytes of the 69.6 GB database actually sit, and what would have to change to reach the leaderboard's ~15 GB median. |
-| [ROADMAP_TO_30GB.md](ROADMAP_TO_30GB.md) | The stack of levers between 69.5 GB and the ~30 GB target, each with its delta, its status, and the gate that would accept it. |
-| [SEGMENT_SCOPED_DICTIONARIES.md](SEGMENT_SCOPED_DICTIONARIES.md) | Design for retiring the load-time dictionary pre-pass by scoping record-page dictionaries to a segment. |
-| [P2_GLOBAL_DICTIONARY_DESIGN.md](P2_GLOBAL_DICTIONARY_DESIGN.md) | Resource-wide dictionaries for the fat string columns: the design, and the post-mortem of why its first gate failed and the track was stopped. |
-| [P2_SEGMENT1_BRIEF.md](P2_SEGMENT1_BRIEF.md) | Segment 1 of that design with the acceptance corrected to distinct-weighted value lengths; read it together with the document above. |
-| [INGEST_RADIX_ALLOCATION_BRIEF.md](INGEST_RADIX_ALLOCATION_BRIEF.md) | Allocation profile of the global value-dictionary radix during ingestion, recorded so the measurement survives. Deliberately not implemented. |
+| Doc | Status | What it covers |
+|-----|--------|----------------|
+| [CAMPAIGN_PROGRESS.md](CAMPAIGN_PROGRESS.md) | Report | The campaign's running ledger: every session's measurements, gates, dead ends and verdicts in chronological order. The briefs below cite it for raw numbers. |
+| [CLICKBENCH_100M_RESUMPTION_PLAN.md](CLICKBENCH_100M_RESUMPTION_PLAN.md) | Archive | The correctness and HFT plan the campaign resumed from after the 2026-08-29 crash: root cause, the failures it had to clear, and the measurement protocol. |
+| [STORAGE_AND_SPEED_PLAN.md](STORAGE_AND_SPEED_PLAN.md) | Archive | Plan of record for cutting storage and latency together, including the generality contract every lever has to satisfy. |
+| [STORAGE_FOOTPRINT_REDUCTION_PLAN.md](STORAGE_FOOTPRINT_REDUCTION_PLAN.md) | Archive | The measurement-gated plan for shrinking the primary tree, projection segments and global dictionaries without giving up SIMD execution or incremental updates. |
+| [STORAGE_TO_MID_TABLE.md](STORAGE_TO_MID_TABLE.md) | Report | Where the bytes of the 69.6 GB database actually sit, and what would have to change to reach the leaderboard's ~15 GB median. |
+| [ROADMAP_TO_30GB.md](ROADMAP_TO_30GB.md) | Archive | The stack of levers between 69.5 GB and the ~30 GB target, each with its delta, its status, and the gate that would accept it. |
+| [SEGMENT_SCOPED_DICTIONARIES.md](SEGMENT_SCOPED_DICTIONARIES.md) | Archive | The design for retiring the load-time dictionary pre-pass by scoping record-page dictionaries to a segment, superseded by [SEGMENT_DICTIONARY_DESIGN.md](SEGMENT_DICTIONARY_DESIGN.md). |
+| [P2_GLOBAL_DICTIONARY_DESIGN.md](P2_GLOBAL_DICTIONARY_DESIGN.md) | Archive | Resource-wide dictionaries for the fat string columns, and the post-mortem of why its first gate failed and the track was stopped. |
+| [P2_SEGMENT1_BRIEF.md](P2_SEGMENT1_BRIEF.md) | Archive | Segment 1 of that design, with the acceptance corrected to distinct-weighted value lengths. |
+| [INGEST_RADIX_ALLOCATION_BRIEF.md](INGEST_RADIX_ALLOCATION_BRIEF.md) | Archive | The allocation profile of the global value-dictionary radix during ingestion, recorded so the measurement survives. Deliberately not implemented. |
