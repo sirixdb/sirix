@@ -77,11 +77,21 @@ interface BulkRecordSink {
 
   // ==== one-shot fixups ========================================================================
 
-  /** Applies a container's close-time pointers in one touch; {@code rightSibKey} may be null-key. */
-  void fixupContainer(long containerKey, long firstChildKey, long lastChildKey, long childCount, long rightSibKey);
+  /**
+   * Applies a container's close-time pointers in one touch; {@code rightSibKey} may be null-key.
+   * {@code descendantCount} is the number of records minted below the container, known exactly at its
+   * close because keys are minted in document order; it is stored only where the resource stores
+   * descendant counts (TXN-901), in the same touch as the pointers.
+   */
+  void fixupContainer(long containerKey, long firstChildKey, long lastChildKey, long childCount, long descendantCount,
+      long rightSibKey);
 
-  /** Applies the document node's pointers once, at the end of the run. */
-  void fixupDocument(long documentKey, long firstChildKey, long lastChildKey, long childCount);
+  /**
+   * Applies the document node's pointers once, at the end of the run. {@code addedDescendants} is the
+   * number of records the run minted; it is added to the document's descendant count where the
+   * resource stores one.
+   */
+  void fixupDocument(long documentKey, long firstChildKey, long lastChildKey, long childCount, long addedDescendants);
 
   // ==== epoch accounting =======================================================================
 

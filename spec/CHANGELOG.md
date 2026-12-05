@@ -2,6 +2,28 @@
 
 ## 1.0.0 (unreleased)
 
+- [CONF-110](CONF-configuration.md#conf-110--descendant-count-setting),
+  [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records),
+  [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal),
+  [TXN-901](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness),
+  [TXN-902](TXN-transactions-durability.md#txn-902--per-operation-maintenance-in-ordinary-transactions),
+  [REST-214](REST-api.md#rest-214--descendant-count-creation-parameter),
+  [REST-215](REST-api.md#rest-215--descendant-counts-in-serialized-metadata),
+  [QRY-701](QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses) and
+  [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter)
+  are implemented: the `descendantCounts` setting and its creation surfaces, the count field of
+  container and path-summary records, per-operation maintenance, the refusing
+  `getDescendantCount()`, the counts-gated metadata field, `sdb:SIRIXDBF0007` and the planner
+  fallbacks.
+  [TXN-906](TXN-transactions-durability.md#txn-906--rollback-crash-and-revert-carry-counts-with-their-records)
+  and [TXN-907](TXN-transactions-durability.md#txn-907--count-maintenance-work-and-allocation-budgets)
+  are implemented for ordinary transactions; their cases after an exhausted import reservation,
+  clause 4 and the import half of clause 5 wait for step 3. Their tests are enabled
+  (descendant-count step 2) and their statuses move from proposed to partial. The requirement
+  text changes in two places. REST-215 is limited to resource reads: query results carry no
+  per-node metadata. TXN-902's negative-count sentence was clarified on 2026-12-05 from "MUST
+  fail before it changes any record" to "MUST fail without storing the negative value and MUST
+  mark the transaction rollback-only, so nothing the transaction changed is committed".
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:

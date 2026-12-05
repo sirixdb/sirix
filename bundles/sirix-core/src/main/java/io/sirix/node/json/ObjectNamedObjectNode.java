@@ -38,6 +38,7 @@ import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.DeltaVarIntCodec;
+import io.sirix.node.DescendantCountCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
@@ -48,6 +49,7 @@ import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableJsonNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NodeFieldLayout;
+import io.sirix.page.PageLayout;
 import io.sirix.settings.Fixed;
 import net.openhft.hashing.LongHashFunction;
 import org.jspecify.annotations.Nullable;
@@ -57,17 +59,17 @@ import java.lang.foreign.ValueLayout;
 import java.util.Objects;
 
 /**
- * Fused JSON node representing an object key bound to a nested OBJECT value in a single
- * slot. <b>Phase 1 reservation</b>: the kindId 52 and class plumbing exist, but no
- * factory or shredder path emits this kind yet. The flyweight bind/unbind, getters, and
- * static {@code writeNewRecord} are wired up so subsequent phases can flip emission on
- * without revisiting this file.
+ * Fused JSON node representing an object key bound to a nested OBJECT value in a single slot.
+ * <b>Phase 1 reservation</b>: the kindId 52 and class plumbing exist, but no factory or shredder
+ * path emits this kind yet. The flyweight bind/unbind, getters, and static {@code writeNewRecord}
+ * are wired up so subsequent phases can flip emission on without revisiting this file.
  *
- * <p>Conceptually replaces the legacy two-record pair {@code OBJECT_KEY + OBJECT} for
- * fields shaped {@code {"name": { ... }}}, fusing the name lookup with the structural
- * node into a single slot.
+ * <p>
+ * Conceptually replaces the legacy two-record pair {@code OBJECT_KEY + OBJECT} for fields shaped
+ * {@code {"name": { ... }}}, fusing the name lookup with the structural node into a single slot.
  *
  * <h2>Wire layout</h2>
+ * 
  * <pre>
  * [kindByte=52][offsetTable: 12 × 1 byte][data region]
  *
@@ -86,10 +88,12 @@ import java.util.Objects;
  *  11 descendantCount   (signed long varint)
  * </pre>
  *
- * <p>HFT contract: primitive fields only, {@code final} where possible, zero-alloc
- * bind/unbind, offset-table lookups in O(1), no autoboxing in any hot accessor.
+ * <p>
+ * HFT contract: primitive fields only, {@code final} where possible, zero-alloc bind/unbind,
+ * offset-table lookups in O(1), no autoboxing in any hot accessor.
  */
-public final class ObjectNamedObjectNode extends AbstractFlyweightNode implements StructNode, NameNode, ImmutableJsonNode, FlyweightNode {
+public final class ObjectNamedObjectNode extends AbstractFlyweightNode
+    implements StructNode, NameNode, ImmutableJsonNode, FlyweightNode {
 
   private long nodeKey;
   private long parentKey;
@@ -119,6 +123,9 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   private boolean lazyFieldsParsed;
   private boolean hasHash;
 
+  /** Whether the lazily parsed codec image carries the count field (FMT-501). */
+  private boolean hasDescendantCount;
+
   // ==================== FLYWEIGHT BINDING ====================
 
   private MemorySegment page;
@@ -130,8 +137,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   private static final int FIELD_COUNT = NodeFieldLayout.OBJECT_NAMED_OBJECT_FIELD_COUNT;
 
   /**
-   * Constructor for flyweight binding (factory singleton). All fields except nodeKey and
-   * hashFunction will be read from page memory after {@link #bind}.
+   * Constructor for flyweight binding (factory singleton). All fields except nodeKey and hashFunction
+   * will be read from page memory after {@link #bind}.
    */
   public ObjectNamedObjectNode(final long nodeKey, final LongHashFunction hashFunction) {
     this.nodeKey = nodeKey;
@@ -140,10 +147,9 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   /** Primary constructor with all primitive fields. */
   public ObjectNamedObjectNode(final long nodeKey, final long parentKey, final long rightSiblingKey,
-      final long leftSiblingKey, final long firstChildKey, final long lastChildKey,
-      final int nameKey, final long pathNodeKey, final int previousRevision,
-      final int lastModifiedRevision, final long hash, final long childCount,
-      final long descendantCount, final LongHashFunction hashFunction, final byte[] deweyID) {
+      final long leftSiblingKey, final long firstChildKey, final long lastChildKey, final int nameKey,
+      final long pathNodeKey, final int previousRevision, final int lastModifiedRevision, final long hash,
+      final long childCount, final long descendantCount, final LongHashFunction hashFunction, final byte[] deweyID) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.rightSiblingKey = rightSiblingKey;
@@ -164,10 +170,10 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   /** Constructor with SirixDeweyID instead of byte array. */
   public ObjectNamedObjectNode(final long nodeKey, final long parentKey, final long rightSiblingKey,
-      final long leftSiblingKey, final long firstChildKey, final long lastChildKey,
-      final int nameKey, final long pathNodeKey, final int previousRevision,
-      final int lastModifiedRevision, final long hash, final long childCount,
-      final long descendantCount, final LongHashFunction hashFunction, final SirixDeweyID deweyID) {
+      final long leftSiblingKey, final long firstChildKey, final long lastChildKey, final int nameKey,
+      final long pathNodeKey, final int previousRevision, final int lastModifiedRevision, final long hash,
+      final long childCount, final long descendantCount, final LongHashFunction hashFunction,
+      final SirixDeweyID deweyID) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.rightSiblingKey = rightSiblingKey;
@@ -193,6 +199,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
     this.recordBase = recordBase;
     this.nodeKey = nodeKey;
     this.slotIndex = slotIndex;
+    this.detachedRecordLength = 0;
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
     this.lazyFieldsParsed = true;
     this.lazySource = null;
@@ -214,7 +221,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
     this.lastModifiedRevision = readSignedField(NodeFieldLayout.OBJNAMEDOBJ_LAST_MOD_REVISION);
     this.hash = readLongField(NodeFieldLayout.OBJNAMEDOBJ_HASH);
     this.childCount = readSignedLongField(NodeFieldLayout.OBJNAMEDOBJ_CHILD_COUNT);
-    this.descendantCount = readSignedLongField(NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT);
+    this.descendantCount = readDescendantCountField();
     this.page = null;
     this.ownerPage = null;
   }
@@ -282,18 +289,15 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   // ==================== SERIALIZE TO HEAP ====================
 
   /**
-   * Encode an OBJECT_NAMED_OBJECT record directly to a MemorySegment from parameter values.
-   * Static — reads nothing from any instance. Zero field intermediation, zero allocation.
+   * Encode an OBJECT_NAMED_OBJECT record directly to a MemorySegment from parameter values. Static —
+   * reads nothing from any instance. Zero field intermediation, zero allocation.
    *
    * @return the total number of bytes written
    */
-  public static int writeNewRecord(final MemorySegment target, final long offset,
-      final int[] heapOffsets, final long nodeKey,
-      final long parentKey, final long rightSibKey, final long leftSibKey,
-      final long firstChildKey, final long lastChildKey,
-      final int nameKey, final long pathNodeKey,
-      final int prevRev, final int lastModRev, final long hash,
-      final long childCount, final long descendantCount) {
+  public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
+      final long nodeKey, final long parentKey, final long rightSibKey, final long leftSibKey, final long firstChildKey,
+      final long lastChildKey, final int nameKey, final long pathNodeKey, final int prevRev, final int lastModRev,
+      final long hash, final long childCount, final long descendantCount, final boolean storeDescendantCount) {
     long pos = offset;
 
     target.set(ValueLayout.JAVA_BYTE, pos, NodeKind.OBJECT_NAMED_OBJECT.getId());
@@ -339,7 +343,9 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
     pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, childCount);
 
     heapOffsets[NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT] = (int) (pos - dataStart);
-    pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, descendantCount);
+    if (storeDescendantCount) {
+      pos += DescendantCountCodec.write(target, pos, descendantCount);
+    }
 
     for (int i = 0; i < FIELD_COUNT; i++) {
       target.set(ValueLayout.JAVA_BYTE, offsetTableStart + i, (byte) heapOffsets[i]);
@@ -348,16 +354,23 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
     return (int) (pos - offset);
   }
 
-  public int serializeToHeap(final MemorySegment target, final long offset) {
+  public int serializeToHeap(final MemorySegment target, final long offset, final boolean storeDescendantCount) {
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey,
-        parentKey, rightSiblingKey, leftSiblingKey,
-        firstChildKey, lastChildKey,
-        nameKey, pathNodeKey,
-        previousRevision, lastModifiedRevision, hash,
-        childCount, descendantCount);
+    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, parentKey, rightSiblingKey, leftSiblingKey,
+        firstChildKey, lastChildKey, nameKey, pathNodeKey, previousRevision, lastModifiedRevision, hash, childCount,
+        descendantCount, storeDescendantCount);
+  }
+
+  /**
+   * Serialize with the count field, as on a resource that stores descendant counts (the default). A
+   * page serializes through {@link #serializeToHeap(MemorySegment, long, boolean)} with its
+   * resource's setting.
+   */
+  @Override
+  public int serializeToHeap(final MemorySegment target, final long offset) {
+    return serializeToHeap(target, offset, true);
   }
 
   @Override
@@ -390,8 +403,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   public void setParentKey(final long parentKey) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_PARENT_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_PARENT_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(parentKey, nodeKey);
@@ -399,8 +412,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeDeltaToSegment(page, absOff, parentKey, nodeKey);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_PARENT_KEY, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_PARENT_KEY, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, parentKey, nodeKey));
       return;
     }
@@ -447,8 +459,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   @Override
   public void setPreviousRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_PREV_REVISION) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_PREV_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -456,8 +468,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_PREV_REVISION, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_PREV_REVISION, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
       return;
     }
@@ -467,8 +478,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   @Override
   public void setLastModifiedRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_LAST_MOD_REVISION) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_LAST_MOD_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -476,8 +487,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_LAST_MOD_REVISION, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_LAST_MOD_REVISION, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
       return;
     }
@@ -498,8 +508,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   @Override
   public void setHash(final long hash) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_HASH) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_HASH) & 0xFF;
       DeltaVarIntCodec.writeLongToSegment(page, dataRegionStart + fieldOff, hash);
       return;
     }
@@ -507,26 +516,24 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   }
 
   /**
-   * Compute the canonical hash of this fused structural node. Mirrors the byte sequence
-   * that a legacy {@code ObjectKeyNode + ObjectNode} pair would have produced so that the
-   * rolling hash invariant in revision-diff is preserved across fusion. Specifically:
+   * Compute the canonical hash of this fused structural node. Mirrors the byte sequence that a legacy
+   * {@code ObjectKeyNode + ObjectNode} pair would have produced so that the rolling hash invariant in
+   * revision-diff is preserved across fusion. Specifically:
    * <ol>
-   *   <li>{@code nodeKey, parentKey, kindByte} (header — same shape as both parents)</li>
-   *   <li>{@code childCount, descendantCount} (structural counters from {@link ObjectNode})</li>
-   *   <li>{@code leftSib, rightSib, firstChild} (siblings + descent — common to both)</li>
-   *   <li>{@code lastChild} (only if not the INVALID sentinel — same conditional as ObjectNode)</li>
-   *   <li>{@code nameKey} (suffix — matches the legacy {@code ObjectKeyNode.computeHash}'s nameKey-last)</li>
+   * <li>{@code nodeKey, parentKey, kindByte} (header — same shape as both parents)</li>
+   * <li>{@code childCount, descendantCount} (structural counters from {@link ObjectNode})</li>
+   * <li>{@code leftSib, rightSib, firstChild} (siblings + descent — common to both)</li>
+   * <li>{@code lastChild} (only if not the INVALID sentinel — same conditional as ObjectNode)</li>
+   * <li>{@code nameKey} (suffix — matches the legacy {@code ObjectKeyNode.computeHash}'s
+   * nameKey-last)</li>
    * </ol>
    * Note: {@code pathNodeKey} is intentionally excluded — it's a derived index entry, not a
-   * structural property of the node, and including it would double-count with the
-   * path-summary tree.
+   * structural property of the node, and including it would double-count with the path-summary tree.
    */
   @Override
   public long computeHash(final BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey())
-         .writeLong(getParentKey())
-         .writeByte(getKind().getId());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId());
 
     bytes.writeLong(getChildCount())
          .writeLong(getDescendantCount())
@@ -555,8 +562,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   public void setNameKey(final int nameKey) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_NAME_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_NAME_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(nameKey);
@@ -564,8 +571,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, nameKey);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_NAME_KEY, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_NAME_KEY, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, nameKey));
       return;
     }
@@ -616,8 +622,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   public void setPathNodeKey(final long pathNodeKey) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_PATH_NODE_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_PATH_NODE_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(pathNodeKey, nodeKey);
@@ -625,8 +631,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeDeltaToSegment(page, absOff, pathNodeKey, nodeKey);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_PATH_NODE_KEY, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_PATH_NODE_KEY, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, pathNodeKey, nodeKey));
       return;
     }
@@ -643,8 +648,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   public void setRightSiblingKey(final long rightSibling) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_RIGHT_SIB_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_RIGHT_SIB_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(rightSibling, nodeKey);
@@ -652,8 +657,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeDeltaToSegment(page, absOff, rightSibling, nodeKey);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_RIGHT_SIB_KEY, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_RIGHT_SIB_KEY, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, rightSibling, nodeKey));
       return;
     }
@@ -670,8 +674,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   public void setLeftSiblingKey(final long leftSibling) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_LEFT_SIB_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_LEFT_SIB_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(leftSibling, nodeKey);
@@ -679,8 +683,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeDeltaToSegment(page, absOff, leftSibling, nodeKey);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_LEFT_SIB_KEY, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_LEFT_SIB_KEY, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, leftSibling, nodeKey));
       return;
     }
@@ -697,8 +700,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   public void setFirstChildKey(final long firstChild) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_FIRST_CHILD_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_FIRST_CHILD_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(firstChild, nodeKey);
@@ -706,8 +709,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeDeltaToSegment(page, absOff, firstChild, nodeKey);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_FIRST_CHILD_KEY, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_FIRST_CHILD_KEY, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, firstChild, nodeKey));
       return;
     }
@@ -724,8 +726,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   public void setLastChildKey(final long lastChild) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_LAST_CHILD_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_LAST_CHILD_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(lastChild, nodeKey);
@@ -733,8 +735,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeDeltaToSegment(page, absOff, lastChild, nodeKey);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_LAST_CHILD_KEY, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_LAST_CHILD_KEY, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, lastChild, nodeKey));
       return;
     }
@@ -754,8 +755,8 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   public void setChildCount(final long childCount) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_CHILD_COUNT) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_CHILD_COUNT) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedLongEncodedWidth(childCount);
@@ -763,8 +764,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
         DeltaVarIntCodec.writeSignedLongToSegment(page, absOff, childCount);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_CHILD_COUNT, FIELD_COUNT,
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_CHILD_COUNT, FIELD_COUNT,
           (target, off) -> DeltaVarIntCodec.writeSignedLongToSegment(target, off, childCount));
       return;
     }
@@ -784,7 +784,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   @Override
   public long getDescendantCount() {
     if (page != null) {
-      return readSignedLongField(NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT);
+      return readDescendantCountField();
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -794,22 +794,56 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
 
   @Override
   public void setDescendantCount(final long descendantCount) {
+    // TXN-902: a negative count is refused before the record or the page changes.
+    DescendantCountCodec.requireStorable(descendantCount);
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
-      final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
-      final int newWidth = DeltaVarIntCodec.computeSignedLongEncodedWidth(descendantCount);
-      if (newWidth == currentWidth) {
-        DeltaVarIntCodec.writeSignedLongToSegment(page, absOff, descendantCount);
+      final int currentWidth = (int) (descendantCountFieldEnd() - absOff);
+      if (currentWidth == 0) {
+        // The resource stores no descendant counts (FMT-501): the record has no field to write.
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-          NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT, FIELD_COUNT,
-          (target, off) -> DeltaVarIntCodec.writeSignedLongToSegment(target, off, descendantCount));
+      final int newWidth = DescendantCountCodec.width(descendantCount);
+      if (newWidth == currentWidth) {
+        DescendantCountCodec.write(page, absOff, descendantCount);
+        return;
+      }
+      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT, FIELD_COUNT,
+          (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
       return;
     }
     this.descendantCount = descendantCount;
+  }
+
+  /**
+   * The bound record's count; zero when the resource stores none and the field is absent (FMT-501).
+   */
+  private long readDescendantCountField() {
+    final long start = dataRegionStart
+        + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT) & 0xFF);
+    return DescendantCountCodec.readField(page, start, descendantCountFieldEnd());
+  }
+
+  /**
+   * Length of the record while it is bound outside a slotted page, where no slot directory states it;
+   * zero while bound to a page.
+   */
+  private int detachedRecordLength;
+
+  @Override
+  public void bindDetached(final MemorySegment record, final int recordLength, final long nodeKey,
+      final int slotIndex) {
+    bind(record, 0L, nodeKey, slotIndex);
+    this.detachedRecordLength = recordLength;
+  }
+
+  /** One past the count field: it is the last field, so the end of the record. */
+  private long descendantCountFieldEnd() {
+    return recordBase + (detachedRecordLength != 0
+        ? detachedRecordLength
+        : PageLayout.getRecordOnlyLength(page, slotIndex));
   }
 
   @Override
@@ -911,12 +945,13 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
   }
 
   /**
-   * Populate this node from a BytesIn source for singleton reuse. Mirrors the lazy
-   * parsing pattern of {@link ObjectNode#readFrom} extended with the name fields.
+   * Populate this node from a BytesIn source for singleton reuse. Mirrors the lazy parsing pattern of
+   * {@link ObjectNode#readFrom} extended with the name fields.
    *
-   * <p><b>Phase 1</b>: this method exists for completeness and singleton lifecycle
-   * symmetry with sibling fused kinds; it is not called by any production code path
-   * yet because no NodeKind serialize/deserialize emits 52/53.
+   * <p>
+   * <b>Phase 1</b>: this method exists for completeness and singleton lifecycle symmetry with sibling
+   * fused kinds; it is not called by any production code path yet because no NodeKind
+   * serialize/deserialize emits 52/53.
    */
   public void readFrom(final BytesIn<?> source, final long nodeKey, final byte[] deweyId,
       final LongHashFunction hashFunction, final ResourceConfiguration config) {
@@ -937,6 +972,7 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
     this.lazyOffset = source.position();
     this.lazyFieldsParsed = false;
     this.hasHash = config.hashType != HashType.NONE;
+    this.hasDescendantCount = config.hasDescendantCounts();
 
     this.nameKey = 0;
     this.pathNodeKey = 0;
@@ -975,41 +1011,36 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
       this.hash = bytesIn.readLong();
     }
     this.childCount = DeltaVarIntCodec.decodeSignedLong(bytesIn);
-    this.descendantCount = DeltaVarIntCodec.decodeSignedLong(bytesIn);
+    if (hasDescendantCount) {
+      this.descendantCount = DescendantCountCodec.decode(bytesIn);
+    }
     this.lazyFieldsParsed = true;
   }
 
   public ObjectNamedObjectNode toSnapshot() {
     if (page != null) {
-      return new ObjectNamedObjectNode(nodeKey,
-          getParentKey(), getRightSiblingKey(), getLeftSiblingKey(),
-          getFirstChildKey(), getLastChildKey(),
-          getNameKey(), getPathNodeKey(),
-          getPreviousRevisionNumber(), getLastModifiedRevisionNumber(), getHash(),
-          getChildCount(), getDescendantCount(),
-          hashFunction,
-          getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null);
+      return new ObjectNamedObjectNode(nodeKey, getParentKey(), getRightSiblingKey(), getLeftSiblingKey(),
+          getFirstChildKey(), getLastChildKey(), getNameKey(), getPathNodeKey(), getPreviousRevisionNumber(),
+          getLastModifiedRevisionNumber(), getHash(), getChildCount(), getDescendantCount(), hashFunction,
+          getDeweyIDAsBytes() != null
+              ? getDeweyIDAsBytes().clone()
+              : null);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return new ObjectNamedObjectNode(nodeKey, parentKey, rightSiblingKey, leftSiblingKey,
-        firstChildKey, lastChildKey, nameKey, pathNodeKey,
-        previousRevision, lastModifiedRevision, hash, childCount, descendantCount, hashFunction,
-        getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null);
+    return new ObjectNamedObjectNode(nodeKey, parentKey, rightSiblingKey, leftSiblingKey, firstChildKey, lastChildKey,
+        nameKey, pathNodeKey, previousRevision, lastModifiedRevision, hash, childCount, descendantCount, hashFunction,
+        getDeweyIDAsBytes() != null
+            ? getDeweyIDAsBytes().clone()
+            : null);
   }
 
   @Override
   public String toString() {
-    return "ObjectNamedObjectNode{" +
-        "nodeKey=" + nodeKey +
-        ", parentKey=" + parentKey +
-        ", nameKey=" + nameKey +
-        ", firstChild=" + firstChildKey +
-        ", lastChild=" + lastChildKey +
-        ", childCount=" + childCount +
-        ", descendantCount=" + descendantCount +
-        '}';
+    return "ObjectNamedObjectNode{" + "nodeKey=" + nodeKey + ", parentKey=" + parentKey + ", nameKey=" + nameKey
+        + ", firstChild=" + firstChildKey + ", lastChild=" + lastChildKey + ", childCount=" + childCount
+        + ", descendantCount=" + descendantCount + '}';
   }
 
   @Override
@@ -1022,8 +1053,6 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode implement
     if (!(obj instanceof final ObjectNamedObjectNode other)) {
       return false;
     }
-    return nodeKey == other.nodeKey
-        && parentKey == other.parentKey
-        && nameKey == other.nameKey;
+    return nodeKey == other.nodeKey && parentKey == other.parentKey && nameKey == other.nameKey;
   }
 }

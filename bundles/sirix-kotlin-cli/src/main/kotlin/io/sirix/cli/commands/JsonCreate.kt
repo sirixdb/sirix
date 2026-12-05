@@ -7,8 +7,11 @@ import io.sirix.api.json.JsonNodeTrx
 import io.sirix.service.json.shredder.JsonShredder
 import java.nio.file.Paths
 
-class JsonCreate(options: io.sirix.cli.CliOptions, private val dataOptions: DataCommandOptions?) :
-    AbstractCreate(options, dataOptions) {
+class JsonCreate(
+    options: io.sirix.cli.CliOptions,
+    private val dataOptions: DataCommandOptions?,
+    descendantCounts: Boolean = true
+) : AbstractCreate(options, dataOptions, descendantCounts) {
 
     override fun createDatabase(): Boolean {
         return Databases.createJsonDatabase(

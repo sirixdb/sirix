@@ -31,7 +31,7 @@ import io.vertx.kotlin.ext.auth.oauth2.oAuth2OptionsOf
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import io.sirix.access.DatabasesInternals
-import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
 import io.sirix.rest.crud.CreateMultipleResources
 import io.sirix.rest.crud.DeleteHandler
 import io.sirix.rest.crud.RevertHandler
@@ -400,7 +400,7 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database")
             .consumes("multipart/form-data")
             .handler {
-                requestedHashKind(it)
+                requestedDescendantCounts(it)
                 multipartBodyHandler.handle(it)
             }
             .coroutineHandler {

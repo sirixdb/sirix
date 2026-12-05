@@ -29,6 +29,7 @@
 package io.sirix.node.xml;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.node.DescendantCountCodec;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.brackit.query.atomic.QNm;
@@ -37,7 +38,6 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.visitor.VisitResult;
 import io.sirix.api.visitor.XmlNodeVisitor;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.DeltaVarIntCodec;
@@ -111,6 +111,9 @@ public final class ElementNode extends AbstractFlyweightNode
   private long lazyOffset;
   private boolean lazyFieldsParsed;
   private boolean hasHash;
+
+  /** Whether the lazily parsed codec image carries the count field (FMT-501). */
+  private boolean hasDescendantCount;
   private boolean storeChildCount;
 
   // ==================== FLYWEIGHT BINDING ====================
@@ -269,7 +272,7 @@ public final class ElementNode extends AbstractFlyweightNode
     this.lastModifiedRevision = readSignedField(NodeFieldLayout.ELEM_LAST_MOD_REVISION);
     this.hash = readLongField(NodeFieldLayout.ELEM_HASH);
     this.childCount = readSignedLongField(NodeFieldLayout.ELEM_CHILD_COUNT);
-    this.descendantCount = readSignedLongField(NodeFieldLayout.ELEM_DESCENDANT_COUNT);
+    this.descendantCount = readDescendantCountField();
     // Parse payload (attributeKeys, namespaceKeys) if not already parsed
     ensurePayloadParsed();
     this.ownerPage = null;
@@ -411,12 +414,15 @@ public final class ElementNode extends AbstractFlyweightNode
    * @param hash the hash value
    * @param childCount the child count
    * @param descendantCount the descendant count
+   * @param storeDescendantCount whether the resource stores descendant counts; without them the field
+   *        is absent (FMT-501)
    * @return the total number of bytes written
    */
   public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
       final long nodeKey, final long parentKey, final long rightSibKey, final long leftSibKey, final long firstChildKey,
       final long lastChildKey, final long pathNodeKey, final int prefixKey, final int localNameKey, final int uriKey,
-      final int prevRev, final int lastModRev, final long hash, final long childCount, final long descendantCount) {
+      final int prevRev, final int lastModRev, final long hash, final long childCount, final long descendantCount,
+      final boolean storeDescendantCount) {
     long pos = offset;
 
     // Write nodeKind byte
@@ -483,9 +489,11 @@ public final class ElementNode extends AbstractFlyweightNode
     heapOffsets[NodeFieldLayout.ELEM_CHILD_COUNT] = (int) (pos - dataStart);
     pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, childCount);
 
-    // Field 13: descendantCount (signed long varint)
+    // Field 13: descendantCount (FMT-501 unsigned varint; absent without descendant counts)
     heapOffsets[NodeFieldLayout.ELEM_DESCENDANT_COUNT] = (int) (pos - dataStart);
-    pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, descendantCount);
+    if (storeDescendantCount) {
+      pos += DescendantCountCodec.write(target, pos, descendantCount);
+    }
 
     // Field 14: PAYLOAD -- at creation, attribute and namespace lists are always empty
     heapOffsets[NodeFieldLayout.ELEM_PAYLOAD] = (int) (pos - dataStart);
@@ -506,7 +514,7 @@ public final class ElementNode extends AbstractFlyweightNode
    * empty lists.
    */
   @Override
-  public int serializeToHeap(final MemorySegment target, final long offset) {
+  public int serializeToHeap(final MemorySegment target, final long offset, final boolean storeDescendantCount) {
     // Bound-mode getters read page memory, not the Java fields serialized below — serializing a
     // still-bound node would silently write stale primitives. unbind() (which also materializes
     // the attr/ns payload) must run first; every call site does so.
@@ -583,9 +591,11 @@ public final class ElementNode extends AbstractFlyweightNode
     offsets[NodeFieldLayout.ELEM_CHILD_COUNT] = (int) (pos - dataStart);
     pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, childCount);
 
-    // Field 13: descendantCount (signed long varint)
+    // Field 13: descendantCount (FMT-501 unsigned varint; absent without descendant counts)
     offsets[NodeFieldLayout.ELEM_DESCENDANT_COUNT] = (int) (pos - dataStart);
-    pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, descendantCount);
+    if (storeDescendantCount) {
+      pos += DescendantCountCodec.write(target, pos, descendantCount);
+    }
 
     // Field 14: PAYLOAD [attrCount:signed varint][attrKeys:delta...][nsCount:signed
     // varint][nsKeys:delta...]
@@ -611,6 +621,16 @@ public final class ElementNode extends AbstractFlyweightNode
     }
 
     return (int) (pos - offset);
+  }
+
+  /**
+   * Serialize with the count field, as on a resource that stores descendant counts (the default). A
+   * page serializes through {@link #serializeToHeap(MemorySegment, long, boolean)} with its
+   * resource's setting.
+   */
+  @Override
+  public int serializeToHeap(final MemorySegment target, final long offset) {
+    return serializeToHeap(target, offset, true);
   }
 
   @Override
@@ -1067,7 +1087,7 @@ public final class ElementNode extends AbstractFlyweightNode
   @Override
   public long getDescendantCount() {
     if (page != null) {
-      return readSignedLongField(NodeFieldLayout.ELEM_DESCENDANT_COUNT);
+      return readDescendantCountField();
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -1077,14 +1097,20 @@ public final class ElementNode extends AbstractFlyweightNode
 
   @Override
   public void setDescendantCount(long descendantCount) {
+    // TXN-902: a negative count is refused before the record or the page changes.
+    DescendantCountCodec.requireStorable(descendantCount);
     if (page != null) {
       final int fieldOff =
           page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ELEM_DESCENDANT_COUNT) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
-      final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
-      final int newWidth = DeltaVarIntCodec.computeSignedLongEncodedWidth(descendantCount);
+      final int currentWidth = (int) (descendantCountFieldEnd() - absOff);
+      if (currentWidth == 0) {
+        // The resource stores no descendant counts (FMT-501): the record has no field to write.
+        return;
+      }
+      final int newWidth = DescendantCountCodec.width(descendantCount);
       if (newWidth == currentWidth) {
-        DeltaVarIntCodec.writeSignedLongToSegment(page, absOff, descendantCount);
+        DescendantCountCodec.write(page, absOff, descendantCount);
         return;
       }
       resizeDescendantCount(descendantCount);
@@ -1093,30 +1119,33 @@ public final class ElementNode extends AbstractFlyweightNode
     this.descendantCount = descendantCount;
   }
 
+  /**
+   * The bound record's count; zero when the resource stores none and the field is absent (FMT-501).
+   */
+  private long readDescendantCountField() {
+    final long start = dataRegionStart
+        + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ELEM_DESCENDANT_COUNT) & 0xFF);
+    return DescendantCountCodec.readField(page, start, descendantCountFieldEnd());
+  }
+
+  /** One past the count field: the start of the field after it. */
+  private long descendantCountFieldEnd() {
+    return dataRegionStart + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ELEM_PAYLOAD) & 0xFF);
+  }
+
   private void resizeDescendantCount(final long descendantCount) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ELEM_DESCENDANT_COUNT,
-        NodeFieldLayout.ELEMENT_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedLongToSegment(target, off, descendantCount));
+        NodeFieldLayout.ELEMENT_FIELD_COUNT, (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
   }
 
   @Override
   public long getHash() {
+    // The stored value only: computing one here would write into a page a reader may share.
     if (page != null) {
-      final long h = readLongField(NodeFieldLayout.ELEM_HASH);
-      if (h != 0L)
-        return h;
-      if (hashFunction != null) {
-        final long computed = computeHash(Bytes.threadLocalHashBuffer());
-        setHash(computed);
-        return computed;
-      }
-      return 0L;
+      return readLongField(NodeFieldLayout.ELEM_HASH);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
-    }
-    if (hash == 0L && hashFunction != null) {
-      hash = computeHash(Bytes.threadLocalHashBuffer());
     }
     return hash;
   }
@@ -1412,6 +1441,7 @@ public final class ElementNode extends AbstractFlyweightNode
     this.lazyOffset = source.position();
     this.lazyFieldsParsed = false;
     this.hasHash = config.hashType != HashType.NONE;
+    this.hasDescendantCount = config.hasDescendantCounts();
     this.storeChildCount = config.storeChildCount();
 
     this.previousRevision = 0;
@@ -1447,13 +1477,12 @@ public final class ElementNode extends AbstractFlyweightNode
     this.childCount = storeChildCount
         ? DeltaVarIntCodec.decodeSigned(bytesIn)
         : 0L;
-    if (hasHash) {
-      this.hash = bytesIn.readLong();
-      this.descendantCount = DeltaVarIntCodec.decodeSigned(bytesIn);
-    } else {
-      this.hash = 0L;
-      this.descendantCount = 0L;
-    }
+    this.hash = hasHash
+        ? bytesIn.readLong()
+        : 0L;
+    this.descendantCount = hasDescendantCount
+        ? DescendantCountCodec.decode(bytesIn)
+        : 0L;
 
     final int attributeCount = DeltaVarIntCodec.decodeSigned(bytesIn);
     for (int i = 0; i < attributeCount; i++) {
@@ -1482,11 +1511,10 @@ public final class ElementNode extends AbstractFlyweightNode
           readDeltaField(NodeFieldLayout.ELEM_RIGHT_SIB_KEY, nk), readDeltaField(NodeFieldLayout.ELEM_LEFT_SIB_KEY, nk),
           readDeltaField(NodeFieldLayout.ELEM_FIRST_CHILD_KEY, nk),
           readDeltaField(NodeFieldLayout.ELEM_LAST_CHILD_KEY, nk),
-          readSignedLongField(NodeFieldLayout.ELEM_CHILD_COUNT),
-          readSignedLongField(NodeFieldLayout.ELEM_DESCENDANT_COUNT), readLongField(NodeFieldLayout.ELEM_HASH),
-          readDeltaField(NodeFieldLayout.ELEM_PATH_NODE_KEY, nk), readSignedField(NodeFieldLayout.ELEM_PREFIX_KEY),
-          readSignedField(NodeFieldLayout.ELEM_LOCAL_NAME_KEY), readSignedField(NodeFieldLayout.ELEM_URI_KEY),
-          hashFunction, getDeweyIDAsBytes() != null
+          readSignedLongField(NodeFieldLayout.ELEM_CHILD_COUNT), readDescendantCountField(),
+          readLongField(NodeFieldLayout.ELEM_HASH), readDeltaField(NodeFieldLayout.ELEM_PATH_NODE_KEY, nk),
+          readSignedField(NodeFieldLayout.ELEM_PREFIX_KEY), readSignedField(NodeFieldLayout.ELEM_LOCAL_NAME_KEY),
+          readSignedField(NodeFieldLayout.ELEM_URI_KEY), hashFunction, getDeweyIDAsBytes() != null
               ? getDeweyIDAsBytes().clone()
               : null,
           new LongArrayList(attributeKeys), new LongArrayList(namespaceKeys), qNm);

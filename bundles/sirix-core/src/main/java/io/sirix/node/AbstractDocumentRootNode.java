@@ -133,11 +133,12 @@ public abstract class AbstractDocumentRootNode extends AbstractFlyweightNode imp
 
   /**
    * Encode the shared document-root layout without allocating per-record scratch storage. The caller
-   * supplies the XML or JSON document kind; both use this seven-field layout.
+   * supplies the XML or JSON document kind; both use this seven-field layout. Without descendant
+   * counts the count field is absent: its table entry stays and the field has no bytes (FMT-501).
    */
   protected static int writeDocumentRootRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
       final long nodeKey, final long firstChildKey, final long lastChildKey, final long childCount,
-      final long descendantCount, final long hash, final NodeKind kind) {
+      final long descendantCount, final long hash, final NodeKind kind, final boolean storeDescendantCount) {
     long pos = offset;
 
     // Write nodeKind byte
@@ -163,9 +164,11 @@ public abstract class AbstractDocumentRootNode extends AbstractFlyweightNode imp
     heapOffsets[NodeFieldLayout.XDOCROOT_CHILD_COUNT] = (int) (pos - dataStart);
     pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, childCount);
 
-    // Field 3: descendantCount (signed long varint)
+    // Field 3: descendantCount (FMT-501 unsigned varint; absent without descendant counts)
     heapOffsets[NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT] = (int) (pos - dataStart);
-    pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, descendantCount);
+    if (storeDescendantCount) {
+      pos += DescendantCountCodec.write(target, pos, descendantCount);
+    }
 
     // Field 4: previousRevision (signed varint) -- always 0 for document root
     heapOffsets[NodeFieldLayout.XDOCROOT_PREV_REVISION] = (int) (pos - dataStart);

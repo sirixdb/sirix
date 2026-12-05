@@ -24,7 +24,7 @@ final class JsonNodeHashing extends AbstractNodeHashing<ImmutableNode, JsonNodeR
     super(resourceConfiguration, nodeReadOnlyTrx, storageEngineWriter);
     this.nodeReadOnlyTrx = nodeReadOnlyTrx;
     mutation =
-        new JsonHashingMutation(storageEngineWriter, nodeReadOnlyTrx, resourceConfiguration.hashType, getBytes());
+        new JsonHashingMutation(storageEngineWriter, nodeReadOnlyTrx, resourceConfiguration.hashType, getBytes(), this);
   }
 
   JsonHashingMutation mutation() {

@@ -481,6 +481,30 @@ fail-fast lookups, never ordinals.
   page-wide when all zero); the primitive-leaf exception is specified in the V0 contract above.
   Per-kind field counts and indices are defined by
   [`NodeFieldLayout`](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java).
+- **Descendant count** ([FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records)):
+  on a resource whose settings say `descendantCounts: true`, every container record (JSON `OBJECT`,
+  `ARRAY`, `OBJECT_NAMED_OBJECT`, `OBJECT_NAMED_ARRAY`, `JSON_DOCUMENT`; XML `ELEMENT`,
+  `XML_DOCUMENT`) and every path-summary record (`PATH`) carries one count field: the number of
+  records below it, as an unsigned LEB128 varint of minimal length (seven value bits per byte, low
+  group first; the largest count, 2^63 - 1, takes nine bytes). With `descendantCounts: false` the field takes
+  zero bytes, and a leaf record never has one. The setting alone decides; the hash kind does not.
+  In a JSON container's slotted-heap image the count is the last field and ends where the record
+  ends: on a page the slot directory gives that end, and a record held outside the page heap
+  carries its own length. A processing-instruction record stores no descendant count; it keeps its
+  child-count field.
+- **Number type tags**: a number payload starts with one tag byte, and the two encodings of a
+  record number their types differently. Neither table may be renumbered.
+
+  | Number type | Record codec (`NodeKind.serializeNumber`) | Slotted-heap image of `NUMBER_VALUE` (`NumberNode.serializeNumberToSegment`) |
+  | --- | --- | --- |
+  | `Double` | 0 | 3 |
+  | `Float` | 1 | 2 |
+  | `Integer` | 2 | 0 |
+  | `Long` | 3 | 1 |
+  | `BigInteger` | 4 | 5 |
+  | `BigDecimal` | 5 | 4 |
+
+  The fused member `OBJECT_NAMED_NUMBER` uses the record codec's tags in both encodings.
 - **PathStats trailer** (`NodeKind.PATH`, present iff the resource has `withPathStatistics`):
   `[i64 count][i64 nullCount][i64 sum][i64 sumHi][i64 min][i64 max]`
   `[minBytes][maxBytes][hll][u8 minDirty][u8 maxDirty][f64 sumFraction][u8 sumDirty]`

@@ -1216,7 +1216,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long absOffset = PageLayout.heapAbsoluteOffset(heapEnd);
     final int recordBytes;
     try {
-      recordBytes = fn.serializeToHeap(slottedPage, absOffset);
+      recordBytes = fn.serializeToHeap(slottedPage, absOffset, resourceConfig.hasDescendantCounts());
     } catch (final IndexOutOfBoundsException e) {
       // A node type with an inaccurate estimateSerializedSize() outgrew the segment mid-write.
       // Nothing past this point ran, so heapEnd/directory/bitmap are untouched and the partial
@@ -1704,7 +1704,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return;
     }
 
-    retainResizedRecordForOverflow(fn, nodeKey, slotIndex, scratch, oldRecordBase, oldRecordOnlyLength, deweyIdLength);
+    retainResizedRecordForOverflow(fn, nodeKey, slotIndex, scratch, newRecordLength, oldRecordBase, oldRecordOnlyLength,
+        deweyIdLength);
   }
 
   /**
@@ -1713,7 +1714,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * carrier at commit.
    */
   private void retainResizedRecordForOverflow(final FlyweightNode fn, final long nodeKey, final int slotIndex,
-      final MemorySegment scratch, final long oldRecordBase, final int oldRecordOnlyLength, final int deweyIdLength) {
+      final MemorySegment scratch, final int newRecordLength, final long oldRecordBase, final int oldRecordOnlyLength,
+      final int deweyIdLength) {
     final byte[] deweyIdBytes;
     if (areDeweyIDsStored && deweyIdLength > 0) {
       deweyIdBytes = new byte[deweyIdLength];
@@ -1724,7 +1726,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
 
     try {
-      fn.bind(scratch, 0L, nodeKey, slotIndex);
+      // Off the page no slot directory states the record's length; the scratch is larger than it.
+      fn.bindDetached(scratch, newRecordLength, nodeKey, slotIndex);
       if (fn instanceof Node node) {
         node.setDeweyIDBytes(deweyIdBytes);
       }
@@ -2800,7 +2803,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
     final int recordBytes;
     try {
-      recordBytes = flyweight.serializeToHeap(scratch, 0L);
+      recordBytes = flyweight.serializeToHeap(scratch, 0L, resourceConfig.hasDescendantCounts());
     } catch (final IndexOutOfBoundsException ignored) {
       // Cold safety net for a broken estimator contract. This must not be the normal size probe.
       return -1;
@@ -3899,22 +3902,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_CHILD_COUNT) & 0xFF;
-    final long dataStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_OBJECT_FIELD_COUNT;
-    return DeltaVarIntCodec.decodeSignedLongFromSegment(sp, dataStart + fieldOff);
-  }
-
-  /**
-   * Read {@code descendantCount} from a fused {@code OBJECT_NAMED_OBJECT} or
-   * {@code OBJECT_NAMED_ARRAY} slot (kindIds 52/53).
-   */
-  public long getFusedObjectNamedStructuralDescendantCountFromSlot(final int slotNumber) {
-    final MemorySegment sp = scanRecordSegment(slotNumber);
-    if (sp == null) {
-      return -1L;
-    }
-    final long recordBase = scanRecordBase(sp, slotNumber);
-    final int fieldOff =
-        sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT) & 0xFF;
     final long dataStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_OBJECT_FIELD_COUNT;
     return DeltaVarIntCodec.decodeSignedLongFromSegment(sp, dataStart + fieldOff);
   }
