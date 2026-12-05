@@ -4,6 +4,7 @@
 package io.sirix.cache;
 
 import io.sirix.utils.OS;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -39,7 +40,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * <li>Linux reads zeros; macOS and Windows read zeros or the old pattern, either is accepted;</li>
  * <li>a write after release reads back, also after a second release of a neighbouring run;</li>
  * <li>on a <em>separate</em> released, untouched macOS run, the re-charge advice
- * ({@code MADV_FREE_REUSE}) is accepted and the footprint rises again on first touch.</li>
+ * ({@code MADV_FREE_REUSE}) is accepted and the footprint rises again on first touch. The run is
+ * populated before its release, so a footprint that rises only on first touch cannot be mistaken
+ * for re-charge accounting; the stronger pre-touch witness is required only while {@code mincore}
+ * still reports the released run resident, since the advice updates resident reusable pages and
+ * cannot repopulate pages a pressured system already reclaimed.</li>
  * </ol>
  *
  * <p>
@@ -54,6 +59,8 @@ final class PlatformReleaseSemanticsTest {
   private static final long RUN_BYTES = 4L * MIB;
   private static final long PATTERN = 0x5A5A_C3C3_1234_5678L;
   private static final long SMALLEST_SLOT = FrameSlotAllocator.SIZE_CLASSES[0];
+  /** The smallest map granularity {@code mincore} can report one byte per: 4 KiB on every lane. */
+  private static final long SMALLEST_MAP_PAGE_BYTES = 4096L;
 
   private final VirtualMemory vm = VirtualMemory.forCurrentPlatform();
   private MemorySegment region;
@@ -157,24 +164,48 @@ final class PlatformReleaseSemanticsTest {
   void macRechargeOfAnUntouchedRunRaisesTheFootprintOnFirstTouch() {
     assumeTrue(OS.isMacOSX(), "MEM-106 (5) is asserted on the macOS lane only");
     final Residency footprint = new MacFootprint();
+    final PageResidency pages = new PageResidency();
     fill(runC, PATTERN);
     final long populated = footprint.bytes(runC);
+    final long residentWhenPopulated = pages.residentBytesOrUnknown(runC);
     assertTrue(MemPlatformSeam.releaseRun(vm, runC), "the populated run releases");
     final long released = footprint.bytes(runC);
     assertTrue(populated - released >= RUN_BYTES,
         "the populated run's release lowers the footprint by at least its size");
-
     assertTrue(MemPlatformSeam.recharge(vm, runC), "MADV_FREE_REUSE succeeds on a released run");
     final long recharged = footprint.bytes(runC);
-    assertTrue(recharged - released >= RUN_BYTES / 2,
-        "re-charge restores the resident reusable pages' footprint before any access to the run");
+    final long residentAfterRecharge = pages.residentBytesOrUnknown(runC);
+    final boolean residentBacking = residentAfterRecharge >= RUN_BYTES - RUN_BYTES / 8;
+    // No read or write of runC since release; first touch starts here.
     for (long offset = 0; offset < RUN_BYTES; offset += granule) {
       runC.set(ValueLayout.JAVA_LONG, offset, PATTERN);
     }
-
     final long touched = footprint.bytes(runC);
-    assertTrue(touched - released >= RUN_BYTES / 2,
-        "footprint rose by " + (touched - released) + " after first touch, run is " + RUN_BYTES);
+
+    System.out.println("MEM-106 (5) macOS footprint: populated=" + populated + " released=" + released + " recharged="
+        + recharged + " touched=" + touched + " run=" + RUN_BYTES + ", resident bytes of the run: whenPopulated="
+        + residentWhenPopulated + " afterRecharge=" + residentAfterRecharge);
+    assertRechargeFootprint(released, recharged, touched, RUN_BYTES, residentBacking);
+  }
+
+  /**
+   * MEM-106 (5): resident backing restores footprint at re-charge; reclaimed backing restores it on
+   * first touch. An advice call that returns success without issuing {@code MADV_FREE_REUSE} is
+   * rejected whenever the run's backing was still resident, because then the advice alone must move
+   * the footprint; with reclaimed backing only the first-touch contract can be witnessed.
+   *
+   * @param residentBacking whether the released run was demonstrably still resident after the
+   *        re-charge and before the first touch
+   */
+  static void assertRechargeFootprint(final long released, final long recharged, final long touched,
+      final long runBytes, final boolean residentBacking) {
+    if (residentBacking) {
+      assertTrue(recharged - released >= runBytes / 2,
+          "re-charge of resident reusable pages restores their footprint before any access: rose by "
+              + (recharged - released) + ", run is " + runBytes);
+    }
+    assertTrue(touched - released >= runBytes / 2,
+        "footprint rose by " + (touched - released) + " after first touch, run is " + runBytes);
   }
 
   // ===== helpers ============================================================
@@ -214,24 +245,34 @@ final class PlatformReleaseSemanticsTest {
     long bytes(MemorySegment run);
   }
 
-  /** Linux: the pages of the run that {@code mincore} reports resident. */
-  private final class LinuxResidency implements Residency {
-    private final MethodHandle mincore =
-        Linker.nativeLinker()
-              .downcallHandle(Linker.nativeLinker().defaultLookup().find("mincore").orElseThrow(),
-                  FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
-                      ValueLayout.ADDRESS));
+  /**
+   * The pages of a run that {@code mincore} reports resident. It is the Linux residency measurement
+   * of MEM-106 (1) and, on macOS, the witness that a released run's backing is still resident, where
+   * the call is an optional witness rather than a measurement the test depends on.
+   */
+  private final class PageResidency {
+    private final @Nullable MethodHandle mincore = mincoreHandle();
 
-    @Override
-    public long bytes(final MemorySegment run) {
+    /** Resident bytes of {@code run}, or {@code -1} when {@code mincore} is unavailable or refuses. */
+    long residentBytesOrUnknown(final MemorySegment run) {
+      final MethodHandle handle = mincore;
+      if (handle == null) {
+        return -1L;
+      }
       final long page = MemPlatformSeam.osPageBytes(vm);
       final long length = run.byteSize();
+      final long pageCount = length / page;
       try (Arena arena = Arena.ofConfined()) {
-        final MemorySegment vector = arena.allocate(length / page);
-        final int rc = (int) mincore.invokeExact(run, length, vector);
-        assertEquals(0, rc, "mincore succeeds");
+        // The kernel writes one byte per page of its own map granularity, which can be smaller than
+        // the reported page size (a macOS binary under Rosetta maps 4 KiB pages on a 16 KiB host).
+        // The vector is sized for the smallest of them, so no kernel write leaves it; its zeroed
+        // tail counts as not resident.
+        final MemorySegment vector = arena.allocate(length / SMALLEST_MAP_PAGE_BYTES);
+        if ((int) handle.invokeExact(run, length, vector) != 0) {
+          return -1L;
+        }
         long resident = 0L;
-        for (long index = 0; index < length / page; index++) {
+        for (long index = 0; index < pageCount; index++) {
           if ((vector.get(ValueLayout.JAVA_BYTE, index) & 1) != 0) {
             resident += page;
           }
@@ -240,6 +281,30 @@ final class PlatformReleaseSemanticsTest {
       } catch (final Throwable e) {
         throw new AssertionError(e);
       }
+    }
+  }
+
+  /** {@code mincore} of this platform's C library, or {@code null} where it is not resolvable. */
+  private static @Nullable MethodHandle mincoreHandle() {
+    return Linker.nativeLinker()
+                 .defaultLookup()
+                 .find("mincore")
+                 .map(symbol -> Linker.nativeLinker()
+                                      .downcallHandle(symbol,
+                                          FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+                                              ValueLayout.JAVA_LONG, ValueLayout.ADDRESS)))
+                 .orElse(null);
+  }
+
+  /** Linux: the pages of the run that {@code mincore} reports resident. */
+  private final class LinuxResidency implements Residency {
+    private final PageResidency pages = new PageResidency();
+
+    @Override
+    public long bytes(final MemorySegment run) {
+      final long resident = pages.residentBytesOrUnknown(run);
+      assertTrue(resident >= 0L, "mincore succeeds on the Linux lane");
+      return resident;
     }
   }
 

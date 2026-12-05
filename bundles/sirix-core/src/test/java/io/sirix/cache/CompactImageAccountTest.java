@@ -28,6 +28,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * them.
  *
  * <p>
+ * <b>How the account is isolated.</b> {@code committedBytes} carries every owner's charge, so the
+ * oracles here subtract what this test holds independently: the frame charges of
+ * {@link FrameBudgetOracle} and every mapped scratch region (see {@link #chargedScratchBytes}).
+ * Whatever remains is the pool's own charge, and it must cover the account the pool reports. A
+ * returned scratch lease is observed through {@link ScratchStats}, never through mapped bytes: the
+ * allocator keeps a returned buffer resident and charged for its next borrower.
+ *
+ * <p>
  * Planned (step 3): the pool does not exist yet, so every member is bound through
  * {@link MemCompactSeam}; the allocator is the real {@link FrameSlotAllocator}. No timing is
  * asserted.
@@ -52,11 +60,36 @@ final class CompactImageAccountTest {
   }
 
   /**
-   * The account never exceeds the share, grows in whole slab units and is always inside
-   * committedBytes.
+   * MEM-302 watermark: mapped pool slabs stay reserved until shutdown, so mapped bytes may never be
+   * below what an earlier step of the same sequence observed. A per-close comparison alone would
+   * accept a pool that shrinks four idle slabs to one during a later lease or decode.
+   */
+  static final class SlabWitness {
+    private long peakSlabBytes;
+
+    void observe(final MemCompactSeam.Pool pool, final String after) {
+      final long slabBytes = pool.slabBytes();
+      assertSlabsNeverShrink(peakSlabBytes, slabBytes, after);
+      peakSlabBytes = Math.max(peakSlabBytes, slabBytes);
+    }
+  }
+
+  /**
+   * MEM-302: mapped pool slabs stay reserved until shutdown. Mapped bytes are compared against the
+   * highest value seen so far, not against the value of the preceding step, so a shrink is caught
+   * wherever in the sequence it happens.
+   */
+  static void assertSlabsNeverShrink(final long peakSlabBytes, final long slabBytes, final String after) {
+    assertTrue(slabBytes >= peakSlabBytes, "MEM-302 mapped slabs shrank from " + peakSlabBytes + " to " + slabBytes
+        + " bytes before shutdown, after " + after);
+  }
+
+  /**
+   * The account never exceeds the share and is covered by its own reservation; mapped slabs use whole
+   * slab units. Reservation headroom may fund metadata without growing the reservation.
    */
   private static void assertAccount(final FrameSlotAllocator allocator, final MemCompactSeam.Pool pool, final long unit,
-      final String after) {
+      final SlabWitness witness, final String after) {
     final long account = pool.accountBytes();
     assertTrue(pool.slabBytes() >= 0 && pool.fallbackImageBytes() >= 0 && pool.metadataBytes() >= 0,
         "MEM-301 no negative part of the account after " + after);
@@ -65,13 +98,23 @@ final class CompactImageAccountTest {
     assertEquals(0L, pool.slabBytes() % unit,
         "MEM-301 the account is reserved in slab-sized units, got " + pool.slabBytes() + " after " + after);
     assertPoolCharge(allocator, pool, after);
+    witness.observe(pool, after);
   }
 
-  private static long chargedScratchBytes(final FrameSlotAllocator allocator) {
-    return allocator.scratch().regionBytes() - allocator.scratch().unchargedIdleSmallBytes();
+  /**
+   * Scratch bytes charged to the allocator: every region {@code FrameScratch} has mapped, lent or
+   * idle. It reserves {@code committedBytes} when it maps a region and refunds them only when it
+   * unmaps one, so a returned lease whose buffer stays resident keeps its charge. The idle
+   * small-buffer gauge belongs to the recycle bound of the reservation path, not to this charge:
+   * subtracting it would let idle scratch commitment pay for a pool allocation that was never
+   * charged, and would make a correctly closed scratch-backed decode look like a refunded slab.
+   */
+  static long chargedScratchBytes(final FrameSlotAllocator allocator) {
+    return allocator.scratch().regionBytes();
   }
 
-  private static long poolCommittedBytes(final FrameSlotAllocator allocator) {
+  /** Committed bytes left once the frames and scratch regions this test holds are subtracted. */
+  static long poolCommittedBytes(final FrameSlotAllocator allocator) {
     return allocator.getPhysicalMemoryBytes() - FrameBudgetOracle.chargedFrameBytes(allocator)
         - chargedScratchBytes(allocator);
   }
@@ -98,24 +141,56 @@ final class CompactImageAccountTest {
   }
 
   private static void closeLeaseKeepingSlabs(final FrameSlotAllocator allocator, final MemCompactSeam.Pool pool,
-      final Object lease) {
+      final SlabWitness witness, final Object lease) {
     final long mapped = pool.slabBytes();
     final long charged = allocator.getPhysicalMemoryBytes();
     pool.close(lease);
     assertEquals(mapped, pool.slabBytes(), "MEM-302 releasing a lease keeps every mapped slab");
     assertEquals(charged, allocator.getPhysicalMemoryBytes(), "MEM-302 releasing a lease keeps its charge");
     assertPoolCharge(allocator, pool, "releasing a lease");
+    witness.observe(pool, "releasing a lease");
   }
 
   private static void closeDecodeKeepingSlabs(final FrameSlotAllocator allocator, final MemCompactSeam.Pool pool,
-      final Object decoded) {
+      final SlabWitness witness, final Object decoded) {
     final long mapped = pool.slabBytes();
-    final long charged = poolCommittedBytes(allocator) - pool.fallbackImageBytes() - pool.metadataBytes();
     pool.closeDecoded(decoded);
     assertEquals(mapped, pool.slabBytes(), "MEM-302 closing a decode keeps every mapped slab");
-    assertEquals(charged, poolCommittedBytes(allocator) - pool.fallbackImageBytes() - pool.metadataBytes(),
-        "MEM-302 closing a decode keeps its slab charge");
     assertPoolCharge(allocator, pool, "closing a decode");
+    witness.observe(pool, "closing a decode");
+  }
+
+  /** Own every byte of the frame budget the allocator can still hand out, largest class first. */
+  private static void fillEveryFrameClass(final FrameSlotAllocator allocator,
+      final List<FrameSlotAllocator.FrameSlot> held) {
+    for (int classIdx = LARGEST_CLASS; classIdx >= 0; classIdx--) {
+      FrameSlotAllocator.FrameSlot frame;
+      while ((frame = allocator.allocateSlot(FrameSlotAllocator.SIZE_CLASSES[classIdx])) != null) {
+        held.add(frame);
+      }
+    }
+  }
+
+  /**
+   * A pool whose share this pool does not prepay whole. MEM-301 permits charged slabs or metadata at
+   * construction, so the refused-reservation scenario needs an account with room for at least one
+   * more slab unit: only then is a refusal attributable to the budget rather than to the share
+   * ceiling. Growing shares are tried until the pool leaves that room.
+   */
+  private static MemCompactSeam.Pool poolWithGrowthRoom(final FrameSlotAllocator allocator, final long unit) {
+    long prepaid = 0L;
+    long share = 0L;
+    for (int units = SHARE_UNITS; units <= SHARE_UNITS * 16; units *= 2) {
+      final MemCompactSeam.Pool pool = MemCompactSeam.create(allocator, units * unit);
+      prepaid = pool.accountBytes();
+      share = pool.shareBytes();
+      if (prepaid + unit <= share) {
+        return pool;
+      }
+      pool.shutdown();
+    }
+    throw new AssertionError("MEM-301 fixture: the pool prepaid its whole share (" + prepaid + " of " + share
+        + " bytes), so no lease can need growth and no refused reservation can be observed");
   }
 
   @ParameterizedTest(name = "seed {0}")
@@ -125,12 +200,13 @@ final class CompactImageAccountTest {
     final long unit = MemCompactSeam.slabUnitBytes();
     final FrameSlotAllocator allocator = newAllocator(unit);
     final MemCompactSeam.Pool pool = MemCompactSeam.create(allocator, SHARE_UNITS * unit);
+    final SlabWitness witness = new SlabWitness();
     final List<Object> leases = new ArrayList<>();
     final List<Object> decodes = new ArrayList<>();
     final Random random = new Random(seed);
     try {
       assertEquals(SHARE_UNITS * unit, pool.shareBytes(), "the pool reports the share it was given");
-      assertAccount(allocator, pool, unit, "construction");
+      assertAccount(allocator, pool, unit, witness, "construction");
       for (int step = 0; step < 300; step++) {
         final int operation = random.nextInt(6);
         final String name;
@@ -145,7 +221,7 @@ final class CompactImageAccountTest {
           case 2 -> {
             name = "release";
             if (!leases.isEmpty()) {
-              closeLeaseKeepingSlabs(allocator, pool, leases.remove(random.nextInt(leases.size())));
+              closeLeaseKeepingSlabs(allocator, pool, witness, leases.remove(random.nextInt(leases.size())));
             }
           }
           case 3, 4 -> {
@@ -155,23 +231,21 @@ final class CompactImageAccountTest {
           default -> {
             name = "close decode";
             if (!decodes.isEmpty()) {
-              closeDecodeKeepingSlabs(allocator, pool, decodes.remove(random.nextInt(decodes.size())));
+              closeDecodeKeepingSlabs(allocator, pool, witness, decodes.remove(random.nextInt(decodes.size())));
             }
           }
         }
-        assertAccount(allocator, pool, unit, name + " (step " + step + ", seed " + seed + ")");
+        assertAccount(allocator, pool, unit, witness, name + " (step " + step + ", seed " + seed + ")");
       }
-      leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, lease));
-      decodes.forEach(decoded -> closeDecodeKeepingSlabs(allocator, pool, decoded));
+      leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, witness, lease));
+      decodes.forEach(decoded -> closeDecodeKeepingSlabs(allocator, pool, witness, decoded));
       leases.clear();
       decodes.clear();
       quiesce(allocator);
-      assertAccount(allocator, pool, unit, "closing everything");
-      assertEquals(pool.accountBytes(), allocator.getPhysicalMemoryBytes(),
-          "MEM-301 with nothing else live, committedBytes is exactly the account");
+      assertAccount(allocator, pool, unit, witness, "closing everything");
     } finally {
-      leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, lease));
-      decodes.forEach(decoded -> closeDecodeKeepingSlabs(allocator, pool, decoded));
+      leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, witness, lease));
+      decodes.forEach(decoded -> closeDecodeKeepingSlabs(allocator, pool, witness, decoded));
       pool.shutdown();
       assertEquals(0L, pool.accountBytes(), "MEM-301 shutdown returns the account to 0");
       quiesce(allocator);
@@ -181,22 +255,24 @@ final class CompactImageAccountTest {
   }
 
   @Test
-  @DisplayName("MEM-301: a refused reservation makes the pool refuse the lease and leaves the account untouched")
+  @DisplayName("MEM-301: a refused reservation makes the pool refuse the lease; the same lease is admitted once only the budget changed")
   void refusedReservationMakesThePoolRefuseTheLease() {
     final long unit = MemCompactSeam.slabUnitBytes();
     final long leaseBytes = unit / 4;
     final FrameSlotAllocator allocator = newAllocator(unit);
-    final MemCompactSeam.Pool pool = MemCompactSeam.create(allocator, SHARE_UNITS * unit);
+    final MemCompactSeam.Pool pool = poolWithGrowthRoom(allocator, unit);
+    final SlabWitness witness = new SlabWitness();
     final List<FrameSlotAllocator.FrameSlot> held = new ArrayList<>();
     final List<Object> warmLeases = new ArrayList<>();
     try {
-      FrameSlotAllocator.FrameSlot frame;
-      while ((frame = allocator.allocateSlot(FrameSlotAllocator.SIZE_CLASSES[LARGEST_CLASS])) != null) {
-        held.add(frame);
-      }
+      assertAccount(allocator, pool, unit, witness, "construction");
+      fillEveryFrameClass(allocator, held);
       assertFalse(held.isEmpty(), "the fixture must fill the remaining budget with owned frames");
+
+      // Every warm slot the pool prepaid is taken first, so the refusal below is about growth.
       Object next = null;
-      for (int attempt = 0; attempt <= SHARE_UNITS * 4; attempt++) {
+      final long attempts = pool.shareBytes() / leaseBytes + 8L;
+      for (long attempt = 0; attempt <= attempts; attempt++) {
         final long slabsBefore = pool.slabBytes();
         final long accountBefore = pool.accountBytes();
         final long committedBefore = allocator.getPhysicalMemoryBytes();
@@ -208,23 +284,32 @@ final class CompactImageAccountTest {
           break;
         }
         warmLeases.add(next);
-        assertAccount(allocator, pool, unit, "exhausting available pool capacity");
+        assertAccount(allocator, pool, unit, witness, "exhausting available pool capacity");
       }
       assertNull(next, "MEM-301 after warm capacity is exhausted the pool refuses a lease needing growth");
-      assertAccount(allocator, pool, unit, "a refused lease");
+      assertAccount(allocator, pool, unit, witness, "a refused lease");
+      final long accountAtRefusal = pool.accountBytes();
+      final long slabsAtRefusal = pool.slabBytes();
+      assertTrue(accountAtRefusal + unit <= pool.shareBytes(),
+          "the fixture must leave room for one more slab unit, so only the refused reservation explains the refusal;"
+              + " account=" + accountAtRefusal + " share=" + pool.shareBytes());
 
+      // Only the budget changes: every warm lease stays held, so the retry still needs growth.
       held.forEach(FrameSlotAllocator.FrameSlot::close);
       held.clear();
-      warmLeases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, lease));
-      warmLeases.clear();
       final Object lease = pool.lease(leaseBytes);
-      assertNotNull(lease, "MEM-301 the lease is admitted once capacity and budget are available");
-      assertTrue(pool.slabBytes() > 0, "the admitted lease has a mapped slab");
-      assertAccount(allocator, pool, unit, "the admitted lease");
-      closeLeaseKeepingSlabs(allocator, pool, lease);
+      assertNotNull(lease, "MEM-301 the same lease is admitted once the budget can serve its reservation");
+      assertTrue(pool.slabBytes() >= slabsAtRefusal + unit, "MEM-301 the admitted lease needed growth: slabs went from "
+          + slabsAtRefusal + " to " + pool.slabBytes() + " bytes");
+      assertTrue(pool.accountBytes() > accountAtRefusal,
+          "MEM-301 the growth the refusal denied is charged to the account once it is admitted");
+      assertAccount(allocator, pool, unit, witness, "the admitted lease");
+      closeLeaseKeepingSlabs(allocator, pool, witness, lease);
+      warmLeases.forEach(warm -> closeLeaseKeepingSlabs(allocator, pool, witness, warm));
+      warmLeases.clear();
     } finally {
       held.forEach(FrameSlotAllocator.FrameSlot::close);
-      warmLeases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, lease));
+      warmLeases.forEach(warm -> closeLeaseKeepingSlabs(allocator, pool, witness, warm));
       pool.shutdown();
       quiesce(allocator);
       allocator.shutdown();
@@ -238,34 +323,46 @@ final class CompactImageAccountTest {
     final long imageBytes = unit / 4;
     final FrameSlotAllocator allocator = newAllocator(unit);
     final MemCompactSeam.Pool pool = MemCompactSeam.create(allocator, SHARE_UNITS * unit);
+    final SlabWitness witness = new SlabWitness();
     try {
       // Fill the account with unguarded (closed) cached images until the first eviction proves it is
-      // full.
-      long key = 0;
-      long evictedBefore = 0;
-      long cachedBefore = 0;
-      long evictedAfter = 0;
-      Object last = null;
-      for (; key < 4096 && pool.evictedImageBytes() == 0L; key++) {
-        evictedBefore = pool.evictedImageBytes();
-        cachedBefore = pool.cachedImageBytes();
-        last = pool.decode(key, imageBytes);
-        assertTrue(pool.retainedByCache(last), "MEM-301 an image the account admits is retained by the cache");
-        assertFalse(pool.scratchBacked(last), "an admitted image is not decoded into scratch");
-        closeDecodeKeepingSlabs(allocator, pool, last);
-        assertAccount(allocator, pool, unit, "decode of key " + key);
+      // full. Every value the assertions constrain is sampled before the decode that may change it.
+      long cachedBytesBefore = 0L;
+      long cachedCountBefore = 0L;
+      long slabsBefore = 0L;
+      for (long key = 0; key < 4096 && pool.evictedImageBytes() == 0L; key++) {
+        cachedBytesBefore = pool.cachedImageBytes();
+        cachedCountBefore = pool.cachedImageCount();
+        slabsBefore = pool.slabBytes();
+        final long lentBuffersBefore = allocator.scratch().stats().totalLentBuffers();
+        final Object decoded = pool.decode(key, imageBytes);
+        assertTrue(pool.retainedByCache(decoded), "MEM-301 an image the account admits is retained by the cache");
+        assertFalse(pool.scratchBacked(decoded), "an admitted image is not decoded into scratch");
+        assertEquals(lentBuffersBefore, allocator.scratch().stats().totalLentBuffers(),
+            "MEM-301 an image the account admits borrows no scratch buffer, key " + key);
+        if (pool.evictedImageBytes() == 0L) {
+          assertEquals(cachedCountBefore + 1L, pool.cachedImageCount(),
+              "MEM-301 nothing was evicted, so the admitted image is the one new cache entry, key " + key);
+          assertTrue(pool.cachedImageBytes() >= cachedBytesBefore + imageBytes,
+              "MEM-301 the admitted image's bytes are in the cache gauge, key " + key);
+        }
+        closeDecodeKeepingSlabs(allocator, pool, witness, decoded);
+        assertAccount(allocator, pool, unit, witness, "decode of key " + key);
       }
-      evictedAfter = pool.evictedImageBytes();
-      assertTrue(evictedAfter > 0L,
-          "MEM-301 a full account must evict compact images instead of growing past the share");
+      final long evicted = pool.evictedImageBytes();
+      assertTrue(evicted > 0L, "MEM-301 a full account must evict compact images instead of growing past the share");
       final long shortfall = imageBytes;
-      assertTrue(evictedAfter - evictedBefore >= shortfall, "MEM-301 eviction covers the shortfall of " + shortfall
-          + " bytes, evicted " + (evictedAfter - evictedBefore));
-      assertTrue(evictedAfter - evictedBefore <= shortfall + imageBytes,
-          "MEM-301 eviction stops at the shortfall (plus one image), evicted " + (evictedAfter - evictedBefore));
+      assertTrue(evicted >= shortfall,
+          "MEM-301 eviction covers the shortfall of " + shortfall + " bytes, evicted " + evicted);
+      assertTrue(evicted <= shortfall + imageBytes,
+          "MEM-301 eviction stops at the shortfall (plus one image), evicted " + evicted);
+      assertEquals(slabsBefore, pool.slabBytes(),
+          "MEM-301 a decode the account cannot admit evicts images instead of mapping another slab");
       assertTrue(pool.cachedImageBytes() > 0L, "the cache is not wiped to admit one image");
-      assertTrue(pool.cachedImageBytes() <= cachedBefore + imageBytes,
+      assertTrue(pool.cachedImageBytes() <= cachedBytesBefore + imageBytes,
           "the cache did not grow by more than the one admitted image");
+      assertTrue(pool.cachedImageCount() <= cachedCountBefore + 1L,
+          "the cache retains at most one entry more than before the evicting decode");
     } finally {
       pool.shutdown();
       quiesce(allocator);
@@ -280,6 +377,7 @@ final class CompactImageAccountTest {
     final long imageBytes = unit / 4;
     final FrameSlotAllocator allocator = newAllocator(unit);
     final MemCompactSeam.Pool pool = MemCompactSeam.create(allocator, SHARE_UNITS * unit);
+    final SlabWitness witness = new SlabWitness();
     final List<Object> pinned = new ArrayList<>();
     Object fallback = null;
     try {
@@ -305,7 +403,16 @@ final class CompactImageAccountTest {
           assertEquals(evicted, pool.evictedImageBytes(), "fallback admission never evicts a guarded image");
         } else {
           assertTrue(pool.retainedByCache(decoded), "an image served from the pool is retained by the cache");
+          assertEquals(evicted, pool.evictedImageBytes(),
+              "MEM-301 every decode of this loop stays open and guards its entry, so none may be evicted, key " + key);
+          assertEquals(cachedCount + 1L, pool.cachedImageCount(),
+              "MEM-301 the admitted image is the one new cache entry, key " + key);
+          assertTrue(pool.cachedImageBytes() >= cachedBytes + imageBytes,
+              "MEM-301 the admitted image's bytes are in the cache gauge, key " + key);
+          assertEquals(beforeDecode.totalLentBuffers(), allocator.scratch().stats().totalLentBuffers(),
+              "MEM-301 an image the account admits borrows no scratch buffer, key " + key);
           pinned.add(decoded);
+          assertAccount(allocator, pool, unit, witness, "admitted decode of key " + key);
         }
       }
       assertNotNull(fallback, "MEM-301 a full account of guarded images must serve the next decode from scratch");
@@ -321,13 +428,15 @@ final class CompactImageAccountTest {
       assertTrue(scratchHeld.lentBytes() >= scratchBeforeFallback.lentBytes() + imageBytes,
           "the scratch lease holds the whole image and is charged to the allocator");
       assertTrue(account <= pool.shareBytes(), "MEM-301 the account stays within the share");
-      assertAccount(allocator, pool, unit, "an uncached decode");
-      closeDecodeKeepingSlabs(allocator, pool, fallback);
+      assertAccount(allocator, pool, unit, witness, "an uncached decode");
+      closeDecodeKeepingSlabs(allocator, pool, witness, fallback);
       fallback = null;
       assertEquals(account, pool.accountBytes(), "an uncached decode does not touch the account");
       assertEquals(cachedCount, pool.cachedImageCount(), "the cache does not retain the uncached decode");
       assertEquals(cachedBytes, pool.cachedImageBytes(), "the cache bytes are those of before the uncached decode");
       assertEquals(evicted, pool.evictedImageBytes(), "guarded images are never evicted");
+      // A returned lease may keep its buffer mapped and charged, so the return is read from the lent
+      // gauges, not from the allocator's mapped scratch bytes.
       final ScratchStats scratchReturned = allocator.scratch().stats();
       assertEquals(scratchBeforeFallback.totalLentBuffers(), scratchReturned.totalLentBuffers(),
           "closing the decode returns its scratch lease");
@@ -335,9 +444,9 @@ final class CompactImageAccountTest {
           "closing the decode returns all borrowed scratch bytes");
     } finally {
       if (fallback != null) {
-        closeDecodeKeepingSlabs(allocator, pool, fallback);
+        closeDecodeKeepingSlabs(allocator, pool, witness, fallback);
       }
-      pinned.forEach(decoded -> closeDecodeKeepingSlabs(allocator, pool, decoded));
+      pinned.forEach(decoded -> closeDecodeKeepingSlabs(allocator, pool, witness, decoded));
       pool.shutdown();
       quiesce(allocator);
       allocator.shutdown();
@@ -350,6 +459,7 @@ final class CompactImageAccountTest {
     final long unit = MemCompactSeam.slabUnitBytes();
     final FrameSlotAllocator allocator = newAllocator(unit);
     final MemCompactSeam.Pool pool = MemCompactSeam.create(allocator, SHARE_UNITS * unit);
+    final SlabWitness witness = new SlabWitness();
     final List<Object> leases = new ArrayList<>();
     final List<FrameSlotAllocator.FrameSlot> frames = new ArrayList<>();
     try {
@@ -361,14 +471,17 @@ final class CompactImageAccountTest {
         leases.add(lease);
       }
       assertFalse(leases.isEmpty(), "the fixture must map at least one slab");
+      // Mapped bytes and their charge are read while the leases are still live: the releases below
+      // must preserve both. Later steps retain the mapped-byte watermark and check account coverage.
       final long mapped = pool.slabBytes();
       final long charged = allocator.getPhysicalMemoryBytes();
-      leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, lease));
+      assertTrue(mapped > 0L, "slabs are mapped");
+      assertAccount(allocator, pool, unit, witness, "mapping the slabs");
+      leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, witness, lease));
       leases.clear();
       assertEquals(charged, allocator.getPhysicalMemoryBytes(), "MEM-302 releasing leases refunds no slab charge");
-      assertTrue(mapped > 0L, "slabs are mapped");
       assertEquals(mapped, pool.slabBytes(), "MEM-302 idle slabs stay mapped after every lease was released");
-      assertAccount(allocator, pool, unit, "releasing every lease");
+      assertAccount(allocator, pool, unit, witness, "releasing every lease");
 
       // Recycle a budget's worth of frames, then ask for more than the transfer can supply.
       FrameSlotAllocator.FrameSlot frame;
@@ -384,12 +497,12 @@ final class CompactImageAccountTest {
       assertFalse(allocator.reserveScratchCommittedBytes(beyond),
           "a request only the idle slabs could serve is refused, not served from them");
       assertEquals(mapped, pool.slabBytes(), "MEM-302 a transfer never takes budget from a mapped slab");
-      assertAccount(allocator, pool, unit, "the refused transfer");
+      assertAccount(allocator, pool, unit, witness, "the refused transfer");
       final long servable = FrameBudgetOracle.scratchCommitLimit(allocator) - allocator.getPhysicalMemoryBytes();
       assertTrue(allocator.reserveScratchCommittedBytes(servable), "the recycled frames did serve what they could");
       allocator.refundCommittedBytes(servable);
       assertEquals(mapped, pool.slabBytes(), "the slabs are untouched after the served request too");
-      assertAccount(allocator, pool, unit, "the transfers");
+      assertAccount(allocator, pool, unit, witness, "the transfers");
 
       pool.shutdown();
       assertEquals(0L, pool.slabBytes(), "MEM-302 shutdown unmaps the idle slabs");
@@ -397,7 +510,7 @@ final class CompactImageAccountTest {
       assertEquals(0L, allocator.getPhysicalMemoryBytes() - FrameBudgetOracle.chargedFrameBytes(allocator),
           "MEM-302 shutdown refunds the slabs, leaving only frame charges");
     } finally {
-      leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, lease));
+      leases.forEach(lease -> closeLeaseKeepingSlabs(allocator, pool, witness, lease));
       frames.forEach(FrameSlotAllocator.FrameSlot::close);
       pool.shutdown();
       quiesce(allocator);
