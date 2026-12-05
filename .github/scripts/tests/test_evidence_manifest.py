@@ -948,13 +948,15 @@ class FailClosedTest(RepositoryTest):
         cases.append(('record-ledger', '--manifest', manifest) + tuple(ledger))
         for arguments in cases:
             with self.subTest(arguments=arguments):
-                status, _ = run_main(evidence, self.repository.root, *arguments)
+                status, output = run_main(evidence, self.repository.root, *arguments)
                 self.assertEqual(2, status)
+                self.assertIn('required', output)
         self.assertFalse(Path(manifest).exists())
 
     def test_the_scope_options_are_required_and_exclusive(self):
-        status, _ = self.check()
+        status, output = self.check()
         self.assertEqual(2, status)
+        self.assertIn('one of the arguments --base-sha --manifest is required', output)
         status, _ = self.check('--base-sha', self.base, '--manifest', 'x.json')
         self.assertEqual(2, status)
 
