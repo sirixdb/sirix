@@ -176,7 +176,7 @@ final class PlatformReleaseSemanticsTest {
     final long recharged = footprint.bytes(runC);
     final long residentAfterRecharge = pages.residentBytesOrUnknown(runC);
     final boolean residentBacking = residentAfterRecharge >= RUN_BYTES - RUN_BYTES / 8;
-    // No read or write of runC between the release and this measurement.
+    // No read or write of runC since release; first touch starts here.
     for (long offset = 0; offset < RUN_BYTES; offset += granule) {
       runC.set(ValueLayout.JAVA_LONG, offset, PATTERN);
     }
@@ -189,8 +189,8 @@ final class PlatformReleaseSemanticsTest {
   }
 
   /**
-   * MEM-106 (5): re-charge is accounted when it is issued, and the first touch of the run raises the
-   * footprint again. An advice call that returns success without issuing {@code MADV_FREE_REUSE} is
+   * MEM-106 (5): resident backing restores footprint at re-charge; reclaimed backing restores it on
+   * first touch. An advice call that returns success without issuing {@code MADV_FREE_REUSE} is
    * rejected whenever the run's backing was still resident, because then the advice alone must move
    * the footprint; with reclaimed backing only the first-touch contract can be witnessed.
    *

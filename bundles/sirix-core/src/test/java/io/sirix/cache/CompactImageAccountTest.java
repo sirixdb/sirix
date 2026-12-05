@@ -60,10 +60,9 @@ final class CompactImageAccountTest {
   }
 
   /**
-   * MEM-302 watermark: mapped pool slabs stay reserved until shutdown,
-   * so mapped bytes may never be below what an earlier step of the same sequence observed. A per-close
-   * comparison alone would accept a pool that shrinks four idle slabs to one during a later lease or
-   * decode.
+   * MEM-302 watermark: mapped pool slabs stay reserved until shutdown, so mapped bytes may never be
+   * below what an earlier step of the same sequence observed. A per-close comparison alone would
+   * accept a pool that shrinks four idle slabs to one during a later lease or decode.
    */
   static final class SlabWitness {
     private long peakSlabBytes;
@@ -76,9 +75,9 @@ final class CompactImageAccountTest {
   }
 
   /**
-   * MEM-302: mapped pool slabs stay reserved until shutdown. Mapped bytes are
-   * compared against the highest value seen so far, not against the value of the preceding step, so a
-   * shrink is caught wherever in the sequence it happens.
+   * MEM-302: mapped pool slabs stay reserved until shutdown. Mapped bytes are compared against the
+   * highest value seen so far, not against the value of the preceding step, so a shrink is caught
+   * wherever in the sequence it happens.
    */
   static void assertSlabsNeverShrink(final long peakSlabBytes, final long slabBytes, final String after) {
     assertTrue(slabBytes >= peakSlabBytes, "MEM-302 mapped slabs shrank from " + peakSlabBytes + " to " + slabBytes
@@ -86,8 +85,8 @@ final class CompactImageAccountTest {
   }
 
   /**
-   * The account never exceeds the share, grows in whole slab units and is always inside
-   * committedBytes.
+   * The account never exceeds the share and is covered by its own reservation; mapped slabs use whole
+   * slab units. Reservation headroom may fund metadata without growing the reservation.
    */
   private static void assertAccount(final FrameSlotAllocator allocator, final MemCompactSeam.Pool pool, final long unit,
       final SlabWitness witness, final String after) {
@@ -473,7 +472,7 @@ final class CompactImageAccountTest {
       }
       assertFalse(leases.isEmpty(), "the fixture must map at least one slab");
       // Mapped bytes and their charge are read while the leases are still live: the releases below
-      // must preserve both, and the watermark keeps them preserved for the rest of the test.
+      // must preserve both. Later steps retain the mapped-byte watermark and check account coverage.
       final long mapped = pool.slabBytes();
       final long charged = allocator.getPhysicalMemoryBytes();
       assertTrue(mapped > 0L, "slabs are mapped");

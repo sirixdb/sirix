@@ -153,14 +153,13 @@ final class MemTestOracleRegressionTest {
     final long unit = 1024L * 1024L;
     final long nonPool = 3L * unit;
     final long committed = nonPool + 2L * unit;
-    assertDoesNotThrow(() -> CompactImageAccountTest.assertPoolChargeCoverage(committed, nonPool,
-        unit + 4096L, "initial metadata"));
+    assertDoesNotThrow(
+        () -> CompactImageAccountTest.assertPoolChargeCoverage(committed, nonPool, unit + 4096L, "initial metadata"));
     assertDoesNotThrow(() -> CompactImageAccountTest.assertSlabsNeverShrink(unit, unit, "metadata growth"));
-    assertDoesNotThrow(() -> CompactImageAccountTest.assertPoolChargeCoverage(committed, nonPool,
-        unit + 8192L, "metadata growth within the reservation"));
-    assertThrows(AssertionError.class,
-        () -> CompactImageAccountTest.assertPoolChargeCoverage(committed - unit, nonPool,
-            unit + 8192L, "slab commitment incorrectly refunded"));
+    assertDoesNotThrow(() -> CompactImageAccountTest.assertPoolChargeCoverage(committed, nonPool, unit + 8192L,
+        "metadata growth within the reservation"));
+    assertThrows(AssertionError.class, () -> CompactImageAccountTest.assertPoolChargeCoverage(committed - unit, nonPool,
+        unit + 8192L, "slab commitment incorrectly refunded"));
   }
 
   @Test
@@ -177,11 +176,12 @@ final class MemTestOracleRegressionTest {
     assertDoesNotThrow(
         () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released, released + run, run, false),
         "with reclaimed backing only the first touch can raise the footprint");
-    assertDoesNotThrow(() -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released,
-        released - run / 4L, released + run * 3L / 4L, run, false),
+    assertDoesNotThrow(
+        () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released - run / 4L,
+            released + run * 3L / 4L, run, false),
         "unrelated memory may be released before reclaimed backing is touched");
-    assertDoesNotThrow(() -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released,
-        released + run, released + run * 3L / 4L, run, true),
+    assertDoesNotThrow(() -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released + run,
+        released + run * 3L / 4L, run, true),
         "unrelated memory may be released after advice while both required deltas still hold");
     assertThrows(AssertionError.class,
         () -> PlatformReleaseSemanticsTest.assertRechargeFootprint(released, released, released, run, false),
