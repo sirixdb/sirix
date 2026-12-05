@@ -5,7 +5,6 @@ import io.sirix.budget.ZeroAllocationBudget.Lane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -16,33 +15,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** REST-303/305/309: a diff value has the plain read's JSON escaping, without per-value scratch. */
 @Isolated
 final class DiffReadWireAllocationBudgetTest {
-  private static final String[] VALUES = {"plain", "a\"b\\c/d\b\f\n\r\t\u0000\u001F", "\u007F\u0080\u009F\u00A0\u00BF",
-      "\u2000\u2030\u20FF\u2100\u2FFF", "é€中😀/\u2028", "plain".repeat(32), "é€中😀".repeat(32),
-      "a\"b\\c/d\n\u2028".repeat(32)};
+  private static final String[] VALUES =
+      {"plain", "a\"b\\c/d\b\f\n\r\t\u0000\u001F", "\u007F\u0080\u009F\u00A0\u00BF", "\u2000\u2030\u20FF\u2100\u2FFF",
+          "é€中😀/\u2028", "plain".repeat(32), "é€中😀".repeat(32), "a\"b\\c/d\n\u2028".repeat(32)};
   private static final byte[][] UTF8 = new byte[VALUES.length][];
 
   static {
     for (int i = 0; i < VALUES.length; i++) {
       UTF8[i] = VALUES[i].getBytes(StandardCharsets.UTF_8);
     }
-  }
-
-  @Test
-  void diffStringsUseThePlainReadEscapingContract() throws IOException {
-    final var output = new ByteArrayOutputStream();
-    final var writer = new DiffReadJsonWriter(output, false);
-    final var expected = new StringBuilder("[");
-    writer.array();
-    for (int i = 0; i < VALUES.length; i++) {
-      if (i != 0) {
-        expected.append(',');
-      }
-      expected.append('"').append(StringValue.escape(VALUES[i])).append('"');
-      writer.string(UTF8[i]);
-    }
-    writer.endArray();
-    writer.flush();
-    assertEquals(expected.append(']').toString(), output.toString(StandardCharsets.UTF_8));
   }
 
   @Test

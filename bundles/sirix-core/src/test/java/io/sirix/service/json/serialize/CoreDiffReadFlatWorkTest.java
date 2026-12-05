@@ -16,7 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** REST-208/310: observing and cancelling the flat diff preserves its data and releases its readers. */
+/**
+ * REST-208/310: observing and cancelling the flat diff preserves its data and releases its readers.
+ */
 @Isolated
 final class CoreDiffReadFlatWorkTest extends CoreDiffReadFixture {
   @Test
@@ -72,14 +74,15 @@ final class CoreDiffReadFlatWorkTest extends CoreDiffReadFixture {
       final var operations = JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("diffs");
       assertEquals(1, operations.size());
       final var insert = operations.get(0).getAsJsonObject().getAsJsonObject("insert");
-      assertEquals(JsonParser.parseString(payload), insert.get("data"));
+      assertEquals("jsonFragment", insert.get("type").getAsString());
+      assertEquals(JsonParser.parseString(payload), JsonParser.parseString(insert.get("data").getAsString()));
       assertTrue(counts.reads > 0);
       assertTrue(counts.opened > 0);
       assertEquals(counts.opened, counts.closed);
       final Counts cancelled = new Counts();
       assertThrows(DiffReadCancelledException.class,
-          () -> new BasicJsonDiff("db", new DiffReadWork(() -> true, cancelled))
-              .generateDiff(session, 1, 2, 0, Long.MAX_VALUE, true));
+          () -> new BasicJsonDiff("db", new DiffReadWork(() -> true, cancelled)).generateDiff(session, 1, 2, 0,
+              Long.MAX_VALUE, true));
       assertEquals(cancelled.opened, cancelled.closed);
       assertEquals(body, new BasicJsonDiff("db").generateDiff(session, 1, 2, 0, Long.MAX_VALUE, true));
     }

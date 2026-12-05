@@ -17,11 +17,13 @@
 - Why tests missed it: the original input strings were shorter than the x86 vector
   width. The regression now includes long ASCII, multibyte and escaped values,
   reaching the prescan on every supported vector width before the fix.
-- Regression test: `DiffReadWireAllocationBudgetTest`; wire spelling is checked
-  against the ordinary read's escaping contract, while the independent thread
+- Regression tests: `DiffReadWireTest` checks wire spelling against the ordinary
+  read's escaping contract; `DiffReadWireAllocationBudgetTest` uses the independent thread
   allocation counter requires zero and detects planted allocations. Before the
   fix, the expanded test under `JAVA_TOOL_OPTIONS=-XX:MaxVectorSize=16` allocated
   45,367,296 bytes; after the fix the same test passes its exact-zero windows.
+  The lexical assertions now run in the ordinary/PIT lane instead of sharing the
+  allocation-only class that PIT excludes.
 - Other CI evidence: enable the newly landed core conformance suite and associate
   it with the changed core classes rather than selecting only a narrow budget
   fixture; remove dispositions for deleted flat-diff methods and re-confirm the

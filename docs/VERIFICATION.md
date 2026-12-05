@@ -23,10 +23,11 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
-### Diff-annotated resource read (planned)
+### Diff-annotated resource read
 
-The REST offline suite runs a pre-feature byte-compatibility check. The conformance cases compile
-in the same module. Set `DiffReadFeature.implemented()` to true when the diff read lands.
+The REST offline suite runs the byte-compatibility check and the available conformance cases.
+`DiffReadFeature.implemented()` is enabled; cases requiring the independent CONF-110 count
+option remain separately gated for the approved staged delivery.
 `RetainedMemberRename.ownerPageFixLanded()` separately enables rename operations in the
 generated histories and the two rename-specific tests after the named-node owner-page fix.
 For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
@@ -39,18 +40,18 @@ the work bounds and direct-list length reuse rule are owned by
 [REST-309](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
 The budget tests reconcile the purpose partition with total positions and record reads and use
 a plain expanded read as a serialization counter control. Their endpoint oracles enumerate
-physical links outside the measured request. These remain planned conformance tests, not runtime
-acceptance evidence.
+physical links outside the measured request. This counted-work evidence does not establish the
+separate timed acceptance of REST-311.
 
 The side-qualified range contract and moved-key drilling example are owned by
 [REST-307](../spec/REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range).
 
-Additional conformance cases exercise the planned public core serializer boundary without HTTP:
+Additional enabled conformance cases exercise the public core serializer boundary without HTTP:
 [CoreDiffReadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadConformanceTest.java),
 [CoreDiffReadWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadWorkTest.java)
 and
 [CoreDiffReadCancellationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadCancellationTest.java),
-each case marked with the requirements it verifies and gated by
+each case marked with the requirements it verifies and enabled by
 [CoreDiffReadFeature.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadFeature.java),
 the core counterpart of `DiffReadFeature.implemented()`. They bind the boundary by name, so they
 compile against a build without it and a case enabled without it fails naming the missing type
@@ -65,6 +66,11 @@ around each serializer call alone and reconciles the two exactly. Process-global
 [REST-309's gap note](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
 The enabled [CoreDiffReadOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadOracleTest.java)
 checks the harness independently of the feature gate; it provides no runtime feature acceptance.
+`CoreDiffReadPayloadTest` checks inherited insertions and ghosts across JSON kinds, hash modes
+and stored-child-count settings; `CoreDiffReadFlatWorkTest` checks observed cursor motion and
+flat-diff cancellation. `DiffReadWireTest` runs wire spelling and numeric boundary assertions in
+the ordinary and PIT lanes; the exact-zero `DiffReadWireAllocationBudgetTest` stays in its
+dedicated JVM lane, where long strings exercise every supported vector width.
 For the harness regressions and the history of its recovery, accounting and cancellation evidence,
 see the [diff-read oracle postmortem](postmortems/diff-read-test-oracles.md).
 

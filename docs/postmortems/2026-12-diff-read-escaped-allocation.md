@@ -12,8 +12,8 @@
 - Why tests missed it: the original allocation regression added a collapsed array; it did
   not emit a string requiring escapes. The ordinary JSON escaping helper's lexical behavior
   includes leaving DEL (U+007F) literal, unlike the conservative byte prescan's escape flag.
-- Regression test: `DiffReadWireAllocationBudgetTest` compares the wire spelling against
-  the ordinary escaping helper and measures thread allocation with a positive control.
+- Regression tests: `DiffReadWireTest` compares the wire spelling against the ordinary
+  escaping helper; `DiffReadWireAllocationBudgetTest` measures thread allocation with a positive control.
   The allocation assertion failed before the direct UTF-8 escape implementation and passed
   afterward. An intermediate implementation incorrectly escaped DEL; the lexical assertion
   caught it. The final implementation also matched an exploratory comparison covering

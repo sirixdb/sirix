@@ -841,11 +841,12 @@ public final class NumberNode extends AbstractFlyweightNode
       }
       final BytesIn<?> bytes = createBytesIn(valueOffset);
       final byte tag = bytes.readByte();
-      if (tag == INTEGER_WIRE_TAG) {
+      // NodeKind serialization uses tags 2/3; the packed page payload above uses 0/1.
+      if (tag == 2) {
         valueOut[index] = DeltaVarIntCodec.decodeSigned(bytes);
         return PrimitiveNumberValue.INT;
       }
-      if (tag == LONG_WIRE_TAG) {
+      if (tag == 3) {
         valueOut[index] = DeltaVarIntCodec.decodeSignedLong(bytes);
         return PrimitiveNumberValue.LONG;
       }

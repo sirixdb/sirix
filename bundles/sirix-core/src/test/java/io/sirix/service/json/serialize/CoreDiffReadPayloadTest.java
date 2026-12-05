@@ -12,15 +12,64 @@ import org.junit.jupiter.api.parallel.Isolated;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** REST-303/305/307: inherited insertions and ghosts preserve every JSON kind at either scoped endpoint. */
+/**
+ * REST-303/305/307: inherited insertions and ghosts preserve every JSON kind at either scoped
+ * endpoint.
+ */
 @Isolated
 final class CoreDiffReadPayloadTest extends CoreDiffReadFixture {
   private static final String PAYLOAD =
       "{\"text\":\"é中😀\\n\\\"\\\\/\",\"number\":2147483648,\"decimal\":1.25,\"bool\":false,"
           + "\"nil\":null,\"object\":{},\"array\":[\"nested\",-9223372036854775808]}";
+
+  @Test
+  void retainedPrimitiveUpdatesKeepTheirOldValuesForNamedAndArrayRecords() throws Exception {
+    for (final boolean named : new boolean[] {false, true}) {
+      for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
+        final String resource = "updates" + named + hash.name();
+        final String initial = named
+            ? "{\"oldName\":\"old\",\"number\":1,\"decimal\":2.5,\"boolean\":false,\"nil\":null}"
+            : "[\"old\",1,2.5,false,null]";
+        history(resource, hash, true, initial, writer -> {
+          at(writer, 0);
+          if (named) {
+            writer.setObjectKeyName("newName");
+          }
+          writer.setStringValue("new");
+          at(writer, 1);
+          writer.setNumberValue(Long.MAX_VALUE);
+          at(writer, 2);
+          writer.setNumberValue(new BigDecimal("3.75"));
+          at(writer, 3);
+          writer.setBooleanValue(true);
+          writer.commit();
+        });
+        final JsonObject response = read(resource, 1, 2, new CoreDiffRead.Request()).result().json();
+        assertFields(diff(response), "totalChanges", 4, "totalChangeCounts", counts(0, 4, 0, 0));
+        final List<JsonObject> records = children(response);
+        assertEquals(5, records.size());
+        final var oldValues = JsonParser.parseString("[\"old\",1,2.5,false,null]").getAsJsonArray();
+        final var newValues = JsonParser.parseString("[\"new\",9223372036854775807,3.75,true,null]").getAsJsonArray();
+        for (int i = 0; i < records.size(); i++) {
+          assertEquals(newValues.get(i), records.get(i).get("value"));
+          assertFields(meta(records.get(i)), "change", i < 4
+              ? "updated"
+              : "unchanged", "changes", 0);
+          if (i < 4) {
+            assertEquals(oldValues.get(i), meta(records.get(i)).get("oldValue"));
+          }
+        }
+        if (named) {
+          assertEquals("newName", records.get(0).get("key").getAsString());
+          assertFields(meta(records.get(0)), "oldName", "oldName");
+        }
+      }
+    }
+  }
 
   @Test
   void scopedInsertionsAndDeletionsRetainTheirCompleteEndpointPayload() throws Exception {
@@ -41,30 +90,43 @@ final class CoreDiffReadPayloadTest extends CoreDiffReadFixture {
         final JsonObject added =
             read(resource, 1, 2, new CoreDiffRead.Request().scope(inserted[0], false)).result().json();
         assertFields(diff(added), "totalChanges", 1, "totalChangeCounts", counts(1, 0, 0, 0));
-        assertPayload(added, expected, "inserted");
+        assertPayload(added, expected, "inserted", resource, 1, 2, true);
         final JsonObject removed =
             read(resource, 2, 3, new CoreDiffRead.Request().scope(inserted[0], true)).result().json();
         assertFields(diff(removed), "totalChanges", 1, "totalChangeCounts", counts(0, 0, 1, 0));
-        assertPayload(removed, expected, "deleted");
+        assertPayload(removed, expected, "deleted", resource, 2, 3, true);
       }
     }
   }
 
-  private static void assertPayload(final JsonObject record, final JsonElement expected, final String change) {
+  private void assertPayload(final JsonObject record, final JsonElement expected, final String change,
+      final String resource, final int oldRevision, final int newRevision, final boolean root) throws Exception {
     assertFields(meta(record), "change", change, "changes", 0, "changeCounts", counts(0, 0, 0, 0));
+    final boolean nonemptyContainer = expected.isJsonArray() && !expected.getAsJsonArray().isEmpty()
+        || expected.isJsonObject() && !expected.getAsJsonObject().isEmpty();
+    if (!root && nonemptyContainer) {
+      // REST-303 collapses non-root inherited containers; REST-307 expands each when drilled.
+      assertFields(meta(record), "collapsed", true);
+      assertEquals(List.of(), children(record));
+      final JsonObject expanded = read(resource, oldRevision, newRevision,
+          new CoreDiffRead.Request().scope(key(record), change.equals("deleted"))).result().json();
+      assertPayload(expanded, expected, change, resource, oldRevision, newRevision, true);
+      return;
+    }
     if (expected.isJsonObject()) {
       final List<Map.Entry<String, JsonElement>> fields = new ArrayList<>(expected.getAsJsonObject().entrySet());
       final List<JsonObject> records = children(record);
       assertEquals(fields.size(), records.size());
       for (int i = 0; i < fields.size(); i++) {
         assertEquals(fields.get(i).getKey(), records.get(i).get("key").getAsString());
-        assertPayload(records.get(i), fields.get(i).getValue(), change);
+        assertPayload(records.get(i), fields.get(i).getValue(), change, resource, oldRevision, newRevision, false);
       }
     } else if (expected.isJsonArray()) {
       final List<JsonObject> records = children(record);
       assertEquals(expected.getAsJsonArray().size(), records.size());
       for (int i = 0; i < records.size(); i++) {
-        assertPayload(records.get(i), expected.getAsJsonArray().get(i), change);
+        assertPayload(records.get(i), expected.getAsJsonArray().get(i), change, resource, oldRevision, newRevision,
+            false);
       }
     } else {
       assertEquals(expected, record.get("value"));

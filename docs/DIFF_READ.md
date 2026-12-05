@@ -102,8 +102,8 @@ is allocation-free.
 ## Verification
 
 This delivery exposes all three sources for the currently persisted hash/count
-configurations. The independent descendant-count option (CONF-110), revised
-side-qualified range/count-reuse conformance suite and measured REST-311
+configurations. The independent descendant-count option (CONF-110), its
+remaining count-reuse conformance cases and measured REST-311
 acceptance remain follow-up gates; do not treat the partial evidence as a
 timed or full conformance verdict.
 
@@ -118,8 +118,9 @@ and 1.0.
   and subtree roots on both sides and child ranges. Changed-endpoint controls
   assert independently known old/new values and range totals. Both hash modes
   and FILE_CHANNEL/MEMORY_MAPPED are covered.
-- `DiffReadWireAllocationBudgetTest` asserts identical ordinary lexical escaping
-  and zero warmed per-value writer scratch, using the CONV-306 instrument with its planted-allocation
+- `DiffReadWireTest` asserts ordinary lexical escaping and numeric wire boundaries in
+  the ordinary and mutation lanes. `DiffReadWireAllocationBudgetTest` asserts
+  zero warmed per-value writer scratch, using the CONV-306 instrument with its planted-allocation
   controls. The HTTP allocation test separately measures the marginal cost of
   one additional collapsed child on both storage backends.
 - `DiffReadWorkObservationAllocationTest` distinguishes both revisions for the
