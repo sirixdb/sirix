@@ -929,6 +929,22 @@ class FailClosedTest(RepositoryTest):
         self.assertEqual(2, status, output)
         self.assertIn('%s is not valid JSON' % path, output)
 
+    def test_a_refusal_names_the_manifest_as_it_was_given(self):
+        self.repository.write('notes/loose.json', '{')
+        given = str(self.repository.root / 'notes' / '..' / 'notes' / 'loose.json')
+        status, output = self.check('--manifest', given)
+        self.assertEqual(2, status, output)
+        self.assertIn('::error::%s is not valid JSON' % given, output)
+
+    def test_recording_into_a_malformed_manifest_names_it(self):
+        path = self.repository.root / '.github' / 'evidence' / 'change.json'
+        self.repository.write('.github/evidence/change.json', '{')
+        self.repository.commit('malformed manifest')
+        status, output = run_main(evidence, self.repository.root, 'record', '--manifest',
+                                  str(path), '--id', 'unit', '--', 'true')
+        self.assertEqual(2, status, output)
+        self.assertIn('::error::%s is not valid JSON' % path, output)
+
     def test_a_failing_git_whose_message_is_not_utf8_is_still_refused(self):
         alias = 'alias.fail=!printf "\\377" >&2; false'
         with self.assertRaisesRegex(evidence.EvidenceError, 'failed with status 1'):
@@ -1085,6 +1101,16 @@ class ConfinementTest(RepositoryTest):
             with self.subTest(path=path), self.assertRaisesRegex(evidence.EvidenceError,
                                                                  'which is outside'):
                 evidence.load_ledger(self.repository.root, str(path))
+
+    def test_record_ledger_reads_a_ledger_inside_the_repository(self):
+        (self.repository.root / '.git' / 'info' / 'exclude').write_text('bench/\n')
+        path = self.ledger_file(self.repository.root / 'bench' / 'ledger.jsonl')
+        status, output = run_main(evidence, self.repository.root, 'record-ledger', '--manifest',
+                                  str(self.repository.root / '.github/evidence/g.json'),
+                                  '--id', 'gate', '--run', LedgerEntryTest.RUN, '--arm',
+                                  'candidate', '--commit', self.base, '--ledger', str(path))
+        self.assertEqual(0, status, output)
+        self.assertIn('recorded gate: ledger run %s' % LedgerEntryTest.RUN, output)
 
     def test_record_ledger_reads_only_a_confined_ledger(self):
         path = self.ledger_file(self.outside('ledger.jsonl'))

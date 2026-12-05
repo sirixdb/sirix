@@ -229,7 +229,7 @@ def apply_base(root, base, head, written, removed):
 def heap_size(value):
     """The test JVM heap, rebuilt from its number and unit so that nothing else of the value
     reaches the Gradle command line (CONV-309)."""
-    match = HEAP.fullmatch(value) if isinstance(value, str) else None
+    match = HEAP.fullmatch(value)
     if match:
         return '%d%s' % (int(match.group(1)), 'g' if match.group(2) == 'g' else 'm')
     raise EvidenceError('--heap must be a size such as 2g or 1536m')

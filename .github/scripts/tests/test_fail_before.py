@@ -458,6 +458,14 @@ class LimiterTest(ProofRepository):
         self.assertEqual('./gradlew', command[0])
         self.assertIn('-PtestHeapMax=2g', command)
 
+    def test_the_heap_given_is_the_heap_gradle_gets(self):
+        self.fix({'a.BugTest': 'expect: fixed\n'})
+        for heap in ('3g', '1536m'):
+            with self.subTest(heap=heap):
+                status, output = self.prove((':core:test', 'a.BugTest'), extra=['--heap', heap])
+                self.assertEqual(0, status, output)
+                self.assertIn('-PtestHeapMax=' + heap, self.runs()[-1]['argv'])
+
     def test_a_malformed_heap_is_refused(self):
         self.fix({'a.BugTest': 'expect: fixed\n'})
         for heap in ('2G', '0g', '2', 'lots', '\u0663g', '2g ', '2g,-Xmx9g'):
