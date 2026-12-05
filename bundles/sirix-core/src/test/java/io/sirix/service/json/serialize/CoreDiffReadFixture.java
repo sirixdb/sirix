@@ -145,8 +145,8 @@ abstract class CoreDiffReadFixture {
   }
 
   /**
-   * Serializes one request and reconciles the observed purposes with the total, as REST-309 requires:
-   * every positioning is attributed once to the purpose it really served.
+   * Reconciles reported purpose counts with the observer total and checks the successful-call floor.
+   * This does not independently establish REST-309's exact engine-positioning accounting.
    */
   CoreDiffRead.Response read(final String resource, final int oldRevision, final int newRevision,
       final CoreDiffRead.Request request) {

@@ -19,11 +19,9 @@
   equality or an upper bound. Cancellation uses observed reads for both the flip and the
   4,096-read interval, preserving uncancelled controls and stopped-work comparisons in both
   observed reads and successful moves, file checks and the following complete response.
-- Observation limits: purpose events contain a key without revision identity. Proving that an
-  individual reused list contributes zero to `C` is a named gap until observations carry the
-  side; aggregate counts cannot prove it. The cancellation bound rests on the test observation
-  contract's engine-positioning unit. The independent successful-call floor guards gross
-  under-reporting but cannot establish exact accounting or reject every understated report.
+- Observation limits: the authoritative evidence gaps for recovery reuse, exact accounting and
+  cancellation are recorded in
+  [REST-309's gap note](../../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
 - Why tests missed it: the feature cases remain deliberately gated until the feature exists;
   earlier harness self-tests endorsed unsupported equality, per-side purpose limits and a
   worst-case depth estimate rather than the claims their measurements could support.

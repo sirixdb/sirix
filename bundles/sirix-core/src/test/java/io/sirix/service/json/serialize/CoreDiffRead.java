@@ -29,8 +29,9 @@ import java.util.function.BooleanSupplier;
  * without the boundary fails and says which type is missing, as the REST observation binding does.
  *
  * <p>
- * Nothing here interprets the response. The cases read the serialized bytes and the observed cursor
- * positions only, which is the contract REST-302 through REST-310 state.
+ * Nothing here interprets the response. The cases read the serialized bytes and observer reports.
+ * Successful public cursor calls supply an independent floor, not an exact positioning count;
+ * REST-309's gap note records the resulting evidence limits.
  */
 final class CoreDiffRead {
   private static final String PACKAGE = "io.sirix.service.json.serialize.";

@@ -47,20 +47,10 @@ check equal-width size independence and isolate the recovery work when widths di
 child counts retain `C=0`; value-only recorded histories and sufficient order evidence forbid
 sibling-order scans. These remain planned conformance tests, not runtime acceptance evidence.
 
-The purpose observation carries no revision side, so retained keys cannot establish per-list
-reuse: the suites assert the aggregate recovery bound of "Count each required list once".
-The stronger proof that a reused list contributes zero to `C` remains a gap until purpose
-observations carry the revision side.
+The side-qualified range contract and moved-key drilling example are owned by
+[REST-307](../spec/REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range).
 
-A child range is bounded by two side-qualified pairs, `startNodeKey`/`startNodeSide` and
-`lastChildKey`/`lastChildSide`. A moved key holds two aggregated child records, a ghost at its old
-position and an insert at its new one, so a bound given by key alone names neither of them: the
-cases assert the refusal, the two records selected separately, and that drilling the first group of
-such a sequence by key alone reproduces that group instead of making progress. Group and run
-records carry the matching `groupFirstSide`, `groupLastSide`, `runFirstSide` and `runLastSide`.
-
-The diff logic itself is in `sirix-core`, so the same behaviour is specified a second time at the
-public core serializer boundary, without HTTP:
+Additional conformance cases exercise the planned public core serializer boundary without HTTP:
 [CoreDiffReadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadConformanceTest.java),
 [CoreDiffReadWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadWorkTest.java)
 and
@@ -72,9 +62,14 @@ compile against a build without it and a case enabled without it fails naming th
 rather than passing on nothing. Their oracles walk the stored nodes themselves and read no stored
 count. These are contract cases: the aggregated order and old side, the counts, the cap, the
 budget, the runs, the side-qualified ranges, the identical result of a composed and of a computed
-comparison, the purpose partition and aggregate direct-list recovery of REST-309 clause 3, and
-the cancellation bound of REST-310. The work and allocation *budgets* stay in the REST work-budget
-lane, which is where the bounds in resource size belong.
+comparison, the reported purpose partition and aggregate direct-list recovery of REST-309 clause 3,
+and the observer-reported cancellation interval of REST-310. The limits of the recovery and
+accounting evidence are recorded in
+[REST-309's gap note](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
+The enabled [CoreDiffReadOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadOracleTest.java)
+checks the harness independently of the feature gate; it provides no runtime feature acceptance.
+The work and allocation *budgets* stay in the REST work-budget lane, which is where the bounds in
+resource size belong.
 
 The authoritative requirement-to-test inventory and conformance plan are in
 [REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope).

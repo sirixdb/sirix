@@ -1,6 +1,5 @@
 package io.sirix.service.json.serialize;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeTrx;
@@ -24,7 +23,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   private static final int WIDTH = 3;
   private static final int DEPTH = 16;
 
-  /** A branch of {@code WIDTH} deep subtrees beside one primitive that the edits update twice. */
+  /** A branch of {@code WIDTH} deep subtrees beside one primitive that the edits update. */
   private void branchFixture(final String resource, final boolean storeChildCount, final boolean insert) {
     final String deep = nested(DEPTH);
     final StringBuilder children = new StringBuilder("[");
