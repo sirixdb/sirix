@@ -1427,3 +1427,82 @@ rollback-only discard() sets a zero depth to zero and clears an empty list, so n
 result, error, allocation or record access differs for any call sequence the transaction admits.
 The call is kept deliberately as a guard on a data-safety path for a later bracket site that fails
 without marking the transaction rollback-only; a comment at the call site says so."""
+
+# MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "blockBytesFor"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: `byteSize <= SUBDIVIDED_FROM` versus `<` differs only at 4,096 B, where the subdivided-octave branch computes octave 11, step 256 and rounds 4,096 to 4,096, the same block the 512-byte-step branch returns. Every other size takes the same branch. Computing both forms for every size from 1 to 262,144 gives 0 differences, so results, errors and allocation are identical."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "blockBytesFor"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [24]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: the octave is read from `byteSize - 1`; reading it from `byteSize + 1` changes it only for a power of two or one below it, and those sizes are multiples of the step of both octaves, so the rounding returns the same block. Computing both forms for every size from 1 to 262,144 gives 0 differences, while the other subtractions of this method each differ on 96 or more sizes and are killed by CompactImagePoolTest."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "classIndexFor"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: at 4,096 B both branches name class 7 (4,096 / 512 - 1, and 8 * 0 + 4,096 / 256 - 9). Computing both forms for every size from 1 to 262,144 gives 0 differences, so results, errors and allocation are identical."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "classIndexFor"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [21]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: as in blockBytesFor, reading the octave from `byteSize + 1` instead of `byteSize - 1` moves only a power of two or one below it into the next octave, where its block is the first multiple of the doubled step and so the class index is the same. Computing both forms for every size from 1 to 262,144 gives 0 differences."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "blockBytesOfClass"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: `index < CLASSES_PER_OCTAVE` versus `<=` differs only for class 8, which both branches size at 4,608 B (512 * 9, and 512 * (9 + 0)). Computing both forms for all 56 classes gives 0 differences."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool$SizeClass"
+method = "leasedBlockCount"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [30]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 leased-block gauge, documented as exact only when the class is quiescent: `free < blockCount` is a cycle guard for a walk racing pushes and pops. On a quiescent stack every free block appears once and the walk ends at the bottom marker with free <= blockCount, so `<=` could take an extra step only on a stack with more entries than blocks, which a consistent stack never has. The count, and the allocator shutdown check that reads it, are unchanged."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool$SizeClass"
+method = "nextHead"
+descriptor = "(JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [5]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA counter that the compare-and-set only compares for equality. Stepping it down by 2^32 instead of up changes it on every push and pop just the same and wraps after the same 2^32 operations, while the low word naming the top block is unchanged. Results, errors and allocation are identical; concurrentLeasesAreExclusive exercises the stack under contention."""

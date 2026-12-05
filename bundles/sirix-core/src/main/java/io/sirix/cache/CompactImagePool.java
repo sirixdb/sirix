@@ -4,11 +4,11 @@
 package io.sirix.cache;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -910,11 +910,8 @@ public final class CompactImagePool {
       try {
         slab = pool.memory.reserve(slabBytes);
         pool.memory.commitFresh(slab);
-        final Block[] current = blocks.get();
-        final int required = Math.addExact(base, blocksPerSlab);
-        grown = required > current.length
-            ? Arrays.copyOf(current, Math.max(required, current.length * 2))
-            : current;
+        // Amortized growth: the directory is copied only when a carve outgrows it.
+        grown = ObjectArrays.grow(blocks.get(), Math.addExact(base, blocksPerSlab));
         for (int i = 0; i < blocksPerSlab; i++) {
           grown[base + i] = new Block(this, slab.asSlice((long) i * blockBytes, blockBytes), base + i);
         }
