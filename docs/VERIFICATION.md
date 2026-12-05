@@ -33,7 +33,9 @@ For request-level counters and holds, bind the test-only `DiffReadObservation` t
 events. The tests fail if enabled without a binding.
 `positionsByPurpose` partitions every observed cursor positioning (including unsuccessful
 seeks) exactly once into classification, child-count recovery, sibling order, sizing or
-serialization. Attribute endpoint comparison, recorded-key resolution and necessary ancestor-path
+serialization, and each attributed positioning names the revision whose record it read, so a
+required direct list's recovery is bounded on each side by that side's own length and is zero on a
+side whose whole length another purpose obtained. Attribute endpoint comparison, recorded-key resolution and necessary ancestor-path
 reads to classification, including when the response hides the entries or their net effect is zero.
 Child-count recovery may visit only the required direct children and restore their parent;
 sibling-order work may compare only the required direct lists. Neither allowance permits
@@ -62,7 +64,7 @@ compile against a build without it and a case enabled without it fails naming th
 rather than passing on nothing. Their oracles walk the stored nodes themselves and read no stored
 count. These are contract cases: the aggregated order and old side, the counts, the cap, the
 budget, the runs, the side-qualified ranges, the identical result of a composed and of a computed
-comparison, the reported purpose partition and aggregate direct-list recovery of REST-309 clause 3,
+comparison, the reported purpose partition and the per-side direct-list recovery of REST-309 clause 3,
 and the observer-reported cancellation interval of REST-310. The limits of the recovery and
 accounting evidence are recorded in
 [REST-309's gap note](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).

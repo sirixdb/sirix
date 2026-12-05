@@ -153,7 +153,8 @@ final class CoreDiffRead {
     }
   }
 
-  record Observed(Map<Purpose, Map<Long, Long>> byPurpose, Map<Long, Long> positions, long unattributed,
+  record Observed(Map<Purpose, Map<Long, Long>> byPurpose,
+      Map<Integer, Map<Purpose, Map<Long, Long>>> byRevisionAndPurpose, Map<Long, Long> positions, long unattributed,
       List<Integer> absentOperations, int comparisons, long successfulCalls) {
     long reads() {
       long total = 0;
@@ -165,6 +166,45 @@ final class CoreDiffRead {
 
     Map<Long, Long> of(final Purpose purpose) {
       return byPurpose.getOrDefault(purpose, Collections.emptyMap());
+    }
+
+    /** What one purpose positioned on one revision's side, by key. */
+    Map<Long, Long> of(final int revision, final Purpose purpose) {
+      return byRevisionAndPurpose.getOrDefault(revision, Collections.emptyMap())
+                                 .getOrDefault(purpose, Collections.emptyMap());
+    }
+
+    /** How many positionings of one purpose fell on these keys of one revision's side. */
+    long positionsOn(final int revision, final Purpose purpose, final Collection<Long> keys) {
+      long total = 0;
+      for (final Map.Entry<Long, Long> entry : of(revision, purpose).entrySet()) {
+        if (keys.contains(entry.getKey())) {
+          total += entry.getValue();
+        }
+      }
+      return total;
+    }
+
+    /**
+     * Whether some purpose other than child-count recovery positioned every one of these keys on
+     * one revision's side, which is how a test sees that side's whole length already obtained.
+     */
+    boolean lengthObtainedWithoutRecovery(final int revision, final Collection<Long> keys) {
+      final Map<Purpose, Map<Long, Long>> side =
+          byRevisionAndPurpose.getOrDefault(revision, Collections.emptyMap());
+      for (final long key : keys) {
+        boolean positioned = false;
+        for (final Map.Entry<Purpose, Map<Long, Long>> purpose : side.entrySet()) {
+          if (purpose.getKey() != Purpose.CHILD_COUNT_RECOVERY && purpose.getValue().containsKey(key)) {
+            positioned = true;
+            break;
+          }
+        }
+        if (!positioned) {
+          return false;
+        }
+      }
+      return true;
     }
 
     long positionsOn(final Collection<Long> keys) {
@@ -195,6 +235,7 @@ final class CoreDiffRead {
 
   private static final class Recorder implements InvocationHandler {
     private final Map<Purpose, Map<Long, Long>> byPurpose = new EnumMap<>(Purpose.class);
+    private final Map<Integer, Map<Purpose, Map<Long, Long>>> byRevisionAndPurpose = new LinkedHashMap<>();
     private final Map<Long, Long> positions = new LinkedHashMap<>();
     private final List<Integer> absent = new ArrayList<>();
     private long unattributed;
@@ -213,6 +254,11 @@ final class CoreDiffRead {
         } else {
           final Purpose purpose = Purpose.valueOf(((Enum<?>) arguments[1]).name());
           byPurpose.computeIfAbsent(purpose, ignored -> new LinkedHashMap<>()).merge(key, 1L, Long::sum);
+          if (arguments.length > 2 && arguments[2] != null) {
+            byRevisionAndPurpose.computeIfAbsent((Integer) arguments[2], ignored -> new EnumMap<>(Purpose.class))
+                                .computeIfAbsent(purpose, ignored -> new LinkedHashMap<>())
+                                .merge(key, 1L, Long::sum);
+          }
         }
         return null;
       }
@@ -239,8 +285,14 @@ final class CoreDiffRead {
     Observed observed(final CursorCalls calls) {
       final Map<Purpose, Map<Long, Long>> copy = new EnumMap<>(Purpose.class);
       byPurpose.forEach((purpose, counts) -> copy.put(purpose, Map.copyOf(counts)));
-      return new Observed(Collections.unmodifiableMap(copy), Map.copyOf(positions), unattributed, List.copyOf(absent),
-          comparisons, calls.total());
+      final Map<Integer, Map<Purpose, Map<Long, Long>>> sides = new LinkedHashMap<>();
+      byRevisionAndPurpose.forEach((revision, counts) -> {
+        final Map<Purpose, Map<Long, Long>> side = new EnumMap<>(Purpose.class);
+        counts.forEach((purpose, keys) -> side.put(purpose, Map.copyOf(keys)));
+        sides.put(revision, Collections.unmodifiableMap(side));
+      });
+      return new Observed(Collections.unmodifiableMap(copy), Collections.unmodifiableMap(sides), Map.copyOf(positions),
+          unattributed, List.copyOf(absent), comparisons, calls.total());
     }
   }
 

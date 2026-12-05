@@ -27,7 +27,11 @@
   worst-case depth estimate rather than the claims their measurements could support.
 - Regression tests: `CoreDiffReadOracleTest` accepts six recovery positions over three retained
   keys in two lists, rejects aggregate excess with equal and unequal widths, and checks the
-  successful-call floor without imposing an upper estimate. Its proxy self-test compares every
+  successful-call floor without imposing an upper estimate. Once the observation named the
+  revision of each positioning, two further self-tests cover the claim deferred here: that the
+  side accounting needs every attributed positioning to name one of the two compared revisions,
+  and that the per-side bound separates a compliant three-and-three split of those same six
+  positions from a four-and-two one, which no side-free count can tell apart. Its proxy self-test compares every
   movement with a separate direct reader and counts successes, including unchanged counts for
   failed seeks and failed following-axis steps. Exact numeric regressions remain enabled.
   These harness checks do not enable the planned feature cases.
@@ -37,11 +41,14 @@
 - Lesson: preserve the identities and units of a requirement in its oracle. Use a successful
   public call count only as a floor; defer stronger proof when observations lack the necessary
   identity instead of inventing an allocation of merged events. See [Lessons](../LESSONS.md).
+  The deferred per-side recovery claim was asserted in this pull request once the observation
+  carried the revision, which is what deferring rather than guessing made possible.
 - Vision check: exact historical results and honestly stated cost evidence protect the engine's
   results and cost contracts; these test changes introduce no production behavior or default.
 - Mutation scope: only test infrastructure, assertions and evidence notes change; production
   mutation testing cannot exercise test-source helpers. Behavioral harness regressions cover
-  aggregate recovery, the successful-call floor, cursor transparency and exact numeric checks.
+  aggregate and per-side recovery, the side accounting, the successful-call floor, cursor
+  transparency and exact numeric checks.
 - Verification result: the focused Gradle command passed; both modules' test sources compiled
   and formatting completed. All six core oracle checks passed, ten planned core cases were
   skipped, and the REST compatibility case passed with 42 planned REST cases skipped.

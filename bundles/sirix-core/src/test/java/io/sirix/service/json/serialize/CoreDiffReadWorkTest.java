@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * REST-309 clause 3 at the core boundary: an omitted immediate-child count is recovered on the
- * required direct lists alone, bounded by their combined lengths, and no read below a collapsed
- * record serves sizing or serialization.
+ * required direct lists alone, bounded on each side by that side's own length and zero where other
+ * work already obtained it, and no read below a collapsed record serves sizing or serialization.
  */
 final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   private static final int WIDTH = 3;
@@ -86,6 +86,9 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
             .allMatch(key -> direct.contains(key) || key == branch),
         "recovery visits the required direct children and their parent only");
     assertRecovery(work.of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY), oldDirect, newDirect);
+    // Both lists hold the same keys, so only the side of each positioning tells the two widths
+    // apart: each side pays for its own list at most once per child.
+    assertPerSideRecovery(work, 1, 2, oldDirect, newDirect);
     assertUntouched(work, hidden("omitted", branch, direct), "nothing below the required direct lists is read");
     for (final CoreDiffRead.Purpose purpose : List.of(CoreDiffRead.Purpose.SIZING,
         CoreDiffRead.Purpose.SERIALIZATION)) {
@@ -97,10 +100,10 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
     assertFields(meta(children(computed).get(0)), "childCount", newDirect.size(), "oldChildCount", oldDirect.size());
   }
 
-  /** REST-309.3: permitted classification reads do not consume the aggregate recovery allowance. */
+  /** REST-309.3: permitted classification reads do not consume a side's recovery allowance. */
   @PlannedCoreDiffRead({"REST-304", "REST-309"})
   @Test
-  void classifiedWidthsRespectTheAggregateRecoveryBound() {
+  void classifiedWidthsRespectTheRecoveryBoundOfEachSide() {
     branchFixture("classified", false, true);
     final long root = childList("classified", 1, 0).get(0);
     final long branch = childList("classified", 1, root).get(0);
@@ -119,6 +122,9 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
     assertFields(diff(response.json()), "totalChanges", 2, "totalChangeCounts", counts(1, 1, 0, 0));
     final CoreDiffRead.Observed work = response.work();
     assertRecovery(work.of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY), oldDirect, newDirect);
+    // A side whose whole list the classification of the insert already walked must reuse that
+    // length; the other side still pays at most its own width.
+    assertPerSideRecovery(work, 1, 2, oldDirect, newDirect);
     assertTrue(
         work.of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY)
             .keySet()
@@ -144,6 +150,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
         read("stored", 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps("stored", 1, 2)));
     assertFields(meta(children(response.json()).get(0)), "childCount", WIDTH, "oldChildCount", WIDTH);
     assertEquals(Set.of(), response.work().of(CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY).keySet());
+    assertPerSideRecovery(response.work(), 1, 2, childList("stored", 1, branch), childList("stored", 2, branch));
     assertUntouched(response.work(), below("stored", 1, branch), "a stored width is read from the record itself");
   }
 

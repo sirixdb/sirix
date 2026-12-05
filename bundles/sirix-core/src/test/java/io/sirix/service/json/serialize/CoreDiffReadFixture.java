@@ -156,6 +156,7 @@ abstract class CoreDiffReadFixture {
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
       final CoreDiffRead.Response response = CoreDiffRead.serialize(oldReader, newReader, "db", resource, request);
       assertAccounting(response.work());
+      assertSides(response.work(), oldRevision, newRevision);
       assertTrue(response.work().reads() > 0, "inactive record counter");
       return response;
     }
@@ -172,6 +173,53 @@ abstract class CoreDiffReadFixture {
       }
     }
     assertEquals(work.reads(), attributed, "the purposes partition every record read");
+  }
+
+  /**
+   * Every attributed positioning names the revision it read, and only the two compared revisions
+   * are read: a record read is one positioning of a cursor on a document record of either revision.
+   */
+  static void assertSides(final CoreDiffRead.Observed work, final int oldRevision, final int newRevision) {
+    long qualified = 0;
+    for (final Map.Entry<Integer, Map<CoreDiffRead.Purpose, Map<Long, Long>>> side : work.byRevisionAndPurpose()
+                                                                                         .entrySet()) {
+      assertTrue(side.getKey() == oldRevision || side.getKey() == newRevision,
+          "a record read positions a cursor on one of the two compared revisions, was " + side.getKey());
+      for (final Map<Long, Long> counts : side.getValue().values()) {
+        for (final long count : counts.values()) {
+          qualified += count;
+        }
+      }
+    }
+    long attributed = 0;
+    for (final Map<Long, Long> counts : work.byPurpose().values()) {
+      for (final long count : counts.values()) {
+        attributed += count;
+      }
+    }
+    assertEquals(attributed, qualified, "every attributed positioning must name the revision it read");
+  }
+
+  /**
+   * REST-309 clause 3 on each required direct list separately: a side whose whole length another
+   * purpose already obtained contributes nothing to {@code C}, and a side that still needs its own
+   * count-only traversal pays at most its own length for it.
+   */
+  static void assertPerSideRecovery(final CoreDiffRead.Observed work, final int oldRevision, final int newRevision,
+      final List<Long> oldDirect, final List<Long> newDirect) {
+    assertPerSide(work, oldRevision, oldDirect);
+    assertPerSide(work, newRevision, newDirect);
+  }
+
+  private static void assertPerSide(final CoreDiffRead.Observed work, final int revision, final List<Long> direct) {
+    final long recovered = work.positionsOn(revision, CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY, Set.copyOf(direct));
+    if (work.lengthObtainedWithoutRecovery(revision, direct)) {
+      assertEquals(0, recovered,
+          "REST-309 clause 3: revision " + revision + " must reuse the length its other work obtained");
+    } else {
+      assertTrue(recovered <= direct.size(), "REST-309 clause 3: revision " + revision + " recovery positions="
+          + recovered + " limit=" + direct.size());
+    }
   }
 
   static void assertRecovery(final Map<Long, Long> recovery, final List<Long> oldDirect, final List<Long> newDirect) {
@@ -197,6 +245,7 @@ abstract class CoreDiffReadFixture {
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
       final CoreDiffRead.Attempt attempt = CoreDiffRead.attempt(oldReader, newReader, "db", resource, request);
       assertAccounting(attempt.response().work());
+      assertSides(attempt.response().work(), oldRevision, newRevision);
       // The caller owns both readers: a cancelled call leaves them usable until it closes them.
       assertTrue(oldReader.moveToDocumentRoot());
       assertTrue(newReader.moveToDocumentRoot());

@@ -67,14 +67,15 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
   void accountingChecksOnlyTheSuccessfulCallFloor() {
     final Map<Long, Long> understated = Map.of(7L, 1L);
     final CoreDiffRead.Observed work = new CoreDiffRead.Observed(
-        Map.of(CoreDiffRead.Purpose.CLASSIFICATION, understated), understated, 0, List.of(), 0, 2);
+        Map.of(CoreDiffRead.Purpose.CLASSIFICATION, understated),
+        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, understated)), understated, 0, List.of(), 0, 2);
     assertThrows(AssertionError.class, () -> assertAccounting(work));
     for (final long reported : new long[] {2, 3, 9, 10_000}) {
       final Map<Long, Long> positions = Map.of(7L, reported);
-      assertAccounting(new CoreDiffRead.Observed(Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions), positions, 0,
-          List.of(), 0, 2));
+      assertAccounting(new CoreDiffRead.Observed(Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions),
+          Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, List.of(), 0, 2));
     }
-    assertAccounting(new CoreDiffRead.Observed(Map.of(), Map.of(), 0, List.of(), 0, 0));
+    assertAccounting(new CoreDiffRead.Observed(Map.of(), Map.of(), Map.of(), 0, List.of(), 0, 0));
   }
 
   @Test
@@ -86,6 +87,58 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
     final List<Long> latest = List.of(7L, 8L, 9L, 10L);
     assertRecovery(Map.of(7L, 2L, 8L, 2L, 9L, 2L, 10L, 1L), old, latest);
     assertThrows(AssertionError.class, () -> assertRecovery(Map.of(7L, 3L, 8L, 2L, 9L, 2L, 10L, 1L), old, latest));
+  }
+
+  @Test
+  void sideAccountingNeedsEveryAttributedPositioningToNameOneComparedRevision() {
+    final Map<Long, Long> twice = Map.of(7L, 2L);
+    final Map<CoreDiffRead.Purpose, Map<Long, Long>> classified = Map.of(CoreDiffRead.Purpose.CLASSIFICATION, twice);
+    assertSides(observed(classified, Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, twice))), 1, 2);
+    assertSides(observed(classified,
+        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L)), 2,
+            Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L)))), 1, 2);
+    // One of the two positionings reports no side, so the side totals fall short.
+    assertThrows(AssertionError.class,
+        () -> assertSides(observed(classified, Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L)))),
+            1, 2));
+    // A third revision is not one of the two the request compares.
+    assertThrows(AssertionError.class,
+        () -> assertSides(observed(classified, Map.of(3, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, twice))), 1, 2));
+  }
+
+  @Test
+  void perSideRecoveryBoundsEachListOnItsOwnSideAndRejectsReworkOfAKnownLength() {
+    final List<Long> shared = List.of(7L, 8L, 9L);
+    final Map<Long, Long> once = Map.of(7L, 1L, 8L, 1L, 9L, 1L);
+    final CoreDiffRead.Purpose recovery = CoreDiffRead.Purpose.CHILD_COUNT_RECOVERY;
+    // Both sides recover their own equal-width list once per child: three positions each, six in
+    // all, which the aggregate bound also allows.
+    assertPerSideRecovery(observed(Map.of(recovery, Map.of(7L, 2L, 8L, 2L, 9L, 2L)),
+        Map.of(1, Map.of(recovery, once), 2, Map.of(recovery, once))), 1, 2, shared, shared);
+    // The same six positions with four on one side break that side's own length, which only the
+    // side-qualified observation can tell apart from the compliant split above.
+    assertThrows(AssertionError.class,
+        () -> assertPerSideRecovery(observed(Map.of(recovery, Map.of(7L, 2L, 8L, 2L, 9L, 2L)),
+            Map.of(1, Map.of(recovery, Map.of(7L, 2L, 8L, 1L, 9L, 1L)), 2, Map.of(recovery, Map.of(7L, 1L, 8L, 1L)))),
+            1, 2, shared, shared));
+    // A side another purpose walked whole must reuse that length instead of recovering it.
+    final Map<Integer, Map<CoreDiffRead.Purpose, Map<Long, Long>>> classifiedOldSide =
+        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, once), 2, Map.of(recovery, once));
+    assertPerSideRecovery(observed(Map.of(), classifiedOldSide), 1, 2, shared, shared);
+    assertThrows(AssertionError.class, () -> assertPerSideRecovery(observed(Map.of(),
+        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, once, recovery, Map.of(7L, 1L)), 2,
+            Map.of(recovery, once))), 1, 2, shared, shared));
+    // A partly classified side is not a known length: it may still pay for its own list.
+    assertPerSideRecovery(observed(Map.of(),
+        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, Map.of(7L, 1L), recovery, once), 2,
+            Map.of(recovery, once))), 1, 2, shared, shared);
+    // An empty list needs no reads on either side.
+    assertPerSideRecovery(observed(Map.of(), Map.of()), 1, 2, List.of(), List.of());
+  }
+
+  private static CoreDiffRead.Observed observed(final Map<CoreDiffRead.Purpose, Map<Long, Long>> byPurpose,
+      final Map<Integer, Map<CoreDiffRead.Purpose, Map<Long, Long>>> bySide) {
+    return new CoreDiffRead.Observed(byPurpose, bySide, Map.of(), 0, List.of(), 0, 0);
   }
 
   @Test

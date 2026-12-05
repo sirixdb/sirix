@@ -52,6 +52,32 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             assertTrue(work.positionsByPurpose.getValue(purpose).keys.none { it in keys }, "$purpose below collapse")
     }
 
+    /**
+     * REST-309 clause 3 on each required direct list separately: a side whose whole length other
+     * work already obtained contributes nothing to C, and a side that still needs its own
+     * count-only traversal pays at most that side's own length. Only the revision each positioning
+     * names tells the two lists of an equal-width pair apart.
+     */
+    private fun Sample.assertPerSideRecovery(old: Endpoint, new: Endpoint, parent: Long,
+                                             oldRevision: Int, newRevision: Int) {
+        assertTrue(work.positionsByRevisionAndPurpose.keys.all { it == oldRevision || it == newRevision },
+            "a record read positions a cursor on one of the two compared revisions, " +
+                "was ${work.positionsByRevisionAndPurpose.keys}")
+        for ((revision, list) in listOf(oldRevision to old.lists.getValue(parent),
+            newRevision to new.lists.getValue(parent))) {
+            val side = work.positionsByRevisionAndPurpose[revision].orEmpty()
+            val recovered = list.sumOf { side[ReadPurpose.CHILD_COUNT_RECOVERY].orEmpty().getOrDefault(it, 0L) }
+            val obtained = list.isNotEmpty() && list.all { key ->
+                side.any { (purpose, positions) -> purpose != ReadPurpose.CHILD_COUNT_RECOVERY && key in positions }
+            }
+            if (obtained)
+                assertEquals(0L, recovered, "REST-309 clause 3: revision $revision must reuse the length it obtained")
+            else
+                assertTrue(recovered <= list.size,
+                    "REST-309 clause 3: revision $revision recovery positions=$recovered limit=${list.size}")
+        }
+    }
+
     private fun Sample.assertRecovery(oldDirect: List<Long>, newDirect: List<Long>) {
         val recovery = work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY)
         val recovered = (oldDirect + newDirect).toSet().sumOf { recovery.getOrDefault(it, 0L) }
@@ -191,6 +217,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             sample.assertNoRenderingReads(deepKeys)
                             val recovery = sample.work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY)
                             val direct = (before.lists.getValue(branch) + after.lists.getValue(branch)).toSet()
+                            sample.assertPerSideRecovery(before, after, branch, 1, newRevision)
                             if (!storedChildren && (source != "computed" || prunable)) {
                                 // Positive control. Without the insert nothing below the collapsed branch is
                                 // classified, so both widths are unknown and need their own recovery reads.
