@@ -4,7 +4,9 @@
 - Symptom: the Python integration lane expected POSTORDER creation to succeed, and the changed-source
   PIT lane failed its baseline and reported untested changed behavior and obsolete dispositions.
 - Trigger: enable hash-kind step 1 and run the Python client and changed-source mutation lanes.
-- Root cause: the separately checked-out client still asserted the retired hash kind; PIT inherited
+- Root cause: the separately checked-out client still asserted the retired hash kind, and the lane
+  checked out the client's moving default branch, so neither repository could change the shared
+  contract first without breaking the other's lane; PIT inherited
   configured test properties but never executed the query test task's `doFirst`, which supplies its
   clean subprocess classpath. Name-based selection missed the spec-derived hash and new XML
   authorization tests. Kotlin method edits also invalidated existing per-instruction dispositions.
@@ -14,11 +16,12 @@
   `XmlSessionStoreOptionsTest` asserts persisted ROLLING and XML content through all four authorized
   options overloads, and rejects VIEW writes. `XmlDBCollectionCreationAuthorizationTest` verifies
   that all store overloads and named additions/imports require CREATE for fresh resources and
-  MODIFY for existing ones. The checked-in Python suite patch asserts sync/async
-  rejection, no resource, and a supported retry. Existing spec conformance and structural-hash oracle
+  MODIFY for existing ones. The client's own suite changed in its repository
+  (sirixdb/sirix-python-client pull request 35: POSTORDER refused, NONE and ROLLING persisted), and
+  the lane now checks the client out at that pinned commit; no client test is rewritten here. Existing spec conformance and structural-hash oracle
   tests are associated with their production classes. CI run 47450136667 is the failing baseline;
-  focused Gradle tests, patched Python integration tests and a local changed-source PIT run verify
-  the correction.
+  focused Gradle tests, the pinned client's integration tests and a local changed-source PIT run
+  verify the correction.
 - Regression commands: `./gradlew :sirix-kotlin-cli:test --tests 'io.sirix.cli.commands.HashKindCommandTest'`
   and `./gradlew :sirix-rest-api:offlineTest --tests 'io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest'`.
   The query PIT baseline runs `XmlStoreOptionsTest` and
@@ -63,9 +66,8 @@
   intermediate list and its generated assertion for all JSON, XML and multipart callers.
 - Local result: the combined mutation verdict accepts all 113 changed-line mutants (zero uncovered;
   six individually justified equivalents). Query work budgets and their isolated allocation checks
-  pass, as do all 13 Python persisted-hash/rejection cases against the final server jar. The full
-  client run passes 371 cases; five authentication-specific cases fail with the local server's
-  development-only `auth.mode=none`, so Keycloak-backed coverage remains with the CI lane.
+  pass. The Python client cases run in the CI lane, against the pinned client commit and a
+  Keycloak-backed server.
 - Fragment follow-up: CI run 47463623301 rejected the changelog fragment with exit code 2 because
   both this fix's changelog and lesson fragments were plain prose without required front matter.
   Application and mutation tests do not consume these files; the fragment check was omitted from

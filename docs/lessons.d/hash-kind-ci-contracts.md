@@ -1,7 +1,9 @@
 ---
 kind: note
 ---
-When retiring a public option, update cross-repository CI test contracts as well as local tests.
+When retiring a public option, update cross-repository CI test contracts as well as local tests:
+change the other repository's tests there and pin this repository's CI to that commit, so neither
+side has to merge first. Never rewrite another repository's tests from this one.
 PIT must receive execution-time test properties explicitly, and spec-derived tests need lane
 associations when their names differ from the implementation. Check authorized success as well as
 refusal on every new overload, test optional metadata members independently, and discard obsolete
