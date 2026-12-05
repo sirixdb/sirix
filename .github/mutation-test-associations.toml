@@ -293,7 +293,6 @@ tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAcc
 class = "io.sirix.cache.PosixVirtualMemory"
 tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 
-[[association]]
 # MEM step 2: the cap and the byte relief of the caches are specified through the buffer manager.
 [[association]]
 class = "io.sirix.cache.ShardedPageCache"
