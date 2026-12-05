@@ -114,7 +114,7 @@ class RestHashKindParameterConformanceTest {
             DescendantCountRestSupport.withHttp(directory) { client, port ->
                 val created = DescendantCountRestSupport.create(client, port, directory, Route.PUT_RESOURCE, xml, DB, "doc",
                     "hashType=ROLLING", content(xml))
-                assertEquals(200, created.statusCode(), created.bodyAsString())
+                assertEquals(201, created.statusCode(), created.bodyAsString())
             }
             val settingsBefore = DescendantCountRestSupport.settingsBytes(directory, DB, "doc")
             val contentBefore = DescendantCountRestSupport.snapshot(directory, xml, DB, "doc")

@@ -14,6 +14,7 @@ abstract class AbstractCreate(options: io.sirix.cli.CliOptions, private val data
 
     @Throws(IllegalStateException::class)
     override fun execute() {
+        requireSupportedHashKind()
 
         if (createDatabase()) {
             cliPrinter.prnLnV("Database '${options.location}' created.")

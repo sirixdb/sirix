@@ -2,6 +2,21 @@
 
 ## 1.0.0 (unreleased)
 
+- [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
+  [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
+  [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
+  POSTORDER is removed from `HashType`, its parsers, the hash maintenance, the OpenAPI enum and the
+  candidate manifest. Their tests are enabled (descendant-count step 1) and their statuses move
+  from proposed to partial. No requirement text changes.
+- Add [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) for the interim node-hash
+  precondition: an update or node delete on a hashed resource without `If-Match` or `ETag` is a 400,
+  not a 500. Update the REST-204 and REST-211 gap notes that recorded the 500.
+- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence) for JSON
+  member renames after another edit in the same transaction, including identity and historical reads.
+
+- Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
+  update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
+
 - Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
   (all requirements are proposed, and no product behaviour changes with this entry):
   - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
@@ -50,6 +65,10 @@
   top-tier compiler, check that precondition, assert every window after a declared warm-up at
   two sizes, and carry a single-object and a per-operation control. Broader adoption is a
   recommendation; a repository-wide requirement would be a separate proposal.
+- Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
+  allocation budget in the repository. That requirement owns the shared instrument's measurement
+  contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and
+  FMT-214 evidence entries now reference the applicable measurement contract.
 
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.

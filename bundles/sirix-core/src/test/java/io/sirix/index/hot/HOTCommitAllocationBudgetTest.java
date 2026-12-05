@@ -5,6 +5,8 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.InternalResourceSession;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
@@ -21,7 +23,6 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.lang.management.ManagementFactory;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -33,12 +34,17 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Runs in the clean allocation JVM: Mockito instrumentation itself allocates on storage calls. */
+/**
+ * Runs in the clean allocation JVM: Mockito instrumentation itself allocates on storage calls. The
+ * budgets that require exactly zero bytes are measured on {@link ZeroAllocationBudget} in its
+ * drained top-tier lane (CONV-306): the bounded budgets of this class hold only in top-tier code,
+ * so one JVM must serve both.
+ */
 @Isolated
 final class HOTCommitAllocationBudgetTest {
   private static final int ITERATIONS = 40_000;
+  private static final int PAIRS = 3;
   private static volatile Object sink;
   private static final MethodHandle REFRESH = refreshHandle();
 
@@ -46,9 +52,7 @@ final class HOTCommitAllocationBudgetTest {
   Path directory;
 
   @Test
-  void sessionWorkspaceSurvivesCommitRollbackAndWriterReplacementWithoutAllocation() {
-    final ThreadMXBean bean = allocationBean();
-    final long thread = Thread.currentThread().threadId();
+  void sessionWorkspaceSurvivesCommitRollbackAndWriterReplacementWithoutAllocation() throws Exception {
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(directory.resolve("reuse"))));
     HOTCommitNormalizer.Scratch previous;
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("reuse"))) {
@@ -67,13 +71,18 @@ final class HOTCommitAllocationBudgetTest {
         }
         try (JsonNodeTrx trx = session.beginNodeTrx()) {
           assertSame(previous, internal.getHOTCommitScratch());
-          for (int i = 0; i < ITERATIONS; i++)
-            sink = internal.getHOTCommitScratch();
-          final long start = bean.getThreadAllocatedBytes(thread);
-          for (int i = 0; i < ITERATIONS; i++)
-            sink = internal.getHOTCommitScratch();
-          assertEquals(0, bean.getThreadAllocatedBytes(thread) - start,
-              "repeated session workspace acquisition must allocate zero bytes");
+          ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "repeated session workspace acquisition",
+              ITERATIONS, PAIRS, (operations, plantedObjects) -> {
+                long acquired = 0;
+                for (int i = 0; i < operations; i++) {
+                  sink = internal.getHOTCommitScratch();
+                  acquired++;
+                  if (i < plantedObjects) {
+                    ZeroAllocationBudget.plant();
+                  }
+                }
+                return acquired;
+              });
           for (final HOTIndirectPage ancestor : previous.ancestors)
             assertNull(ancestor);
           for (final PageReference child : previous.children)
@@ -205,22 +214,15 @@ final class HOTCommitAllocationBudgetTest {
         final PageReference clean = ref(root);
         final PageReference dirty = ref(root);
         writer.getLog().put(dirty, PageContainer.getInstance(root, root));
-        for (int round = 0; round < 4; round++) {
-          normalizeBatch(clean, root, writer, scratch);
-          normalizeBatch(dirty, root, writer, scratch);
-        }
-        final long cleanStart = bean.getThreadAllocatedBytes(thread);
-        normalizeBatch(clean, root, writer, scratch);
-        final long cleanBytes = bean.getThreadAllocatedBytes(thread) - cleanStart;
-        final long dirtyStart = bean.getThreadAllocatedBytes(thread);
-        normalizeBatch(dirty, root, writer, scratch);
-        final long dirtyBytes = bean.getThreadAllocatedBytes(thread) - dirtyStart;
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "a clean-root normalization no-op",
+            ITERATIONS, PAIRS, normalizationWorkload(clean, root, writer, scratch));
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
+            "visiting a resident dirty page without folding", ITERATIONS, PAIRS,
+            normalizationWorkload(dirty, root, writer, scratch));
         final long controlStart = bean.getThreadAllocatedBytes(thread);
         for (int i = 0; i < ITERATIONS; i++)
           sink = new byte[32];
         final long controlBytes = bean.getThreadAllocatedBytes(thread) - controlStart;
-        assertEquals(0, cleanBytes, "a clean-root no-op must not allocate even traversal scratch");
-        assertEquals(0, dirtyBytes, "visiting a resident dirty page without folding must allocate zero bytes");
         assertTrue(controlBytes >= ITERATIONS * 32L, "positive control must escape and allocate");
         assertSame(root, writer.loadHOTPage(dirty));
         assertEquals(1, root.getHeight());
@@ -228,21 +230,9 @@ final class HOTCommitAllocationBudgetTest {
         final HOTIndirectPage parent = HOTIndirectPage.createBiNode(103, 1, 0, dirty, ar, 2);
         final AbstractHOTIndexWriter.LeafNavigationResult route = new AbstractHOTIndexWriter.LeafNavigationResult(a, ar,
             new HOTIndirectPage[] {parent}, new PageReference[] {ref(parent)}, new int[] {0}, 1);
-        for (int i = 0; i < ITERATIONS; i++) {
-          parent.setHeightForWrite(1);
-          REFRESH.invokeExact(indexWriter, route, 1, dirty, 0);
-          parent.setHeightForWrite(3);
-          REFRESH.invokeExact(indexWriter, route, 1, dirty, 2);
-        }
-        final long metadataStart = bean.getThreadAllocatedBytes(thread);
-        for (int i = 0; i < ITERATIONS; i++) {
-          parent.setHeightForWrite(1);
-          REFRESH.invokeExact(indexWriter, route, 1, dirty, 0);
-          parent.setHeightForWrite(3);
-          REFRESH.invokeExact(indexWriter, route, 1, dirty, 2);
-        }
-        assertEquals(0, bean.getThreadAllocatedBytes(thread) - metadataStart,
-            "per-key growth and shrink propagation on a resident owned spine must add no allocation");
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
+            "per-key growth and shrink propagation on a resident owned spine", ITERATIONS, PAIRS,
+            refreshWorkload(indexWriter, route, parent, dirty));
         assertEquals(2, parent.getHeight());
         trx.rollback();
       }
@@ -252,22 +242,25 @@ final class HOTCommitAllocationBudgetTest {
   }
 
   @Test
-  void refusedFoldDoesNotAllocateOrPopulateTheLazyMaskCache() {
-    final ThreadMXBean bean = allocationBean();
-    final long thread = Thread.currentThread().threadId();
+  void refusedFoldDoesNotAllocateOrPopulateTheLazyMaskCache() throws Exception {
     final HOTCommitNormalizer.Scratch scratch = new HOTCommitNormalizer.Scratch();
     try (HOTLeafPage a = new HOTLeafPage(1, 1, IndexType.CAS);
         HOTLeafPage b = new HOTLeafPage(2, 1, IndexType.CAS);
         HOTLeafPage c = new HOTLeafPage(3, 1, IndexType.CAS)) {
       final HOTIndirectPage child = HOTIndirectPage.createBiNode(4, 1, 0, ref(a), ref(b), 1);
       final HOTIndirectPage parent = HOTIndirectPage.createBiNode(5, 1, 0, ref(child), ref(c), 2);
-      for (int i = 0; i < ITERATIONS; i++)
-        sink = HOTIncrementalInsert.foldCompatibleChild(parent, 0, child, 1, 10, scratch);
-      final long start = bean.getThreadAllocatedBytes(thread);
-      for (int i = 0; i < ITERATIONS; i++)
-        sink = HOTIncrementalInsert.foldCompatibleChild(parent, 0, child, 1, 10, scratch);
-      assertEquals(0, bean.getThreadAllocatedBytes(thread) - start,
-          "a refused fold must allocate no scratch or output");
+      ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "a refused fold", ITERATIONS, PAIRS,
+          (operations, plantedObjects) -> {
+            long refused = 0;
+            for (int i = 0; i < operations; i++) {
+              sink = HOTIncrementalInsert.foldCompatibleChild(parent, 0, child, 1, 10, scratch);
+              refused++;
+              if (i < plantedObjects) {
+                ZeroAllocationBudget.plant();
+              }
+            }
+            return refused;
+          });
     }
   }
 
@@ -315,11 +308,50 @@ final class HOTCommitAllocationBudgetTest {
     }
   }
 
-  private static void normalizeBatch(final PageReference reference, final HOTIndirectPage root,
-      final StorageEngineWriter writer, final HOTCommitNormalizer.Scratch scratch) {
-    for (int i = 0; i < ITERATIONS; i++) {
-      sink = HOTCommitNormalizer.normalize(reference, root, writer, scratch);
-    }
+  /** The spine-metadata refresh, through the private entry point the route reaches in a commit. */
+  // Keep the loop at the observed workload entry: a trivial forwarding lambda can stay in C1.
+  private static ZeroAllocationBudget.Workload refreshWorkload(final AbstractHOTIndexWriter<byte[]> indexWriter,
+      final AbstractHOTIndexWriter.LeafNavigationResult route, final HOTIndirectPage parent,
+      final PageReference dirty) {
+    return new ZeroAllocationBudget.Workload() {
+      @Override
+      public long run(final int operations, final int plantedObjects) {
+        long propagated = 0;
+        try {
+          for (int i = 0; i < operations; i++) {
+            parent.setHeightForWrite(1);
+            REFRESH.invokeExact(indexWriter, route, 1, dirty, 0);
+            parent.setHeightForWrite(3);
+            REFRESH.invokeExact(indexWriter, route, 1, dirty, 2);
+            propagated++;
+            if (i < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+          }
+        } catch (final Throwable thrown) {
+          throw new AssertionError("the spine refresh must not throw", thrown);
+        }
+        return propagated;
+      }
+    };
+  }
+
+  private static ZeroAllocationBudget.Workload normalizationWorkload(final PageReference reference,
+      final HOTIndirectPage root, final StorageEngineWriter writer, final HOTCommitNormalizer.Scratch scratch) {
+    return new ZeroAllocationBudget.Workload() {
+      @Override
+      public long run(final int operations, final int plantedObjects) {
+        long normalized = 0;
+        for (int i = 0; i < operations; i++) {
+          sink = HOTCommitNormalizer.normalize(reference, root, writer, scratch);
+          normalized++;
+          if (i < plantedObjects) {
+            ZeroAllocationBudget.plant();
+          }
+        }
+        return normalized;
+      }
+    };
   }
 
   private static HOTIndirectPage ownedOutput(final int childBit, final byte[] positions, final long[] masks,
@@ -368,12 +400,7 @@ final class HOTCommitAllocationBudgetTest {
   }
 
   private static ThreadMXBean allocationBean() {
-    final var platform = ManagementFactory.getThreadMXBean();
-    assumeTrue(platform instanceof ThreadMXBean);
-    final ThreadMXBean bean = (ThreadMXBean) platform;
-    assumeTrue(bean.isThreadAllocatedMemorySupported());
-    bean.setThreadAllocatedMemoryEnabled(true);
-    return bean;
+    return ZeroAllocationBudget.counter();
   }
 
   private static PageReference ref(final Page page) {

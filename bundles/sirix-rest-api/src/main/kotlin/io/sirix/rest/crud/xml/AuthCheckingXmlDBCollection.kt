@@ -3,6 +3,7 @@ package io.sirix.rest.crud.xml
 import io.brackit.query.node.parser.NodeSubtreeParser
 import io.sirix.query.node.XmlDBCollection
 import io.sirix.query.node.XmlDBNode
+import io.sirix.query.node.XmlStoreOptions
 import io.sirix.rest.Auth
 import io.sirix.query.MutationAuthorization
 import io.sirix.rest.crud.SessionMutationAuthorizer
@@ -52,9 +53,19 @@ class AuthCheckingXmlDBCollection(
         MutationAuthorization.where(mutationAuthorizer).run { wrapped.importResource(resourceName, parser, commitMessage, commitTimestamp) }
     }
 
+    override fun importResource(resourceName: String, parser: NodeSubtreeParser, options: XmlStoreOptions) {
+        Auth.checkIfAuthorized(user, collectionName, AuthRole.CREATE, authz)
+        MutationAuthorization.where(mutationAuthorizer).run { wrapped.importResource(resourceName, parser, options) }
+    }
+
     override fun addAll(parsers: List<NodeSubtreeParser>) {
         Auth.checkIfAuthorized(user, collectionName, AuthRole.CREATE, authz)
         MutationAuthorization.where(mutationAuthorizer).run { wrapped.addAll(parsers) }
+    }
+
+    override fun addAll(parsers: List<NodeSubtreeParser>, options: XmlStoreOptions) {
+        Auth.checkIfAuthorized(user, collectionName, AuthRole.CREATE, authz)
+        MutationAuthorization.where(mutationAuthorizer).run { wrapped.addAll(parsers, options) }
     }
 
     override fun add(resourceName: String, parser: NodeSubtreeParser): XmlDBNode {

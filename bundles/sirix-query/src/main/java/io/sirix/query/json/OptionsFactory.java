@@ -62,22 +62,33 @@ class OptionsFactory {
         toBoolean(providedOptions.get(USE_DEWEY_IDS), "useDeweyIDs", defaultOptions.useDeweyIDs());
     final HashType hashType = hashTypeSequence == null
         ? defaultOptions.hashType()
-        : HashType.fromString(hashTypeSequence.toString());
+        : toHashType(hashTypeSequence);
     final VersioningType versioningType = versioningTypeSequence == null
         ? defaultOptions.versioningType()
         : VersioningType.fromString(versioningTypeSequence.toString());
     final int numberOfNodesBeforeAutoCommit = numberOfNodesBeforeAutoCommitSequence == null
         ? defaultOptions.numberOfNodesBeforeAutoCommit()
         : ((Int64) numberOfNodesBeforeAutoCommitSequence).intValue();
-    final ValidTimeConfig validTimeConfig =
-        resolveValidTimeConfig(providedOptions.get(VALID_FROM_PATH), providedOptions.get(VALID_TO_PATH),
-            providedOptions.get(USE_CONVENTIONAL_VALID_TIME), defaultOptions);
+    final ValidTimeConfig validTimeConfig = resolveValidTimeConfig(providedOptions.get(VALID_FROM_PATH),
+        providedOptions.get(VALID_TO_PATH), providedOptions.get(USE_CONVENTIONAL_VALID_TIME), defaultOptions);
     final boolean autoCreateValidTimeIndex = toBoolean(providedOptions.get(AUTO_CREATE_VALID_TIME_INDEX),
         "autoCreateValidTimeIndex", defaultOptions.autoCreateValidTimeIndex());
-    return new Options(commitMessage, commitTimestamp, useTextCompression, buildPathSummary,
-        buildPathStatistics, storageType, useDeweyIDs,
-        hashType, versioningType, numberOfNodesBeforeAutoCommit, defaultOptions.storeNodeHistory(),
-        validTimeConfig, autoCreateValidTimeIndex);
+    return new Options(commitMessage, commitTimestamp, useTextCompression, buildPathSummary, buildPathStatistics,
+        storageType, useDeweyIDs, hashType, versioningType, numberOfNodesBeforeAutoCommit,
+        defaultOptions.storeNodeHistory(), validTimeConfig, autoCreateValidTimeIndex);
+  }
+
+  /**
+   * Interpret the {@code hashType} option. Its domain is NONE and ROLLING (CONF-111): any other value
+   * is refused by name, never replaced by the store's default.
+   */
+  private static HashType toHashType(final Sequence sequence) {
+    final String value = sequence.toString();
+    try {
+      return HashType.fromString(value);
+    } catch (final IllegalArgumentException unsupported) {
+      throw new QueryException(unsupported, new QNm("Option hashType: " + unsupported.getMessage()));
+    }
   }
 
   /**
@@ -108,8 +119,8 @@ class OptionsFactory {
   }
 
   /**
-   * Interpret a boolean option value. Unlike the raw XQuery effective boolean value (under which
-   * any non-empty string — including {@code "false"} — is {@code true}), a string value is parsed
+   * Interpret a boolean option value. Unlike the raw XQuery effective boolean value (under which any
+   * non-empty string — including {@code "false"} — is {@code true}), a string value is parsed
    * textually so {@code {"option": "false"}} behaves as users expect.
    */
   private static boolean toBoolean(final Sequence sequence, final String optionName, final boolean defaultValue) {

@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), and the benchmark loader's exact-zero allocation budgets (CONV-306). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), and every exact-zero allocation budget in the repository (CONV-306). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
@@ -624,39 +624,104 @@ from I/O.
 - **Level:** MUST
 - **Status:** enforced
 - **Since:** 1.0
-- **Code:** [build.gradle](../bundles/sirix-query/build.gradle) `bitemporalLoaderAllocationTest`; [BitemporalLoaderBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/bench/bitemporal/BitemporalLoaderBudgetTest.java) `hasTopTierCompiler`, `requireNoTopTierCompiler`, `replaceRepeatedly`, `assertMeasuredWindowsAllocateNothing`, `assertReplacementAllocationBudget`, `parseCanonicalInput`, `parseReaders`, `assertParserAllocationBudget`
-- **Verified by:** [BitemporalLoaderBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/bench/bitemporal/BitemporalLoaderBudgetTest.java): `allocationBudgetsRunWithoutATopTierCompiler` and `topTierCompilerDetectionRejectsDefaultAndUntieredJvms` (clauses 1 and 2), `scratchAndNativeSlotsAreReusedAndFailureClosesOwner` (clauses 3 to 5 for the interval cycle), `everyMeasuredWindowIsAssertedAndNoControlWindowIs` (clause 3's interval-window assertions), `parserHasOneRecordWindowAndNoPerEventAllocation` (clauses 3 to 5 for parsing: one complete 4,776-event stream at N and two independent complete streams at 2N, prepared outside each window), `replacementAllocationBudgetRequiresZeroInBothWindows` and `parserAllocationBudgetRequiresZeroInBothWindows` (clause 6).
-- **Evidence class:** code+test for the benchmark loader's budgets
-- **Gap/note:** Added on 2026-12-04 from a diagnosed failure: a cross-platform lane measured 1,360 bytes in one window of a path that allocates nothing ([write-up](../docs/postmortems/2026-12-loader-budget-compile-request-strings.md)). Applying this measurement approach to other exact-zero suites is a recommendation; a repository-wide requirement would be a separate proposal.
+- **Code:** [ZeroAllocationBudget.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudget.java)
+  `assertAllocatesNothing`, `assertZeroInBothWindows`, `checkLane`, `drainTopTier`, `hasTopTierCompiler`, `plant`,
+  `counter`; the lanes [sirix-core/build.gradle](../bundles/sirix-core/build.gradle)
+  `zeroAllocationBudgetTest`, `topTierAllocationBudgetTest`, `hotLeafNarrowVectorAllocationTest` and
+  [sirix-query/build.gradle](../bundles/sirix-query/build.gradle) `zeroAllocationBudgetTest`,
+  `bitemporalLoaderAllocationTest`
+- **Verified by:** [ZeroAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudgetTest.java):
+  `topTierDetectionRejectsDefaultAndUntieredJvms` and `theNoTopTierLaneIsTheOneThisSuiteRunsIn`
+  (clauses 1 and 2), `readinessRequiresSuccessfulNormalEntryCompilationAndAQuiescentRound` (clause 1),
+  `anAllocationFreePathPassesAtBothSizesWithItsControls` (clauses 3 and 4),
+  `oneByteInAnySingleMeasuredWindowFailsTheBudget` (clause 3), `aControlThatPlantsNothingOrTooMuchIsRejected`
+  and `aControlThatAllocatesMoreThanItsOneObjectIsRejected` (clause 5),
+  `theBudgetRequiresZeroInBothWindowsAndAcceptsNoAllowance` (clause 6); and, for the paths
+  themselves, every suite of the inventory below, each of which carries the clauses by measuring on
+  that instrument.
+- **Evidence class:** code+test
+- **Gap/note:** Added on 2026-12-04 for one suite from a diagnosed failure: a cross-platform lane
+  measured 1,360 bytes in one window of a path that allocates nothing
+  ([write-up](../docs/postmortems/2026-12-loader-budget-compile-request-strings.md)). Extended to every
+  exact-zero budget on 2026-12-05. Two kinds of budget stay outside it, because they are not exact
+  zeros: a budget with a tolerance or a slope (CONV-302's allocation legs, a bound in bytes), and a
+  budget that compares one arm with another.
 
-This requirement governs only the exact-zero allocation budgets in `BitemporalLoaderBudgetTest`:
-canonical input parsing and the interval replacement/read/write cycle, measured with the thread's
-allocated-bytes counter. Other suites and budgets with a tolerance or a slope (CONV-302's
-allocation legs, a bound in bytes) are outside its scope.
+An **exact-zero allocation budget** is a test that requires a measured window of a path to read
+exactly zero bytes on a thread's allocated-bytes counter. Every one of them in this repository MUST
+be measured through `ZeroAllocationBudget`, which is where clauses 3 to 6 live; a suite states its
+path, its two sizes and its lane, and inherits the rest. This is a contract about the compiled,
+steady-state hot path. Cold or not-yet-intrinsified code may allocate: a `findEntry` call through
+the incubator Vector API fallback allocates eight objects (256 bytes) before its vector operations
+are intrinsified. That pre-existing fallback has no non-allocating form before the top tier; cold
+execution is outside this exact-zero requirement and this measurement change.
 
-1. **No top-tier compiler.** The measuring JVM MUST run with its top compilation tier disabled
-   (HotSpot: tiered compilation on and `-XX:TieredStopAtLevel` at most 3; the lane uses 1). Two
-   things follow. The counter then reads allocation as the code writes it, without the share that
-   escape analysis removes in one compilation and not in the next; a compiler removes allocation
-   and adds none, so that figure bounds every tier from above. And no compile request can allocate
-   on the measuring thread: before HotSpot queues a C2 or JVMCI compilation it resolves, on the
-   thread that requests it, every string constant of the class that declares the method, which
-   allocates a `String` and its array for each constant not yet interned. That request is made when
-   a counter overflows, so with a top tier its position among the measured windows follows compiler
-   load and timing.
-2. **The precondition is checked.** A suite under this requirement MUST fail, and MUST NOT skip or
-   fall back to another measurement, when it runs in a JVM that has a top-tier compiler.
-3. **Declared warm-up, then every window counts.** The suite MUST first run the measured helper
-   once or more without reading the counter, and MUST then assert every window it measures. It MUST
-   NOT measure a window whose figure no assertion reads.
-4. **Two sizes.** The path MUST be measured at N and at 2N operations, and both MUST read zero.
+The mechanism the lanes exist for: before HotSpot queues a C2 or JVMCI compilation, the thread that
+requests it resolves every string constant of the class that declares the method, which allocates a
+`String` and its array for each constant not yet interned. That request is made when a counter
+overflows, under thresholds that rise with the length of the compile queue, so without a lane its
+position among the measured windows follows compiler load and timing.
+
+1. **The JVM is a lane the suite names, and the suite checks it.** A budget MUST declare one of two
+   lanes and MUST fail, and MUST NOT skip or fall back to another measurement, in a JVM that is not
+   that lane.
+   - *No top tier* — the default. The measuring JVM runs with its top compilation tier disabled
+     (HotSpot: tiered compilation on and `-XX:TieredStopAtLevel` at most 3; the lanes use 1). The
+     counter then reads allocation as the code writes it, without the share that escape analysis
+     removes in one compilation and not in the next; compilation removes allocation from a path and
+     adds none to it, so that figure bounds every tier from above. And no compile request reaches the string-constant
+     resolution, because C1 requests skip it.
+   - *Drained top tier* — only for a path whose zero, or whose sibling budget measured in the same
+     JVM, holds only in top-tier code, such as one whose vectors or whose scalar replacement the top
+     tier provides. The JVM MUST keep tiered compilation and a top tier, and MUST compile in the
+     requesting call (`-Xbatch`). Before opening the first window, warm-up MUST observe completed
+     top-tier compilation of the measured path through the platform's compilation events and a
+     subsequent whole warm-up round with no further top-tier compilation. Warm-up exercises both
+     allocating control modes and the counter's status-query path without reading allocated bytes.
+     Readiness MUST NOT be inferred from scaled compilation thresholds. Total warm-up work MUST
+     have an upper bound; reaching it without establishing compilation and quiescence MUST fail,
+     naming the missing precondition. No measured window may be discarded, retried or remeasured.
+2. **Why a top tier needs a reason.** A budget MUST NOT use the drained lane to admit allocation the
+   no-top-tier lane would count. Each suite that uses it says, in its own documentation, which of its
+   figures holds only in top-tier code.
+3. **Declared warm-up, then every window counts.** The suite MUST first run the measured helper, with
+   no counter read, for the whole warm-up its lane requires, and MUST then assert every window it
+   measures. The drained lane MUST also initialize the allocation counter's status-query path before
+   the first measured window, as part of the observed warm-up and without reading allocated bytes,
+   so the counter itself cannot request its first top-tier compilation inside a window. It MUST NOT measure a window whose figure no
+   assertion reads.
+4. **Two sizes.** The path MUST be measured at N and at 2N operations, in at least one pair, and
+   every window MUST read zero.
 5. **Controls on the same instrument.** In the same JVM and through the same helper, one escaping
    object allocated once in a whole 2N window MUST read as a non-zero figure no larger than one
    minimal object (16 bytes) and MUST fail the budget's assertion; one escaping object per operation
-   MUST read at least N bytes more at 2N than at N.
+   MUST read at least N bytes more at 2N than at N. A measured window MUST plant nothing, and a
+   control MUST plant exactly what it is asked for. The single-object control is also each suite's
+   standing proof that it still catches a planted allocation, and one minimal object is smaller than
+   a one-byte array.
 6. **No allowance.** The bound is zero in every window and on every platform lane. A window MUST NOT
-   be measured again after it failed, and a non-zero figure MUST NOT be accepted because it is
-   equal in both sizes.
+   be measured again after it failed, no figure may be selected from several measurements of the same
+   window, and a non-zero figure MUST NOT be accepted because it is equal in both sizes.
+
+#### Inventory of exact-zero allocation budgets
+
+| Suite | Path | Lane |
+|---|---|---|
+| `sirix-core` `ZeroAllocationBudgetTest` | the instrument itself | no top tier |
+| `sirix-core` `CommitTimestampProbeAllocationBudgetTest` | instant to epoch-microsecond conversion | no top tier |
+| `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
+| `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
+| `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
+| `sirix-core` `CompactImageAllocationBudgetTest` (planned, MEM step 3) | warm pool lease, release and decode | no top tier |
+| `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
+| `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
+| `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |
+| `sirix-core` `FrameReuseAllocationBudgetTest` | an optimistic read | drained top tier: the class's reuse budgets are bounded by handles the top tier scalar-replaces |
+| `sirix-core` `HOTCommitAllocationBudgetTest` | session workspace acquisition, clean-root and resident-dirty normalization, spine metadata propagation, a refused fold | drained top tier: the class's fold and publication budgets hold only in top-tier code |
+| `sirix-core` `HOTLeafLookupAllocationTest` | prepared cached lookups | drained top tier: the lookup's vectors exist only in top-tier code |
+| `sirix-core` `HOTLeafCodecAllocationTest` | the raw leaf writer and the cached leaf lookup | drained top tier: the class's arm-to-arm comparison needs the same JVM |
+| `sirix-query` `StoredDateTimeAllocationBudgetTest` | the fixed-layout primitive parse, a repeated stored field cast | no top tier |
+| `sirix-query` `BitemporalLoaderBudgetTest` | canonical event parsing, the interval replacement/read/write cycle | no top tier |
 
 ## Status and terminology (CONV-101, CONV-102)
 
@@ -736,4 +801,4 @@ and a weekly/RC crash lane are required follow-up work, not completed by Markdow
 | CONV-303 | [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): capture, fingerprint, hosted runner class (`RunnerTest`), CPU leg (`CpuLegTest`), conditions record, row schema, append-only file, run directory, importers; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py). | partial |
 | CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series; [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule, publisher, issues, dashboard. | partial |
 | CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the document-read benchmark's setup checks; a smoke run of each added entry, recorded in its pull request. | partial |
-| CONV-306 | [Loader budget evidence mapping](#conv-306--exact-zero-allocation-budgets). | enforced |
+| CONV-306 | [Exact-zero allocation budget evidence mapping](#conv-306--exact-zero-allocation-budgets), and the inventory of suites measured on that instrument. | enforced |

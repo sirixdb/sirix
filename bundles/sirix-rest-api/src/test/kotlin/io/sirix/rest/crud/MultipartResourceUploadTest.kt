@@ -9,6 +9,7 @@ import io.sirix.rest.crud.json.JsonCreate
 import io.sirix.rest.crud.xml.XmlCreate
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.http.HttpServerRequest
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.RoleBasedAuthorization
@@ -118,6 +119,7 @@ class MultipartResourceUploadTest {
                 .put("sub", "00000000-0000-0000-0000-000000000001")
                 .put("preferred_username", "upload"))
             val ctx = Mockito.mock(RoutingContext::class.java)
+            Mockito.`when`(ctx.request()).thenReturn(Mockito.mock(HttpServerRequest::class.java))
             Mockito.`when`(ctx.pathParam("database")).thenReturn(DB)
             Mockito.`when`(ctx.fileUploads()).thenReturn(listOf(upload))
             Mockito.`when`(ctx.queryParam(Mockito.anyString())).thenReturn(emptyList())

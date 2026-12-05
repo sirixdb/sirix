@@ -258,3 +258,9 @@ graalvmNative {
     }
     toolchainDetection = false
 }
+
+// Upload-leak witnesses must not count Docker or other JVMs' shared temporary files.
+// Give every REST test runner its own task directory, including offline tests.
+tasks.withType(Test).configureEach {
+    systemProperty 'java.io.tmpdir', temporaryDir.absolutePath
+}

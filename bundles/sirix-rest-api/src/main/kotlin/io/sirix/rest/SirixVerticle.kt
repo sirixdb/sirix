@@ -31,6 +31,7 @@ import io.vertx.kotlin.ext.auth.oauth2.oAuth2OptionsOf
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import io.sirix.access.DatabasesInternals
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreateMultipleResources
 import io.sirix.rest.crud.DeleteHandler
 import io.sirix.rest.crud.RevertHandler
@@ -402,11 +403,15 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         // "/:database"
+        // The staged upload files are the request's only body: release them when the response
+        // ends, whether the bulk creation succeeded, failed or was refused (REST-210).
+        val multipartBodyHandler = BodyHandler.create().setDeleteUploadedFilesOnEnd(true)
         post("/:database")
             .consumes("multipart/form-data")
-            // The staged upload files are the request's only body: release them when the response
-            // ends, whether the bulk creation succeeded, failed or was refused (REST-210).
-            .handler(BodyHandler.create().setDeleteUploadedFilesOnEnd(true))
+            .handler {
+                requestedHashKind(it)
+                multipartBodyHandler.handle(it)
+            }
             .coroutineHandler {
                 Auth(keycloak, authz, AuthRole.CREATE).handle(it)
                 it.next()

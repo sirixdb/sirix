@@ -1,45 +1,45 @@
 package io.sirix.budget;
 
-import com.sun.management.ThreadMXBean;
 import io.sirix.access.trx.node.TransactionExecutionLock;
-import java.lang.management.ManagementFactory;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
+import io.sirix.budget.ZeroAllocationBudget.Windows;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * CONV-301 / campaign round 097: the uncontended commit/close admission primitive allocates
- * nothing.
+ * nothing. Measured as an exact-zero budget on {@link ZeroAllocationBudget} (CONV-306).
  */
 @Isolated
 final class LifecycleLockAllocationBudgetTest {
+  private static final int ADMISSIONS = 16_384;
+
   @Test
-  void uncontendedExecutionAndCloseAdmissionAllocateNothing() {
-    final var platform = ManagementFactory.getThreadMXBean();
-    assumeTrue(platform instanceof ThreadMXBean, "VM has no thread allocation accounting");
-    final ThreadMXBean bean = (ThreadMXBean) platform;
-    assumeTrue(bean.isThreadAllocatedMemorySupported(), "VM has no thread allocation accounting");
-    if (!bean.isThreadAllocatedMemoryEnabled()) {
-      bean.setThreadAllocatedMemoryEnabled(true);
-    }
+  void uncontendedExecutionAndCloseAdmissionAllocateNothing() throws Exception {
     final TransactionExecutionLock lock = new TransactionExecutionLock();
-    final long thread = Thread.currentThread().threadId();
-    long allocated = 0;
-    for (int pass = 0; pass < 9; pass++) {
-      final long before = bean.getThreadAllocatedBytes(thread);
-      for (int operation = 0; operation < 16384; operation++) {
-        lock.assertCanClose();
-        lock.lock();
-        lock.unlock();
-      }
-      allocated = bean.getThreadAllocatedBytes(thread) - before;
+    final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
+        "uncontended lifecycle admission", ADMISSIONS, 3, (operations, plantedObjects) -> {
+          long admitted = 0;
+          for (int operation = 0; operation < operations; operation++) {
+            lock.assertCanClose();
+            lock.lock();
+            lock.unlock();
+            admitted++;
+            if (operation < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+          }
+          return admitted;
+        });
+    for (int window = 0; window < windows.results().length; window++) {
+      assertEquals(ADMISSIONS * (1L + (window & 1)), windows.results()[window],
+          "every admission of the window must be taken");
     }
-    assertEquals(0, allocated, "uncontended lifecycle admission must not add per-operation garbage");
-    assertEquals(0, lock.getHoldCount());
+    assertEquals(0, lock.getHoldCount(), "the measured admissions must leave the lock free");
     lock.lock();
     try {
       assertTrue(lock.isHeldByCurrentThread());

@@ -31,6 +31,22 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         protected const val MAX_NODES_TO_SERIALIZE = 5000
 
         /**
+         * The `hashType` creation parameter (REST-216, CONF-111): NONE when omitted, otherwise NONE or
+         * ROLLING in any letter case. Every other value is a client error naming the parameter, the
+         * rejected value and the supported values; it is never replaced by the default.
+         */
+        internal fun requestedHashKind(ctx: RoutingContext): HashType {
+            val value = ctx.request().getParam("hashType") ?: return HashType.NONE
+            return when {
+                value.equals(HashType.NONE.name, ignoreCase = true) -> HashType.NONE
+                value.equals(HashType.ROLLING.name, ignoreCase = true) -> HashType.ROLLING
+                else -> throw IllegalArgumentException(
+                    "Unsupported hashType '$value': the supported values are NONE and ROLLING"
+                )
+            }
+        }
+
+        /**
          * Create [resPathName], or replace it when it already exists. Creating needs only the CREATE
          * role the route checked. Replacing discards the resource's history, so it also needs MODIFY
          * and DELETE on [databaseName], both checked before anything is removed (REST-210, #1477).
@@ -104,6 +120,12 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             PathValidation.validatePathParam(resource, "resource")
         }
 
+        if (resource != null) {
+            // REST-216: an unsupported hash kind is refused before the database, the resource or
+            // the request body is touched; insertResource reads the validated value again.
+            requestedHashKind(ctx)
+        }
+
         if (resource == null) {
             // A database-only route creates the database without consuming a resource body.
             val dbFile = location.resolve(databaseName)
@@ -153,7 +175,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             resourceNames.add(fileName)
         }
 
-        val hashKind = HashType.valueOf((ctx.queryParam("hashType").getOrNull(0) ?: "NONE").uppercase())
+        val hashKind = requestedHashKind(ctx)
         val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
 
         val dbFile = location.resolve(databaseName)

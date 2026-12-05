@@ -41,8 +41,9 @@
   `allocationBudgetsRunWithoutATopTierCompiler` fails in the lane's former configuration and passes
   in the new one; the two budgets now assert every post-warm-up window at N and 2N, with
   unmeasured warm-up and same-helper allocation controls. Evidence below.
-- Lesson: attribute failing allocations with stacks before changing warm-up; follow the
-  loader-specific [CONV-306 measurement contract](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets).
+- Lesson: attribute failing allocations with stacks before changing warm-up; measure every
+  exact-zero budget on the one instrument of
+  [CONV-306](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets).
   See [Lessons](../LESSONS.md)
   (see the [fragment convention](../../changelog.d/README.md)).
 
@@ -189,6 +190,90 @@ were all rejected by its behavior assertions:
   the macOS query lane of its own pull request.
 - The 208 bytes that separate the CI figure from the local one were not attributed literal by
   literal.
-- Other exact-zero allocation suites are outside CONV-306's scope. Reviewing their exposure to
-  top-tier compile requests and adopting this approach is recommended; it is not a migration
-  obligation under this loader-specific requirement.
+- The macOS evidence for the repository-wide follow-up below is again the CI lanes of its own pull
+  request.
+
+## Follow-up: the rule for every exact-zero allocation budget
+
+The mechanism is not loader-specific, so CONV-306 now governs every exact-zero allocation budget in
+the repository, and all of them are measured on one instrument,
+[`ZeroAllocationBudget`](../../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudget.java).
+Fourteen suites were found by searching for the thread allocated-bytes counter and for assertions of
+exactly zero bytes; the fifteen suites CONV-306's inventory now lists are those plus the
+instrument's own. Budgets with a tolerance, a slope or an arm-to-arm comparison were left alone:
+they are not exact zeros, and their figures legitimately depend on what the top tier removes.
+
+Measuring every one of them without a top tier is not possible, and the search found why: four of
+them read megabytes in that lane, because the path's zero is a property of the compiled form.
+
+| Suite | Bytes in the no-top-tier lane, with the pre-change assertions | Why |
+|---|---|---|
+| `HOTLeafLookupAllocationTest` | 2.0 to 6.0 MB per 4,096-probe window, 7 of 8 cases failing | the lookup's `jdk.incubator.vector` operations are allocation-free only as top-tier intrinsics |
+| `HOTLeafCodecAllocationTest` | 1,245,184 bytes per window, all 4 cases failing | the same, through the leaf writer and the cached lookup |
+| `HOTCommitAllocationBudgetTest` | the three exact zeros hold; 5 of its bounded fold and publication budgets fail | those budgets count one owned graph per fold, which the top tier scalar-replaces |
+| `FrameReuseAllocationBudgetTest` | the exact zero holds; its two relative reuse budgets fail at 1,441,792 against 1,310,720 bytes | the handle allowance is what the top tier removes |
+
+So CONV-306 has two lanes. The default has no top tier. The second keeps one and drains it:
+background compilation is disabled, and the instrument now observes completed top-tier compilation
+of the workload entry followed by a whole warm-up round without further top-tier compilation.
+The earlier warm-up estimate used live tier thresholds, which HotSpot scales at startup. At
+`CompileThresholdScaling=0.05`, this shortened warm-up enough to admit non-intrinsified vector
+operations and later counter-wrapper compilation. Threshold arithmetic did not establish the
+compiled steady state; the new precondition fails closed under a fixed work cap instead.
+
+The allocation attribution also defines the scope of the zero: a cold `findEntry` call through
+`pextSearch` reaches three vector operations in `HOTLeafPage.simdEqualitySearchBytes`. With the
+lane's ordinary object headers, the fallback objects are:
+
+| Call site | Objects | Bytes |
+|---|---|---|
+| `ByteVector.broadcast` | species lambda (24), backing `byte[]` (48), `Byte256Vector` (24) | 96 |
+| `ByteVector.fromArray` | `Byte256Vector` (24), backing `byte[]` (48) | 72 |
+| `Byte256Vector.compare` | comparison lambda (16), `Byte256Mask` (24), backing `boolean[]` (48) | 88 |
+
+These eight objects total 256 bytes per fallback call. No recorded deoptimization named
+`findEntry`: the operations had not yet been intrinsified in that window. This is pre-existing
+incubator Vector API behavior, with no non-allocating fallback before the top tier. CONV-306
+specifies the compiled, steady-state hot path; cold execution is outside this requirement and
+this repair. No product implementation or codec comparison allowance was changed.
+
+The drained lane was checked against the same stress arm as the fix: with
+`-XX:CompileThresholdScaling=25`, where the old `HOTLeafLookupAllocationTest` design depended on the
+request falling before pass 11, the earlier threshold-derived instrument ran 367 warm-up rounds instead of 15 and all eight
+cases read zero in every window. This historical result did not establish the low-threshold
+precondition, which is why the instrument now observes compilation instead. `-XX:MaxVectorSize=16 -XX:-UseJVMCICompiler`, the narrow-vector
+fork's configuration, also reads zero in every window.
+
+The planted-allocation proof is now standing rather than one-off: the instrument's single-object
+control plants one escaping object in a whole 2N window of the suite's own measured helper, requires
+the counter to show it alone (16 bytes, 8 with compact headers), and requires the budget to reject
+it. Every suite runs that control on every run, and one minimal object is smaller than the one-byte
+array the earlier arms planted. The instrument also counts the plants, so a control that plants
+nothing, or twice, fails rather than passing on a figure of zero.
+
+### Mutation evidence for the instrument
+
+Everything this change adds is test code, and the PR mutation lane mutates only the production
+classes its target list names, so it has nothing to report on this diff. The instrument's earlier
+threshold-derived logic was mutated by hand instead, each mutant compiled over the suite's classes
+and the test run below rerun against it. The outcomes and survivor rationales are recorded below.
+The [observed-compilation repair](2026-12-drained-low-threshold-allocations.md#follow-up-observe-the-compiled-state-instead-of-estimating-it)
+supersedes the threshold calculations and their mutation dispositions (M3–M5), and owns the later
+mutation evidence.
+
+| # | Mutant | Verdict |
+|---|---|---|
+| M1 | `hasTopTierCompiler`: `stopAtLevel >= 4` becomes `> 4` | killed (`ZeroAllocationBudgetTest`, 1 failure) |
+| M2 | `hasTopTierCompiler`: an untiered JVM reports no top tier | killed (4 failures) |
+| M3 | the drained warm-up takes the smaller of the two tier thresholds | killed (`HOTLeafLookupAllocationTest` under `-Xbatch -XX:CompileThresholdScaling=25`, 1 failure) |
+| M4 | the drain safety factor becomes 1 | killed (same suite and flags, 2 failures) |
+| M5 | the warm-up round count floors instead of ceils | **survived**: at any threshold where one round would matter the `Math.max(1, …)` floor already returns 1, so the mutant can only ask for one round of 2N operations fewer than the demanded units, which the 3× safety factor covers |
+| M6 | the budget stops asserting the 2N window | killed (3 failures) |
+| M7 | every measured window is N, never 2N | killed (1 failure) |
+| M8 | a measured window may plant | **survived**: a plant allocates a whole object, so the window's own zero assertion fails anyway; the plant count only names the cause instead of reporting 16 unexplained bytes |
+| M9 | the single-object control may read any figure | killed (1 failure) by `aControlThatAllocatesMoreThanItsOneObjectIsRejected`, which states clause 5's isolation claim: a control that allocates beyond its one object is rejected |
+| M10 | the per-operation control need only not shrink | **survived**: the plant count is checked first, and every plant allocates the same object, so a control whose figure fails to scale has already failed its count |
+| M11 | a control need not plant exactly what it was asked for | **survived**: the single-object guards catch every wrong count that changes the figures; a workload that reaches this check alone would have to plant correctly in one control and not in another |
+
+The surviving plant/control guards (M8, M10 and M11) are kept: each states one property of clause 5
+or 3 and gives its precise failure message. Their recorded dispositions are in the table above.
