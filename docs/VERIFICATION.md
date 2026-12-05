@@ -47,6 +47,30 @@ check equal-width size independence and isolate the recovery work when widths di
 child counts retain `C=0`; value-only recorded histories and sufficient order evidence forbid
 sibling-order scans. These remain planned conformance tests, not runtime acceptance evidence.
 
+A child range is bounded by two side-qualified pairs, `startNodeKey`/`startNodeSide` and
+`lastChildKey`/`lastChildSide`. A moved key holds two aggregated child records, a ghost at its old
+position and an insert at its new one, so a bound given by key alone names neither of them: the
+cases assert the refusal, the two records selected separately, and that drilling the first group of
+such a sequence by key alone reproduces that group instead of making progress. Group and run
+records carry the matching `groupFirstSide`, `groupLastSide`, `runFirstSide` and `runLastSide`.
+
+The diff logic itself is in `sirix-core`, so the same behaviour is specified a second time at the
+public core serializer boundary, without HTTP:
+[CoreDiffReadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadConformanceTest.java),
+[CoreDiffReadWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadWorkTest.java)
+and
+[CoreDiffReadCancellationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadCancellationTest.java),
+each case marked with the requirements it verifies and gated by
+[CoreDiffReadFeature.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadFeature.java),
+the core counterpart of `DiffReadFeature.implemented()`. They bind the boundary by name, so they
+compile against a build without it and a case enabled without it fails naming the missing type
+rather than passing on nothing. Their oracles walk the stored nodes themselves and read no stored
+count. These are contract cases: the aggregated order and old side, the counts, the cap, the
+budget, the runs, the side-qualified ranges, the identical result of a composed and of a computed
+comparison, the purpose partition and direct-list reuse of REST-309 clause 3, and the cancellation
+bound of REST-310. The work and allocation *budgets* stay in the REST work-budget lane, which is
+where the bounds in resource size belong.
+
 The authoritative requirement-to-test inventory and conformance plan are in
 [REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope).
 For the separate REST-311 harness and its dedicated timing-slot setup, follow the
