@@ -25,7 +25,7 @@ class JsonCreate(
         if (dataOptions != null) {
             val database = openJsonDatabase(dataOptions.user)
 
-            createOrRemoveAndCreateResource(database)
+            createOrRemoveAndCreateResource(database, dataOptions.resourceName)
             val manager = database.beginResourceSession(dataOptions.resourceName)
             manager.use {
                 val wtx = manager.beginNodeTrx()
