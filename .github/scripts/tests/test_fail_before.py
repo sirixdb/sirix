@@ -38,6 +38,8 @@ if not test.exists():
     print('No tests found for given includes: ' + test_filter)
     sys.exit(1)
 lines = dict(line.split(': ', 1) for line in test.read_text().splitlines() if ': ' in line)
+if 'rewrite' in lines:  # a build that rewrites its own tracked test source, as golden-file tests do
+    test.write_text(test.read_text() + lines['rewrite'] + '\n')
 implementation = (directory / 'src/main/impl.txt').read_text()
 if 'needs' in lines and lines['needs'] not in implementation:
     print('compilation failed')
@@ -287,6 +289,7 @@ class CheckoutRestoreTest(ProofRepository):
     def test_a_detached_start_is_restored_detached_at_the_head(self):
         head = self.fix({'a.BugTest': 'expect: fixed\n'})
         self.repository.git('checkout', '-q', '--detach', head)
+        self.repository.git('branch', head, self.base)  # a branch named like the head commit
         status, output = self.prove((':core:test', 'a.BugTest'))
         self.assertEqual(0, status, output)
         self.assertEqual('HEAD', self.repository.git('rev-parse', '--abbrev-ref', 'HEAD'))
@@ -300,6 +303,23 @@ class CheckoutRestoreTest(ProofRepository):
         self.assertEqual('fix', self.repository.git('rev-parse', '--abbrev-ref', 'HEAD'))
         self.assertEqual(head, self.repository.head())
         self.assertEqual('', self.repository.git('status', '--porcelain'))
+
+    def test_a_build_that_rewrites_a_tracked_test_source_still_gets_the_head_back(self):
+        head = self.fix({'a.BugTest': 'expect: fixed\nrewrite: regenerated\n'})
+        status, output = self.prove((':core:test', 'a.BugTest'))
+        self.assertEqual(0, status, output)
+        self.assertEqual('fix', self.repository.git('rev-parse', '--abbrev-ref', 'HEAD'))
+        self.assertEqual(head, self.repository.head())
+        self.assertEqual('?? .github/', self.repository.git('status', '--porcelain'))
+
+    def test_the_base_arm_runs_at_the_merge_base_even_beside_a_branch_named_like_it(self):
+        head = self.fix({'a.BugTest': 'expect: fixed\n'})
+        self.repository.git('branch', self.base, head)
+        status, output = self.prove((':core:test', 'a.BugTest'))
+        self.assertEqual(0, status, output)
+        entry = self.entries()['a.BugTest']
+        self.assertEqual(('proven', self.base, 1), (entry['verdict'], entry['base'],
+                                                     entry['base_failed']))
 
     def test_the_restore_command_is_printed_before_the_tree_moves(self):
         self.fix({'a.BugTest': 'expect: fixed\n'})

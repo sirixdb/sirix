@@ -36,6 +36,7 @@ PROJECT_DIRECTORY = re.compile(
     r"""project\(\s*['"]:([a-z][a-z0-9-]*)['"]\s*\)\.projectDir\s*=\s*file\(\s*['"]([^'"]+)['"]\s*\)""")
 INCLUDE = re.compile(r"""include\(\s*['"]:([a-z][a-z0-9-]*)['"]\s*\)""")
 TEST_SOURCE = ('src', 'test')
+PEEL = '^{commit}'
 NO_RESULT = 'no-result'
 
 
@@ -205,18 +206,21 @@ def entry_for(test, head_commit, base_commit, head, base):
 
 
 def starting_point(root):
-    """The branch to return to, or the head commit when the checkout is detached."""
+    """The branch to return to, or the head commit when the checkout is detached. A commit is
+    peeled (`^{commit}`) so that a branch named like the commit ID is never checked out instead."""
     branch = subprocess.run(['git', '-C', str(root), 'symbolic-ref', '-q', '--short', 'HEAD'],
                             capture_output=True)
     name = branch.stdout.decode('utf-8').strip()
-    return name if branch.returncode == 0 and name else evidence_manifest.head_commit(root)
+    return name if branch.returncode == 0 and name else evidence_manifest.head_commit(root) + PEEL
 
 
 def apply_base(root, base, head, written, removed):
     """Set the working tree to the base with the head's test sources applied."""
-    evidence_manifest.git(root, 'checkout', '-q', '-f', '--detach', base)
+    # Peeled throughout: `git checkout` takes a branch whose name equals a commit ID before the
+    # commit.
+    evidence_manifest.git(root, 'checkout', '-q', '-f', '--detach', base + PEEL)
     if written:
-        evidence_manifest.git(root, 'checkout', '-q', head, '--', *written)
+        evidence_manifest.git(root, 'checkout', '-q', head + PEEL, '--', *written)
     if removed:
         evidence_manifest.git(root, 'rm', '-q', '-f', '--ignore-unmatch', '--', *removed)
 
