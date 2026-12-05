@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.lang.foreign.Arena;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -21,6 +22,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -128,6 +131,32 @@ final class ShardedPageCacheClockEvictionTest {
   }
 
   @Test
+  @DisplayName("MEM-202: a request for nothing does not wait for a running eviction")
+  void byteReliefOfNothingDoesNotWait() throws Exception {
+    final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(NO_CAP);
+    final CountDownLatch closing = new CountDownLatch(1);
+    final CountDownLatch mayClose = new CountDownLatch(1);
+    final ClockPage slow = new ClockPage(0, closing, mayClose);
+    cache.put(keyFor(0), slow);
+    slow.clearHot();
+
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      final Future<Long> evicting = executor.submit(() -> cache.evictBytesUnderPressure(PAGE_BYTES));
+      assertTrue(closing.await(10, TimeUnit.SECONDS), "the eviction is retiring its page");
+
+      assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertEquals(0L, cache.evictBytesUnderPressure(0L)));
+      assertFalse(evicting.isDone());
+
+      mayClose.countDown();
+      assertEquals(PAGE_BYTES, evicting.get(10, TimeUnit.SECONDS));
+    } finally {
+      mayClose.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
   @DisplayName("MEM-202: byte relief continues where the previous relief stopped")
   void byteReliefContinuesFromTheClockHand() {
     final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(NO_CAP);
@@ -209,6 +238,37 @@ final class ShardedPageCacheClockEvictionTest {
   }
 
   @Test
+  @DisplayName("MEM-202: a second chance lasts one visit of the hand")
+  void aSparedPageGoesOnTheNextVisit() {
+    // The clock order of three keys, taken from a cache that holds them all.
+    final ShardedPageCache<ClockPage> reference = new ShardedPageCache<>(NO_CAP);
+    fill(reference, 3);
+    final List<PageReference> clockOrder = new ArrayList<>(reference.asMap().keySet());
+    final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(NO_CAP);
+    final ClockPage spared = new ClockPage(clockOrder.get(0).getKey());
+    final ClockPage cold = new ClockPage(clockOrder.get(1).getKey());
+    cache.put(clockOrder.get(0), spared);
+    cache.put(clockOrder.get(1), cold);
+    cold.clearHot();
+
+    assertEquals(PAGE_BYTES, cache.evictBytesUnderPressure(PAGE_BYTES));
+    assertTrue(cold.isClosed(), "the hand passes the recently used page and takes the cold one");
+    assertFalse(spared.isClosed());
+
+    // A cold page behind the spared one: the hand comes round to the spared page first.
+    final ClockPage later = new ClockPage(clockOrder.get(2).getKey());
+    cache.put(clockOrder.get(2), later);
+    later.clearHot();
+    assertEquals(List.of(clockOrder.get(0), clockOrder.get(2)), new ArrayList<>(cache.asMap().keySet()),
+        "precondition: the spared page is ahead of the later one");
+
+    assertEquals(PAGE_BYTES, cache.evictBytesUnderPressure(PAGE_BYTES));
+
+    assertTrue(spared.isClosed(), "it was not used since the hand spared it");
+    assertFalse(later.isClosed());
+  }
+
+  @Test
   @DisplayName("MEM-108: pages that readers keep hot cannot starve the request")
   void byteReliefEvictsPagesThatAreHotOnEveryVisit() {
     final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(NO_CAP);
@@ -239,6 +299,42 @@ final class ShardedPageCacheClockEvictionTest {
 
     assertEquals(cap, cache.getCurrentWeightBytes(), "a full cache stays full");
     assertEquals(pages.length - 64, closed(pages));
+  }
+
+  @Test
+  @DisplayName("MEM-201: a cap is a maximum after every load")
+  void aLoadOverTheCapEvicts() {
+    final long cap = 4 * PAGE_BYTES;
+    final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(cap);
+    final ClockPage[] pages = new ClockPage[12];
+    for (int i = 0; i < pages.length; i++) {
+      pages[i] = new ClockPage(i);
+      final ClockPage loaded = pages[i];
+      assertSame(loaded, cache.getOrLoadAndGuard(keyFor(i), ignored -> loaded));
+      assertFalse(loaded.isClosed(), "the page a load hands out is guarded");
+      assertTrue(cache.getCurrentWeightBytes() <= cap, "over the cap after load " + i);
+      loaded.releaseGuard();
+    }
+
+    assertEquals(cap, cache.getCurrentWeightBytes());
+    assertEquals(pages.length - 4, closed(pages));
+  }
+
+  @Test
+  @DisplayName("MEM-201: a page whose retirement fails under a cap is still evicted and the failure is counted")
+  void aRetirementFailureUnderACapIsCounted() {
+    final long frameBytes = 64L * 1024L;
+    final ShardedPageCache<CacheablePage> cache = new ShardedPageCache<>(frameBytes);
+    FramePageStub.failingOnClose(1, frameBytes).cachedIn(cache);
+    final long failuresBefore = ShardedPageCache.evictionRetirementFailureCount();
+
+    // Guarded, so that the page whose retirement fails is the one that has to go.
+    final FramePageStub added = FramePageStub.ofFrame(2, frameBytes).guarded().cachedIn(cache);
+
+    assertEquals(failuresBefore + 1L, ShardedPageCache.evictionRetirementFailureCount());
+    assertEquals(1L, cache.size(), "the page that could not be retired is gone from the cache all the same");
+    assertFalse(added.isClosed());
+    added.releaseGuard();
   }
 
   @Test

@@ -14,6 +14,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
@@ -272,6 +274,60 @@ final class BufferManagerImplPressureTest {
 
     assertTrue(record.isClosed() && hotLeaf.isClosed() && fragment.isClosed() && hotFragment.isClosed());
     assertFalse(guardedRecord.isClosed());
+  }
+
+  private static int closed(final FramePageStub[] pages) {
+    int closed = 0;
+    for (final FramePageStub page : pages) {
+      if (page.isClosed()) {
+        closed++;
+      }
+    }
+    return closed;
+  }
+
+  private FramePageStub[] fill(final ShardedPageCache<CacheablePage> cache, final int firstKey, final int count) {
+    final FramePageStub[] pages = new FramePageStub[count];
+    for (int i = 0; i < count; i++) {
+      pages[i] = FramePageStub.ofFrame(firstKey + i, SIXTY_FOUR_KIB).cachedIn(cache);
+    }
+    return pages;
+  }
+
+  @ParameterizedTest
+  @CsvSource({"1,32", "2097151,32", "2097152,32", "2097153,64"})
+  @DisplayName("MEM-202: relief stops at the shortfall rounded up to whole batches, across the tiers")
+  void byteReliefStopsAtTheShortfallRoundedUpToABatch(final long shortfall, final int framesOwed) {
+    // Eight record pages cannot cover a batch of 32 frames: the HOT leaves give the rest and no more.
+    final FramePageStub[] records = fill(recordPages, 1_000, 8);
+    final FramePageStub[] leaves = fill(hotLeaves, 2_000, 80);
+    final FramePageStub[] recordFragments = fill(fragments, 3_000, 8);
+    final FramePageStub[] nativeFragments = fill(hotFragments, 4_000, 8);
+
+    fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.BYTES, shortfall);
+
+    assertEquals(8, closed(records), "every unguarded record page goes first");
+    assertEquals(framesOwed - 8, closed(leaves), "the HOT leaves give what the record pages could not");
+    assertEquals(0, closed(recordFragments), "the fragments are asked for nothing");
+    assertEquals(0, closed(nativeFragments));
+  }
+
+  @Test
+  @DisplayName("MEM-202: the fragment caches together give what the earlier tiers left, each its share by weight")
+  void theFragmentTierGivesExactlyWhatIsLeft() {
+    // Sixteen frames come from the two leading tiers; of the sixteen left, the record fragments
+    // hold three quarters of the tier's weight and owe twelve, the native HOT fragments four.
+    final FramePageStub[] records = fill(recordPages, 1_000, 8);
+    final FramePageStub[] leaves = fill(hotLeaves, 2_000, 8);
+    final FramePageStub[] recordFragments = fill(fragments, 3_000, 48);
+    final FramePageStub[] nativeFragments = fill(hotFragments, 4_000, 16);
+
+    fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.BYTES, 1L);
+
+    assertEquals(8, closed(records));
+    assertEquals(8, closed(leaves));
+    assertEquals(12, closed(recordFragments));
+    assertEquals(4, closed(nativeFragments));
   }
 
   @Test

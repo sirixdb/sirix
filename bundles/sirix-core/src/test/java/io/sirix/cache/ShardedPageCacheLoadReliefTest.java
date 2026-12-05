@@ -174,10 +174,11 @@ final class ShardedPageCacheLoadReliefTest {
       assertTrue(firstLoadRunning.await(WAIT_SECONDS, TimeUnit.SECONDS));
       second.start();
       final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-      while (second.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+      // Parked on the key's load lock.
+      while (second.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
         Thread.onSpinWait();
       }
-      assertEquals(Thread.State.BLOCKED, second.getState(), "the second thread waits for the running load");
+      assertEquals(Thread.State.WAITING, second.getState(), "the second thread waits for the running load");
     } finally {
       finishFirstLoad.countDown();
     }

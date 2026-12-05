@@ -10,6 +10,6 @@ section: Changed
   `sirix.cache.recordPage` and `sirix.cache.recordPageFragment` are now optional maximum caps,
   unset by default; a set `sirix.cache.recordPage` also caps the HOT caches at a quarter of it, as
   before. A cap is a hard maximum: a cache no longer drifts up to 10% over it. The
-  `sirix_*_cache_max_bytes` gauges report `0` for a cache without a cap, and the startup log says
-  `no cap (shares the allocator's frame budget)`
+  `sirix_*_cache_max_bytes` gauges report `0` for a cache without a cap, and so does the startup
+  log's line of frame cache caps
   ([MEM step 2](spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)).

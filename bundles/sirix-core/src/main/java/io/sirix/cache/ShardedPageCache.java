@@ -55,14 +55,14 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private final ReentrantLock evictionLock = new ReentrantLock();
   private final ReentrantReadWriteLock lifecycleLock = new ReentrantReadWriteLock();
   /**
-   * Monitors that make {@link #getOrLoadAndGuard} load a key once, striped by key. A load reads
-   * storage and allocates frames, and a refused allocation is relieved by evicting from the caches,
-   * this one included, on the loading thread. The load therefore runs under one of these monitors and
-   * never inside {@code map.compute}: a compute function may not update another mapping of its map,
-   * and an eviction holding {@link #evictionLock} may be waiting for the bin that compute locks.
-   * Enough stripes that loads of different keys rarely wait for each other's read.
+   * Locks that make {@link #getOrLoadAndGuard} load a key once, striped by key. A load reads storage
+   * and allocates frames, and a refused allocation is relieved by evicting from the caches, this one
+   * included, on the loading thread. The load therefore runs under one of these locks and never
+   * inside {@code map.compute}: a compute function may not update another mapping of its map, and an
+   * eviction holding {@link #evictionLock} may be waiting for the bin that compute locks. Enough
+   * stripes that loads of different keys rarely wait for each other's read.
    */
-  private final Object[] loadLocks = newLoadLocks();
+  private final ReentrantLock[] loadLocks = newLoadLocks();
   private final Shard<V> shard;
   /** Preallocated callback + state guarded by evictionLock for allocation-free exact removal. */
   private final BiFunction<PageReference, V, V> conditionalRemovalFunction;
@@ -844,55 +844,22 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       return existing;
     }
 
-    final V page;
-    synchronized (loadLockOf(key)) {
-      // Whoever held this key's load lock before may have published the page.
-      existing = map.get(key);
-      if (existing != null && existing.acquireGuard()) {
-        existing.markAccessed();
-        CACHE_HITS.increment();
-        return existing;
+    final ReentrantLock loadLock = loadLocks[key.hashCode() & (LOAD_LOCKS - 1)];
+    if (!loadLock.isHeldByCurrentThread()) {
+      // One load per key at a time. Whoever waited here starts over under the lock: the load it
+      // waited for may have published the page.
+      loadLock.lock();
+      try {
+        return getOrLoadAndGuard(key, loader);
+      } finally {
+        loadLock.unlock();
       }
-      final GuardedLoadState<V> loadState = new GuardedLoadState<>();
-      loadState.loaded = loader.apply(key);
-      page = publishLoadedAndGuard(key, loadState);
     }
-    try {
-      evictIfOverBudget();
-      return page;
-    } catch (final RuntimeException | Error enforcementFailure) {
-      if (page != null) {
-        try {
-          page.releaseGuard();
-        } catch (final RuntimeException | Error guardReleaseFailure) {
-          addSuppressedSafely(enforcementFailure, guardReleaseFailure);
-        }
-      }
-      throw enforcementFailure;
-    }
-  }
 
-  private static Object[] newLoadLocks() {
-    final Object[] locks = new Object[LOAD_LOCKS];
-    for (int i = 0; i < locks.length; i++) {
-      locks[i] = new Object();
-    }
-    return locks;
-  }
-
-  private Object loadLockOf(final PageReference key) {
-    final int hash = key.hashCode();
-    return loadLocks[(hash ^ (hash >>> 16)) & (LOAD_LOCKS - 1)];
-  }
-
-  /**
-   * Publish the page a load produced and hand it out guarded, or hand out the live mapping that was
-   * published while the load ran. The loaded page is then retired here: its loader's caller cannot
-   * know that it lost.
-   */
-  private V publishLoadedAndGuard(final PageReference key, final GuardedLoadState<V> loadState) {
+    final GuardedLoadState<V> loadState = new GuardedLoadState<>();
     final RetirementFailures failures = loadState;
     final V page;
+    loadState.loaded = loader.apply(key);
     lifecycleLock.readLock().lock();
     try {
       try {
@@ -979,7 +946,27 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     } finally {
       lifecycleLock.readLock().unlock();
     }
-    return page;
+    try {
+      evictIfOverBudget();
+      return page;
+    } catch (final RuntimeException | Error enforcementFailure) {
+      if (page != null) {
+        try {
+          page.releaseGuard();
+        } catch (final RuntimeException | Error guardReleaseFailure) {
+          addSuppressedSafely(enforcementFailure, guardReleaseFailure);
+        }
+      }
+      throw enforcementFailure;
+    }
+  }
+
+  private static ReentrantLock[] newLoadLocks() {
+    final ReentrantLock[] locks = new ReentrantLock[LOAD_LOCKS];
+    for (int i = 0; i < locks.length; i++) {
+      locks[i] = new ReentrantLock();
+    }
+    return locks;
   }
 
   /** Complete deferred old-page ownership transfer only after CHM published the guarded candidate. */
@@ -999,14 +986,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private void cleanupFailedGuardedLoad(PageReference key, GuardedLoadState<V> state, Throwable primaryFailure) {
     final V candidate = state.candidate;
     if (candidate == null) {
-      if (!state.loadedOffered && state.loaded != null && map.get(key) != state.loaded) {
-        // The map failed before it looked at the loaded page, which nothing else owns.
-        try {
-          state.loaded.retire();
-        } catch (final RuntimeException | Error retirementFailure) {
-          addSuppressedSafely(primaryFailure, retirementFailure);
-        }
-      }
       return;
     }
 
@@ -1396,36 +1375,49 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     if (maxWeightBytes <= 0) {
       return;
     }
-    long excess;
-    while ((excess = currentWeightBytes.get() - maxWeightBytes) > 0) {
-      // 10% over the cap matches the retry budget we allow the allocator before it bubbles OOM —
-      // eviction must finish before that fires.
-      final boolean severe = excess > maxWeightBytes / 10;
-      if (severe) {
-        evictionLock.lock();
-      } else if (!evictionLock.tryLock()) {
-        return; // The thread holding the lock evicts down to the cap.
-      }
-      final boolean evicted;
-      final Throwable failure;
-      try {
-        evictInClockOrder(Long.MAX_VALUE, maxWeightBytes, severe);
-        evicted = clockEvicted;
-        failure = clockFailures.take();
-
-        // If we still exceed budget and diagnostics enabled, log a small sample of guarded pages.
-        if (DEBUG_MEMORY_LEAKS && currentWeightBytes.get() > maxWeightBytes && LOGGER.isWarnEnabled()) {
-          logGuardedPagesSample();
-        }
-      } finally {
-        evictionLock.unlock();
-      }
-      logEvictionRetirementFailure("evictIfOverBudget", failure);
-      if (!evicted) {
-        return; // What is left is guarded.
-      }
+    while (evictOverTheCap()) {
       // A put that found the lock taken left its excess behind: look again.
     }
+  }
+
+  /**
+   * One round of {@link #evictIfOverBudget}.
+   *
+   * @return whether a page was evicted; when none was, what is left is guarded, or another thread is
+   *         evicting down to the cap
+   */
+  private boolean evictOverTheCap() {
+    final long currentWeight = currentWeightBytes.get();
+    if (currentWeight <= maxWeightBytes) {
+      return false;
+    }
+
+    // 10% over-budget threshold matches the retry budget we allow the allocator
+    // before it bubbles OOM — eviction must finish before that fires.
+    final boolean severe = currentWeight > (maxWeightBytes + maxWeightBytes / 10);
+
+    if (severe) {
+      evictionLock.lock();
+    } else if (!evictionLock.tryLock()) {
+      return false; // The thread holding the lock evicts down to the cap.
+    }
+
+    final boolean evicted;
+    final Throwable failure;
+    try {
+      evictInClockOrder(Long.MAX_VALUE, maxWeightBytes, severe);
+      evicted = clockEvicted;
+      failure = clockFailures.take();
+
+      // If we still exceed budget and diagnostics enabled, log a small sample of guarded pages.
+      if (DEBUG_MEMORY_LEAKS && currentWeightBytes.get() > maxWeightBytes && LOGGER.isWarnEnabled()) {
+        logGuardedPagesSample();
+      }
+    } finally {
+      evictionLock.unlock();
+    }
+    logEvictionRetirementFailure("evictIfOverBudget", failure);
+    return evicted;
   }
 
   /**

@@ -81,15 +81,10 @@ final class ConfigurationStartupTest {
           events.list.stream().anyMatch(event -> event.getFormattedMessage().equals("  - PageCache: 7 entries")));
       assertTrue(
           events.list.stream()
-                     .anyMatch(
-                         event -> event.getFormattedMessage()
-                                       .equals("  - RecordPageCache: no cap (shares the allocator's frame budget)")));
-      assertTrue(
-          events.list.stream()
-                     .anyMatch(
-                         event -> event.getFormattedMessage()
-                                       .equals(
-                                           "  - RecordPageFragmentCache: no cap (shares the allocator's frame budget)")));
+                     .anyMatch(event -> event.getFormattedMessage()
+                                             .equals("  - Frame cache caps in bytes (0: none): RecordPageCache 0, "
+                                                 + "RecordPageFragmentCache 0, HOTLeafPageCache 0, "
+                                                 + "native HOTLeafFragmentCache 0")));
       try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(first)) {
         assertTrue(
             Databases.createJsonDatabase(new DatabaseConfiguration(second).setMaxSegmentAllocationSize(256L << 20)));

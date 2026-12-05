@@ -27,8 +27,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code NullPointerException: "page" is null} (PageLayout access to a closed page's segment) and
  * {@code AssertionError: Type not known} (value parse through a recycled frame).
  *
- * <p>The record-page cache is shrunk so eviction churns constantly, maximizing the window in
- * which a page can be freed out from under a reader whose guard accounting went wrong. Run with
+ * <p>
+ * The record-page cache is shrunk so eviction churns constantly, maximizing the window in which a
+ * page can be freed out from under a reader whose guard accounting went wrong. Run with
  * {@code -Dsirix.debug.memory.leaks=true} (set in the static initializer below) so a reader that
  * observes a freed page logs the closing thread's stack trace.
  */
@@ -80,13 +81,20 @@ public final class MixedReadWriteUafStressTest {
       if (i > 0) {
         sb.append(',');
       }
-      sb.append("{\"a\":").append(i).append(",\"b\":\"v").append(i).append("\",\"c\":").append((i & 1) == 0).append('}');
+      sb.append("{\"a\":")
+        .append(i)
+        .append(",\"b\":\"v")
+        .append(i)
+        .append("\",\"c\":")
+        .append((i & 1) == 0)
+        .append('}');
     }
     sb.append(']');
 
-    try (final Database<JsonResourceSession> database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
+    try (final Database<JsonResourceSession> database =
+        JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
       try (final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
-           final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(sb.toString()));
       }
 

@@ -35,18 +35,18 @@
   nothing that can allocate runs inside a cache map's compute, and a callback that any allocation
   can trigger is tested from inside the deepest lock an allocating caller holds.
 
-The fix moves the load out of the map. `getOrLoadAndGuard` takes a monitor chosen by the key's hash
+The fix moves the load out of the map. `getOrLoadAndGuard` takes a lock chosen by the key's hash
 from 4,096 stripes, looks the key up again, runs the loader, and only then publishes the page with
 `compute`, whose function no longer reads or allocates anything. A key is still loaded by one thread
 at a time, and the other threads still take the page that thread published. Eviction takes no load
-monitor, and no compute function takes the eviction lock or a load monitor, so the order is always
-load monitor, eviction lock, bin lock.
+lock, and no compute function takes the eviction lock or a load lock, so the order is always load
+lock, eviction lock, bin lock.
 
 One behaviour is new. A page published under the same key by another path while the loader ran now
 wins, and the cache retires the loaded page unless it is the published instance; inside `compute`
 that interleaving could not happen. `aPagePublishedDuringTheLoadWins` and
 `aLoadedPagePublishedDuringItsLoadStaysOpen` specify both outcomes, `aKeyIsLoadedOnce` the single
-load, and `aFailedLoadLeavesNothingBehind` that a failed load releases its monitor.
+load, and `aFailedLoadLeavesNothingBehind` that a failed load releases its lock.
 
 `ShardedPageCache.get(key, mappingFunction)` still runs its function inside `compute`. No frame cache
 is read through it, and its documentation now forbids a function that allocates frames.

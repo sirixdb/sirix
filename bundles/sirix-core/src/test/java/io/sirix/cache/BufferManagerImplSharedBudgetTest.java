@@ -44,8 +44,9 @@ final class BufferManagerImplSharedBudgetTest {
     FrameSlotAllocator.setPressureListener(previousListener);
   }
 
-  private BufferManagerImpl shared(final long recordPageSizingBytes, final Map<String, String> properties) {
-    return new BufferManagerImpl(PAGE_CACHE_BYTES, recordPageSizingBytes, 4, properties::get, heap);
+  /** The manager of an allocator budget of which {@code recordPageShare} is half. */
+  private BufferManagerImpl shared(final long recordPageShare, final Map<String, String> properties) {
+    return new BufferManagerImpl(PAGE_CACHE_BYTES, 2 * recordPageShare, 4, properties::get, heap);
   }
 
   private BufferManagerImpl explicit(final long recordPageBytes, final long fragmentBytes) {
@@ -70,6 +71,23 @@ final class BufferManagerImplSharedBudgetTest {
         assertEquals(compactImages, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
             "compact images are heap-only");
       }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {64L << 20, 128L << 20, 1L << 30, 16L << 30})
+  @DisplayName("MEM-201: a manager for a frame budget keeps the heap-only bounds of that budget's allocator")
+  void aManagerForAFrameBudgetKeepsTheHeapOnlyBounds(final long allocatorBudget) {
+    // At the default reserves the frame budget is the allocator budget less an eighth and a sixteenth.
+    final long frameBudget = allocatorBudget - allocatorBudget / 8 - allocatorBudget / 16;
+    try (BufferManagerImpl before = explicit(allocatorBudget / 2, 1L << 20);
+        BufferManagerImpl manager = new BufferManagerImpl(frameBudget, ignored -> null, heap)) {
+      assertEquals(0L, manager.getRecordPageCacheMaxWeightBytes());
+      assertEquals(before.getHOTMiniPageCacheMaxWeightBytes(), manager.getHOTMiniPageCacheMaxWeightBytes());
+      assertEquals(before.getProjectionBlobCache().getMaxWeightBytes(),
+          manager.getProjectionBlobCache().getMaxWeightBytes());
+      assertEquals(before.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
+          manager.getHeapHOTLeafFragmentCacheMaxWeightBytes());
     }
   }
 
