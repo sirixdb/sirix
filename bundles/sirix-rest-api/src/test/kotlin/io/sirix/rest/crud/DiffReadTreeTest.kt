@@ -65,15 +65,30 @@ internal class DiffReadTreeTest : DiffReadFixture() {
                 records[idx].meta.assertFields("collapsed" to true, "descs" to if (exact) 2 else 0,
                     "mods" to if (exact) 2 else 0, "exact" to exact)
             }
-            val range = read("&startNodeKey=${old[1]}&lastChildKey=${added[1]}")
-            range.diff.assertFields("childRange" to JsonObject().put("firstChildKey", old[1]).put("lastChildKey", added[1]),
+            val range = read(drill(old[1], "old", added[1], "new"))
+            range.diff.assertFields("childRange" to childRange(old[1], "old", added[1], "new"),
                 "totalChanges" to 2, "totalChangeCounts" to counts(r = 2))
             assertEquals(records.subList(1, 5), range.children)
             range.meta.assertFields("change" to "unchanged", "changes" to 2, "size" to 3, "oldSize" to 3,
                 "mods" to 4, "descs" to 4, "childCount" to 6)
-            for ((first, last) in listOf(added[0] to added[1], old[1] to old[2], old[5] to old[0], rootKey to old[0])) {
-                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1&startNodeKey=$first&lastChildKey=$last").statusCode())
-            }
+            val invalid = listOf(
+                // A replacement divided at its new and at its old side.
+                drill(added[0], "new", added[1], "new"), drill(old[1], "old", old[2], "old"),
+                // Reversed bounds, and a key that is not a child of the scope root.
+                drill(old[5], "new", old[0], "new"), drill(rootKey, "new", old[0], "new"),
+                // A retained child has no old-side record, and a ghost none on the new side.
+                drill(old[0], "old", old[5], "new"), drill(old[0], "new", old[5], "old"),
+                drill(old[1], "new", added[1], "new"),
+                // Each bound needs its own side: no key-only bound and no inferred or invalid side.
+                "&startNodeKey=${old[0]}&lastChildKey=${old[5]}",
+                "&startNodeKey=${old[0]}&startNodeSide=new&lastChildKey=${old[5]}",
+                "&startNodeKey=${old[0]}&lastChildKey=${old[5]}&lastChildSide=new",
+                "&startNodeSide=new&lastChildKey=${old[5]}&lastChildSide=new",
+                "&startNodeKey=${old[0]}&startNodeSide=new&lastChildSide=new",
+                "&startNodeKey=${old[0]}&startNodeSide=both&lastChildKey=${old[5]}&lastChildSide=new",
+                "&startNodeKey=${old[0]}&startNodeSide=new&lastChildKey=${old[5]}&lastChildSide=")
+            for (query in invalid)
+                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1$query").statusCode(), query)
             assertEquals(root, read("&nodeId=0"))
             for ((key, side) in listOf(old[1] to "old", added[0] to "new")) {
                 val scoped = read("&nodeId=$key&rootSide=$side")
@@ -138,8 +153,21 @@ internal class DiffReadTreeTest : DiffReadFixture() {
             assertEquals(listOf("deleted", "unchanged", "inserted"), root.children.map { it.meta.getString("change") })
             root.diff.assertFields("totalChangeCounts" to counts(i = 1, d = 1))
             assertFalse(root.children.first().meta.containsKey("oldLeftSiblingKey"))
-            val range = read("&startNodeKey=$a&lastChildKey=$a")
-            assertEquals(root.children, range.children)
+            // One key, two records: the sides select the ghost, the insert, or the whole span.
+            val span = read(drill(a, "old", a, "new"))
+            assertEquals(root.children, span.children)
+            span.diff.assertFields("childRange" to childRange(a, "old", a, "new"), "totalChanges" to 2,
+                "totalChangeCounts" to counts(i = 1, d = 1))
+            for ((side, change) in listOf("old" to "deleted", "new" to "inserted")) {
+                val single = read(drill(a, side, a, side))
+                assertEquals(listOf(a), single.children.map { it.key })
+                single.children.single().meta.assertFields("change" to change)
+                single.diff.assertFields("childRange" to childRange(a, side, a, side), "totalChanges" to 1,
+                    "totalChangeCounts" to if (side == "old") counts(d = 1) else counts(i = 1))
+            }
+            // The inserted record follows the ghost, and a key alone names neither of them.
+            for (query in listOf(drill(a, "new", a, "old"), "&startNodeKey=$a&lastChildKey=$a"))
+                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1$query").statusCode(), query)
         }
     }
 
@@ -162,9 +190,16 @@ internal class DiffReadTreeTest : DiffReadFixture() {
                 for (child in root.children) child.meta.assertFields("change" to change, "changes" to 0, "kind" to "node")
                 val first = root.children[3].key
                 val last = root.children[5].key
-                val range = read("&nodeId=$array&rootSide=$side&startNodeKey=$first&lastChildKey=$last", old, old + 1)
+                // Inherited children are read from the scope root's own revision, which is their side.
+                val scope = "&nodeId=$array&rootSide=$side"
+                val range = read(scope + drill(first, side, last, side), old, old + 1)
                 assertEquals(root.children.subList(3, 6), range.children)
-                range.diff.assertFields("totalChanges" to 0)
+                range.diff.assertFields("totalChanges" to 0,
+                    "childRange" to childRange(first, side, last, side))
+                val other = if (side == "old") "new" else "old"
+                for (query in listOf(drill(first, other, last, other), "&startNodeKey=$first&lastChildKey=$last"))
+                    assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=$old&revision=${old + 1}$scope$query")
+                        .statusCode(), query)
             }
         }
     }

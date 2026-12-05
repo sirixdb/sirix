@@ -52,6 +52,40 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             assertTrue(work.positionsByPurpose.getValue(purpose).keys.none { it in keys }, "$purpose below collapse")
     }
 
+    /**
+     * REST-309 clause 3 on each required direct list separately: a side whose whole length other
+     * work already obtained contributes nothing to C, and a side that still needs its own
+     * count-only traversal pays at most that side's own length. Only the revision each positioning
+     * names tells the two lists of an equal-width pair apart.
+     */
+    private fun Sample.assertPerSideRecovery(old: Endpoint, new: Endpoint, parent: Long,
+                                             oldRevision: Int, newRevision: Int) {
+        assertTrue(work.positionsByRevisionAndPurpose.keys.all { it == oldRevision || it == newRevision },
+            "a record read positions a cursor on one of the two compared revisions, " +
+                "was ${work.positionsByRevisionAndPurpose.keys}")
+        for ((revision, list) in listOf(oldRevision to old.lists.getValue(parent),
+            newRevision to new.lists.getValue(parent))) {
+            val side = work.positionsByRevisionAndPurpose[revision].orEmpty()
+            val recovered = list.sumOf { side[ReadPurpose.CHILD_COUNT_RECOVERY].orEmpty().getOrDefault(it, 0L) }
+            val obtained = list.isNotEmpty() && list.all { key ->
+                side.any { (purpose, positions) -> purpose != ReadPurpose.CHILD_COUNT_RECOVERY && key in positions }
+            }
+            if (obtained)
+                assertEquals(0L, recovered, "REST-309 clause 3: revision $revision must reuse the length it obtained")
+            else
+                assertTrue(recovered <= list.size,
+                    "REST-309 clause 3: revision $revision recovery positions=$recovered limit=${list.size}")
+        }
+    }
+
+    private fun Sample.assertRecovery(oldDirect: List<Long>, newDirect: List<Long>) {
+        val recovery = work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY)
+        val recovered = (oldDirect + newDirect).toSet().sumOf { recovery.getOrDefault(it, 0L) }
+        val limit = oldDirect.size.toLong() + newDirect.size
+        assertTrue(recovered <= limit,
+            "REST-309 clause 3: aggregate recovery positions=$recovered limit=$limit")
+    }
+
     private val config = JsonObject().put("diffAccumulationMaxOperations", 99)
 
     /** Endpoint oracle: enumerate physical links outside the measured HTTP request, never stored counts. */
@@ -182,7 +216,16 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             val deepKeys = before.below(branch) + after.below(branch)
                             sample.assertNoRenderingReads(deepKeys)
                             val recovery = sample.work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY)
-                            if (!storedChildren) assertTrue(recovery.keys.any { it in before.lists.getValue(branch) })
+                            val direct = (before.lists.getValue(branch) + after.lists.getValue(branch)).toSet()
+                            sample.assertPerSideRecovery(before, after, branch, 1, newRevision)
+                            if (!storedChildren && (source != "computed" || prunable)) {
+                                // Positive control. Without the insert nothing below the collapsed branch is
+                                // classified, so both widths are unknown and need their own recovery reads.
+                                if (!inserted)
+                                    assertTrue(recovery.keys.any { it in before.lists.getValue(branch) },
+                                        "a width no other purpose obtained needs dedicated recovery")
+                                sample.assertRecovery(before.lists.getValue(branch), after.lists.getValue(branch))
+                            }
                             val orderParents = if (inserted && !DiffReadObservation.binding().hasSiblingOrderEvidence(
                                 databasePath, name, 1, newRevision, branch)) setOf(branch) else emptySet()
                             val p = listWork(orderParents, before, after)
@@ -192,9 +235,12 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                                 if (inserted) 2 else 1, if (inserted) 2 else 1, listWork(paths, before, after), p, c,
                                 before.below(before.root).size + 1, after.below(after.root).size + 1, prunable)
                             sample.assertFiles(1, newRevision, source)
-                            if (!inserted && (source != "computed" || prunable)) {
-                                val direct = if (storedChildren) emptySet() else before.lists.getValue(branch).toSet()
-                                assertTrue(sample.work.positions.keys.none { it in deepKeys - direct })
+                            if (source != "computed" || prunable) {
+                                // The insert is classified on the branch's own child lists; neither that
+                                // comparison nor a width recovery may descend below them.
+                                val allowed = if (inserted || !storedChildren) direct else emptySet()
+                                assertTrue(sample.work.positions.keys.none { it in deepKeys - allowed },
+                                    "only the required direct lists of the collapsed branch may be read")
                             }
                             samples.add(sample); allowances.add(c); pruning.add(prunable)
                         }
@@ -443,7 +489,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             assertEquals(expected, work.fileReads)
                         }
                         assertTrue(work.fileReads.values.all { it <= 1 })
-                        val range = measure("$base&startNodeKey=$bound&lastChildKey=$bound", source)
+                        val range = measure(base + drill(bound, "new", bound, "new"), source)
                         if (source == "computed")
                             assertTrue(range.work.positions.none { it.key in hiddenKeys && it.value > 0 })
                         assertEquals(2, range.records)
@@ -537,6 +583,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             for ((index, group) in root.children.take(2).withIndex()) {
                                 group.meta.assertFields("kind" to "group", "collapsed" to true, "groupedChanges" to 3,
                                     "changeCounts" to counts(u = 3), "groupFirst" to branchKeys.elementAt(index * 3),
+                                    "groupFirstSide" to "new", "groupLastSide" to "new",
                                     "groupLast" to branchKeys.elementAt(index * 3 + 2),
                                     "size" to if (withCounts) 3 * (width + 3) else 3,
                                     "mods" to if (withCounts) 3 else 0)

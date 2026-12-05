@@ -142,8 +142,8 @@ internal class DiffReadSourceTest : DiffReadFixture() {
                 probes.add("$base&diffAgainst=${revision - 1}&nodeId=$oldKey&rootSide=old")
                 probes.add("$base&diffAgainst=1&nodeId=$first")
                 probes.add("$base&diffAgainst=1&changeBudget=4&runMin=0&maxLevel=2")
-                // Selecting a move by its duplicated key intentionally exercises the first/last tie rule.
-                probes.add("$base&diffAgainst=${revision - 1}&startNodeKey=$first&lastChildKey=$last")
+                // Both bounds are read from the new revision, so both carry the new side (REST-307).
+                probes.add("$base&diffAgainst=${revision - 1}" + drill(first, "new", last, "new"))
             }
         }
         val fast = mutableListOf<ByteArray>()

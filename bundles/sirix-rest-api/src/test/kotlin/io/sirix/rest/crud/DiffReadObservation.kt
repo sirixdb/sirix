@@ -38,7 +38,8 @@ internal interface DiffReadObservation {
     }
 
     /**
-     * File keys are file names. Positionings include both revisions and unsuccessful seeks.
+     * File keys are file names. Positionings include both revisions and unsuccessful seeks, and
+     * each attributed one names the revision whose record it positioned a cursor on.
      * CHILD_COUNT_RECOVERY includes direct-child positions and parent restoration only; it must
      * never include descendant-size work. SIBLING_ORDER includes positions solely to compare a
      * parent's direct child lists, including ancestor parents outside a primitive request's scope.
@@ -49,7 +50,7 @@ internal interface DiffReadObservation {
     data class Counters(
         val recordReads: Long,
         val positions: Map<Long, Long>,
-        val positionsByPurpose: Map<ReadPurpose, Map<Long, Long>>,
+        val positionsByRevisionAndPurpose: Map<Int, Map<ReadPurpose, Map<Long, Long>>>,
         val fileReads: Map<String, Int>,
         val readsPerAbsentOperation: List<Int>,
         val diffNodesVisited: Long,
@@ -58,7 +59,17 @@ internal interface DiffReadObservation {
         val filesWritten: Long,
         val comparisonStarted: Boolean,
         val httpClose: AtClose?
-    )
+    ) {
+        /** The same positionings summed over both revisions, for claims that need no side. */
+        val positionsByPurpose: Map<ReadPurpose, Map<Long, Long>>
+            get() = ReadPurpose.entries.associateWith { purpose ->
+                val merged = mutableMapOf<Long, Long>()
+                for (side in positionsByRevisionAndPurpose.values)
+                    for ((key, count) in side[purpose].orEmpty())
+                        merged[key] = merged.getOrDefault(key, 0L) + count
+                merged
+            }
+    }
 
     /** Captured by the binding at the server's HTTP close event, before waking the test thread. */
     data class AtClose(val recordReads: Long, val filesRead: Int)
