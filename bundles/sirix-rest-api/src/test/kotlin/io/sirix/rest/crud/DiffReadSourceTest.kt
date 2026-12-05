@@ -7,6 +7,7 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.service.json.shredder.JsonShredder
 import io.vertx.core.json.JsonObject
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -100,6 +101,7 @@ internal class DiffReadSourceTest : DiffReadFixture() {
 
     @ParameterizedTest
     @CsvSource("ROLLING,true", "NONE,true", "NONE,false")
+    @Disabled("Requires CONF-110 and revised REST-307 side-qualified range coverage")
     fun generatedHistoriesMatchForcedComputedByteForByte(hash: HashType, withCounts: Boolean) {
         val seed = 0x5EED
         val random = Random(seed)

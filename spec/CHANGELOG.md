@@ -18,7 +18,7 @@
   update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
 
 - Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
-  (all requirements are proposed, and no product behaviour changes with this entry):
+  (see the REST chapter for current implementation and conformance status):
   - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
     the existing read with full metadata, its refusals, the `diff` member and the unchanged flat
     `/diff`.
@@ -34,7 +34,8 @@
     `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
     `nodeId` with `rootSide` (expanding a previously collapsed scope root recomputes the
     shape-dependent lower bounds but preserves classification and change counts), and child
-    ranges through `startNodeKey` and `lastChildKey`.
+    ranges through side-qualified `startNodeKey`/`startNodeSide` and
+    `lastChildKey`/`lastChildSide` (moved keys remain individually drillable).
   - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): recorded, accumulated
     and computed sources with byte-identical responses, named by the `Sirix-Diff-Source` header;
     the equivalence matrix covers the three configurations allowed by CONF-110, and pruning
@@ -42,7 +43,9 @@
   - [REST-309 to REST-311](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
     work, response-size and allocation budgets (computed pruning bounds require sufficient evidence;
     work bounds include emitted records, necessary direct sibling-order comparisons and recovery
-    of omitted immediate-child counts; classification reads are allowed below capped or collapsed
+    of omitted immediate-child counts (reuse complete lengths already obtained during
+    classification or necessary sibling-order comparison, with each positioning attributed once);
+    classification reads are allowed below capped or collapsed
     records but traversal for descendant sizes is forbidden; width bounds exclude
     expanded non-retained scopes),
     concurrency and cancellation of diff computations,

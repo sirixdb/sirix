@@ -24,10 +24,10 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Flip this switch when REST-301 through REST-310 land. The timing protocol runs separately. */
+/** The diff read is available. Cases requiring CONF-110 or the revised range/observation suite remain separately gated. */
 internal object DiffReadFeature {
     @JvmStatic
-    fun implemented(): Boolean = false
+    fun implemented(): Boolean = true
 }
 
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
@@ -38,7 +38,7 @@ internal annotation class PlannedDiffRead
 /** Remove the gate when the setNameKey/null owner-page defect on retained named nodes is fixed. */
 internal object RetainedMemberRename {
     @JvmStatic
-    fun ownerPageFixLanded(): Boolean = false
+    fun ownerPageFixLanded(): Boolean = true
 }
 
 @Target(AnnotationTarget.FUNCTION)

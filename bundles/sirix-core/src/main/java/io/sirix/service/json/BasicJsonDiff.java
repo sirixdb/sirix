@@ -11,6 +11,7 @@ import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffObserver;
 import io.sirix.diff.DiffTuple;
 import io.sirix.diff.JsonDiffSerializer;
+import io.sirix.service.json.serialize.DiffReadWork;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ public final class BasicJsonDiff implements DiffObserver, JsonDiff {
   private final List<DiffTuple> diffs;
   private final LongOpenHashSet insertedKeys = new LongOpenHashSet();
   private final String databaseName;
+  private final DiffReadWork requestWork;
 
   /**
    * Constructor.
@@ -33,7 +35,12 @@ public final class BasicJsonDiff implements DiffObserver, JsonDiff {
    * @param databaseName The database name.
    */
   public BasicJsonDiff(final String databaseName) {
+    this(databaseName, null);
+  }
+
+  public BasicJsonDiff(final String databaseName, final DiffReadWork requestWork) {
     this.databaseName = databaseName;
+    this.requestWork = requestWork;
     this.diffs = new ArrayList<>();
   }
 
@@ -83,8 +90,11 @@ public final class BasicJsonDiff implements DiffObserver, JsonDiff {
         ? DiffOptimized.NO
         : DiffOptimized.HASHED;
     computeDiff(session, oldRevisionNumber, newRevisionNumber, startNodeKey, maxDepth, optimized);
-    return new JsonDiffSerializer(this.databaseName, session, oldRevisionNumber, newRevisionNumber, diffs).serialize(
-        includeData);
+    if (requestWork != null) {
+      requestWork.check();
+    }
+    return new JsonDiffSerializer(this.databaseName, session, oldRevisionNumber, newRevisionNumber, diffs,
+        requestWork).serialize(includeData);
   }
 
   /**
@@ -120,7 +130,7 @@ public final class BasicJsonDiff implements DiffObserver, JsonDiff {
       final long startNodeKey, final long maxDepth, final DiffOptimized optimized) {
     DiffFactory.invokeJsonDiff(
         new DiffFactory.Builder<>(session, newRevisionNumber, oldRevisionNumber, optimized, Set.of(this)).skipSubtrees(
-            true).newStartKey(startNodeKey).oldStartKey(startNodeKey).oldMaxDepth(maxDepth));
+            true).newStartKey(startNodeKey).oldStartKey(startNodeKey).oldMaxDepth(maxDepth).requestWork(requestWork));
   }
 
   private void expandRetainedFragments(final JsonResourceSession session, final int oldRevisionNumber,
