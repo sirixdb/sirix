@@ -30,7 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * Both decoders are covered: the record-image decoder, which reads from a stream, and the page
- * reader, which is told where the field ends. A malformed field is refused with an
+ * reader, which is told where the field ends. Only the field reader takes a field of no bytes for a
+ * record without a count; the page reader refuses it. A malformed field is refused with an
  * {@link IllegalStateException} whose message names what is wrong with it, as the table in
  * {@code docs/DISK_FORMAT.md} lists: a damaged store is diagnosed from that message.
  */
@@ -77,6 +78,19 @@ final class DescendantCountCodecTest {
       // Every byte around the empty field is a malformed count; none of them may be looked at.
       page.fill((byte) 0x80);
       assertEquals(0L, DescendantCountCodec.readField(page, 2, 2));
+    }
+  }
+
+  @Test
+  @DisplayName("FMT-501: the page reader refuses a count field of no bytes and decodes no neighbour")
+  void thePageReaderRefusesAFieldOfNoBytes() {
+    try (final Arena arena = Arena.ofConfined()) {
+      final MemorySegment page = arena.allocate(4);
+      // Each byte around the field would be a valid one-byte count; none of them is the field.
+      page.fill((byte) 0x01);
+      final IllegalStateException refusal =
+          assertThrows(IllegalStateException.class, () -> DescendantCountCodec.read(page, 2, 2));
+      assertTrue(refusal.getMessage().contains("does not end within its record"), refusal.getMessage());
     }
   }
 
