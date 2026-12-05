@@ -182,7 +182,19 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             val deepKeys = before.below(branch) + after.below(branch)
                             sample.assertNoRenderingReads(deepKeys)
                             val recovery = sample.work.positionsByPurpose.getValue(ReadPurpose.CHILD_COUNT_RECOVERY)
-                            if (!storedChildren) assertTrue(recovery.keys.any { it in before.lists.getValue(branch) })
+                            val direct = (before.lists.getValue(branch) + after.lists.getValue(branch)).toSet()
+                            if (!storedChildren && (source != "computed" || prunable)) {
+                                // Positive control. Without the insert nothing below the collapsed branch is
+                                // classified, so both widths are unknown and need their own recovery reads.
+                                if (!inserted)
+                                    assertTrue(recovery.keys.any { it in before.lists.getValue(branch) },
+                                        "a width no other purpose obtained needs dedicated recovery")
+                                // REST-309.3 reuse: whichever purpose walked a required direct list, the
+                                // list is positioned once. A second count-only walk doubles this sum.
+                                val walked = sample.work.positions.filterKeys { it in direct }.values.sum()
+                                assertTrue(walked <= listWork(setOf(branch), before, after),
+                                    "each required direct list may be walked once: $walked")
+                            }
                             val orderParents = if (inserted && !DiffReadObservation.binding().hasSiblingOrderEvidence(
                                 databasePath, name, 1, newRevision, branch)) setOf(branch) else emptySet()
                             val p = listWork(orderParents, before, after)
@@ -192,9 +204,12 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                                 if (inserted) 2 else 1, if (inserted) 2 else 1, listWork(paths, before, after), p, c,
                                 before.below(before.root).size + 1, after.below(after.root).size + 1, prunable)
                             sample.assertFiles(1, newRevision, source)
-                            if (!inserted && (source != "computed" || prunable)) {
-                                val direct = if (storedChildren) emptySet() else before.lists.getValue(branch).toSet()
-                                assertTrue(sample.work.positions.keys.none { it in deepKeys - direct })
+                            if (source != "computed" || prunable) {
+                                // The insert is classified on the branch's own child lists; neither that
+                                // comparison nor a width recovery may descend below them.
+                                val allowed = if (inserted || !storedChildren) direct else emptySet()
+                                assertTrue(sample.work.positions.keys.none { it in deepKeys - allowed },
+                                    "only the required direct lists of the collapsed branch may be read")
                             }
                             samples.add(sample); allowances.add(c); pruning.add(prunable)
                         }
@@ -443,7 +458,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             assertEquals(expected, work.fileReads)
                         }
                         assertTrue(work.fileReads.values.all { it <= 1 })
-                        val range = measure("$base&startNodeKey=$bound&lastChildKey=$bound", source)
+                        val range = measure(base + drill(bound, "new", bound, "new"), source)
                         if (source == "computed")
                             assertTrue(range.work.positions.none { it.key in hiddenKeys && it.value > 0 })
                         assertEquals(2, range.records)
@@ -537,6 +552,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             for ((index, group) in root.children.take(2).withIndex()) {
                                 group.meta.assertFields("kind" to "group", "collapsed" to true, "groupedChanges" to 3,
                                     "changeCounts" to counts(u = 3), "groupFirst" to branchKeys.elementAt(index * 3),
+                                    "groupFirstSide" to "new", "groupLastSide" to "new",
                                     "groupLast" to branchKeys.elementAt(index * 3 + 2),
                                     "size" to if (withCounts) 3 * (width + 3) else 3,
                                     "mods" to if (withCounts) 3 else 0)
