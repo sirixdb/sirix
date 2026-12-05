@@ -349,7 +349,7 @@ depend on `Type.ordinal()` (`CASKeySerializer`'s `getTypeId` and policy table).
 | 7 | DECIMAL | 8 + bounded suffix + 1 | double prefix, normalized exact suffix, sign-dependent terminator; suffix budget owned by [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks) |
 | 8, 9, 10 | DATETIME, DATE, TIME | 10 | `InstantKeyCodec`: year `^0x8000` (u16 BE), month, day, hours, minutes, micros (u32 BE), after UTC canonicalization; untimezoned = UTC (`idx/InstantKeyCodec.java` class Javadoc, `#BYTES`, `#encode`) |
 
-Double encoding (`#encodeNumericOrderPreserving`): non-numeric atomics are parsed with `Double.parseDouble` (failure →
+Double encoding (`hot/CASKeySerializer.java#encodeNumericOrderPreserving`): non-numeric atomics are parsed with `Double.parseDouble` (failure →
 0.0); `-0.0` becomes `+0.0`; NaN becomes `0xFFFF_FFFF_FFFF_FFFF`, above `+∞`; otherwise
 `bits ^ 0x8000…` for `d ≥ 0` and `bits ^ 0xFFFF…` for `d < 0`, written big-endian.
 
@@ -873,8 +873,8 @@ revision must equal its fragment key's revision, otherwise `SirixIOException`
 #### 3.5.2 Reading: `combineHOTLeafPages`
 
 - FULL: only the newest image is read and used (`trx/NodeStorageEngineReader.java#loadHOTLeafPageWithVersioning`;
-  `settings/VersioningType.java#combineHOTLeafPages`).
-- DIFFERENTIAL, INCREMENTAL, SLIDING_SNAPSHOT use one merge (`settings/VersioningType.java#combineHOTLeafPages`,
+  `set/VersioningType.java#combineHOTLeafPages`).
+- DIFFERENTIAL, INCREMENTAL, SLIDING_SNAPSHOT use one merge (`set/VersioningType.java#combineHOTLeafPages`,
   `#mergeHOTFragmentsByKey`):
   1. one image → return it;
   2. newest image has `completeDump` → return it;
@@ -905,7 +905,7 @@ combined(r7) = { k1, k2', k5', k9 = tombstone }
 #### 3.5.3 Writing: `combineHOTLeafPagesForModification`
 
 Called by `AbstractHOTIndexWriter.cowHOTLeafForModificationUnpoisoned`
-(`hot/AbstractHOTIndexWriter.java#cowHOTLeafForModificationUnpoisoned`); implementation `settings/VersioningType.java#combineHOTLeafPagesForModification`.
+(`hot/AbstractHOTIndexWriter.java#cowHOTLeafForModificationUnpoisoned`); implementation `set/VersioningType.java#combineHOTLeafPagesForModification`.
 
 1. Load the window before the bump when a sliding-snapshot rotation or a differential chain needs it
    (`#combineHOTLeafPagesForModification`, "final boolean slidingRotation").
@@ -1856,7 +1856,7 @@ node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md#
   arrays doubling from 1024 (`hot/AbstractHOTBulkIndexLoader.java#BLOCK_BYTES`, `#INITIAL_ENTRIES`); `flush` sorts a permutation
   by (key, nodeKey) with `IntArrays.parallelQuickSort`, groups equal keys, deduplicates, writes each run
   with `serializeAscendingRun` (byte-identical to `serialize`, `hot/NodeReferencesSerializer.java#serializeAscendingRun`)
-  and calls `spliceBulkBuiltRoot` (`#flush`, `#compareKeys`, `#toEntry` of the loader). Memory ≈ n × (key bytes + 20); not streaming (the loader's class Javadoc, "A bulk load is not streaming").
+  and calls `spliceBulkBuiltRoot` (`hot/AbstractHOTBulkIndexLoader.java#flush`, `#compareKeys`, `#toEntry` of the loader). Memory ≈ n × (key bytes + 20); not streaming (the loader's class Javadoc, "A bulk load is not streaming").
 - `HOTBulkSlotLoader` (projection, last writer wins): `tryAdd` returns false at the entry or arena cap
   or for a payload > 65 535 bytes (`hot/HOTBulkSlotLoader.java#MAX_PAYLOAD_BYTES`, `#tryAdd`); the projection storage
   caps it at 8 000 000 entries and 512 MiB and continues entry by entry after a cap trip
@@ -1990,7 +1990,7 @@ memos are disabled for them: the lookup cache, the root memo and the first-key m
 (`hot/AbstractHOTIndexReader.java#usesTrxIntentLog`, `#getRootReference`; `hot/reader/HOTTrieReader.java#firstKeyCacheEnabled`).
 
 The old revision stays readable because its container page, indirect pages and leaf images are never
-mutated, new pages get new offsets, and leaf history is a fragment chain (`settings/VersioningType.java#combineHOTLeafPages`, `#mergeHOTFragmentsByKey`).
+mutated, new pages get new offsets, and leaf history is a fragment chain (`set/VersioningType.java#combineHOTLeafPages`, `#mergeHOTFragmentsByKey`).
 
 #### 4.9.3 Optimistic leaf reads (seqlock over frame-slot versions)
 
@@ -2106,7 +2106,7 @@ Test paths are under `test/` unless noted. Counts are `@Test`-style annotations,
 
 | Area | Suites | Establishes |
 |---|---|---|
-| Formal model | `index/hot/HOTFormalModelTest` (3) | clean-room model (64-bit keys, leaf capacity 4, fanout 4): `validate(bulkBuild(S))` empty over 6 generators × 8 sizes × 100 seeds = 4 800 key sets; in-order leaves sorted; every indirect subtree equals the bulk build of its keys (`HOTFormalModelTest` class Javadoc, `#GENERATORS`, `#v1ConstructionSoundness`, `#v2LexOrder`, `#v3SubtreeRebuildIsCanonical`). Independent of production code |
+| Formal model | `index/hot/HOTFormalModelTest` (3) | clean-room model (64-bit keys, leaf capacity 4, fanout 4): `validate(bulkBuild(S))` empty over 6 generators × 8 sizes × 100 seeds = 4 800 key sets; in-order leaves sorted; every indirect subtree equals the bulk build of its keys (`HOTFormalModelTest` class Javadoc, `HOTFormalModelTest#GENERATORS`, `#v1ConstructionSoundness`, `#v2LexOrder`, `#v3SubtreeRebuildIsCanonical`). Independent of production code |
 | Bulk builder | [`index/hot/HOTBulkBuilderTest`](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTBulkBuilderTest.java) | production `HOTBulkBuilder` against the test validator and a routing oracle: adversarial, variable-length, degenerate sizes, determinism, multi-mask, leaf count = fitting-subtree oracle, CAS/VALIDTIME key-length limits |
 | Workload verification | `index/hot/HOTFormalVerificationTest` (36, `@Tag("heavy")`) | NAME/CAS workloads, adversarial fuzz, 100K height bound, multi-revision isolation, 10K-200K sweeps, each followed by `HOTInvariantValidator.assertOk()` and a `TreeMap` oracle (`HOTFormalVerificationTest` class Javadoc); the 1M-entry case is `@Disabled` with a manual note "Verified manually: N=1M, observedHeight=3, violations=0" (`HOTFormalVerificationTest#casIndexMillionEntryHeightBound`) |
 | Primitives | `HOTLeafPageSplitFaithfulTest` (3), `HOTIndirectPageSplitFaithfulTest` (15), `HOTDescentAnalysisTest` (4), `HOTIntegrateTest` (4) | MSDB leaf split into complete R(S) halves; `splitIndirect`/`addEntry` on canonical tries; β and d*; `integrate` including cascade to a new root |
@@ -2294,12 +2294,12 @@ resolve any of their citations by the symbol it names, not by the line.
 ### 8.2 Code comments that contradict the code
 
 - `hot/DiscriminativeBitComputer.java` class Javadoc ("Branchless computation") vs early exits.
-- `hot/reader/HOTTrieReader.java#advanceToNextLeaf` and `#descendToLeftmostLeaf` mention an io_uring prefetch that has no implementation
+- `hot/reader/HOTTrieReader.java#advanceToNextLeaf` and `#prefetchSiblingWindow` mention an io_uring prefetch that has no implementation
   in this repository.
 
 ### 8.3 Byte-order comments
 
-`hot/page/HOTLeafPage.java#discBitMask` and `#buildPextIndex` ("LE word layout") and `hot/page/HOTIndirectPage.java#mostSignificantBitIndex`, `#createFoldedNode`,
-`#createSpanNodeMultiMask` ("LE order") describe masks whose words are assembled big-endian (`hot/page/HOTLeafPage.java#buildPextIndex`,
+`hot/page/HOTLeafPage.java#discBitMask` and `#buildPextIndex` ("LE word layout") and `hot/page/HOTIndirectPage.java#extractionMasks` ("LE order"),
+`#createSpanNodeMultiMask` and `#createMultiNodeMultiMask` ("packed LE") describe masks whose words are assembled big-endian (`hot/page/HOTLeafPage.java#buildPextIndex`,
 `hot/page/HOTIndirectPage.java#computeMultiMaskPartialKey`). The masks are written to disk as little-endian `u64`s like every
 long; the big-endian statement of `docs/DISK_FORMAT.md#endianness` is the correct one.
