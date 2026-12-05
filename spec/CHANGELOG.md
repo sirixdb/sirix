@@ -45,6 +45,11 @@
 
 - Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
   update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
+- Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for
+  `BitemporalLoaderBudgetTest` only: its exact-zero budgets are measured in a JVM without a
+  top-tier compiler, check that precondition, assert every window after a declared warm-up at
+  two sizes, and carry a single-object and a per-operation control. Broader adoption is a
+  recommendation; a repository-wide requirement would be a separate proposal.
 
 - Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
 - Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.

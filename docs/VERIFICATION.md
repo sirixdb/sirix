@@ -746,8 +746,9 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 
 # Work budgets (includes TemporalAggregateCatchUpWorkBudgetTest for lag 0, 1, 8, 16, 17 and folded lag 64)
 # Add -Dsirix.workBudget.print=true -i to print every captured counter table
-# The query test task also runs BitemporalLoaderBudgetTest in a clean JVM with blocking
-# compilation, via :sirix-query:bitemporalLoaderAllocationTest; run that task alone to isolate it.
+# The query test task also runs BitemporalLoaderBudgetTest in a clean JVM without a top-tier
+# compiler (CONV-306), via :sirix-query:bitemporalLoaderAllocationTest; run that task alone to
+# isolate it. See CONV-306 for the JVM precondition checked by the allocation budgets.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
 # The core test task runs the planned TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
