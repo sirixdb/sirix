@@ -2,6 +2,7 @@ package io.sirix.service.json.serialize;
 
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.budget.EngineWorkCounters;
@@ -10,6 +11,9 @@ import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -163,6 +167,31 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
     }
   }
 
+  /**
+   * REST-310 releases a request's read-only transactions. When releasing the first comparison reader
+   * fails after it let go of its revision, the flat {@code /diff} still releases the other one, both
+   * after a completed comparison and after a cancelled one.
+   */
+  @Test
+  void aFailingReaderReleaseStillReleasesTheOtherReader() {
+    wideFixture();
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession("wide")) {
+      final int idle = session.activeTrxCount();
+      for (final boolean cancel : new boolean[] {false, true}) {
+        final Readers readers = new Readers();
+        final boolean[] failed = {false};
+        final JsonResourceSession failing = failingFirstRelease(session, failed);
+        assertThrows(RuntimeException.class,
+            () -> flat(failing, () -> cancel && readers.comparisons > 0, readers, false));
+        assertTrue(failed[0], "control: releasing the first reader failed, cancel=" + cancel);
+        assertEquals(2, readers.opened, "both comparison readers were open, cancel=" + cancel);
+        assertEquals(idle, session.activeTrxCount(), "and both are released, cancel=" + cancel);
+        assertEquals(readers.opened, readers.closed);
+      }
+    }
+  }
+
   @PlannedCoreDiffRead({"REST-310"})
   @Test
   void aCallCancelledAtOnceReadsAtMostTheInterval() throws Exception {
@@ -192,6 +221,39 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
     EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.requireLive();
     return new BasicJsonDiff("db", new DiffReadWork(cancelled, readers)).generateDiff(session, 1, 2, 0, Long.MAX_VALUE,
         includeData);
+  }
+
+  /**
+   * The first reader this session opens releases its revision when closed and then reports a failure,
+   * as a reader does when a cleanup step fails after the release.
+   */
+  private static JsonResourceSession failingFirstRelease(final JsonResourceSession delegate, final boolean[] failed) {
+    final boolean[] first = {true};
+    return (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(),
+        new Class<?>[] {JsonResourceSession.class}, (proxy, method, arguments) -> {
+          final Object result = invoke(delegate, method, arguments);
+          if (!(result instanceof JsonNodeReadOnlyTrx reader) || !first[0]) {
+            return result;
+          }
+          first[0] = false;
+          return Proxy.newProxyInstance(JsonNodeReadOnlyTrx.class.getClassLoader(),
+              new Class<?>[] {JsonNodeReadOnlyTrx.class}, (cursor, cursorMethod, cursorArguments) -> {
+                final Object value = invoke(reader, cursorMethod, cursorArguments);
+                if ("close".equals(cursorMethod.getName()) && !failed[0]) {
+                  failed[0] = true;
+                  throw new IllegalStateException("releasing the reader failed after it let go of its revision");
+                }
+                return value;
+              });
+        });
+  }
+
+  private static Object invoke(final Object delegate, final Method method, final Object[] arguments) throws Throwable {
+    try {
+      return method.invoke(delegate, arguments);
+    } catch (final InvocationTargetException exception) {
+      throw exception.getCause();
+    }
   }
 
   /** Counts the reader lifecycle and comparison events the flat diff reports. */
