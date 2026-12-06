@@ -21,7 +21,9 @@
   clause 4 and the import half of clause 5 wait for step 3. Their tests are enabled
   (descendant-count step 2) and their statuses move from proposed to partial. The requirement
   text changes in two places. REST-215 is limited to resource reads: query results carry no
-  per-node metadata. TXN-902's negative-count sentence was clarified on 2026-12-05 from "MUST
+  per-node metadata. Decided by the maintainer on 2026-12-05: REST-215 covers resource reads; a
+  read with query ignores withMetaData and emits no per-node metadata, because query results have
+  no metadata mode. TXN-902's negative-count sentence was clarified on 2026-12-05 from "MUST
   fail before it changes any record" to "MUST fail without storing the negative value and MUST
   mark the transaction rollback-only, so nothing the transaction changed is committed". Decided by
   the maintainer on 2026-12-05: the guarantee is that a negative count is never stored and nothing
