@@ -19,3 +19,9 @@ section: Fixed
   `ROLLING` hashes and outside an auto-committing transaction, left those records out of every
   ancestor's descendant count and hash. They are now added like the root element's subtree
   (TXN-901).
+- **A failed XML subtree import leaves the writer refusing commits until a rollback.** When
+  `insertSubtreeAs*` on an XML resource failed part-way, bulk-insertion mode had already switched
+  per-insert maintenance off and the pass that makes up for it never ran, so the records already
+  written stayed committable with every ancestor's count too small, and the mode stayed on for the
+  rest of the transaction. The import now marks the transaction rollback-only and restores the
+  mode, as a failed JSON import already does (TXN-308).

@@ -204,9 +204,11 @@ final class DescendantCountMaintenanceTest {
   }
 
   @Test
-  @DisplayName("TXN-902: a refused application stores nothing and leaves nothing behind for the next one")
-  void aRefusedApplicationLeavesNothingBehind() {
+  @DisplayName("TXN-902: a refused application stores no negative count and leaves nothing collected for the next bracket")
+  void aRefusedApplicationStoresNoNegativeCountAndLeavesNothingCollected() {
     // Two chains. t holds 2 records, so taking 3 out of it is refused while q's delta still waits.
+    // In this order of deltas the refusal comes before the other chain is stored; in the other order
+    // that chain's count is already stored, which the rollback-only marker covers (TXN-902).
     counts.begin();
     counts.add(storage, q, 1);
     counts.add(storage, t, -3);

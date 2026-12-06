@@ -835,6 +835,7 @@ final class XmlNodeTrxImpl extends
       lock.lock();
     }
 
+    boolean mutationStarted = false;
     try {
       final NodeKind currentKind = getKind();
       if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE) {
@@ -848,6 +849,7 @@ final class XmlNodeTrxImpl extends
         // are counted in one pass below.
         final boolean countImported = countMaintenance.isEnabled() && !perInsert;
         final long frontier = getMaxNodeKey();
+        mutationStarted = true;
         nodeHashing.setBulkInsert(true);
         if (perInsert) {
           nodeHashing.setAutoCommit(true);
@@ -898,7 +900,15 @@ final class XmlNodeTrxImpl extends
         }
       }
       return this;
+    } catch (final RuntimeException | Error failure) {
+      if (mutationStarted) {
+        markRollbackOnly(failure);
+      }
+      throw failure;
     } finally {
+      if (mutationStarted) {
+        nodeHashing.setBulkInsert(false);
+      }
       if (lock != null) {
         lock.unlock();
       }
