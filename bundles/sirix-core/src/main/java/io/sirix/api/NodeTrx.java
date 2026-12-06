@@ -84,8 +84,7 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   /**
    * Mark this transaction as requiring rollback after an atomic operation has failed after partially
    * mutating transaction-owned state. Subsequent mutations and commits are rejected until
-   * {@link #rollback()} or {@link #revertTo(int)} establishes a fresh lineage; both discard the
-   * partially mutated records with the writer that held them.
+   * {@link #rollback()} establishes a fresh lineage.
    *
    * @param cause failure that made the transaction unsafe to continue
    */
