@@ -181,6 +181,8 @@ curl --fail-with-body 'http://localhost:9443/first-run/message?revision=1'
 
 Stop it with `docker stop sirix-first-run` in the second terminal. For queries, updates,
 time-travel reads and diffs, continue with [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+For grouped JSON revision comparisons and subtree navigation, see
+the [diff-annotated read guide](docs/DIFF_READ.md).
 The [OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml)
 defines the endpoint contract. The [agent quickstart](docs/AGENT_QUICKSTART.md) also
 covers reversible JVM, REST and JSONiq edits.

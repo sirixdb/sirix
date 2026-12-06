@@ -42,6 +42,26 @@ configure(mutationProject) {
             // this one (census.jsonl beside the map).
             pitFeatures.add("+CHANGEDLINES(${featureArgument('file', changedLinesFile)})".toString())
         }
+        // CONV-205: the closed list of Kotlin compiler-generated instruction shapes leaves the
+        // mutation domain, and every mutant it removes is recorded in this census of its own.
+        def generatedCensusFile = providers.gradleProperty('prMutationGeneratedCensusFile').getOrNull()
+        if (generatedCensusFile != null) {
+            pitFeatures.add("+KOTLINGENERATED(${featureArgument('file', generatedCensusFile)})".toString())
+        }
+        // CONV-204: REST is analysed with the Keycloak of its own Docker Compose test fixture, so
+        // its Keycloak-backed tests are selected like any other. A local rerun on a machine without
+        // Docker may ask for the offline tests only; the lane never does, and says which it ran.
+        def offlineOnly = providers.gradleProperty('prMutationOfflineOnly').getOrNull() == 'true'
+        if (mutationModule == 'sirix-rest-api' && !offlineOnly) {
+            tasks.named('pitest') {
+                dependsOn 'copyCertificates', 'composeUp'
+                finalizedBy 'composeDownForced'
+            }
+        }
+        // The lane-wide baseline exclusions (CONV-204's note). The reporter passes the tags it
+        // names in its summary, so what it reports and what PIT excludes cannot drift apart.
+        def excludedTags = providers.gradleProperty('prMutationExcludedTags').getOrElse('benchmark')
+                .split(',').collect { it.trim() }.findAll { !it.isEmpty() }
         def standardTest = tasks.named('test').get()
         // Preserve each module's opens/exports and test properties, without its workstation-sized
         // heap, GC tuning or coverage agent. PIT forks two bounded minions on the CI runner.
@@ -74,8 +94,7 @@ configure(mutationProject) {
             junit5PluginVersion = '1.2.3'
             targetClasses = targets
             targetTests = providers.gradleProperty('prMutationTests').get().split(',').toList()
-            // This lane starts no Keycloak service; use REST's existing offline test contract.
-            if (mutationModule == 'sirix-rest-api') {
+            if (mutationModule == 'sirix-rest-api' && offlineOnly) {
                 includedGroups = ['offline']
             }
             // No per-class sample in the lane (CONV-205): once the scope is the changed lines
@@ -99,7 +118,7 @@ configure(mutationProject) {
                     standardTest.excludes.collect { it.replace('/', '.').replace('.class', '') }
             // Timed loops measure instrumentation overhead, not mutant correctness. Keep the
             // same classes' untagged round-trip and dispatch assertions in the baseline.
-            excludedGroups = ['benchmark']
+            excludedGroups = excludedTags
             // REST's HTTP fixtures snapshot shared upload/temp directories; separate PIT JVMs
             // must not observe another mutant's staged files as their own request's side effect.
             threads = mutationModule == 'sirix-rest-api' ? 1 : 2

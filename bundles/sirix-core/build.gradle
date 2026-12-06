@@ -372,6 +372,8 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
     }
     filter {
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.DiffReadWorkObservationAllocationTest'
+        includeTestsMatching 'io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.CommitTimestampProbeAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.InlineSlotCopyAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.LifecycleLockAllocationBudgetTest'
@@ -684,6 +686,8 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/cache/CompactImageAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/DescendantCountAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/ZeroAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/DiffReadWorkObservationAllocationTest*.class'
+    exclude 'io/sirix/service/json/serialize/DiffReadWireAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/ValidTimeTimestampAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/ScratchLeaseTest*.class'
     exclude 'io/sirix/diff/JsonDiffSidecarIdentityAllocationBudgetTest*.class'

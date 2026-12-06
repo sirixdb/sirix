@@ -7,9 +7,12 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.service.json.shredder.JsonShredder
 import io.vertx.core.json.JsonObject
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -48,6 +51,26 @@ internal class DiffReadSourceTest : DiffReadFixture() {
                 bytes(consecutive, "recorded")
             }
         }
+    }
+
+    /** REST-308: the setting is an integer even beyond the 32-bit range, where a JSON configuration yields a long. */
+    @Test
+    fun aLongValuedSettingEnablesAccumulation() {
+        threeRevisions()
+        lateinit var oracle: ByteArray
+        http { oracle = bytes(span, "computed") }
+        http(JsonObject().put("diffAccumulationMaxOperations", 5_000_000_000L)) {
+            assertArrayEquals(oracle, bytes(span, "accumulated"))
+        }
+    }
+
+    /** REST-308 (pending decision): a non-integer setting is refused at start-up, naming the setting. */
+    @Test
+    fun aNonIntegerSettingIsRefusedAtStartUp() {
+        val refused = assertThrows(IllegalArgumentException::class.java) {
+            http(JsonObject().put("diffAccumulationMaxOperations", 1.5)) {}
+        }
+        assertTrue(requireNotNull(refused.message).contains("diffAccumulationMaxOperations"), refused.message)
     }
 
     @Test
@@ -99,8 +122,17 @@ internal class DiffReadSourceTest : DiffReadFixture() {
     }
 
     @ParameterizedTest
-    @CsvSource("ROLLING,true", "NONE,true", "NONE,false")
-    fun generatedHistoriesMatchForcedComputedByteForByte(hash: HashType, withCounts: Boolean) {
+    @CsvSource("ROLLING,true", "NONE,false")
+    fun generatedHistoriesMatchForcedComputedByteForByte(hash: HashType, withCounts: Boolean) =
+        assertGeneratedHistoryMatchesForcedComputed(hash, withCounts)
+
+    @ParameterizedTest
+    @CsvSource("NONE,true")
+    @Disabled("Requires CONF-110: counts on a hashless resource cannot be requested yet")
+    fun generatedIndependentlyCountedHistoriesMatchForcedComputedByteForByte(hash: HashType, withCounts: Boolean) =
+        assertGeneratedHistoryMatchesForcedComputed(hash, withCounts)
+
+    private fun assertGeneratedHistoryMatchesForcedComputed(hash: HashType, withCounts: Boolean) {
         val seed = 0x5EED
         val random = Random(seed)
         val probes = mutableListOf<String>()
@@ -124,10 +156,8 @@ internal class DiffReadSourceTest : DiffReadFixture() {
                 when ((revision - 2) % 4) {
                     0 -> {
                         replaceObjectRecordValue(StringValue("s" + revision))
-                        if (RetainedMemberRename.ownerPageFixLanded()) {
-                            at(objectIndex, 2)
-                            setObjectKeyName("alias$revision")
-                        }
+                        at(objectIndex, 2)
+                        setObjectKeyName("alias$revision")
                     }
                     1 -> { setStringValue("v" + random.nextInt()); at(objectIndex, 1)
                         insertArrayAsFirstChild(); insertNumberValueAsFirstChild(random.nextInt(50)) }

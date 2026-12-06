@@ -33,7 +33,6 @@ internal class DiffReadHistoryTest : DiffReadFixture() {
         }
     }
 
-    @RequiresRenameFix
     @Test
     fun renamedContainerDoesNotConferItsChangeOnRetainedDescendants() {
         var renamed = -1L

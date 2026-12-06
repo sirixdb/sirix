@@ -204,7 +204,6 @@ internal class DiffReadTreeTest : DiffReadFixture() {
         }
     }
 
-    @RequiresRenameFix
     @Test
     fun renameAndValueUpdateUseOldEndpointEvenAfterIntermediateEdits() {
         var member = -1L

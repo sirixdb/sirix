@@ -293,6 +293,8 @@ jobs:
     needs: [Build, PythonTooling]
     if: github.event_name == 'pull_request'
     # Advisory rollout policy and blocking switch: docs/VERIFICATION.md#pr-mutation-testing.
+    # sirix-rest-api is analysed by MutationTestingRest, with Keycloak and a deadline of its own
+    # (CONV-204); each disposition entry is judged by the job that analyses its module.
     continue-on-error: ${{ vars.MUTATION_BLOCKING != 'true' }}
     permissions:
       contents: read
@@ -342,7 +344,7 @@ jobs:
         # Always enforce internally so incomplete runs remain visible as a failed informational
         # job. The job-level rollout switch determines whether this fails the PR.
         run: >-
-          python3 .github/scripts/pr_mutation.py run --seconds 2400 --blocking
+          python3 .github/scripts/pr_mutation.py run --seconds 2400 --blocking --skip sirix-rest-api
           --output "$RUNNER_TEMP/pr-mutation"
       - name: Publish mutation summary
         if: always()
@@ -359,6 +361,84 @@ jobs:
         with:
           name: pr-mutation
           path: ${{ runner.temp }}/pr-mutation
+          if-no-files-found: warn
+          retention-days: 14
+
+  MutationTestingRest:
+    name: PIT changed-source mutation testing (REST with Keycloak)
+    env:
+      ORG_GRADLE_PROJECT_errorProne: 'true'
+    needs: [Build, PythonTooling]
+    if: github.event_name == 'pull_request'
+    # Advisory rollout policy and blocking switch: docs/VERIFICATION.md#pr-mutation-testing.
+    # CONV-204: REST's Keycloak-backed tests are selected like any other. Gradle starts the
+    # module's Docker Compose Keycloak before PIT and stops it afterwards.
+    continue-on-error: ${{ vars.MUTATION_BLOCKING != 'true' }}
+    permissions:
+      contents: read
+    concurrency:
+      group: mutation-rest-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout PR merge revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select changed main sources
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          python3 .github/scripts/pr_mutation.py select
+          --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/pr-mutation-rest"
+      - name: Install JDK
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-read-only: true
+      - name: Restore build output
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            **/build
+          key: build-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Restore mutation task history
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .gradle
+            **/.gradle
+          key: mutation-task-history-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Run bounded PIT analysis
+        # Always enforce internally so incomplete runs remain visible as a failed informational
+        # job. The job-level rollout switch determines whether this fails the PR.
+        run: >-
+          python3 .github/scripts/pr_mutation.py run --seconds 2400 --blocking --only sirix-rest-api
+          --output "$RUNNER_TEMP/pr-mutation-rest"
+      - name: Publish mutation summary
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/pr-mutation-rest/summary.md" ]]; then
+            cat "$RUNNER_TEMP/pr-mutation-rest/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Mutation analysis incomplete: setup/selection failed; see job logs.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload mutation reports and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pr-mutation-rest
+          path: ${{ runner.temp }}/pr-mutation-rest
           if-no-files-found: warn
           retention-days: 14
 

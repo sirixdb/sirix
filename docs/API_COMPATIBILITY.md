@@ -34,6 +34,11 @@ The schema covers:
   the diff document
   (`{database, resource, "old-revision", "new-revision", diffs: [{insert|delete|update|replace: …}]}`),
   and the error envelope (`{"statusCode", "message"}`).
+* The diff-annotated JSON resource read: `diffAgainst` together with full
+  `withMetaData`, its scope, range and grouping parameters, the
+  `Sirix-Diff-Source` response header and the aggregated-tree records — see the
+  [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
+  the response contract.
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes,
   and content negotiation (`application/json` default, `application/xml` via
   `Accept`).

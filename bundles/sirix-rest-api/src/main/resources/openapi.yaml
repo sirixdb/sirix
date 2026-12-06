@@ -522,8 +522,43 @@ paths:
         (XML supports `maxLevel` and `nodeId` only and is always
         pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
         node-key attributes).
+        With `diffAgainst` and full `withMetaData`, returns the aggregated tree
+        of two JSON revisions, including deleted ghosts, endpoint change counts,
+        collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
+        is the depth cap from the scope root (1 returns only that root), and
+        `startNodeKey`/`startNodeSide` and `lastChildKey`/`lastChildSide` select
+        an inclusive, side-qualified aggregated child range.
+        The ordinary `maxChildren`, `numberOfNodes` and `nextTopLevelNodes` are refused.
       operationId: getResource
       parameters:
+        - name: diffAgainst
+          in: query
+          description: Old revision for a JSON-only diff-annotated read with full metadata. Must be less than the selected single new revision. No query, revision ranges or ordinary count-based pagination.
+          schema: { type: integer, format: int32, minimum: 1 }
+        - name: rootSide
+          in: query
+          description: Revision in which nodeId is resolved; retained nodes are always returned from the new revision. Requires diffAgainst.
+          schema: { type: string, enum: [old, new], default: new }
+        - name: startNodeSide
+          in: query
+          description: Side of the first aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise. On an ordinary read, defaults to new (the selected revision).
+          schema: { type: string, enum: [old, new] }
+        - name: lastChildKey
+          in: query
+          description: Inclusive last aggregated child for a diff read; requires startNodeKey and both bound sides.
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: lastChildSide
+          in: query
+          description: Side of the last aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise.
+          schema: { type: string, enum: [old, new] }
+        - name: changeBudget
+          in: query
+          description: Maximum number of change records in the diff response; hidden changes are counted in groups.
+          schema: { type: integer, minimum: 4, default: 5000 }
+        - name: runMin
+          in: query
+          description: Maximal unchanged sibling sequences longer than this value are represented as one run. Requires diffAgainst.
+          schema: { type: integer, minimum: 0, default: 8 }
         - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/revision'
         - $ref: '#/components/parameters/revisionTimestamp'
@@ -547,8 +582,11 @@ paths:
             Serialized resource data or query result. The `ETag` header
             carries the selected context node's hash for queries with `nodeId`,
             or the serialized node's hash for direct reads (resources with
-            `hashType=NONE`: no `ETag`).
+            `hashType=NONE`: no `ETag`). Diff-annotated reads never carry an ETag.
           headers:
+            Sirix-Diff-Source:
+              description: Source of a successful diff-annotated read; absent otherwise.
+              schema: { type: string, enum: [recorded, accumulated, computed] }
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -558,6 +596,7 @@ paths:
                   - title: Plain document data
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
+                  - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
             application/xml:
@@ -1310,6 +1349,97 @@ components:
           type: integer
           format: int64
           description: Number of children (structural nodes; `true` and `nodeKeyAndChildCount` modes).
+
+        kind:
+          type: string
+          enum: [node, unchanged-run, group]
+          description: Diff record kind.
+        change:
+          type: string
+          enum: [unchanged, inserted, deleted, updated, replaced-old, replaced-new]
+        changes: { type: integer, format: int64, minimum: 0 }
+        changeCounts:
+          $ref: '#/components/schemas/DiffChangeCounts'
+        mods: { type: integer, format: int64, minimum: 0 }
+        descs: { type: integer, format: int64, minimum: 0 }
+        size: { type: integer, format: int64, minimum: 1 }
+        oldSize: { type: integer, format: int64, minimum: 1 }
+        oldChildCount: { type: integer, format: int64, minimum: 0 }
+        exact: { type: boolean }
+        collapsed: { type: boolean }
+        oldType: { type: string }
+        oldName: { type: string }
+        oldValue: {}
+        oldParentKey: { type: integer, format: int64 }
+        oldLeftSiblingKey: { type: integer, format: int64 }
+        replaces: { type: integer, format: int64 }
+        replacedBy: { type: integer, format: int64 }
+        groupedChanges: { type: integer, format: int64, minimum: 1 }
+        groupFirst: { type: integer, format: int64 }
+        groupFirstSide: { type: string, enum: [old, new] }
+        groupLast: { type: integer, format: int64 }
+        groupLastSide: { type: string, enum: [old, new] }
+        runLength: { type: integer, format: int64, minimum: 1 }
+        runFirstKey: { type: integer, format: int64 }
+        runFirstSide: { type: string, enum: [new] }
+        runLastKey: { type: integer, format: int64 }
+        runLastSide: { type: string, enum: [new] }
+
+    DiffChangeCounts:
+      type: object
+      required: [inserted, updated, deleted, replaced]
+      additionalProperties: false
+      properties:
+        inserted: { type: integer, format: int64, minimum: 0 }
+        updated: { type: integer, format: int64, minimum: 0 }
+        deleted: { type: integer, format: int64, minimum: 0 }
+        replaced: { type: integer, format: int64, minimum: 0 }
+
+    DiffReadEnvelope:
+      type: object
+      required: [version, database, resource, old-revision, new-revision, totalChanges, totalChangeCounts, grouped, hashed]
+      additionalProperties: false
+      properties:
+        version: { type: integer, enum: [1] }
+        database: { type: string }
+        resource: { type: string }
+        old-revision: { type: integer, minimum: 1 }
+        new-revision: { type: integer, minimum: 2 }
+        childRange:
+          type: object
+          required: [firstChildKey, firstChildSide, lastChildKey, lastChildSide]
+          properties:
+            firstChildKey: { type: integer, format: int64 }
+            firstChildSide: { type: string, enum: [old, new] }
+            lastChildKey: { type: integer, format: int64 }
+            lastChildSide: { type: string, enum: [old, new] }
+        totalChanges: { type: integer, format: int64, minimum: 0 }
+        totalChangeCounts:
+          $ref: '#/components/schemas/DiffChangeCounts'
+        grouped: { type: boolean }
+        hashed: { type: boolean }
+
+    DiffReadRecord:
+      type: object
+      required: [metadata]
+      description: Node or synthetic record in an aggregated tree. Only the scope root has diff; synthetic records have only metadata.
+      properties:
+        key: { type: string }
+        metadata:
+          $ref: '#/components/schemas/NodeMetadata'
+        value:
+          oneOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/DiffReadRecord'
+            - type: object
+              maxProperties: 0
+            - type: string
+            - type: number
+            - type: boolean
+            - type: 'null'
+        diff:
+          $ref: '#/components/schemas/DiffReadEnvelope'
 
     MetadataWrappedNode:
       type: object

@@ -23,42 +23,46 @@
 # After a refactor, `pr_mutation.py dispositions --check/--remap` lists stale entries and
 # proposes their new identities for review.
 
-# REST-213: RoutingContext.queryParam returns a list even when the name is absent.
+# REST-309/310: individually reviewed identities from PR #1552's complete PIT report.
 [[mutant]]
-class = "io.sirix.rest.crud.json.JsonGet"
-method = "getSerializedBody"
-descriptor = "(Lio/sirix/api/json/JsonResourceSession;[ILjava/lang/Long;Lio/vertx/ext/web/RoutingContext;)Lio/vertx/core/buffer/Buffer;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [46]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
+class = "io.sirix.service.json.serialize.DiffReadWork"
+method = "position"
+descriptor = "(JLio/sirix/service/json/serialize/DiffReadWork$Purpose;Lio/sirix/api/NodeReadOnlyTrx;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [8]
+description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "25f9ea0546d5940f49d6e1d021016cb8e2177ba5"
-justification = """REST-213 / Vert.x RoutingContext.queryParam contract: startNodeKey returns
-a non-null List, empty when absent. This compiler-generated assertion checks that list,
-not the optional first cursor value. No admitted request can reach its null failure arm.
-Removing it changes no cursor parsing, validation, response, error, persisted state,
-allocation, IO, iteration or storage work. RetiredPaginationParameterTest exercises
-absent cursors and successive present cursors across four pages. The complete PR #1513
-PIT artifact from run 46130158907 reports this exact identity as SURVIVED."""
+checked_at = "9f6d51dc346e77de9b10186883ef678bd26ae86d"
+justification = """REST-310: positions is a private counter, initially zero, observed only
+through (positions++ & 1023) == 0. For every number n of calls, including signed-int
+wraparound, n and -n have low ten bits zero at exactly the same calls. Decrementing
+therefore checks cancellation at precisely the same positionings as incrementing.
+The observer still receives the same key, purpose and revision once per call. Both
+updates perform one integer arithmetic operation; no output, exception, allocation,
+IO, iteration or cancellation-predicate work differs. Both the complete CI report
+from run 47604278066 and the focused public-boundary rerun report SURVIVED for this
+identity. DiffReadWorkContractTest exercises default and explicit purposes, callback
+delivery and cancellation through real tracked readers."""
 
 [[mutant]]
-class = "io.sirix.rest.crud.json.PaginationParametersKt"
-method = "rejectRetiredPaginationParameter"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [12]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
+class = "io.sirix.service.json.serialize.DiffReadCursor"
+method = "moveToDocumentRoot"
+descriptor = "()Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [16]
+description = "replaced boolean return with true for io/sirix/service/json/serialize/DiffReadCursor::moveToDocumentRoot"
 kind = "equivalent"
-checked_at = "25f9ea0546d5940f49d6e1d021016cb8e2177ba5"
-justification = """REST-213 / Vert.x RoutingContext.queryParam contract: lastTopLevelNodeKey
-returns a non-null List, empty when absent, including a nonempty list for an empty value.
-This compiler-generated assertion checks the list before the presence check. No admitted
-request can reach its null failure arm. Removing it changes no rejection, status, message,
-serialization, persisted state, allocation, IO, iteration or storage work.
-RetiredPaginationParameterTest exercises absence, numeric, malformed and empty values,
-both names together and reads without pagination. The complete PR #1513 PIT artifact
-from run 46130158907 reports this exact identity as SURVIVED."""
-
+checked_at = "9f6d51dc346e77de9b10186883ef678bd26ae86d"
+justification = """REST-309 / committed-reader contract: every revision, including an
+empty document, has document node 0. An open engine reader's moveToDocumentRoot()
+therefore returns true. This mutant retains the delegate movement and work reporting
+and changes only the returned boolean to the same true value. Delegate exceptions,
+including use after close, still propagate before the return. No admitted cursor
+state changes results, errors, ownership, allocations, IO or positioning work. Both
+the complete CI report from run 47604278066 and the focused public-boundary rerun
+report SURVIVED for this identity. DiffReadWorkContractTest checks document-root
+movement as well as successful and failed parent, child, sibling and key movements
+against an independent real reader."""
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
@@ -109,63 +113,6 @@ Only that boundary takes one extra constant-time compensation step under CONV-20
 with no allocation or data-dependent work added.
 The hosted sampled report executed 600 tests and retained this exact boundary mutant."""
 
-# PR #1476: individually reviewed Kotlin bridge identities (REST-210).
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlCreate$insertResource$2$1$2$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [61]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / ReadStream.pipeTo contract: pipeTo returns a non-null Future for transfer completion, including transfer failure. This generated assertion checks the Future, not its nullable Void completion value. coAwait and its error propagation still execute. Removing the assertion cannot change bytes, completion, cleanup, allocation, IO or traversal; the buffered-input regression checks actual file transfer and persisted XML."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlCreate$insertResource$2$1$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [16]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / Kotlin suspend-block invocation contract: this private write callback is created and initially invoked by the fresh runBlocking scope in createAndWriteResource, with Unit as its initial result. It is not externally callable, has no inherited cancelled parent scope and exposes its CoroutineScope only after entry. This identity is the initial check, not a resumed-failure check. Removing it changes no admitted callback result, error, allocation or IO. Suspended failures remain checked; the out-of-range streamed commit test verifies the original client-error classification and partial-resource cleanup."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlCreate$insertResource$2$1$2$1$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [48]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / Database.beginResourceSession contract: the newly claimed XML resource yields a non-null XmlResourceSession or throws before this generated guard. The scoped local session is unchanged before it is passed to the subtree writer. Null sessions are not an admitted database result. Removing the guard changes no writes, errors, resource ownership, allocations or IO; successful and failed HTTP writes exercise this boundary."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlCreate$insertResource$2$1$2$1$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [51]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / Files.createTempFile contract: successful creation returned a non-null Path, already used to open and complete the upload before this generated subtree-writer argument guard. The captured Path is immutable. Null cannot reach this site through the handler. Removing the guard does not change parsing, failures, file release, allocations or IO; buffered-upload tests assert persisted content and file deletion on success, refusal and cancellation."
-
-[[mutant]]
-class = "io.sirix.rest.crud.json.JsonCreate$insertResource$3$1$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [16]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / Kotlin suspend-block invocation contract: this private write callback is created and initially invoked by the fresh runBlocking scope in createAndWriteResource, with Unit as its initial result. It is not externally callable, has no inherited cancelled parent scope and exposes its CoroutineScope only after entry. This identity is the initial check, not a resumed-failure check. Removing it changes no admitted callback result, error, allocation or IO. Suspended failures remain checked; the out-of-range streamed commit test verifies the original client-error classification and partial-resource cleanup."
-
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
 method = "differingBit"
@@ -195,222 +142,6 @@ justification = """The shift count 48 - i * 8 becomes 48 + i * 8, where i is 0 o
 i = 0 both are 48. For i = 4 the original shifts by 16 and the mutant by 80; the JLS masks a long
 shift count to its low six bits (80 & 63 = 16), so both execute the identical shift. Results, errors and
 cost are the same for every input."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractHeadHandler"
-method = "head"
-descriptor = "(Ljava/lang/String;Lio/vertx/ext/web/RoutingContext;Ljava/lang/String;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [18]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "11f89417b5c9c0f2df77d599be3fd50f6c787af7"
-justification = """Kotlin's compiler-inserted null check on the platform-typed List returned by Vert.x
-RoutingContext.queryParam("nodeId"). Vert.x documents and implements queryParam as returning a
-non-null list (empty when the parameter is absent), so the check never fires for any request.
-Were it ever null, the very next instruction (the inlined getOrNull reading the list's size)
-throws the same NullPointerException, so results, errors, state and cost are identical either way."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractGetHandler"
-method = "get"
-descriptor = "(Ljava/lang/String;Lio/vertx/ext/web/RoutingContext;Ljava/lang/String;Ljava/lang/String;Lio/vertx/core/Context;Lio/vertx/ext/auth/User;Lio/vertx/core/json/JsonObject;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [124]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "11f89417b5c9c0f2df77d599be3fd50f6c787af7"
-justification = """Kotlin's compiler-inserted null check on the platform-typed List returned by Vert.x
-RoutingContext.queryParam("nodeId"). Vert.x documents and implements queryParam as returning a
-non-null list (empty when the parameter is absent), so the check never fires for any request.
-Were it ever null, the very next instruction (the inlined getOrNull reading the list's size)
-throws the same NullPointerException, so results, errors, state and cost are identical either way."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlSerializeHelper"
-method = "writeResponseWithHashValue"
-descriptor = "(Lio/sirix/api/xml/XmlResourceSession;ILio/vertx/ext/web/RoutingContext;Ljava/lang/Long;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [41]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "11f89417b5c9c0f2df77d599be3fd50f6c787af7"
-justification = """Kotlin's compiler-inserted null check on the read-only transaction returned by the Java API
-ResourceSession.beginNodeReadOnlyTrx(revision). That method either returns an open transaction or
-throws; it never returns null (it is also used unchecked by every other REST read). Were it ever
-null, the next instruction (the NodeCursor moveTo / cast on the same reference) throws the same
-NullPointerException, so results, errors, state and cost are identical for every input."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.HandlerPreconditionsKt"
-method = "requireSubtreeNodeId"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;)Ljava/lang/Long;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [12]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "11f89417b5c9c0f2df77d599be3fd50f6c787af7"
-justification = """Kotlin's compiler-inserted null check on the platform-typed List returned by Vert.x
-RoutingContext.queryParam("nodeId"). Vert.x documents and implements queryParam as returning a
-non-null list (empty when the parameter is absent), so the check never fires for any request.
-Were it ever null, the very next instruction (the inlined getOrNull reading the list's size)
-throws the same NullPointerException, so results, errors, state and cost are identical either way."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractHeadHandler"
-method = "head"
-descriptor = "(Ljava/lang/String;Lio/vertx/ext/web/RoutingContext;Ljava/lang/String;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [171]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "847bee5a09f951556b43602799794ed6128bc141"
-justification = """Kotlin's compiler-inserted null check on the platform-typed session returned by the Java
-API Database.beginResourceSession, passed to eTagOf's non-null parameter. The resource's
-existence is checked just before, and beginResourceSession returns an open session or throws; it
-never returns null. Were it ever null, eTagOf's first statement reads manager.resourceConfig and
-throws the same NullPointerException, so results, errors, state and cost are identical."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractHeadHandler"
-method = "eTagOf"
-descriptor = "(Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [55]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "847bee5a09f951556b43602799794ed6128bc141"
-justification = """REST-203's HEAD path receives a transaction from ResourceSession.beginNodeReadOnlyTrx,
-which returns an open transaction or throws. Its public contract admits no null return.
-This Kotlin-generated assertion precedes the NodeCursor cast of that same non-null reference;
-removing it changes no result, error, resource ownership or counted work for an admitted request.
-ReadNodeIdValidationTest exercises hashed and hash-disabled success and unknown-key paths,
-with live-reader diagnostics at the owning session's retirement boundary."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractGetHandler"
-method = "requireNodeInEveryRevision"
-descriptor = "(Lio/sirix/api/ResourceSession;[IJ)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [38]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "847bee5a09f951556b43602799794ed6128bc141"
-justification = """REST-203's preflight obtains each revision reader from ResourceSession.beginNodeReadOnlyTrx,
-whose contract returns an open transaction or throws, never null. This compiler-generated
-assertion only checks that same reference before its NodeCursor cast. Its failure arm is
-unreachable for the concrete resource sessions admitted by REST. Removing the assertion changes
-no results, errors, ownership or counted work. ReadNodeIdValidationTest covers both formats,
-valid and missing keys, revision ranges, and zero outstanding readers before session cleanup."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractGetHandler"
-method = "xquery$lambda$0"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/AbstractGetHandler;Lio/vertx/ext/auth/User;Lio/vertx/core/json/JsonObject;Lio/sirix/api/ResourceSession;Ljava/lang/AutoCloseable;[ILjava/lang/Long;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/Long;)Lio/vertx/core/buffer/Buffer;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [267]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "3d9996af7d1480deab6bbe72eec41e570b69cf91"
-justification = """REST-203 query contexts receive the reader returned by
-ResourceSession.beginNodeReadOnlyTrx, which returns an open reader or throws, never null.
-After the binding-stage extraction this compiler assertion checks that reader before
-passing it to bindQueryContext, rather than before the inlined node move. The same
-non-null producer contract makes its null failure unreachable. Removing it changes no
-admitted result, error, ownership or counted work. The read suite observes real reader
-counts before parent cleanup in both formats and hash modes."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.json.JsonSerializeHelper"
-method = "writeResponseWithHashValue"
-descriptor = "(Lio/sirix/api/json/JsonResourceSession;ILio/vertx/ext/web/RoutingContext;Ljava/lang/Long;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [41]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "847bee5a09f951556b43602799794ed6128bc141"
-justification = """REST-203's JSON header helper receives the transaction returned by
-JsonResourceSession.beginNodeReadOnlyTrx, which returns an open reader or throws, never null.
-This is the same non-null producer invariant as the XML helper's reviewed assertion. The
-compiler check before moveToOrNotFound cannot fail on an admitted request; removing it changes
-no result, error, ownership or counted work. The read suite checks JSON subtree ETags for
-valid and missing keys and observes real reader counts before parent session cleanup."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractGetHandler"
-method = "bindQueryContext"
-descriptor = "(Lio/sirix/api/NodeCursor;Ljava/lang/Long;Lio/sirix/api/ResourceSession;Ljava/lang/AutoCloseable;Lio/sirix/query/SirixQueryContext;Lio/sirix/rest/crud/json/JsonSessionDBStore;)Ljava/lang/Long;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [32]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "3d9996af7d1480deab6bbe72eec41e570b69cf91"
-justification = """The non-null R parameter is the reader returned by ResourceSession.beginNodeReadOnlyTrx.
-Both concrete REST formats bind only their open read-only transactions. This compiler
-assertion precedes the NodeReadOnlyTrx cast for hash access; no admitted input can make
-it null. Removing the assertion changes no result, failure, ownership or counted work.
-ReadNodeIdValidationTest checks subtree/query ETags and live-reader cleanup in both formats."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractGetHandler"
-method = "get"
-descriptor = "(Ljava/lang/String;Lio/vertx/ext/web/RoutingContext;Ljava/lang/String;Ljava/lang/String;Lio/vertx/core/Context;Lio/vertx/ext/auth/User;Lio/vertx/core/json/JsonObject;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [584]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "3d9996af7d1480deab6bbe72eec41e570b69cf91"
-justification = """Database.beginResourceSession returns an open session or throws, never null. This
-compiler assertion passes that same session to Revisions.getRevisionNumber after the
-forwarding method was removed. Its null failure is unreachable for concrete REST sessions.
-Removing it changes no admitted result, failure, ownership or counted work; the route
-suite covers both formats, missing nodes, explicit revisions and reader cleanup."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractGetHandler"
-method = "get"
-descriptor = "(Ljava/lang/String;Lio/vertx/ext/web/RoutingContext;Ljava/lang/String;Ljava/lang/String;Lio/vertx/core/Context;Lio/vertx/ext/auth/User;Lio/vertx/core/json/JsonObject;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [595]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "3d9996af7d1480deab6bbe72eec41e570b69cf91"
-justification = """Vert.x RoutingContext.queryParam returns a non-null List, including an empty List
-when startResultSeqIndex is absent. This assertion checks the List before getOrNull,
-not the optional first element. The next operation would also reject a null List, but
-that value is outside the API contract. Removing the assertion changes no admitted
-result, error, ownership or counted work. Ordinary and paginated query routes are covered."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractGetHandler"
-method = "get"
-descriptor = "(Ljava/lang/String;Lio/vertx/ext/web/RoutingContext;Ljava/lang/String;Ljava/lang/String;Lio/vertx/core/Context;Lio/vertx/ext/auth/User;Lio/vertx/core/json/JsonObject;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [607]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "3d9996af7d1480deab6bbe72eec41e570b69cf91"
-justification = """Vert.x RoutingContext.queryParam returns a non-null List, including an empty List
-when endResultSeqIndex is absent. This assertion checks the List before getOrNull,
-not the optional first element. The next operation would also reject a null List, but
-that value is outside the API contract. Removing the assertion changes no admitted
-result, error, ownership or counted work. Bounded and unbounded query windows are covered."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.QuerySerializer$Companion"
-method = "serializePaginated"
-descriptor = "(Lio/sirix/query/SirixCompileChain;Ljava/lang/String;Lio/sirix/query/SirixQueryContext;JLjava/lang/Long;Lio/vertx/ext/auth/oauth2/OAuth2Auth;Lio/vertx/ext/auth/authorization/AuthorizationProvider;Lio/vertx/ext/auth/User;Lio/brackit/query/util/serialize/Serializer;Lkotlin/jvm/functions/Function2;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [156]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "3d9996af7d1480deab6bbe72eec41e570b69cf91"
-justification = """The Sequence.iterate contract returns an iterator, never null. This compiler
-assertion checks that iterator before passing it to serializeWindow after extraction;
-it does not check an item, whose null value intentionally signals exhaustion. No admitted
-sequence can take the null failure. Removing the assertion changes no result, error,
-ownership or counted work. QuerySerializerLifecycleTest covers bounded, exhausted,
-past-end and failing iterations and observes iterator/serializer close ordering."""
 
 # FMT-305: two boundaries the NAME key encoding and the frontier route walk make unreachable.
 # Each argument was checked by applying the mutant to a source copy and running the behaviour
@@ -1340,202 +1071,7 @@ frames take identical steps. Cost differs only on such corrupt frames, by the fe
 inside the frame before the refusal. Same bound and same argument as the SirixLZ77Codec entries
 above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
-# REST-101 createMultipleResources / REST-210: the multipart bulk-creation handler of
-# POST /{database}. Kotlin emits platform-type assertions, coroutine resumption checks and
-# state-machine return references on its lines; these entries record why removing each one
-# changes nothing an admitted request can observe. The behaviour of the lines themselves is
-# asserted by MultipartResourceUploadTest, whose release oracles killed every mutant of the
-# handler's own calls.
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [21]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
-justification = """REST-202 / REST-210: this assertion checks the captured dbFile Path before openDatabase,
-not the returned database handle. The path was resolved from the validated route name and
-successfully passed through createDatabaseIfNotExists before this IO block was dispatched.
-A null path would fail that earlier call and cannot reach this assertion in an admitted request.
-Removing the guard changes no database handle, authorization, error, response, persisted state,
-allocation, IO or traversal. MultipartResourceUploadTest covers existing and absent databases."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [89]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
-justification = """REST-202 upload-name invariant: the resource names are read back from the ArrayList the handler
-filled one element per uploaded part, before the database was touched; java.util.ArrayList.get is
-a platform-typed call, so Kotlin asserts its non-null result. Every element was added from the
-same loop and the list is never resized or nulled afterwards, so the assertion cannot fail.
-Removing it changes no resource name, creation, replacement, refusal, response, allocation or IO.
-MultipartResourceUploadTest asserts the created resource names for single and multi-file requests,
-and the refusal of unsafe names."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler"
-method = "handleUploads"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [44]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = """REST-101 / Kotlin suspend-entry contract: the state machine's first label checks the initial
-result the coroutine was started with. CreateMultipleResources invokes this handler from the
-route's own coroutine handler with Unit, so that initial result carries no failure and the
-dispatcher cannot substitute one before the first suspension. This identity is the initial check,
-not a resumed-failure check; the resumption checks of the suspensions that follow stay in place.
-Removing it changes no response, error classification, persisted resource, upload release,
-allocation or IO for any admitted request. MultipartResourceUploadTest drives this handler through
-success, every refusal and a failed import."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler"
-method = "handleUploads"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [54]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = """REST-202 named-route invariant: the bulk route is registered as POST /:database, so Vert.x binds
-the database path parameter for every request that reaches this handler; a request without that
-segment matches another route. This generated argument assertion guards the bound value on its way
-into PathValidation.validatePathParam, which rejects every unsafe name itself and whose own
-parameter check would reject a null identically. Removing the assertion leaves the validation, the
-refusal status and the untouched storage as they were.
-MultipartResourceUploadTest.anUnsafeDatabaseNameIsRefusedBeforeAnyWrite asserts the refusal and
-that no database is created."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.json.JsonCreate"
-method = "openDatabase"
-descriptor = "(Ljava/nio/file/Path;Lio/sirix/access/User;)Lio/sirix/api/Database;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [15]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "d9488f97b63e1412e7dc3f09e882d295301955c3"
-justification = """REST-210 / Databases.openJsonDatabase contract: the factory returns a non-null JSON database
-handle or throws, so this generated platform-type assertion on the returned handle cannot fail.
-Removing it preserves the handle the caller closes, the authorization it carries, exceptions,
-response and persistence, and changes no allocation, IO or traversal. MultipartResourceUploadTest
-imports JSON uploads through this override and asserts that the request-owned handle is released
-afterwards."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlCreate"
-method = "openDatabase"
-descriptor = "(Ljava/nio/file/Path;Lio/sirix/access/User;)Lio/sirix/api/Database;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [15]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "d9488f97b63e1412e7dc3f09e882d295301955c3"
-justification = """REST-210 / Databases.openXmlDatabase contract: the factory returns a non-null XML database handle
-or throws, so this generated platform-type assertion on the returned handle cannot fail. Removing
-it preserves the handle the caller closes, the authorization it carries, exceptions, response and
-persistence, and changes no allocation, IO or traversal. MultipartResourceUploadTest imports XML
-uploads through this override and asserts that the request-owned handle is released afterwards."""
-
-# PR #1527: individually reviewed platform-type checks at the staged publication boundary.
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion"
-method = "createAndWriteResource"
-descriptor = "(Lio/sirix/api/Database;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Lio/vertx/ext/auth/User;Ljava/lang/String;Lio/sirix/rest/crud/CreatePreconditions;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [204]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "TXN-405 ResourceReplacement.stagedResourceName returns the reserved, non-null internal resource name. The engine constructs it from the validated target before returning the replacement. This Kotlin argument assertion checks that exact captured name before passing it to the configuration factory. Null is not an admitted result; removing the check changes no publication, error, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResource$2$3$result$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [26]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "TXN-405 ResourceReplacement.stagedResourceName returns the reserved, non-null internal resource name, captured unchanged by this private runBlocking callback. This Kotlin argument assertion checks the name before invoking the writer. No admitted replacement supplies null. Removing it changes no writer input, publication, error, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlCreate$insertResource$2"
-method = "invokeSuspend$lambda$0$1"
-descriptor = "(Lkotlin/jvm/internal/Ref$BooleanRef;Z)Lkotlin/Unit;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-description = "replaced return value with null for io/sirix/rest/crud/xml/XmlCreate$insertResource$2::invokeSuspend$lambda$0$1"
-indexes = [7]
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / TXN-405: The onOutcome callback stores the creation flag before returning Unit. createAndWriteResource ignores its return value. The exact mutated return is a completed callback result, not a COROUTINE_SUSPENDED marker. It has no consumer in this call path. Replacing it with null changes no response, result of a public generic callback, persisted state, error, allocation, IO or traversal. This identity was SURVIVED in the complete run 46268133358 artifact; the production method is unchanged from that report."
-
-[[mutant]]
-class = "io.sirix.rest.crud.json.JsonCreate$insertResource$3"
-method = "invokeSuspend$lambda$0$1"
-descriptor = "(Lkotlin/jvm/internal/Ref$BooleanRef;Z)Lkotlin/Unit;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-description = "replaced return value with null for io/sirix/rest/crud/json/JsonCreate$insertResource$3::invokeSuspend$lambda$0$1"
-indexes = [7]
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / TXN-405: The onOutcome callback stores the creation flag before returning Unit. createAndWriteResource ignores its return value. The exact mutated return is a completed callback result, not a COROUTINE_SUSPENDED marker. It has no consumer in this call path. Replacing it with null changes no response, result of a public generic callback, persisted state, error, allocation, IO or traversal. This identity was SURVIVED in the complete run 46268133358 artifact; the production method is unchanged from that report."
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion"
-method = "createAndWriteResource$lambda$0"
-descriptor = "(Z)Lkotlin/Unit;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-description = "replaced return value with null for io/sirix/rest/crud/AbstractCreateHandler$Companion::createAndWriteResource$lambda$0"
-indexes = [4]
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / TXN-405: This is the default no-op onOutcome callback. Its return value is ignored; only an explicitly supplied callback can set an HTTP outcome. The exact mutated return is a completed callback result, not a COROUTINE_SUSPENDED marker. It has no consumer in this call path. Replacing it with null changes no response, result of a public generic callback, persisted state, error, allocation, IO or traversal. This identity was SURVIVED in the complete run 46268133358 artifact; the production method is unchanged from that report."
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$shredder$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-description = "replaced return value with null for io/sirix/rest/crud/AbstractCreateHandler$shredder$2::invokeSuspend"
-indexes = [103]
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / TXN-405: This particular private withContext callback returns Unit after preparing the database. shredder ignores that value and invokes insertResource on the request context afterwards. The exact mutated return is a completed callback result, not a COROUTINE_SUSPENDED marker. It has no consumer in this call path. Replacing it with null changes no response, result of a public generic callback, persisted state, error, allocation, IO or traversal. This identity was SURVIVED in the complete run 46268133358 artifact; the production method is unchanged from that report."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlCreate$insertResource$2$1$2$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [28]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-210 / REST-217 / TXN-405 producer invariant: FileSystem.open returns a non-null Future, completed successfully or exceptionally. This assertion checks the Future, not its asynchronously obtained file. Real asynchronous open failure and success preserve their cause and cleanup. The compiler-generated null failure arm is unreachable for these admitted inputs. Omitting this redundant assertion changes no returned value, HTTP outcome, persisted state, error, ownership, retained allocation, IO, cache work or traversal; the same producer and consumer operations still execute. Reviewed against the completed 99-mutant REST report in build/ci-resume/acceptance-mutation."
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResource$2$3$result$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [16]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-217 / TXN-405 and Kotlin initial suspend invocation: this exact check belongs to the private fresh runBlocking writer adapter, before the caller callback is invoked. Its invoke method supplies only the singleton Unit.INSTANCE, never Result.Failure, to state zero. Both initial writer adapters obey that invariant; resumed checks have distinct indexes and are not covered by this claim. The sole initial input is that Unit singleton, on which this check cannot throw or allocate. Removing it changes no callback result, error, persisted state, cleanup, IO or traversal. Under CONV-201's constant boundary-step exception, at this single initial Unit input the only possible cost difference is one constant-time failure-tag check; no record, row, page or resource iteration changes. The complete 99-mutant REST report measured this exact identity."
+# PR #1527: individually reviewed resumed-state checks at the staged publication boundary.
 
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResource$2$3$result$1"
@@ -1553,70 +1089,11 @@ class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResour
 method = "invokeSuspend"
 descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [16]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-217 / TXN-405 and Kotlin initial suspend invocation: this exact check belongs to the private fresh runBlocking writer adapter, before the caller callback is invoked. Its invoke method supplies only the singleton Unit.INSTANCE, never Result.Failure, to state zero. Both initial writer adapters obey that invariant; resumed checks have distinct indexes and are not covered by this claim. The sole initial input is that Unit singleton, on which this check cannot throw or allocate. Removing it changes no callback result, error, persisted state, cleanup, IO or traversal. Under CONV-201's constant boundary-step exception, at this single initial Unit input the only possible cost difference is one constant-time failure-tag check; no record, row, page or resource iteration changes. The complete 99-mutant REST report measured this exact identity."
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResource$2$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [43]
 description = "removed call to kotlin/ResultKt::throwOnFailure"
 kind = "equivalent"
 checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
 justification = "REST-217 / TXN-405 generic writer result and Kotlin Result protocol: this exact resumed-state check is immediately followed by returning the same resume value from a private runBlocking adapter, with no intervening mutation, publication, cleanup or cast. A successful resume value is returned unchanged. At the sole differing protocol boundary input, Result.Failure, the original throws its existing exception and BaseContinuationImpl catches it and reboxes the same failure; the mutant forwards that same boxed failure to the blocking continuation, which unwraps and throws the identical exception before createAndWriteResource can publish or return. Creation cleanup and replacement use/close remain outside runBlocking and therefore execute on the same exception. This is CONV-201's constant boundary-step exception: only that failure input can differ in cost, by at most one constant-time reboxing step; success costs and storage/cache/IO work are unchanged. This is not a waiver for resumed checks that discard or consume their result. The deterministic suspended writer tests observe original exception identity, old history, creation cleanup and returned values for both branches. The complete 99-mutant REST report measured this exact identity."
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [106]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
-justification = """REST-202 / REST-210: this assertion checks the captured databaseName argument of
-createAndWriteResource. The multipart route binds that segment, validates it and resolves the
-database path from the same immutable name before database preparation or IO dispatch. A null
-name fails earlier and is not an admitted request at this site. Removing this generated check
-changes no authorization, name, response, failure cleanup, persisted state, allocation, IO or
-traversal. MultipartResourceUploadTest covers creation, replacement and unsafe-name refusal."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2"
-method = "invokeSuspend$lambda$0$0"
-descriptor = "(Lio/sirix/access/trx/node/HashType;ZLjava/lang/String;)Lio/sirix/access/ResourceConfiguration;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [20]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
-justification = """REST-210 / ResourceConfiguration.Builder.build contract: this private configuration
-factory returns a newly constructed ResourceConfiguration or throws; build cannot return null.
-The generated assertion checks that Java result, after construction. Removing it changes no
-name or options supplied to createAndWriteResource, authorization, failure, response, persisted
-configuration, allocation, IO or traversal. MultipartResourceUploadTest independently asserts
-persisted hash/Dewey options and the created and replaced resource histories."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [16]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "6a7b68004d751eadb381190d8d409bc270fa8bd0"
-justification = """REST-210 / Kotlin initial suspend invocation: this private writer callback is invoked
-only by createAndWriteResource's fresh runBlocking scope. Its invoke method passes Unit.INSTANCE
-to state zero; it exposes no scope before entry and inherits no cancelled caller Job. The body
-calls only non-suspending import and close operations and has no resumed label. Removing this
-initial check changes no result, import failure, cleanup, response, persisted state, allocation,
-IO or traversal. Import and close exceptions still propagate through the callback normally.
-This argument does not apply to the enclosing withContext block, whose caller Job is inherited."""
 
 [[mutant]]
 class = "io.sirix.cache.FrameSlotAllocator"
@@ -1684,169 +1161,3 @@ update-operations unreadable through POSIX permissions, assumes the listing real
 case cannot pass vacuously, and requires that the sidecar survive and the caller not be failed. No
 result, error, persisted state, allocation, IO or traversal differs."""
 
-# FMT-218: exact Kotlin-generated assertions with non-null JDK/engine producers.
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "diffForCurrentIncarnation$io_sirix_sirix_rest_api"
-descriptor = "(Lio/sirix/api/json/JsonResourceSession;Ljava/lang/String;Ljava/lang/String;IIZZLkotlin/jvm/functions/Function0;)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [64]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 admission: InternalResourceSession.getCommitLock returns the initialized shared resource lock, never null. This compiler-generated check only asserts that existing non-null reference before Lock.lock. Removing it changes no admitted result, exception, lock ownership, allocation, storage/cache IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "diffForCurrentIncarnation$lambda$1"
-descriptor = "(ZZLio/sirix/rest/crud/DiffHandler;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;JIILjava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Lkotlin/jvm/functions/Function0;Ljava/util/concurrent/locks/Lock;)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [15]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 enriched-cache read: enrichedPath is the result of Path.resolveSibling on the non-null configured resource path with a literal filename. The JDK returns a Path or throws, never null. Removing this generated assertion changes no cache selection, identity validation, result, failure, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "diffForCurrentIncarnation$lambda$1"
-descriptor = "(ZZLio/sirix/rest/crud/DiffHandler;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;JIILjava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Lkotlin/jvm/functions/Function0;Ljava/util/concurrent/locks/Lock;)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [33]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 compact-cache read: diffPath comes from Path.resolve on the resource path and a literal revision-pair filename. Path.resolve returns a non-null Path or throws. This assertion cannot reject an admitted request; removing it changes no cache validation, result, error, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "diffForCurrentIncarnation$lambda$1"
-descriptor = "(ZZLio/sirix/rest/crud/DiffHandler;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;JIILjava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Lkotlin/jvm/functions/Function0;Ljava/util/concurrent/locks/Lock;)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [64]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 publication: the captured commitLock is the initialized shared resource lock already acquired and released during admission. It is an immutable non-null reference. This generated assertion has no failing admitted input; removing it changes no lock ownership, publication, result, exception, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "diffForCurrentIncarnation$lambda$1"
-descriptor = "(ZZLio/sirix/rest/crud/DiffHandler;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;JIILjava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Lkotlin/jvm/functions/Function0;Ljava/util/concurrent/locks/Lock;)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [99]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 enriched-cache publication: enrichedPath is the same immutable non-null Path.resolveSibling result used for the cache probe. The JDK path factory cannot return null. Removing this generated assertion changes no temporary-file publication, identity stamp, public result, failure, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "handle$lambda$0$0$0$2"
-descriptor = "(ZZZLio/sirix/rest/crud/DiffHandler;Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;IILjava/nio/file/Path;JJ)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [23]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 enriched computation: the captured diffPath is the non-null Path.resolve result constructed before invoking diffForCurrentIncarnation. That JDK producer returns a Path or throws. This generated assertion cannot fail for an admitted request; omitting it changes no enrichment, fallback, result, error, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "handle$lambda$0$0$0$2"
-descriptor = "(ZZZLio/sirix/rest/crud/DiffHandler;Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;IILjava/nio/file/Path;JJ)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [54]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 compact computation: BasicJsonDiff.generateDiff returns JsonDiffSerializer.serialize, which returns its constructed JSON document string or throws. No successful call returns null. Removing this generated result assertion preserves the same diff bytes, exception, cache behavior, allocation, IO and traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "handle$lambda$0$0$0$2"
-descriptor = "(ZZZLio/sirix/rest/crud/DiffHandler;Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;IILjava/nio/file/Path;JJ)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [73]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 filtered-cache validation: this is another use of the immutable diffPath produced by Path.resolve before the callback was created. The JDK producer returns a non-null Path or throws. Removing the generated assertion changes no validation, fallback, filtered result, error, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.crud.DiffHandler"
-method = "handle$lambda$0$0$0$2"
-descriptor = "(ZZZLio/sirix/rest/crud/DiffHandler;Lio/sirix/api/ResourceSession;Ljava/lang/String;Ljava/lang/String;IILjava/nio/file/Path;JJ)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [122]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "fb65ad149dc92dbcd1a51986db058d7ca6497772"
-justification = "FMT-218 filtered-cache reader: JsonResourceSession.beginNodeReadOnlyTrx returns a newly constructed reader or throws an admission/construction exception. It never successfully returns null. This generated assertion checks that exact Java result before useUpdateOperations. Omitting it changes no reader ownership or release, filtering, response, error, allocation, IO or traversal."
-
-[[mutant]]
-class = "io.sirix.rest.SirixVerticle"
-method = "createRouter"
-descriptor = "(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [929]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = "REST-101 / Vert.x BodyHandler.create returns a handler and setDeleteUploadedFilesOnEnd returns that same handler. Neither can return null on the constructed route; this generated expression check guards their fluent result. Removing it changes no route, upload staging, cleanup, response, error, allocation, IO or iteration. MultipartHashKindValidationTest exercises this production route before and after the multipart boundary. The complete CI report for run 47450136667 reports this exact identity SURVIVED."
-
-[[mutant]]
-class = "io.sirix.rest.SirixVerticle"
-method = "createRouter$lambda$0$5"
-descriptor = "(Lio/vertx/ext/web/handler/BodyHandler;Lio/vertx/ext/web/RoutingContext;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [5]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
-kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = "REST-101 / Vert.x invokes this registered Handler with its non-null RoutingContext. This generated argument check guards that context before requestedHashKind, whose own parameter check also remains. No admitted HTTP request can observe a null context, so removing it changes no validation, staging, response, error, persisted state, allocation, IO or iteration. MultipartHashKindValidationTest exercises rejection before staging and successful requests through this route. The complete CI report for run 47450136667 reports this exact identity SURVIVED."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-method = "create"
-descriptor = "(Ljava/lang/String;Lio/brackit/query/jdm/Stream;Lio/sirix/query/node/XmlStoreOptions;)Lio/sirix/query/node/XmlDBCollection;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [34]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = "REST-210 / ScopedValue.Carrier.call returns the parser stream closure's result. That closure returns wrap(...), which constructs a non-null AuthCheckingXmlDBCollection or throws; it cannot complete normally with null. This compiler-generated check of the carrier's result therefore has no reachable failure arm for any admitted store call. Removing it changes no response, error, persisted resource, allocation, IO or iteration. XmlSessionStoreOptionsTest exercises authorized creation and VIEW refusal for this overload. The complete local changed-line REST PIT report measures this exact identity as SURVIVED."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-method = "create"
-descriptor = "(Ljava/lang/String;Ljava/lang/String;Lio/brackit/query/node/parser/NodeSubtreeParser;Lio/sirix/query/node/XmlStoreOptions;)Lio/sirix/query/node/XmlDBCollection;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [35]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = "REST-210 / ScopedValue.Carrier.call returns the named parser closure's result. That closure returns wrap(...), which constructs a non-null AuthCheckingXmlDBCollection or throws; it cannot complete normally with null. This compiler-generated check of the carrier's result therefore has no reachable failure arm for any admitted store call. Removing it changes no response, error, persisted resource, allocation, IO or iteration. XmlSessionStoreOptionsTest exercises authorized creation and VIEW refusal for this overload. The complete local changed-line REST PIT report measures this exact identity as SURVIVED."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-method = "create$lambda$6"
-descriptor = "(Lio/sirix/rest/crud/xml/XmlSessionDBStore;Ljava/lang/String;Ljava/lang/String;Lio/brackit/query/node/parser/NodeSubtreeParser;Lio/sirix/query/node/XmlStoreOptions;)Lio/sirix/query/node/XmlDBCollection;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [13]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = "REST-210 / XmlDBStore.create with named parser and XmlStoreOptions returns the created collection or throws. This compiler-generated assertion checks that non-null delegate result before wrap, whose own non-null parameter contract remains. No admitted successful creation can return null. Removing it changes no response, error, persisted resource, allocation, IO or iteration. XmlSessionStoreOptionsTest uses the real store and verifies created content and persisted ROLLING through this overload. The complete local changed-line REST PIT report measures this exact identity as SURVIVED."
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-method = "create$lambda$7"
-descriptor = "(Lio/sirix/rest/crud/xml/XmlSessionDBStore;Ljava/lang/String;Lio/brackit/query/jdm/Stream;Lio/sirix/query/node/XmlStoreOptions;)Lio/sirix/query/node/XmlDBCollection;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [12]
-description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
-kind = "equivalent"
-checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
-justification = "REST-210 / XmlDBStore.create with parser stream and XmlStoreOptions returns the created collection or throws. This compiler-generated assertion checks that non-null delegate result before wrap, whose own non-null parameter contract remains. No admitted successful creation can return null. Removing it changes no response, error, persisted resource, allocation, IO or iteration. XmlSessionStoreOptionsTest uses the real store and verifies created content and persisted ROLLING through this overload. The complete local changed-line REST PIT report measures this exact identity as SURVIVED."
