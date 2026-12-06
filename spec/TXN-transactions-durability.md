@@ -196,12 +196,12 @@ After the commit point is known crossed, commit() MUST return revision N normall
 - **Level:** MUST
 - **Status:** gap
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`assertNotRollbackOnly`
-- **Verified by:** No existing test mapped. **Planned:** AtomicCommitGuardConformance: attempt sync/async commits inside nested scopes, inject post-publication failure, assert rejection then successful rollback recovery.
-- **Evidence class:** code-only (implementation inspected)
-- **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`assertNotRollbackOnly`, `rollbackInMemory`, `revertTo`
+- **Verified by:** [AbstractNodeTrxImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractNodeTrxImplTest.java):`aHalfDoneRemovalIsDiscarded` covers the reconstruction clause: its eight rows discard a half-done counted removal by rollback and by revert, for JSON and XML with `hashKind` NONE and ROLLING, and then go on mutating and committing on the same writer. **Planned:** AtomicCommitGuardConformance: attempt sync/async commits inside nested scopes, inject post-publication failure, assert rejection then successful rollback recovery.
+- **Evidence class:** code+test for the reconstruction clause (focused execution); code-only (implementation inspected) for the atomic-scope commit clause
+- **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established. The marker is cleared by both reconstruction paths: `rollbackInMemory` and, since descendant-count step 2 made the counted-removal path reach the marker, `revertTo`. Refusing a reverted writer offered no safety, because the revert had already discarded the half-applied records with the writer that held them, and left rollback of an emptied page transaction as the only escape.
 
-Commit inside an atomic publication scope MUST fail with `SirixUsageException`. A rollback-only writer MUST refuse mutation/commit until successful rollback reconstructs a safe lineage.
+Commit inside an atomic publication scope MUST fail with `SirixUsageException`. A rollback-only writer MUST refuse mutation/commit until a safe lineage is reconstructed. A successful rollback reconstructs one; so does a successful revert (TXN-403), which discards the partially mutated records with the writer that held them and rebuilds the same transaction-owned state from the reverted-to revision.
 
 ### TXN-309 — Compound mutation boundary
 
