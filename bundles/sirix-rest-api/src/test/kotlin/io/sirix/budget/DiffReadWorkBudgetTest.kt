@@ -420,6 +420,11 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                     assertTrue(counters.fileReads.isEmpty())
                     assertTrue(!counters.comparisonStarted)
                     assertEquals(0L, counters.diffNodesVisited)
+                    assertTrue(counters.positionsByPurpose.getValue(ReadPurpose.CLASSIFICATION).isEmpty(),
+                        "$query must classify nothing")
+                    val serialization = counters.positionsByPurpose.getValue(ReadPurpose.SERIALIZATION)
+                    if (status == 200) assertTrue(serialization.isNotEmpty(), "the plain read must position records")
+                    else assertTrue(serialization.isEmpty(), "a refused read must position no records")
                 }
             }
         }
@@ -427,7 +432,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
-    @Disabled("Revised REST-307 side-qualified range coverage in the follow-up suite")
+    @Disabled("Requires the gated large-subtree HTTP request allocation prototype (REST-309)")
     fun collapsedSubtreeHasNoSizeTerm(storage: StorageType) {
         for (hash in listOf(HashType.NONE, HashType.ROLLING)) {
             val hidden = mutableMapOf<Int, Set<Long>>()

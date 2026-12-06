@@ -1,5 +1,7 @@
 package io.sirix.service.json.serialize;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.HashType;
@@ -13,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -84,6 +87,43 @@ final class CoreDiffReadFlatWorkTest extends CoreDiffReadFixture {
           () -> new BasicJsonDiff("db", new DiffReadWork(() -> true, cancelled)).generateDiff(session, 1, 2, 0,
               Long.MAX_VALUE, true));
       assertEquals(cancelled.opened, cancelled.closed);
+      assertEquals(body, new BasicJsonDiff("db").generateDiff(session, 1, 2, 0, Long.MAX_VALUE, true));
+    }
+  }
+
+  @Test
+  void observedFlatDiffSerializesEveryFragmentAndTheTrailingPrimitive() {
+    final String firstFragment = "{\"a\":[1,2]}";
+    final String secondFragment = "[3,{\"b\":4}]";
+    history("many", HashType.NONE, true, "[0]", writer -> {
+      at(writer);
+      writer.insertSubtreeAsLastChild(JsonShredder.createStringReader(firstFragment), JsonNodeTrx.Commit.NO);
+      at(writer);
+      writer.insertSubtreeAsLastChild(JsonShredder.createStringReader(secondFragment), JsonNodeTrx.Commit.NO);
+      at(writer);
+      writer.insertNumberValueAsLastChild(7);
+      writer.commit();
+    });
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession("many")) {
+      final Counts counts = new Counts();
+      final String body = new BasicJsonDiff("db", new DiffReadWork(() -> false, counts)).generateDiff(session, 1, 2, 0,
+          Long.MAX_VALUE, true);
+      final var operations = JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("diffs");
+      final List<JsonElement> fragments = new ArrayList<>();
+      final List<String> primitives = new ArrayList<>();
+      for (final JsonElement operation : operations) {
+        final JsonObject insert = operation.getAsJsonObject().getAsJsonObject("insert");
+        assertNotNull(insert, "only inserts belong in this history");
+        if ("jsonFragment".equals(insert.get("type").getAsString())) {
+          fragments.add(JsonParser.parseString(insert.get("data").getAsString()));
+        } else {
+          primitives.add(insert.get("type").getAsString() + "=" + insert.get("data").getAsString());
+        }
+      }
+      assertEquals(List.of(JsonParser.parseString(firstFragment), JsonParser.parseString(secondFragment)), fragments);
+      assertEquals(List.of("number=7"), primitives);
+      assertEquals(counts.opened, counts.closed);
       assertEquals(body, new BasicJsonDiff("db").generateDiff(session, 1, 2, 0, Long.MAX_VALUE, true));
     }
   }

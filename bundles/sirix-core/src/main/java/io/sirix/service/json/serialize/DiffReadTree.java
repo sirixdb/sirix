@@ -97,7 +97,7 @@ final class DiffReadTree {
 
     work.position(nodeId, side);
     if (!side.moveTo(nodeId)) {
-      throw new MissingScopeException(nodeId);
+      throw new IllegalArgumentException("nodeId " + nodeId + " not found in requested revision");
     }
     final LongArrayList path = new LongArrayList();
     while (side.getNodeKey() != 0) {
@@ -463,11 +463,5 @@ final class DiffReadTree {
 
   private void add(final int row, final int column, final long value) {
     rows[row * STRIDE + column] += value;
-  }
-
-  static final class MissingScopeException extends IllegalArgumentException {
-    MissingScopeException(final long key) {
-      super("nodeId " + key + " not found in requested revision");
-    }
   }
 }
