@@ -2,6 +2,15 @@
 
 ## 1.0.0 (unreleased)
 
+- Correct the test mapping of [MEM-106](MEM-memory-pool.md#mem-106--platform-release-primitives)
+  item (5): the macOS re-charge test also witnesses per page through `mach_vm_page_range_query`
+  that the release reached every page of the run and that `MADV_FREE_REUSE` left none reusable, it
+  bounds the footprint drop by the run size with up to 1/8 of the run allowed short for memory
+  other threads of the process gain meanwhile, and it holds only the release between its two
+  footprint samples. Item (1) keeps its exact "drops by at least the run size" bound; whether to
+  give it item (5)'s allowance is recorded in MEM-106's Gap/note as the chapter's one open
+  question. No requirement text changes.
+
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
