@@ -14,10 +14,18 @@ The window is judged on the *local* date and clock in Berlin, never on a UTC off
 same way. A weekday that begins at 00:00 Berlin is judged by that weekday: Saturday 03:00 is open
 because Saturday is not a weekday, Monday 03:00 is open because it is before 04:00.
 
-    nightly_window.py check [--now ISO8601] [--margin-minutes N] [--duration-minutes N]
+    nightly_window.py check [--now ISO8601] [--margin-minutes N] [--duration-minutes N] [--annotate]
+    nightly_window.py night [--now ISO8601] [--schedule CRON]
 
-Exit status 0: the instant, the instant plus the margin and everything between are open.
-Exit status 3: the guard refuses; the reason names the reserved interval it met.
+check: exit status 0 when the instant, the instant plus the margin and everything between are open;
+exit status 3 when the guard refuses, with the reason naming the reserved interval it met. With
+--annotate a refusal is also printed as a GitHub Actions warning, so a deferred publication is
+visible on the run instead of passing as a plain success.
+
+night: the night a run records. GitHub starts a scheduled run many hours late (5 to 20 hours were
+observed), so the night is named by the scheduled firing the run belongs to, not by the date the
+run happens to start on: the UTC date after the latest firing of the daily cron at or before now.
+A run without a schedule (a manual dispatch) records the UTC date it starts on.
 Standard library only.
 """
 
@@ -26,6 +34,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import re
 import sys
 from typing import Mapping, Sequence
 from zoneinfo import ZoneInfo
@@ -115,6 +124,46 @@ def verdict(
     )
 
 
+_DAILY_CRON = re.compile(r"(\d{1,2}) (\d{1,2}) \* \* \*")
+
+
+def scheduled_night(now: datetime.datetime, schedule: str | None) -> str:
+    """The night a run started at `now` records, as YYYY-MM-DD (see the module text).
+
+    `schedule` is the daily cron `M H * * *` that started the run, or empty or None for a manual
+    dispatch. A scheduled run is named by the morning after the latest firing at or before `now`: a
+    firing on day D, whether the run starts at once or twenty hours later on D+1, names night D+1,
+    and the next day's firing names D+2, so two firings never record the same night. The morning
+    after is the date an on-time run started past midnight UTC already carried before this rule, so
+    the change of rule cannot make two runs claim one night.
+    """
+    moment = _utc(now)
+    if schedule is None or not schedule.strip():
+        return moment.date().isoformat()
+    match = _DAILY_CRON.fullmatch(schedule.strip())
+    if match is None:
+        raise WindowError(f"--schedule must be a daily cron 'M H * * *', got {schedule!r}")
+    minute, hour = int(match.group(1)), int(match.group(2))
+    if minute > 59 or hour > 23:
+        raise WindowError(f"--schedule names no time of day: {schedule!r}")
+    firing = moment.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if firing > moment:
+        firing -= datetime.timedelta(days=1)
+    return (firing.date() + datetime.timedelta(days=1)).isoformat()
+
+
+def _utc(moment: datetime.datetime) -> datetime.datetime:
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise WindowError(f"{moment.isoformat()} has no time zone; the window is judged on an exact instant")
+    return moment.astimezone(datetime.timezone.utc)
+
+
+DEFERRED_ANNOTATION = (
+    "::warning title=Publication deferred::{reason}. Nothing was published; the night's rows are kept "
+    "in this run's artifact and published at the next open time (nightly-publish.yml or the next night)."
+)
+
+
 PUBLISHING_EVENTS = ("schedule", "workflow_dispatch")
 DEFAULT_REF = "refs/heads/main"
 
@@ -158,11 +207,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     check.add_argument(
         "--canonical", metavar="OWNER/NAME", help="also require a publishing GitHub Actions context of this repository"
     )
+    check.add_argument("--annotate", action="store_true", help="print a refusal as a GitHub Actions warning too")
+    night = commands.add_parser("night")
+    night.add_argument("--now", help="the instant the run starts, ISO 8601 with a zone offset; default: now")
+    night.add_argument("--schedule", help="the daily cron that started the run; empty for a manual dispatch")
     args = parser.parse_args(argv)
+    if args.command == "night":
+        try:
+            print(scheduled_night(_parse_now(args.now), args.schedule))
+        except WindowError as error:
+            print(f"nightly_window.py: {error}", file=sys.stderr)
+            return 2
+        return 0
     if args.canonical:
         allowed, reason = publish_context(os.environ, canonical=args.canonical)
         if not allowed:
             print(f"refused: {reason}")
+            if args.annotate:
+                print(DEFERRED_ANNOTATION.format(reason=f"refused: {reason}"))
             return REFUSED
     try:
         allowed, reason = verdict(
@@ -174,6 +236,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"nightly_window.py: {error}", file=sys.stderr)
         return 2
     print(reason)
+    if not allowed and args.annotate:
+        print(DEFERRED_ANNOTATION.format(reason=reason))
     return 0 if allowed else REFUSED
 
 

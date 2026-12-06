@@ -6,16 +6,23 @@ from __future__ import annotations
 import contextlib
 import datetime
 import io
+import json
 import os
+import shutil
 import subprocess
+import urllib.error
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 
+import bench_ledger  # noqa: E402
+import bench_trend  # noqa: E402
 import nightly_publish  # noqa: E402
 from nightly_publish import PublishError  # noqa: E402
 
@@ -23,6 +30,13 @@ UTC = datetime.timezone.utc
 EVENING = datetime.datetime(2026, 12, 24, 20, 17, tzinfo=UTC)  # Thursday 21:17 Berlin
 MIDDAY = datetime.datetime(2026, 12, 24, 10, 0, tzinfo=UTC)  # Thursday 11:00 Berlin
 GOOD_CONTEXT = {"GITHUB_REPOSITORY": "sirixdb/sirix", "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main"}
+# Recorded ledgers of one benchmark (NodeReferencesMergeBenchmark.mergeAdoptingBitmap) and every run row:
+# the nightly-data branch on 2026-12-06 and the ledger files of the artifacts of the two nights the window
+# deferred, 2026-11-30 (run 46337760679) and 2026-12-01 (run 46615953445), both lost from the branch.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+PUBLISHED = FIXTURES / "ledger-published-2026-12-06.jsonl"
+DEFERRED = {"2026-11-30": FIXTURES / "artifact-ledger-2026-11-30.jsonl", "2026-12-01": FIXTURES / "artifact-ledger-2026-12-01.jsonl"}
+DEFERRED_RUNS = {"2026-11-30": "20261130T015742Z-3d93b262", "2026-12-01": "20261201T092451Z-35adef66"}
 
 
 def git(*arguments: str, cwd: Path | None = None) -> str:
@@ -255,6 +269,8 @@ class CommandLineDetailTest(PublishTestCase):
             "push-data": ["--remote", self.remote, "--ledger", "l", "--night", "n", "--canonical", "c"],
             "push-pages": ["--remote", self.remote, "--site", "s", "--canonical", "c"],
             "pull-data": ["--remote", self.remote, "--dest", "d"],
+            "gather-pending": ["--ledger", "l", "--pending", "p"],
+            "dispatch-site": ["--repository", "o/s", "--workflow", "w.yml", "--ref", "main", "--canonical", "c"],
         }
         for command, arguments in complete.items():
             pairs = list(zip(arguments[::2], arguments[1::2]))
@@ -264,6 +280,287 @@ class CommandLineDetailTest(PublishTestCase):
                         contextlib.redirect_stderr(io.StringIO()):
                     nightly_publish.main([command, *remaining])
                 self.assertEqual(2, caught.exception.code)
+
+
+class PendingNightTest(PublishTestCase):
+    """CONV-304 Window: a night whose publication the window refused is published at the next open time."""
+
+    def lines(self, path: Path) -> list[str]:
+        return path.read_text(encoding="utf-8").splitlines(keepends=True)
+
+    def artifacts(self, *nights: str) -> Path:
+        """A directory laid out as `gh run download` leaves the artifacts of earlier runs."""
+        root = self.base / "pending"
+        for number, night in enumerate(nights):
+            target = root / str(4600 + number) / f"nightly-{night}" / "data" / "ledger.jsonl"
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(DEFERRED[night], target)
+        return root
+
+    def test_a_deferred_night_is_present_in_the_next_published_ledger(self) -> None:
+        # Sunday 2026-11-29: the branch holds the nights of 11-28 and 11-29.
+        branch = self.ledger("".join(self.lines(DEFERRED["2026-11-30"])[:122]))
+        nightly_publish.push_data(self.remote, "nightly-data", branch, "2026-11-29", now=EVENING)
+        # Monday 04:05 Berlin: the night of 2026-11-30 is recorded and the window refuses its publication.
+        deferred = self.ledger(DEFERRED["2026-11-30"].read_text(encoding="utf-8"))
+        monday = datetime.datetime(2026, 11, 30, 3, 5, tzinfo=UTC)
+        with self.assertRaises(PublishError):
+            nightly_publish.push_data(self.remote, "nightly-data", deferred, "2026-11-30", now=monday)
+        # The next run pulls the branch, merges the artifacts of earlier runs and publishes in an open hour.
+        pulled = self.base / "next" / "ledger.jsonl"
+        nightly_publish.pull_data(self.remote, "nightly-data", pulled)
+        merged, skipped = nightly_publish.merge_pending(pulled, nightly_publish.pending_ledgers(self.artifacts("2026-11-30")))
+        self.assertEqual((["2026-11-30"], []), (merged, skipped))
+        self.assertTrue(nightly_publish.push_data(self.remote, "nightly-data", pulled, "2026-11-30", now=EVENING))
+        published = [json.loads(line) for line in self.show("nightly-data", "ledger.jsonl").splitlines()]
+        night_rows = [row for row in published if row["run"] == DEFERRED_RUNS["2026-11-30"]]
+        self.assertEqual(1 + 60, len(night_rows))  # its run row and 20 processes of three metrics
+        self.assertEqual(DEFERRED["2026-11-30"].read_text(encoding="utf-8"), self.show("nightly-data", "ledger.jsonl"))
+
+    def test_the_two_lost_nights_join_the_recorded_history_by_appending_only(self) -> None:
+        ledger = self.ledger(PUBLISHED.read_text(encoding="utf-8"))
+        before = ledger.read_text(encoding="utf-8")
+        merged, skipped = nightly_publish.merge_pending(
+            ledger, nightly_publish.pending_ledgers(self.artifacts("2026-12-01", "2026-11-30"))
+        )
+        self.assertEqual((["2026-11-30", "2026-12-01"], []), (merged, skipped))  # in the order of their runs
+        after = ledger.read_text(encoding="utf-8")
+        self.assertTrue(after.startswith(before))
+        rows = bench_ledger.read_ledger(ledger)
+        series = bench_trend.nightly_series(rows)
+        (pooled,) = [key for key in series if bench_trend.is_pooled(key)]
+        self.assertEqual(
+            ["2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-05", "2026-12-06"],
+            [night.night for night in series[pooled]],
+        )
+        # The branch takes the result as an append-only extension of what it holds.
+        branch = self.base / "branch.jsonl"
+        branch.write_text(before, encoding="utf-8")
+        nightly_publish.push_data(self.remote, "nightly-data", branch, "2026-12-06", now=EVENING)
+        self.assertTrue(nightly_publish.push_data(self.remote, "nightly-data", ledger, "recovered", now=EVENING))
+
+    def test_a_night_carried_on_by_several_later_artifacts_is_merged_once(self) -> None:
+        # The run of 2026-11-30 deferred; the run of 2026-12-01 merged it and deferred too, so its artifact
+        # carries both nights, and the artifact of 2026-11-30 still exists beside it.
+        branch = self.ledger("".join(self.lines(DEFERRED["2026-11-30"])[:122]))
+        carried = self.base / "carried.jsonl"
+        carried.write_text(
+            DEFERRED["2026-11-30"].read_text(encoding="utf-8") + "".join(self.lines(DEFERRED["2026-12-01"])[122:]),
+            encoding="utf-8",
+        )
+        merged, skipped = nightly_publish.merge_pending(branch, [DEFERRED["2026-11-30"], carried])
+        self.assertEqual((["2026-11-30", "2026-12-01"], []), (merged, skipped))
+        self.assertEqual(122 + 61 + 61, len(self.lines(branch)))
+        self.assertEqual(1, sum(1 for row in bench_ledger.read_ledger(branch) if row["run"] == DEFERRED_RUNS["2026-11-30"] and row["kind"] == "run"))
+
+    def test_a_left_out_run_does_not_stop_the_runs_after_it(self) -> None:
+        for broken in ("headless", "held"):
+            with self.subTest(broken):
+                ledger = self.ledger("".join(self.lines(DEFERRED["2026-11-30"])[:122]))
+                first = self.base / f"{broken}.jsonl"
+                lines = self.lines(DEFERRED["2026-11-30"])[122:]
+                if broken == "headless":
+                    lines = [line for line in lines if '"kind":"run"' not in line]
+                else:  # a run of the night 2026-11-29, which the ledger already holds
+                    lines = [line.replace('"night":"2026-11-30"', '"night":"2026-11-29"') for line in lines]
+                first.write_text("".join(lines), encoding="utf-8")
+                merged, skipped = nightly_publish.merge_pending(ledger, [first, DEFERRED["2026-12-01"]])
+                self.assertEqual(["2026-12-01"], merged)  # the later run of 2026-12-01 is still merged
+                self.assertEqual(1, len(skipped))
+
+    def test_a_night_already_merged_is_not_merged_again(self) -> None:
+        ledger = self.ledger(PUBLISHED.read_text(encoding="utf-8"))
+        pending = nightly_publish.pending_ledgers(self.artifacts("2026-11-30", "2026-12-01"))
+        nightly_publish.merge_pending(ledger, pending)
+        once = ledger.read_text(encoding="utf-8")
+        self.assertEqual(([], []), nightly_publish.merge_pending(ledger, pending))
+        self.assertEqual(once, ledger.read_text(encoding="utf-8"))
+
+    def test_a_pending_run_of_a_night_the_ledger_already_holds_is_left_out_and_named(self) -> None:
+        ledger = self.ledger(PUBLISHED.read_text(encoding="utf-8"))
+        before = ledger.read_text(encoding="utf-8")
+        other = self.base / "other.jsonl"
+        # A second run of the night of 2026-12-06: two runs of one night would make the analysis fail.
+        other.write_text(
+            "".join(
+                line.replace("20261130T015742Z-3d93b262", "20261206T230000Z-0000beef").replace(
+                    '"night":"2026-11-30"', '"night":"2026-12-06"'
+                )
+                for line in self.lines(DEFERRED["2026-11-30"])
+            ),
+            encoding="utf-8",
+        )
+        merged, skipped = nightly_publish.merge_pending(ledger, [other])
+        self.assertEqual([], merged)
+        self.assertEqual(
+            ["run 20261206T230000Z-0000beef: night 2026-12-06 is already recorded by run 20261206T014216Z-2d62b05a; left out"],
+            skipped,
+        )
+        self.assertEqual(before, ledger.read_text(encoding="utf-8"))
+
+    def test_of_two_pending_runs_of_one_night_the_earlier_is_kept(self) -> None:
+        ledger = self.ledger("".join(self.lines(DEFERRED["2026-11-30"])[:122]))
+        later = self.base / "later.jsonl"
+        later.write_text(
+            DEFERRED["2026-11-30"].read_text(encoding="utf-8").replace("20261130T015742Z-3d93b262", "20261130T235959Z-0000beef"),
+            encoding="utf-8",
+        )
+        merged, skipped = nightly_publish.merge_pending(ledger, [later, DEFERRED["2026-11-30"]])
+        self.assertEqual(["2026-11-30"], merged)
+        self.assertEqual(1, len(skipped))
+        self.assertIn("20261130T235959Z-0000beef", skipped[0])
+
+    def test_a_run_without_its_run_row_is_left_out(self) -> None:
+        ledger = self.ledger("".join(self.lines(DEFERRED["2026-11-30"])[:122]))
+        headless = self.base / "headless.jsonl"
+        headless.write_text("".join(line for line in self.lines(DEFERRED["2026-11-30"])[122:] if '"kind":"run"' not in line), encoding="utf-8")
+        merged, skipped = nightly_publish.merge_pending(ledger, [headless])
+        self.assertEqual([], merged)
+        self.assertEqual(["run 20261130T015742Z-3d93b262: not one nightly run row; left out"], skipped)
+
+    def test_two_artifacts_that_disagree_about_a_row_are_refused(self) -> None:
+        ledger = self.ledger("".join(self.lines(DEFERRED["2026-11-30"])[:122]))
+        lines = self.lines(DEFERRED["2026-11-30"])
+        changed = self.base / "changed.jsonl"
+        row = json.loads(lines[-1])
+        row["value"] += 1.0
+        changed.write_text("".join(lines[:-1]) + json.dumps(row) + "\n", encoding="utf-8")
+        with self.assertRaises(PublishError):
+            nightly_publish.merge_pending(ledger, [DEFERRED["2026-11-30"], changed])
+        self.assertEqual(122, len(self.lines(ledger)))
+
+    def test_a_missing_ledger_starts_empty_and_no_artifact_merges_nothing(self) -> None:
+        ledger = self.base / "fresh" / "ledger.jsonl"
+        self.assertEqual(([], []), nightly_publish.merge_pending(ledger, []))
+        self.assertEqual([], nightly_publish.pending_ledgers(self.base / "no-such-directory"))
+        merged, _skipped = nightly_publish.merge_pending(ledger, [DEFERRED["2026-11-30"]])
+        self.assertEqual(["2026-11-28", "2026-11-29", "2026-11-30"], merged)
+
+    def test_the_command_merges_a_directory_of_downloaded_artifacts(self) -> None:
+        ledger = self.ledger(PUBLISHED.read_text(encoding="utf-8"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {}, clear=True):
+            code = nightly_publish.main(["gather-pending", "--ledger", str(ledger), "--pending", str(self.artifacts("2026-11-30", "2026-12-01"))])
+        self.assertEqual((0, "merged 2 pending night(s): 2026-11-30, 2026-12-01\n"), (code, out.getvalue()))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = nightly_publish.main(["gather-pending", "--ledger", str(ledger), "--pending", str(self.base / "pending")])
+        self.assertEqual((0, "merged 0 pending night(s)\n"), (code, out.getvalue()))
+
+    def test_the_command_names_a_left_out_run_as_a_warning(self) -> None:
+        ledger = self.ledger(PUBLISHED.read_text(encoding="utf-8"))
+        other = self.base / "pending" / "1" / "data" / "ledger.jsonl"
+        other.parent.mkdir(parents=True)
+        other.write_text(DEFERRED["2026-11-30"].read_text(encoding="utf-8").replace('"night":"2026-11-30"', '"night":"2026-12-06"'), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = nightly_publish.main(["gather-pending", "--ledger", str(ledger), "--pending", str(self.base / "pending")])
+        self.assertEqual(0, code)
+        self.assertIn("::warning title=Pending run left out::run 20261130T015742Z-3d93b262: night 2026-12-06", out.getvalue())
+
+
+class FakeResponse:
+    def __init__(self, status: int) -> None:
+        self.status = status
+
+    def __enter__(self) -> "FakeResponse":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+
+class SiteDispatchTest(unittest.TestCase):
+    """Captain's call 3 (A): after a publish the nightly starts the organisation site's Pages workflow."""
+
+    def setUp(self) -> None:
+        self.requests: list[Any] = []
+
+    def opener(self, status: int = 204, error: Exception | None = None) -> Any:
+        def open_(request: Any, timeout: float) -> FakeResponse:
+            self.requests.append((request, timeout))
+            if error is not None:
+                raise error
+            return FakeResponse(status)
+
+        return open_
+
+    def test_a_token_dispatches_the_workflow_on_its_branch(self) -> None:
+        line = nightly_publish.dispatch_site(
+            "sirixdb/sirixdb.github.io", "jekyll.yml", "master", token="t0ken", now=EVENING, opener=self.opener()
+        )
+        self.assertEqual("dispatched sirixdb/sirixdb.github.io jekyll.yml on master", line)
+        ((request, timeout),) = self.requests
+        self.assertEqual("POST", request.get_method())
+        self.assertEqual("https://api.github.com/repos/sirixdb/sirixdb.github.io/actions/workflows/jekyll.yml/dispatches", request.full_url)
+        self.assertEqual({"ref": "master"}, json.loads(request.data))
+        self.assertEqual("Bearer t0ken", request.get_header("Authorization"))
+        self.assertEqual("application/vnd.github+json", request.get_header("Accept"))
+        self.assertEqual(30, timeout)
+
+    def test_without_a_token_nothing_is_sent_and_the_run_is_told_so(self) -> None:
+        for token in (None, ""):
+            line = nightly_publish.dispatch_site("o/site", "pages.yml", "main", token=token, now=MIDDAY, opener=self.opener())
+            self.assertIn("::notice title=Site not dispatched::SIRIXDB_IO_DISPATCH_TOKEN is not set", line)
+        self.assertEqual([], self.requests)
+
+    def test_a_dispatch_inside_the_window_is_refused_before_anything_is_sent(self) -> None:
+        with self.assertRaises(PublishError) as caught:
+            nightly_publish.dispatch_site("o/site", "pages.yml", "main", token="t", now=MIDDAY, opener=self.opener())
+        self.assertIn("refused: reserved", str(caught.exception))
+        self.assertEqual([], self.requests)
+
+    def test_a_refused_or_failed_request_is_an_error_that_names_it(self) -> None:
+        cases = (
+            (self.opener(error=urllib.error.HTTPError("u", 401, "Unauthorized", None, None)), "HTTP 401 Unauthorized"),
+            (self.opener(error=urllib.error.URLError("no route")), "no route"),
+            (self.opener(status=200), "HTTP 200, expected 204"),
+        )
+        for opener, message in cases:
+            with self.subTest(message), self.assertRaises(PublishError) as caught:
+                nightly_publish.dispatch_site("o/site", "pages.yml", "main", token="t", now=EVENING, opener=opener)
+            self.assertIn(message, str(caught.exception))
+
+    def run_main(self, environment: dict[str, str], *extra: str) -> tuple[int, str]:
+        out = io.StringIO()
+        arguments = ["dispatch-site", "--repository", "o/site", "--workflow", "pages.yml", "--ref", "main",
+                     "--canonical", "sirixdb/sirix", "--now", EVENING.isoformat(), *extra]  # fmt: skip
+        with mock.patch.dict(os.environ, environment, clear=True), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            return nightly_publish.main(arguments), out.getvalue()
+
+    def test_the_command_without_a_secret_succeeds_and_says_so(self) -> None:
+        code, text = self.run_main(GOOD_CONTEXT)
+        self.assertEqual(0, code)
+        self.assertIn("SIRIXDB_IO_DISPATCH_TOKEN is not set", text)
+
+    def test_the_command_reads_the_secret_and_reports_a_failure_as_exit_two(self) -> None:
+        with mock.patch.object(nightly_publish.urllib.request, "urlopen", self.opener(error=urllib.error.HTTPError("u", 403, "Forbidden", None, None))):
+            code, text = self.run_main({**GOOD_CONTEXT, "SIRIXDB_IO_DISPATCH_TOKEN": "t0ken"})
+        self.assertEqual(2, code)
+        self.assertIn("HTTP 403 Forbidden", text)
+        self.assertEqual("Bearer t0ken", self.requests[0][0].get_header("Authorization"))
+
+    def test_the_command_succeeds_on_a_dispatched_workflow(self) -> None:
+        with mock.patch.object(nightly_publish.urllib.request, "urlopen", self.opener()):
+            code, text = self.run_main({**GOOD_CONTEXT, "SIRIXDB_IO_DISPATCH_TOKEN": "t0ken"})
+        self.assertEqual((0, "dispatched o/site pages.yml on main\n"), (code, text))
+
+    def test_the_command_judges_the_window_at_the_instant_it_is_given(self) -> None:
+        out = io.StringIO()
+        arguments = ["dispatch-site", "--repository", "o/site", "--workflow", "pages.yml", "--ref", "main",
+                     "--canonical", "sirixdb/sirix", "--now", MIDDAY.isoformat()]  # fmt: skip
+        with mock.patch.dict(os.environ, {**GOOD_CONTEXT, "SIRIXDB_IO_DISPATCH_TOKEN": "t"}, clear=True), \
+                mock.patch.object(nightly_publish.urllib.request, "urlopen", self.opener()), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = nightly_publish.main(arguments)
+        self.assertEqual(nightly_publish.nightly_window.REFUSED, code, out.getvalue())
+        self.assertEqual([], self.requests)
+
+    def test_the_command_needs_the_canonical_publishing_context(self) -> None:
+        code, _text = self.run_main({**GOOD_CONTEXT, "GITHUB_REPOSITORY": "someone/sirix", "SIRIXDB_IO_DISPATCH_TOKEN": "t"})
+        self.assertEqual(nightly_publish.nightly_window.REFUSED, code)
+        self.assertEqual([], self.requests)
 
 
 if __name__ == "__main__":

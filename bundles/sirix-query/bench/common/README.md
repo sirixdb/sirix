@@ -188,7 +188,8 @@ series' own night-to-night noise. A change above 2% and above that noise is `unc
 first night and `drift` when the next night repeats it. The report exits 1 when a series is in
 `drift`. It is an alarm to investigate, never a verdict on a change. A scheduled workflow records the
 nightly on a GitHub-hosted runner; see [`../nightly/README.md`](../nightly/README.md). On a hosted runner
-only CPU time and allocation are judged, and the wall-clock series are listed as informational.
+only allocation (and any engine work counter) is judged, as one series over every CPU class of the
+runner pool; CPU-time and wall-clock series are listed per CPU class as informational.
 The default date is the latest nightly run's date, including an aborted or rejected run. If that
 night has no series with enough accepted processes, the report names the night and exits 2;
 it never substitutes an earlier night. When other series are usable, missing series with earlier

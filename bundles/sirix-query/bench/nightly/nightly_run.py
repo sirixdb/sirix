@@ -5,8 +5,10 @@ Runs the curated set of `benchmarks.json` from the JMH jar of `:sirix-benchmarks
 processes, and appends the figures to the results ledger as a single-arm `head` run of tier
 `nightly`:
 
-    cpu_ns_per_op        process CPU time per operation (CpuTimeProfiler)       judged
-    alloc_bytes_per_op   allocation per operation, escape analysis off, no GC   judged
+    alloc_bytes_per_op   allocation per operation, escape analysis off, no GC   judged, pooled over
+                                                                                the CPU classes
+    cpu_ns_per_op        process CPU time per operation (CpuTimeProfiler)       informational on a
+                                                                                hosted runner
     ns_per_op            wall-clock time per operation, same process as the CPU  informational on a
                          figure                                                  hosted runner
 

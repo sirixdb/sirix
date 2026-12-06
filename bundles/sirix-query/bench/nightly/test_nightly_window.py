@@ -10,6 +10,7 @@ import io
 import re
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -21,6 +22,7 @@ from nightly_window import WindowError, is_reserved, verdict  # noqa: E402
 UTC = datetime.timezone.utc
 BERLIN = ZoneInfo("Europe/Berlin")
 WORKFLOW = Path(__file__).resolve().parents[4] / ".github" / "workflows" / "nightly-bench.yml"
+CATCH_UP = WORKFLOW.with_name("nightly-publish.yml")
 
 
 def utc(text: str) -> datetime.datetime:
@@ -126,6 +128,73 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(open_moment, nightly_window.next_open(open_moment))
 
 
+class NightTest(unittest.TestCase):
+    """A run is named by the cron firing it belongs to, however late GitHub starts it."""
+
+    CRON = "17 20 * * *"
+
+    def night(self, start: str, schedule: str | None = CRON) -> str:
+        return nightly_window.scheduled_night(utc(start), schedule)
+
+    def test_the_observed_starts_name_the_morning_after_their_firing(self) -> None:
+        # (created, firing it belongs to): the runs of 2026-11-29 to 2026-12-06 and their 0.3-19.8 h delays.
+        observed = {
+            "2026-11-29T01:14:00": "2026-11-28", "2026-11-30T01:55:00": "2026-11-29", "2026-12-01T09:23:00": "2026-11-30",
+            "2026-12-02T16:05:00": "2026-12-01", "2026-12-03T20:33:00": "2026-12-03", "2026-12-05T02:25:00": "2026-12-04",
+            "2026-12-06T01:40:00": "2026-12-05",
+        }  # fmt: skip
+        for start, firing in observed.items():
+            expected = (datetime.date.fromisoformat(firing) + datetime.timedelta(days=1)).isoformat()
+            self.assertEqual(expected, self.night(start), start)
+
+    def test_a_run_twenty_hours_late_and_the_next_nights_run_on_time_name_two_nights(self) -> None:
+        late = self.night("2026-12-02T16:17:00")  # the firing of 12-01 20:17, twenty hours late
+        on_time = self.night("2026-12-02T20:17:00")  # the firing of 12-02, at once
+        self.assertEqual(("2026-12-02", "2026-12-03"), (late, on_time))
+
+    def test_the_firing_minute_itself_belongs_to_the_new_firing(self) -> None:
+        self.assertEqual("2026-12-02", self.night("2026-12-02T20:16:59"))
+        self.assertEqual("2026-12-03", self.night("2026-12-02T20:17:00"))
+
+    def test_the_rule_cannot_reuse_a_night_the_start_date_rule_gave_the_run_before(self) -> None:
+        # Before this rule a run recorded the UTC date it started on. Whatever the delays (under a day),
+        # the first run named by its firing never takes the night the last run named by its start took.
+        fire = datetime.datetime(2026, 12, 7, 20, 17, tzinfo=UTC)
+        for before in range(0, 24 * 60, 37):
+            old_night = (fire + datetime.timedelta(minutes=before)).date().isoformat()
+            for after in range(0, 24 * 60, 41):
+                start = fire + datetime.timedelta(days=1, minutes=after)
+                self.assertNotEqual(old_night, nightly_window.scheduled_night(start, self.CRON), (before, after))
+
+    def test_a_manual_dispatch_records_the_date_it_starts_on(self) -> None:
+        for schedule in (None, "", "  "):
+            self.assertEqual("2026-12-02", self.night("2026-12-02T09:00:00", schedule))
+        self.assertEqual("2026-12-02", nightly_window.scheduled_night(berlin("2026-12-02T23:30:00"), None))
+
+    def test_every_time_of_day_is_a_valid_schedule(self) -> None:
+        self.assertEqual("2026-12-02", self.night("2026-12-01T23:59:00", "59 23 * * *"))
+        self.assertEqual("2026-12-02", self.night("2026-12-01T00:00:00", "0 0 * * *"))
+
+    def test_a_schedule_that_is_not_a_daily_time_is_refused(self) -> None:
+        for schedule in ("17 20 * * 1-5", "*/5 * * * *", "60 20 * * *", "17 24 * * *", "nonsense"):
+            with self.subTest(schedule), self.assertRaises(WindowError):
+                self.night("2026-12-02T09:00:00", schedule)
+        with self.assertRaises(WindowError):
+            nightly_window.scheduled_night(datetime.datetime(2026, 12, 2, 9, 0), self.CRON)
+
+    def test_the_command_prints_the_night(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = nightly_window.main(["night", "--now", "2026-12-02T16:05:00+00:00", "--schedule", self.CRON])
+        self.assertEqual((0, "2026-12-02\n"), (code, out.getvalue()))
+        # The workflow takes the night from standard output, so a refusal prints nothing there.
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(2, nightly_window.main(["night", "--now", "2026-12-02T16:05:00+00:00", "--schedule", "x"]))
+        self.assertEqual("", out.getvalue())
+        self.assertIn("--schedule must be a daily cron", err.getvalue())
+
+
 class PublishContextTest(unittest.TestCase):
     GOOD = {"GITHUB_REPOSITORY": "sirixdb/sirix", "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main"}
 
@@ -159,15 +228,36 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(nightly_window.REFUSED, code)
         self.assertIn("reserved", text)
 
+    def test_a_deferral_is_a_warning_on_the_run_when_asked_for(self) -> None:
+        code, text = self.run_main("check", "--now", "2026-11-30T03:05:00+00:00", "--margin-minutes", "20", "--annotate")
+        self.assertEqual(nightly_window.REFUSED, code)
+        self.assertIn("::warning title=Publication deferred::reserved: 2026-11-30T04:05:00+01:00", text)
+        self.assertIn("published at the next open time", text)
+        self.assertNotIn("::warning", self.run_main("check", "--now", "2026-11-30T03:05:00+00:00")[1])
+        code, text = self.run_main("check", "--now", "2026-11-30T20:05:00+00:00", "--annotate")
+        self.assertEqual(0, code)
+        self.assertNotIn("::warning", text)
+
+    def test_a_refused_context_is_a_warning_too_when_asked_for(self) -> None:
+        with unittest.mock.patch.dict("os.environ", {"GITHUB_REPOSITORY": "someone/sirix"}, clear=True):
+            code, text = self.run_main("check", "--canonical", "sirixdb/sirix", "--annotate")
+        self.assertEqual(nightly_window.REFUSED, code)
+        self.assertIn("::warning title=Publication deferred::refused: someone/sirix", text)
+
     def test_a_malformed_or_zoneless_instant_is_exit_two(self) -> None:
         self.assertEqual(2, self.run_main("check", "--now", "yesterday")[0])
         self.assertEqual(2, self.run_main("check", "--now", "2026-11-26T20:17:00")[0])
 
 
 class WorkflowScheduleTest(unittest.TestCase):
-    """The cron and the time limit of nightly-bench.yml keep the whole job outside the window."""
+    """The nightly's cron, time limit and publication path against the window, with GitHub's real delays."""
 
-    GITHUB_START_DELAY = datetime.timedelta(hours=2)  # scheduled runs can start late under load
+    # Delays GitHub started the 20:17 UTC cron with between 2026-11-28 and 2026-12-06 (5.0, 5.4, 5.6, 6.1,
+    # 6.4, 13.1, 19.8 hours, and once 0.3), and every hour up to twenty.
+    DELAYS = sorted({*(datetime.timedelta(hours=hours) for hours in range(21)),
+                     *(datetime.timedelta(hours=hours) for hours in (0.3, 5.4, 5.6, 6.1, 6.4, 13.1, 19.8))})  # fmt: skip
+    # A deferred night is published within this (19.3 hours at worst over three years); artifacts last 90 days.
+    LONGEST_WAIT = datetime.timedelta(hours=20)
 
     def setUp(self) -> None:
         self.text = WORKFLOW.read_text(encoding="utf-8")
@@ -178,18 +268,88 @@ class WorkflowScheduleTest(unittest.TestCase):
         self.assertIsNotNone(limit)
         self.timeout = datetime.timedelta(minutes=int(limit.group(1)))
 
-    def test_the_job_ends_outside_the_window_on_every_day_of_three_years(self) -> None:
-        day = datetime.date(2026, 1, 1)
-        while day < datetime.date(2029, 1, 1):
-            fire = datetime.datetime.combine(day, datetime.time(self.hour, self.minute), UTC)
-            late = fire + self.GITHUB_START_DELAY
-            end = late + self.timeout
-            # Publication happens at the end of the job: the whole span from the scheduled time to the
-            # latest finish must be open, and so must every minute of it for a weekday.
-            self.assertIsNone(
-                nightly_window.first_reserved(fire, end), f"{day}: {fire.isoformat()} .. {end.isoformat()}"
-            )
-            day += datetime.timedelta(days=1)
+    def catch_up_hours(self) -> tuple[int, list[int]]:
+        cron = re.search(r"cron:\s*'(\d+) ([\d,]+) \* \* \*'", CATCH_UP.read_text(encoding="utf-8"))
+        self.assertIsNotNone(cron, "nightly-publish.yml has a daily cron")
+        return int(cron.group(1)), [int(hour) for hour in cron.group(2).split(",")]
+
+    def test_a_start_up_to_twenty_hours_late_publishes_nothing_inside_the_window_and_loses_nothing(self) -> None:
+        # Every day of three years, both clock changes included, and every delay GitHub was seen to use,
+        # applied to the nightly and to the evening catch-up runs alike. A run publishes at its end only
+        # when the guard allows; otherwise its night waits for the next run that the guard allows, a
+        # catch-up run or a later nightly, which merges it from the artifacts.
+        catch_minute, catch_hours = self.catch_up_hours()
+        margin = datetime.timedelta(minutes=20)
+        for delay in self.DELAYS:
+            attempts: list[datetime.datetime] = []
+            nights: list[tuple[str, datetime.datetime]] = []
+            day = datetime.date(2026, 1, 1)
+            while day < datetime.date(2029, 1, 8):  # a week of later runs to publish the last nights
+                fire = datetime.datetime.combine(day, datetime.time(self.hour, self.minute), UTC)
+                start = fire + delay
+                for end in (start + datetime.timedelta(minutes=70), start + self.timeout):
+                    if day < datetime.date(2029, 1, 1):
+                        nights.append((nightly_window.scheduled_night(start, f"{self.minute} {self.hour} * * *"), end))
+                    attempts.append(end)
+                for hour in catch_hours:
+                    attempts.append(datetime.datetime.combine(day, datetime.time(hour, catch_minute), UTC) + delay)
+                day += datetime.timedelta(days=1)
+            attempts.sort()
+            names = [name for name, _end in nights[::2]]
+            self.assertEqual(len(names), len(set(names)), f"two runs claim one night at a delay of {delay}")
+            index = 0
+            for name, end in sorted(nights, key=lambda item: item[1]):
+                while attempts[index] < end:
+                    index += 1
+                published = next(moment for moment in attempts[index:] if verdict(moment, margin=margin)[0])
+                # Nothing is published inside the window, nor so close to it that the push runs into it.
+                self.assertIsNone(nightly_window.first_reserved(published, published + margin), (delay, name))
+                self.assertLessEqual(published - end, self.LONGEST_WAIT, (delay, name, end.isoformat()))
+
+    def test_the_artifact_outlives_the_longest_wait_for_publication(self) -> None:
+        retention = re.search(r"retention-days:\s*(\d+)", self.text)
+        self.assertIsNotNone(retention)
+        self.assertGreater(datetime.timedelta(days=int(retention.group(1))), self.LONGEST_WAIT)
+
+    def test_every_run_merges_the_deferred_nights_before_it_records_and_carries_them_on(self) -> None:
+        gather = self.text.index("gather-pending")
+        self.assertLess(self.text.index("pull-data"), gather)
+        self.assertLess(gather, self.text.index("nightly_run.py"))
+        self.assertIn("download-pending.sh", self.text)
+        self.assertIn("actions: read", self.text)
+        self.assertRegex(self.text, r"\$\{\{ runner\.temp \}\}/data/ledger\.jsonl")  # the merged ledger is in the artifact
+
+    def test_the_night_is_named_by_the_cron_firing(self) -> None:
+        self.assertIn('nightly_window.py" night --schedule "$SCHEDULE"', self.text)
+        self.assertIn("SCHEDULE: ${{ github.event.schedule }}", self.text)
+        self.assertNotIn("date -u +%F", self.text)
+
+    def test_a_deferred_publication_is_a_warning_and_a_publish_dispatches_the_site(self) -> None:
+        for text in (self.text, CATCH_UP.read_text(encoding="utf-8")):
+            self.assertRegex(text, r"nightly_window\.py\" check --margin-minutes 20 --canonical \S+ --annotate")
+            dispatch = text.index("dispatch-site")
+            self.assertLess(text.index("push-pages"), dispatch)
+            self.assertIn("SIRIXDB_IO_DISPATCH_TOKEN: ${{ secrets.SIRIXDB_IO_DISPATCH_TOKEN }}", text)
+            self.assertIn("if: steps.publish.outputs.published == 'true'", text[text.rindex("- name:", 0, dispatch):])
+            self.assertIn("SITE_REPOSITORY: sirixdb/sirixdb.github.io", text)
+
+    def test_the_catch_up_runs_six_hours_apart_and_publishes_only_from_the_canonical_repository(self) -> None:
+        minute, hours = self.catch_up_hours()
+        # Gaps of at most six hours around the clock: thirteen and a half reserved hours (and the margin)
+        # can never hold all of them, whatever delay shifts them all.
+        gaps = [(later - earlier) % 24 for earlier, later in zip(hours, [*hours[1:], hours[0]])]
+        self.assertLessEqual(max(gaps), 6, hours)
+        evening = [hour for hour in hours if not any(
+            is_reserved(datetime.datetime.combine(day, datetime.time(hour, minute), UTC))
+            for day in (datetime.date(2026, 1, 14), datetime.date(2026, 7, 15)))]  # fmt: skip
+        self.assertTrue(evening, "one run on time is after the window closes in winter and summer")
+        text = CATCH_UP.read_text(encoding="utf-8")
+        self.assertNotIn("pull_request", text)
+        self.assertIn("if: github.repository == 'sirixdb/sirix'", text)
+        self.assertIn("persist-credentials: false", text)
+        for command in ("push-data", "push-pages", "dispatch-site"):
+            self.assertRegex(text, rf"{command}[\s\S]*?--canonical")
+        self.assertNotIn("nightly_run.py", text)  # it measures nothing
 
     def test_the_cron_does_not_fire_at_the_top_of_the_hour(self) -> None:
         # GitHub delays scheduled runs most at the top of the hour.
@@ -204,14 +364,16 @@ class WorkflowScheduleTest(unittest.TestCase):
         self.assertRegex(self.text, r"nightly_window\.py\" check --margin-minutes \d+ --canonical")
 
     def test_every_action_is_pinned_to_a_commit(self) -> None:
-        for line in self.text.splitlines():
-            match = re.match(r"\s*uses:\s*(\S+)", line)
-            if match:
-                self.assertRegex(match.group(1), r"@[0-9a-f]{40}$", line)
+        for text in (self.text, CATCH_UP.read_text(encoding="utf-8")):
+            for line in text.splitlines():
+                match = re.match(r"\s*uses:\s*(\S+)", line)
+                if match:
+                    self.assertRegex(match.group(1), r"@[0-9a-f]{40}$", line)
 
     def test_nothing_is_fetched_from_a_third_party_service(self) -> None:
-        hosts = set(re.findall(r"https?://([^/\s\"')]+)", self.text))
-        self.assertLessEqual(hosts, {"github.com", "sirix.io"})
+        for text in (self.text, CATCH_UP.read_text(encoding="utf-8")):
+            hosts = set(re.findall(r"https?://([^/\s\"')]+)", text))
+            self.assertLessEqual(hosts, {"github.com", "sirix.io"})
 
 
 if __name__ == "__main__":
