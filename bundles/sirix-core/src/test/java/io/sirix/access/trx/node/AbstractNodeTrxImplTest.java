@@ -12,6 +12,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSeam;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.StructNode;
 import org.junit.jupiter.api.DisplayName;
@@ -31,10 +32,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The descendant counts of one write transaction over its life (TXN-901, TXN-906): they are exact
- * when an operation returns, after a commit the same writer goes on counting, a commit that falls
- * inside an import publishes exact counts, and a rollback or revert discards what a failed
- * operation had collected.
+ * The descendant counts of one write transaction over its life (TXN-901, TXN-906, TXN-308): they
+ * are exact when an operation returns, after a commit the same writer goes on counting, a commit
+ * that falls inside an import publishes exact counts, and a rollback discards what a failed
+ * operation had collected. A revert reconstructs the same state but is not the recovery TXN-308's
+ * rollback-only marker waits for: after a failed operation only a rollback lets the writer work
+ * again.
  *
  * <p>
  * These are the cases that depend on the transaction itself: it creates the count state for the
@@ -174,14 +177,14 @@ final class AbstractNodeTrxImplTest {
     }
   }
 
-  @ParameterizedTest(name = "{0} {1} discarded by {2}")
-  @CsvSource({"JSON,COUNTS_NONE,ROLLBACK", "JSON,COUNTS_NONE,REVERT", "JSON,COUNTS_ROLLING,ROLLBACK",
-      "JSON,COUNTS_ROLLING,REVERT", "XML,COUNTS_NONE,ROLLBACK", "XML,COUNTS_NONE,REVERT", "XML,COUNTS_ROLLING,ROLLBACK",
-      "XML,COUNTS_ROLLING,REVERT"})
-  @DisplayName("TXN-906: a removal that fails half-way is discarded with its transaction, and the same writer keeps exact counts")
-  void aHalfDoneRemovalIsDiscarded(final CountModel model, final CountModel.Settings settings, final String discard)
+  @ParameterizedTest(name = "{0} {1} recovered by {2}")
+  @CsvSource({"JSON,COUNTS_NONE,ROLLBACK", "JSON,COUNTS_NONE,ROLLBACK_THEN_REVERT", "JSON,COUNTS_ROLLING,ROLLBACK",
+      "JSON,COUNTS_ROLLING,ROLLBACK_THEN_REVERT", "XML,COUNTS_NONE,ROLLBACK", "XML,COUNTS_NONE,ROLLBACK_THEN_REVERT",
+      "XML,COUNTS_ROLLING,ROLLBACK", "XML,COUNTS_ROLLING,ROLLBACK_THEN_REVERT"})
+  @DisplayName("TXN-906: a rollback discards a removal that failed half-way, and the same writer counts exactly after it")
+  void aHalfDoneRemovalIsDiscarded(final CountModel model, final CountModel.Settings settings, final String recovery)
       throws Exception {
-    final String context = model + " " + settings + " discarded by " + discard;
+    final String context = model + " " + settings + " recovered by " + recovery;
     final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
     try (final Database<?> db = model.open(database);
         final ResourceSession<?, ?> session = model.session(db);
@@ -213,9 +216,11 @@ final class AbstractNodeTrxImplTest {
       assertThrows(RuntimeException.class, () -> CountsAfterRefusedOperationTest.remove(model, writer),
           context + ": the removal fails half-way");
 
-      if (discard.equals("ROLLBACK")) {
-        writer.rollback();
-      } else {
+      // Only a successful rollback ends the rollback-only state the failed removal left behind
+      // (TXN-308), so both rows roll back. The second then severs the lineage once more, down to the
+      // revision the import published, which rebuilds the same count state a second time.
+      writer.rollback();
+      if (recovery.equals("ROLLBACK_THEN_REVERT")) {
         writer.revertTo(committed);
       }
 
@@ -230,6 +235,80 @@ final class AbstractNodeTrxImplTest {
       model.assertExact(writer, context + ": writer after the failed removal was discarded");
 
       CountsAfterRefusedOperationTest.moveAndRemove(model, writer, top, p, q, k, t, context);
+      writer.commit();
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, context);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(CountModel.class)
+  @DisplayName("TXN-308: a revert leaves a writer rollback-only after a failed removal; only the rollback lets it work again")
+  void onlyARollbackLetsAWriterWorkAfterAFailedRemoval(final CountModel model) throws Exception {
+    final String context = model.toString();
+    final Path database =
+        model.create(Files.createDirectories(temporary.resolve("db")), CountModel.Settings.COUNTS_NONE);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      final NodeCursor cursor = (NodeCursor) writer;
+      model.importAsFirstChild(writer, document(model));
+      writer.commit();
+      final int committed = session.getMostRecentRevisionNumber();
+      cursor.moveToDocumentRoot();
+      assertTrue(cursor.moveToFirstChild());
+      final long top = cursor.getNodeKey();
+      assertTrue(cursor.moveToFirstChild());
+      final long p = cursor.getNodeKey();
+      assertTrue(cursor.moveToFirstChild());
+      final long q = cursor.getNodeKey();
+      assertTrue(cursor.moveToRightSibling());
+      final long k = cursor.getNodeKey();
+      assertTrue(cursor.moveTo(p));
+      assertTrue(cursor.moveToRightSibling());
+      final long t = cursor.getNodeKey();
+
+      // The same fault as the test above, uncommitted: q's right sibling is a record that does not
+      // exist, so the removal of q drops q's subtree and fails when it turns to that sibling.
+      final StorageEngineWriter storage = writer.getStorageEngineWriter();
+      final StructNode damaged = storage.prepareRecordForModification(q, IndexType.DOCUMENT, -1);
+      damaged.setRightSiblingKey(k + 1_000);
+      storage.persistRecord(damaged, IndexType.DOCUMENT, -1);
+      assertTrue(cursor.moveTo(q));
+      assertThrows(RuntimeException.class, () -> CountsAfterRefusedOperationTest.remove(model, writer),
+          context + ": the removal fails half-way");
+
+      // The revert returns normally and shows the records the import committed ...
+      writer.revertTo(committed);
+      assertEquals(4, CountsAfterRefusedOperationTest.count(writer, p), context + ": p after the revert");
+      assertEquals(2, CountsAfterRefusedOperationTest.count(writer, t), context + ": t after the revert");
+      assertEquals(8, CountsAfterRefusedOperationTest.count(writer, top),
+          context + ": top-level record after the revert");
+
+      // ... and the writer stays rollback-only: a mutation and a commit are both refused, because
+      // only a successful rollback reconstructs a safe lineage (TXN-308).
+      assertTrue(cursor.moveTo(k));
+      assertThrows(SirixUsageException.class, () -> CountsAfterRefusedOperationTest.remove(model, writer),
+          context + ": a mutation after the revert");
+      assertThrows(SirixUsageException.class, writer::commit, context + ": a commit after the revert");
+
+      // The rollback reconstructs it, and the same writer works again on the committed records.
+      writer.rollback();
+      assertEquals(4, CountsAfterRefusedOperationTest.count(writer, p), context + ": p after the rollback");
+      assertEquals(2, CountsAfterRefusedOperationTest.count(writer, t), context + ": t after the rollback");
+      assertEquals(8, CountsAfterRefusedOperationTest.count(writer, top),
+          context + ": top-level record after the rollback");
+      model.assertExact(writer, context + ": writer after the rollback");
+
+      // k leaves p's ancestor chain: one record of the nine is gone.
+      assertTrue(cursor.moveTo(k));
+      CountsAfterRefusedOperationTest.remove(model, writer);
+      assertEquals(3, CountsAfterRefusedOperationTest.count(writer, p), context + ": p after the removal");
+      assertEquals(2, CountsAfterRefusedOperationTest.count(writer, t), context + ": t after the removal");
+      assertEquals(7, CountsAfterRefusedOperationTest.count(writer, top),
+          context + ": top-level record after the removal");
+      cursor.moveToDocumentRoot();
+      assertEquals(8, writer.getDescendantCount(), context + ": document root after the removal");
+      model.assertExact(writer, context + ": writer after the removal");
       writer.commit();
     }
     model.assertEveryRevisionExactAfterColdReopen(database, context);

@@ -30,12 +30,6 @@
   the transaction changed can commit; checking every ancestor before the change would break
   TXN-907 clause 1. TXN-908's note now records that its timed comparison is split by step:
   benchmarks 1 and 3 run before step 2 merges, benchmark 2 and the hashed import before step 3.
-  [TXN-308](TXN-transactions-durability.md#txn-308--atomic-operation-guard)'s rollback-only
-  sentence was clarified on 2026-12-06 from "until successful rollback reconstructs a safe
-  lineage" to "until a safe lineage is reconstructed", naming revert (TXN-403) as the second
-  operation that reconstructs one: the counted-removal refusal above is the first marker the
-  revert path reaches, and a revert discards the partially mutated records with the writer that
-  held them, so the refusal held a reverted writer unusable without adding any safety.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
