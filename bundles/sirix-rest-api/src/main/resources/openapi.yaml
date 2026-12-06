@@ -1123,10 +1123,10 @@ components:
         value (canonically `true`) → full metadata `{nodeKey, hash?, type,
         descendantCount?, childCount}`. `hash` is present only when the resource
         stores hashes. `descendantCount` is present on the container nodes
-        (objects and arrays) of a resource created with descendant counts
-        (`descendantCounts=true`, the default), whatever its hash kind; it is
-        never present on a leaf node, nor on any node of a resource created
-        without counts.
+        (objects, arrays and the document root) of a resource created with
+        descendant counts (`descendantCounts=true`, the default), whatever its
+        hash kind; it is never present on a leaf node, nor on any node of a
+        resource created without counts.
       schema:
         type: string
         enum: ['true', nodeKey, nodeKeyAndChildCount]
@@ -1177,9 +1177,9 @@ components:
       in: query
       description: |
         Whether the new resource(s) store a descendant count in every container
-        node (object, array, element). The count is exact, is maintained on
-        insert and delete, and is what `sdb:descendant-count` and the
-        `descendantCount` metadata field answer from. The value is fixed at
+        node (object, array, element, document root). The count is exact, is
+        maintained on insert and delete, and is what `sdb:descendant-count` and
+        the `descendantCount` metadata field answer from. The value is fixed at
         creation; a replacement through `PUT` takes the supplied or default
         value and does not inherit the replaced resource's. `false` cannot be
         combined with `hashType=ROLLING` (400), because node hashes require
@@ -1361,15 +1361,18 @@ components:
             OBJECT_BOOLEAN_VALUE, OBJECT_NULL_VALUE); fused object members
             (key + value stored as ONE node): OBJECT_NAMED_OBJECT,
             OBJECT_NAMED_ARRAY, OBJECT_NAMED_STRING, OBJECT_NAMED_NUMBER,
-            OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NULL.
+            OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NULL. JSON_DOCUMENT is the
+            document root, which appears as the parent wrapper of a
+            record-paginated read.
         descendantCount:
           type: integer
           format: int64
           description: |
-            Number of descendant nodes of a container node (object or array), 0
-            for an empty container. Present with full metadata on the container
-            nodes of a resource created with descendant counts; absent on leaf
-            nodes and on every node of a resource created without them.
+            Number of descendant nodes of a container node (object, array or the
+            document root), 0 for an empty container. Present with full metadata
+            on the container nodes of a resource created with descendant counts;
+            absent on leaf nodes and on every node of a resource created without
+            them.
         childCount:
           type: integer
           format: int64

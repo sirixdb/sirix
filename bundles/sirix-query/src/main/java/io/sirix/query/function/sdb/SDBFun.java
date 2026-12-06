@@ -118,11 +118,7 @@ public final class SDBFun {
 
     // get number of descendants
     Functions.predefine(new GetDescendantCount(GetDescendantCount.GET_DESCENDANT_COUNT,
-        new Signature(SequenceType.INTEGER, SequenceType.NODE)));
-
-    // get number of descendants
-    Functions.predefine(new GetDescendantCount(GetDescendantCount.GET_DESCENDANT_COUNT,
-        new Signature(SequenceType.INTEGER, SequenceType.NODE)));
+        new Signature(new SequenceType(new AtomicType(Type.LON), Cardinality.One), SequenceType.NODE)));
 
     // get number of children
     Functions.predefine(
