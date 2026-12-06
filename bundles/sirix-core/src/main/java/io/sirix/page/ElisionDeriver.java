@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.DeltaVarIntCodec;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.page.pax.BooleanRegion;
 import io.sirix.page.pax.NumberRegion;
 import io.sirix.page.pax.ObjectKeyNameKeyRegion;
@@ -98,12 +99,6 @@ final class ElisionDeriver {
 
   /** A name-key width exception list follows. */
   static final int NK_FLAG_WIDTH_EXCEPTIONS = 0x01;
-
-  /** Type byte for {@code Integer} payloads (matches {@code NodeKind.serializeNumber}). */
-  static final byte NUMBER_TYPE_INTEGER = 2;
-
-  /** Type byte for {@code Long} payloads. */
-  static final byte NUMBER_TYPE_LONG = 3;
 
   /** Returned by {@link #predictIndex} when the page carries no tag source for the slot. */
   static final int INDEX_UNDERIVABLE = -1;
@@ -432,10 +427,10 @@ final class ElisionDeriver {
           ? numberValues[absIdx]
           : NumberRegion.decodeValueAt(numberPayload, numberHeader, absIdx);
       if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE) {
-        derivedType = NUMBER_TYPE_INTEGER;
+        derivedType = NumberTypeTag.INTEGER;
         derivedWidth = 1 + DeltaVarIntCodec.computeSignedEncodedWidth((int) value);
       } else {
-        derivedType = NUMBER_TYPE_LONG;
+        derivedType = NumberTypeTag.LONG;
         derivedWidth = 1 + DeltaVarIntCodec.computeSignedLongEncodedWidth(value);
       }
       return;
