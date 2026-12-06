@@ -3460,7 +3460,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /**
    * Decode the inline numeric value from an OBJECT_NAMED_NUMBER slot (kindId 49) directly off the
    * slotted page. Returns {@link Long#MIN_VALUE} if the payload's number type is not Integer or Long
-   * (e.g. float/double/BigDecimal) — caller falls back to the cursor path.
+   * (e.g. float/double/BigDecimal) — caller falls back to the cursor path. A stored {@code Long} of
+   * {@link Long#MIN_VALUE} answers the same value, so a caller reads it as a decline: such a slot
+   * never joins the integral column, and value elision therefore never elides it.
    *
    * <p>
    * Caller must verify the slot holds {@code OBJECT_NAMED_NUMBER}.
@@ -3580,11 +3582,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /**
    * Decode the inline value from an OBJECT_NAMED_NUMBER slot as a double, or {@link Double#NaN} when
-   * the payload has no exact double image — every type but Double, Float and a BigDecimal whose
-   * double image round-trips. NaN is a safe sentinel: JSON has no NaN literal, so no stored value can
-   * collide with it. The companion of {@link #getFusedObjectNamedNumberValueLongFromSlot}, for the
-   * values that method declines — together they cover every numeric type the double-region writer can
-   * column-ize.
+   * this column does not carry the payload: every type but Double, Float and BigDecimal, an inexact
+   * decimal, and a decimal whose unscaled two's-complement form needs more than twelve bytes, which
+   * is turned away before exactness is tested and so stays out even when its double image is exact.
+   * What the column does carry, it carries exactly. NaN is a safe sentinel: JSON has no NaN literal,
+   * so no stored value can collide with it. The companion of
+   * {@link #getFusedObjectNamedNumberValueLongFromSlot}, for the values that method declines —
+   * together they cover every numeric type the double-region writer can column-ize.
    */
   public double getFusedObjectNamedNumberValueDoubleFromSlot(final int slotNumber) {
     final MemorySegment sp = scanRecordSegment(slotNumber);
@@ -3618,7 +3622,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         shift += 7;
       } while ((b & 0x80) != 0);
       if (len <= 0 || len > 12) {
-        return Double.NaN; // an unscaled value this wide has no exact double image anyway
+        return Double.NaN;
       }
       final byte[] unscaled = new byte[(int) len];
       MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, pos, unscaled, 0, (int) len);

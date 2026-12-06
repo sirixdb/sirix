@@ -62,6 +62,13 @@ final class NumberTypeTagConformanceTest {
   /** Not a number type: the fused record's "number lives in the overflow page" descriptor. */
   private static final int OVERFLOW_DESCRIPTOR = 0x7F;
 
+  /**
+   * 2^100 written with one fractional digit: binary64 holds the value exactly, while its unscaled
+   * form needs fourteen bytes, so both the double and the exact-decimal column decline it.
+   */
+  private static final BigDecimal EXACT_DOUBLE_WIDE_UNSCALED =
+      new BigDecimal("1267650600228229401496703205376.0");
+
   private static final int CAPACITY = 512;
   private static final long NODE_KEY = 71L;
   private static final long PARENT_KEY = 43L;
@@ -100,7 +107,8 @@ final class NumberTypeTagConformanceTest {
         Arguments.of(new BigDecimal(wide.negate(), 40), BIG_DECIMAL),
         Arguments.of(new BigDecimal(BigInteger.ONE, -3), BIG_DECIMAL),
         Arguments.of(new BigDecimal(BigInteger.valueOf(-5), Integer.MIN_VALUE), BIG_DECIMAL),
-        Arguments.of(new BigDecimal(BigInteger.valueOf(5), Integer.MAX_VALUE), BIG_DECIMAL));
+        Arguments.of(new BigDecimal(BigInteger.valueOf(5), Integer.MAX_VALUE), BIG_DECIMAL),
+        Arguments.of(EXACT_DOUBLE_WIDE_UNSCALED, BIG_DECIMAL));
   }
 
   @Test
@@ -435,6 +443,14 @@ final class NumberTypeTagConformanceTest {
       final int exactSlot = indexOf(cases, new BigDecimal("-12.5"));
       assertEquals(-12.5d, page.getFusedObjectNamedNumberValueDoubleFromSlot(exactSlot),
           "the double column carries a decimal with an exact double image");
+      final int wideSlot = indexOf(cases, EXACT_DOUBLE_WIDE_UNSCALED);
+      assertEquals(0, EXACT_DOUBLE_WIDE_UNSCALED.compareTo(new BigDecimal(Math.scalb(1.0d, 100))),
+          "the declined decimal is 2^100");
+      assertTrue(Double.isNaN(page.getFusedObjectNamedNumberValueDoubleFromSlot(wideSlot)),
+          "the double column turns away an unscaled form wider than twelve bytes before testing exactness");
+      page.getFusedObjectNamedNumberValueDecimalFromSlot(wideSlot, scale);
+      assertEquals(KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE, scale[0],
+          "the exact-decimal column turns away an unscaled value wider than a long");
 
       final int descriptorSlot = cases.size();
       final ObjectNamedNumberNode descriptor = new ObjectNamedNumberNode(descriptorSlot, PARENT_KEY,

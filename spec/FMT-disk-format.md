@@ -642,7 +642,7 @@ Diff admission and final result validation/publication MUST be coordinated with 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NumberTypeTag.java](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serializeNumber`, `deserializeNumber`; [NumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/NumberNode.java):`writeNewRecord`, `deserializeNumberFromSegment`, `readPrimitiveNumber`; [ObjectNamedNumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedNumberNode.java):`writeNewRecord`, `getValue`, `readPayloadFromPage`, `readPrimitiveNumber`, `computeHash`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`getFusedObjectNamedNumberValueLongFromSlot`, `getFusedObjectNamedNumberValueDoubleFromSlot`, `getFusedObjectNamedNumberValueDecimalFromSlot`, `isFusedObjectNamedNumberDecimalSlot`, `isFusedObjectNamedNumberOverflowDescriptor`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) (value elision); [ElisionDeriver.java](../bundles/sirix-core/src/main/java/io/sirix/page/ElisionDeriver.java):`deriveTypeAndWidth`; [ColumnarPageExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/page/ColumnarPageExtractor.java):`extractNumbersFromPage`
-- **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`, `numberTagOutsideTheTableIsRefusedNamingIt`, `overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused`; [DerivedElisionSectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DerivedElisionSectionTest.java) (the Integer and Long tags that value elision persists and restores); [NumberNodePrimitiveReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/NumberNodePrimitiveReadTest.java) (the `NUMBER_VALUE` primitive read in every representation). Written ahead of descendant-count step 2 and disabled until it lands in [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images of [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java), whose every caller is skipped today, so they pin the tag of a golden image only once step 2 enables the FMT-501 tests. **Planned:** that step enables them.
+- **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`, `numberTagOutsideTheTableIsRefusedNamingIt`, `overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused`; [DerivedElisionSectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DerivedElisionSectionTest.java) (the Integer and Long tags that value elision persists and restores, and the stored `Long.MIN_VALUE` slot it never elides); [NumberNodePrimitiveReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/NumberNodePrimitiveReadTest.java) (the `NUMBER_VALUE` primitive read in every representation). Written ahead of descendant-count step 2 and disabled until it lands in [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images of [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java), whose every caller is skipped today, so they pin the tag of a golden image only once step 2 enables the FMT-501 tests. **Planned:** that step enables them.
 - **Evidence class:** code+test (focused execution of the four enabled suites; the golden images are mapped but disabled)
 - **Gap/note:** Decided by the maintainer on 2026-12-06, before the format freeze. Until then the slotted-heap image of `NUMBER_VALUE` numbered the types with a second table (Integer 0, Long 1, Float 2, Double 3, BigDecimal 4, BigInteger 5), while the record codec, the fused `OBJECT_NAMED_NUMBER` image and every page-level number reader used the table below. That second table is retired; under FMT-401 no reader exists for images written with it. The same image also laid out the `BigInteger` and `BigDecimal` bodies differently (a zigzag length, and the scale before the unscaled value); the maintainer decided the same day to make them the codec's bodies, so every number payload is one format. Noted, not required here: the columnar extractor's only caller, `ColumnarScanAxis` under `VectorizedPipelineExpr`, copies the extractor's `double` column into its batch and compares it against the predicate constant for integral predicates too, so a stored `Long` above 2^53 would decide such a predicate on the widened value rather than on the stored one. Both vectorized stages are commented out in `SirixOptimizer`, so no default query reaches that path; enabling it over `Long` columns that reach beyond 2^53 needs an exact integral column first.
 
@@ -691,11 +691,22 @@ A reader that decodes only some of the types, such as the integral or double num
 recognize them by these tag values and leave the other types to the full decoder. It returns the
 values of the types it serves in its own output domain, which need not hold every stored value
 exactly. The two readers whose domain is `double` show both ends of that: the page's double column
-serves `Double`, `Float` and a `BigDecimal` whose double image is exact, declining every other type
-and every inexact decimal, so what it does carry it carries exactly; the columnar extractor also
-serves `Integer` and `Long`, widening them with Java's long-to-double conversion, so a `Long` above
-2^53 comes back rounded. The table is frozen at 1.0: no value may be renumbered or reused, and a
-later number type needs an unassigned tag together with the FMT-204 feature rules.
+carries only values with an exact double image, declining every other type and every inexact
+decimal; the columnar extractor also serves `Integer` and `Long`, widening them with Java's
+long-to-double conversion, so a `Long` above 2^53 comes back rounded.
+
+A partial reader also declines values its own domain could hold, which is always safe because the
+record path still answers the value. The page's double column turns a `BigDecimal` away when its
+unscaled two's-complement form needs more than twelve bytes, before it tests exactness, so a decimal
+as wide as 2^100 written with a fractional digit stays out although its double image is exact. The
+exact-decimal column turns away an unscaled value wider than a `long` or a scale outside its
+supported range, which is what keeps that same decimal out of a page's number region, since both
+region builders route a slot by its stored type and send every decimal to that column. The integral
+column answers `Long.MIN_VALUE` both for a type it does not serve and for a stored `Long` of that
+value, so such a slot joins no column and value elision never elides it.
+
+The table is frozen at 1.0: no value may be renumbered or reused, and a later number type needs an
+unassigned tag together with the FMT-204 feature rules.
 
 The body after each tag MUST be the bytes the table defines, and those bytes MUST be identical in
 the record codec and in the slotted-heap image of every record kind: a number payload is one byte
@@ -722,9 +733,12 @@ primitive read and the fused record's, each over a heap node, a lazily decoded r
 page-bound image; the fused record's hash, which must equal the hash of the decoded record; the
 page's integral, double and exact-decimal slot readers; and the columnar extractor. The two readers
 whose domain is `double` differ there, and each difference is pinned: the page's double column
-declines a decimal without an exact double image and carries one that has it,
-while the columnar extractor widens a `Long` of 2^60 + 1 to the double Java's conversion of that
-value yields, which is not the stored value. The columnar extractor reads 0x7F on an
+carries a decimal with an exact double image, while the columnar extractor widens a `Long` of
+2^60 + 1 to the double Java's conversion of that value yields, which is not the stored value. The
+in-domain declines are pinned too: the double and the exact-decimal column both turn away
+`1267650600228229401496703205376.0`, whose exact double image the test takes from
+`Math.scalb(1.0, 100)` rather than from either column, and a stored `Long.MIN_VALUE` keeps its
+payload inline where its neighbours elide. The columnar extractor reads 0x7F on an
 `OBJECT_NAMED_NUMBER` record as a null row and refuses it on a `NUMBER_VALUE` record, while the
 page's slot readers decline a 0x7F slot with the same sentinels they give a type they do not serve.
 Every heap image is written into a reused frame that holds stale bytes.
