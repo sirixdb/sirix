@@ -16,7 +16,8 @@ The schema covers:
 
 * Database/resource CRUD (`PUT`/`GET`/`DELETE`/`HEAD` on `/{database}` and
   `/{database}/{resource}`, multipart bulk upload on `POST /{database}`),
-  including `hashType`, `useDeweyIDs`, `commitMessage`, `commitTimestamp`.
+  including `hashType`, `descendantCounts`, `useDeweyIDs`, `commitMessage`,
+  `commitTimestamp`.
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
   `startResultSeqIndex` / `endResultSeqIndex` pagination; the JSON result
   wrapper `{"rest": […]}`.

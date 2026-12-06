@@ -89,7 +89,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
 
   /**
    * Adapting the structure with a hash for all ancestors only with insert. Accepts the start node key
-   * directly, avoiding a moveTo to position the cursor.
+   * directly, avoiding a moveTo to position the cursor. With hash kind NONE this maintains the
+   * ancestors' descendant counts alone, so a counted resource without hashes is served by the same
+   * call.
    *
    * @param startNodeKey the node key to start hashing from
    * @throws SirixIOException if an I/O error occurs
@@ -104,7 +106,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   /**
-   * Adapting the structure with a hash for all ancestors only with remove.
+   * Adapting the structure with a hash for all ancestors only with remove. With hash kind NONE this
+   * maintains the ancestors' descendant counts alone, as the insert counterpart does.
    *
    * @throws SirixIOException if an I/O error occurs
    */
