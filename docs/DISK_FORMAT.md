@@ -481,6 +481,28 @@ fail-fast lookups, never ordinals.
   page-wide when all zero); the primitive-leaf exception is specified in the V0 contract above.
   Per-kind field counts and indices are defined by
   [`NodeFieldLayout`](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java).
+- **Number type tags** ([FMT-219](../spec/FMT-disk-format.md#fmt-219--number-type-tags)): every
+  number payload starts with one tag byte, and one table numbers the types for every encoding: the
+  record codec (`NodeKind.serializeNumber`), the slotted-heap images of `NUMBER_VALUE` and
+  `OBJECT_NAMED_NUMBER`, and every page-level reader. The constants live in
+  [`NumberTypeTag`](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java). The table
+  is frozen at 1.0; no value is renumbered or reused.
+
+  | Tag | Number type |
+  | --- | --- |
+  | 0 | `Double` |
+  | 1 | `Float` |
+  | 2 | `Integer` |
+  | 3 | `Long` |
+  | 4 | `BigInteger` |
+  | 5 | `BigDecimal` |
+  | 0x7F | not a number type: an `OBJECT_NAMED_NUMBER` heap image whose number lives in the same-key overflow page |
+
+  Any other tag is refused with an error that names it. The body after the tag is the same bytes
+  in every encoding: Double and Float as their raw little-endian IEEE 754 bits, Integer and Long as
+  zigzag varints, BigInteger as an unsigned varint length followed by `toByteArray()`, and BigDecimal
+  as the BigInteger body of its unscaled value followed by its zigzag varint scale. For example,
+  `19.99` is `05 02 07 cf 04`.
 - **PathStats trailer** (`NodeKind.PATH`, present iff the resource has `withPathStatistics`):
   `[i64 count][i64 nullCount][i64 sum][i64 sumHi][i64 min][i64 max]`
   `[minBytes][maxBytes][hll][u8 minDirty][u8 maxDirty][f64 sumFraction][u8 sumDirty]`

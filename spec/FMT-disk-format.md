@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -636,6 +636,113 @@ Diff admission and final result validation/publication MUST be coordinated with 
 
 **Acceptance criteria.** Serve the diff of a revision pair whose sidecar carries the live incarnation id and observe the sidecar's own operations. Truncate to r and reissue the removed revision numbers with commits that publish no sidecar, then observe the computed diff of the new timeline for every reissued pair, and the pairs at or below r still served from their sidecars. Restore the removed sidecar file byte for byte and observe the same computed diff, with the refusal counted and the request still answered. Corrupt only the `incarnation-id` member, by absence, wrong length, upper-case digits, a non-string type and a different id, and observe a refusal in each case. Repeat the truncate/reissue sequence through REST with `include-data=true`, including a byte-for-byte surviving enriched cache; observe the new timeline and no internal fields. Observe both cache forms removed on restore and above a truncate frontier, both retained forms restamped, retained sidecar operations served with one cache read and no identity refusal, and a foreign retained file left refused. Inject directory iteration failure after opening and observe the caller still succeeds. Deterministically change the incarnation after computing an old enriched diff but before publication; observe recomputation, no destroyed operations served or persisted, and failure when the pair no longer exists. At the physical truncate boundary, observe admission excluded and caches still awaiting final cleanup. Observe that a sibling resource's sidecars and the truncated resource's retained pairs survive a truncate.
 
+### FMT-219 — Number type tags
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NumberTypeTag.java](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serializeNumber`, `deserializeNumber`; [NumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/NumberNode.java):`writeNewRecord`, `deserializeNumberFromSegment`, `readPrimitiveNumber`; [ObjectNamedNumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedNumberNode.java):`writeNewRecord`, `getValue`, `readPayloadFromPage`, `readPrimitiveNumber`, `computeHash`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`getFusedObjectNamedNumberValueLongFromSlot`, `getFusedObjectNamedNumberValueDoubleFromSlot`, `getFusedObjectNamedNumberValueDecimalFromSlot`, `isFusedObjectNamedNumberDecimalSlot`, `isFusedObjectNamedNumberOverflowDescriptor`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) (value elision); [ElisionDeriver.java](../bundles/sirix-core/src/main/java/io/sirix/page/ElisionDeriver.java):`deriveTypeAndWidth`; [ColumnarPageExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/page/ColumnarPageExtractor.java):`extractNumbersFromPage`
+- **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`, `numberTagOutsideTheTableIsRefusedNamingIt`, `overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused`; [DerivedElisionSectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DerivedElisionSectionTest.java) (the Integer and Long tags that value elision persists and restores, and the stored `Long.MIN_VALUE` slot it never elides); [NumberNodePrimitiveReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/NumberNodePrimitiveReadTest.java) (the `NUMBER_VALUE` primitive read in every representation); [NumberNodePrimitiveWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/NumberNodePrimitiveWireTest.java), [ObjectNamedNumberPrimitiveWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/ObjectNamedNumberPrimitiveWireTest.java) (each kind's primitive `int` and `long` writer byte-identical to its boxed writer at the type boundaries, and leaking no prior value or length into a reused frame). Written ahead of descendant-count step 2 and disabled until it lands in [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images of [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java), whose every caller is skipped today, so they pin the tag of a golden image only once step 2 enables the FMT-501 tests. **Planned:** that step enables them.
+- **Evidence class:** code+test (focused execution of the six enabled suites; the golden images are mapped but disabled)
+- **Gap/note:** Decided by the maintainer on 2026-12-06, before the format freeze. Until then the slotted-heap image of `NUMBER_VALUE` numbered the types with a second table (Integer 0, Long 1, Float 2, Double 3, BigDecimal 4, BigInteger 5), while the record codec, the fused `OBJECT_NAMED_NUMBER` image and every page-level number reader used the table below. That second table is retired; under FMT-401 no reader exists for images written with it. The same image also laid out the `BigInteger` and `BigDecimal` bodies differently (a zigzag length, and the scale before the unscaled value); the maintainer decided the same day to make them the codec's bodies, so every number payload is one format. Noted, not required here: the columnar extractor's only caller, `ColumnarScanAxis` under `VectorizedPipelineExpr`, copies the extractor's `double` column into its batch and compares it against the predicate constant for integral predicates too, so a stored `Long` above 2^53 would decide such a predicate on the widened value rather than on the stored one. Both vectorized stages are commented out in `SirixOptimizer`, so no default query reaches that path; enabling it over `Long` columns that reach beyond 2^53 needs an exact integral column first.
+
+A number payload is the bytes that carry one JSON number of a record: the value of a
+`NUMBER_VALUE` record and the number of an `OBJECT_NAMED_NUMBER` record. Every number payload MUST
+begin with exactly one tag byte that names the payload's number type, and that byte MUST come from
+the table below. The same table MUST be used by every encoding of every record kind that carries a
+number payload: the record codec in `NodeKind`, the slotted-heap image of each kind, and every
+reader that decodes a number payload from either one, including the page-level region builders,
+value elision and the columnar extractor. No second numbering of these types may exist anywhere in
+a persisted image.
+
+| Tag | Number type | Body: the bytes after the tag |
+|---|---|---|
+| 0 | `Double` | 8 bytes: the raw IEEE 754 binary64 bits, little-endian (NaN payloads and negative zero preserved) |
+| 1 | `Float` | 4 bytes: the raw IEEE 754 binary32 bits, little-endian |
+| 2 | `Integer` | the zigzag form `(n << 1) ^ (n >> 31)`, read as an unsigned 32-bit value, as an unsigned varint |
+| 3 | `Long` | the zigzag form `(n << 1) ^ (n >> 63)`, read as an unsigned 64-bit value, as an unsigned varint |
+| 4 | `BigInteger` | the byte count of the minimal big-endian two's-complement form (`BigInteger.toByteArray()`, at least one byte) as an unsigned varint, then those bytes |
+| 5 | `BigDecimal` | a `BigInteger` body of the unscaled value, then the scale as an `Integer` body |
+| 0x7F | none: overflow descriptor | nothing; the number is stored in the record's same-key overflow page |
+
+An unsigned varint stores 7 bits per byte, least significant group first, with the high bit of
+every byte but the last set, and uses the fewest bytes that hold the value.
+
+The value 0x7F is not a number type. It is legal only in the slotted-heap image of
+`OBJECT_NAMED_NUMBER`, where it says that the record's number lives in the same-key overflow page;
+no number type may ever be assigned to it.
+
+A writer MUST choose the tag from the Java type of the value it stores and MUST NOT write any other
+tag value. A decoder that materializes the number — the record codec's decoder, the `NUMBER_VALUE`
+heap decoder and the fused record's value read — MUST refuse a payload whose tag names none of the
+six number types, with an error that names the tag, rather than decoding it as some other type
+(FMT-207). None of them may materialize 0x7F as a number either: only the overflow resolution of
+`OBJECT_NAMED_NUMBER` interprets that byte, so a materializing decoder that meets it inline MUST
+fail rather than return a value. The record codec's decoder and the `NUMBER_VALUE` heap decoder
+refuse it as the out-of-table tag it is there; the fused record's value read refuses it as a
+descriptor bound inline instead of resolved through its overflow page. A page-local scan that emits
+one row per record of a page — the columnar extractor is the only such reader here — MUST instead
+report 0x7F as a null row, because the number lives in the same-key overflow page that the scan does
+not read, and MUST still refuse every other tag outside the table. A reader free to decline a slot
+rather than emit a row for it, such as the page's slot readers, instead declines 0x7F together with
+every type it does not serve.
+
+A reader that decodes only some of the types, such as the integral or double number columns, MUST
+recognize them by these tag values and leave the other types to the full decoder. It returns the
+values of the types it serves in its own output domain, which need not hold every stored value
+exactly. The two readers whose domain is `double` show both ends of that: the page's double column
+carries only values with an exact double image, declining every other type and every inexact
+decimal; the columnar extractor also serves `Integer` and `Long`, widening them with Java's
+long-to-double conversion, so a `Long` above 2^53 comes back rounded.
+
+A partial reader also declines values its own domain could hold, which is always safe because the
+record path still answers the value. The page's double column turns a `BigDecimal` away when its
+unscaled two's-complement form needs more than twelve bytes, before it tests exactness, so a decimal
+as wide as 2^100 written with a fractional digit stays out although its double image is exact. The
+exact-decimal column turns away an unscaled value wider than a `long` or a scale outside its
+supported range, which is what keeps that same decimal out of a page's number region, since both
+region builders route a slot by its stored type and send every decimal to that column. The integral
+column answers `Long.MIN_VALUE` both for a type it does not serve and for a stored `Long` of that
+value, so such a slot joins no column and value elision never elides it.
+
+The table is frozen at 1.0: no value may be renumbered or reused, and a later number type needs an
+unassigned tag together with the FMT-204 feature rules.
+
+The body after each tag MUST be the bytes the table defines, and those bytes MUST be identical in
+the record codec and in the slotted-heap image of every record kind: a number payload is one byte
+sequence, whichever encoding carries it.
+
+**Acceptance criteria.** For each of the six types, with ordinary and edge values (zero, the
+minimum and maximum of `Integer` and `Long`, negative zero, NaN and the infinities for `Float` and
+`Double`, a `BigInteger` and a `BigDecimal` wider than 64 bits, a negative scale), write the value
+with the record codec and into the slotted-heap images of `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER`,
+through both the boxed and the primitive `int` and `long` writers. The tag byte of each payload equals the
+table, written by hand in the test and not read from the encoder under test, and each payload decodes
+back to an equal value of the same Java type. The whole payload is the same bytes in all three
+encodings and ends the heap record. Hand-worked byte vectors match all three encodings for every
+type. They cover negative and zero values of each type, `Integer` and `Long` at their minimum and
+maximum, a `BigInteger` whose length needs a two-byte varint, a `BigDecimal` with the scale at
+`Integer.MIN_VALUE` and at `Integer.MAX_VALUE`, a negative scale, and an unscaled value of 64 and
+of 1,024 bits. A payload with tag 6, 0x7F or 255 is refused by the
+record codec's decoder and by the `NUMBER_VALUE` heap decoder, naming the tag; the fused record's
+value read refuses tag 6, 128 and 255 naming the tag too, and refuses 0x7F as a descriptor bound
+inline instead of resolved through its overflow page. Every partial
+reader agrees with the full decoder for every type: it returns the values of the types it serves,
+in its own output domain, and declines the others. These readers are the `NUMBER_VALUE` record's
+primitive read and the fused record's, each over a heap node, a lazily decoded record image and a
+page-bound image; the fused record's hash, which must equal the hash of the decoded record; the
+page's integral, double and exact-decimal slot readers; and the columnar extractor. The two readers
+whose domain is `double` differ there, and each difference is pinned: the page's double column
+carries a decimal with an exact double image, while the columnar extractor widens a `Long` of
+2^60 + 1 to the double Java's conversion of that value yields, which is not the stored value. The
+in-domain declines are pinned too: the double and the exact-decimal column both turn away
+`1267650600228229401496703205376.0`, whose exact double image the test takes from
+`Math.scalb(1.0, 100)` rather than from either column, and a stored `Long.MIN_VALUE` keeps its
+payload inline where its neighbours elide. The columnar extractor reads 0x7F on an
+`OBJECT_NAMED_NUMBER` record as a null row and refuses it on a `NUMBER_VALUE` record, while the
+page's slot readers decline a 0x7F slot with the same sentinels they give a type they do not serve.
+Every heap image is written into a reused frame that holds stale bytes.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -996,6 +1103,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-216 | See [FMT-216 evidence and remaining gaps](#fmt-216--projection-overflow-envelope-and-codecs). | partial |
 | FMT-217 | HOTLeafBodyEncodingTest, ProjectionOverflowEncodingTest and ProjectionSortedFullImagePackingTest. **Planned:** FrameSelectionConformance and paired latency, allocation and size gates. | partial |
 | FMT-218 | See [FMT-218 evidence and remaining gaps](#fmt-218--update-diff-sidecar-identity). | partial |
+| FMT-219 | See [FMT-219 evidence and remaining gaps](#fmt-219--number-type-tags). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

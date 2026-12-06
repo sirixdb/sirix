@@ -65,6 +65,7 @@ import io.sirix.page.delegates.FullReferencesPage;
 import io.sirix.page.delegates.ReferencesPage4;
 import io.sirix.page.interfaces.Page;
 import io.sirix.node.DeltaVarIntCodec;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.StructuralKeyColumnCodec;
 import io.sirix.page.pax.BooleanRegion;
 import io.sirix.page.pax.DoubleRegion;
@@ -2434,7 +2435,6 @@ public enum PageKind {
           final byte[] slotValueDiskTypes = SLOT_VALUE_DISK_TYPE_SCRATCH.get();
           final short[] slotValueOffs = SLOT_VALUE_OFF_SCRATCH.get();
           final short[] slotValueWidths = SLOT_VALUE_WIDTH_SCRATCH.get();
-          final long[] slotValueLongs = SLOT_VALUE_LONG_SCRATCH.get();
           // Diagnostic-only mirror of the payload width, written for EVERY fused-primitive slot; the
           // production array above holds a width only for the slots elision actually covers. Null
           // unless the section diagnostic is on, so the disabled path acquires no ThreadLocal.
@@ -2651,21 +2651,16 @@ public enum PageKind {
                   // can elide (Float/Double/BigDecimal can't be reduced to a long
                   // and stay inline).
                   final byte typeByte = slottedPage.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fc + valueOff);
-                  if (typeByte == NUMBER_TYPE_INTEGER || typeByte == NUMBER_TYPE_LONG) {
-                    // Decode the long value; handles both INTEGER and LONG variants.
-                    final long longVal = (typeByte == NUMBER_TYPE_INTEGER)
-                        ? DeltaVarIntCodec.decodeSignedFromSegment(slottedPage, recordBase + 1 + fc + valueOff + 1)
-                        : DeltaVarIntCodec.decodeSignedLongFromSegment(slottedPage, recordBase + 1 + fc + valueOff + 1);
-                    // Defensive: skip Long.MIN_VALUE (the sentinel buildRegionTable
-                    // uses to tag "not long-decodable"). Storing it would create a
-                    // mismatch between elision-pass count and region count. This
-                    // only triggers for the pathological LONG=Long.MIN_VALUE case;
-                    // INTEGER cannot equal Long.MIN_VALUE since it's outside int range.
-                    if (longVal != Long.MIN_VALUE && slotRegionAbsIdx[slotBits[i] & 0xFFFF] >= 0) {
+                  if (typeByte == NumberTypeTag.INTEGER || typeByte == NumberTypeTag.LONG) {
+                    // The region is the authority: slotRegionAbsIdx holds an index only for slots
+                    // buildRegionTable admitted, which already requires
+                    // getFusedObjectNamedNumberValueLongFromSlot != Long.MIN_VALUE. That excludes a
+                    // stored LONG=Long.MIN_VALUE, whose decode collides with the column's
+                    // "not long-decodable" sentinel, so the value needs no second decode here.
+                    if (slotRegionAbsIdx[slotBits[i] & 0xFFFF] >= 0) {
                       slotValueElided[i] = (byte) (typeByte & 0x7F); // store type in low bits, never 0
                       slotValueOffs[i] = (short) valueOff;
                       slotValueWidths[i] = (short) valueWidth;
-                      slotValueLongs[i] = longVal;
                       valueElidableSlotCount++;
                       valueElidableTotalBytes += valueWidth;
                     }
@@ -4100,23 +4095,7 @@ public enum PageKind {
      * Build the PAX {@link RegionTable} for {@code page} by walking the compact slot descriptors that
      * the serializer's single bitmap pass already collected, collecting each fused OBJECT_NAMED_NUMBER
      * slot's value (long) and its parent OBJECT_KEY's nameKey, and encoding them via
-     * {@link NumberRegion}.
-     *
-     * <p>
-     * Values whose payload type is not int/long (BigDecimal, double, float) are skipped — the slow-path
-     * {@code getNumberValueLongFromSlot} returns {@link Long#MIN_VALUE} as a sentinel, and the caller
-     * still sees the correct answer via the inline-slot fallback path.
-     *
-     * <p>
-     * Values whose parent OBJECT_KEY is not on the same page are tagged with {@code -1} — the scan
-     * operator's fallback branch handles them.
-     *
-     * <p>
-     * Returns {@code null} when the page has no numeric values (common for path-summary and index
-     * pages).
-     */
-    /**
-     * Build the PAX region table and, when {@code slotRegionAbsIdx} is non-null, record for every
+     * {@link NumberRegion}. When {@code slotRegionAbsIdx} is non-null, also record for every
      * contributing fused-primitive slot the <em>absolute index</em> its value occupies in its region's
      * value sequence.
      *
@@ -4133,6 +4112,19 @@ public enum PageKind {
      * Indices are assigned by replaying the contributor lists against the <em>winning</em> payload's
      * tag layout, because the name-tagged and path-tagged encoders group values differently and only
      * one of them is kept.
+     *
+     * <p>
+     * Values whose payload type is not int/long (BigDecimal, double, float) are skipped — the slow-path
+     * {@code getFusedObjectNamedNumberValueLongFromSlot} returns {@link Long#MIN_VALUE} as a sentinel,
+     * and the caller still sees the correct answer via the inline-slot fallback path.
+     *
+     * <p>
+     * Values whose parent OBJECT_KEY is not on the same page are tagged with {@code -1} — the scan
+     * operator's fallback branch handles them.
+     *
+     * <p>
+     * Returns {@code null} when the page has no numeric values (common for path-summary and index
+     * pages).
      */
     private static RegionTable buildRegionTable(final KeyValueLeafPage page, final MemorySegment slottedPage,
         final ResourceConfiguration resourceConfig, final int populatedCount, final int[] slotKindIds,
@@ -5145,10 +5137,10 @@ public enum PageKind {
               : NumberRegion.decodeValueAt(numberPayload, numberHeader, absIdx);
           slottedPage.set(ValueLayout.JAVA_BYTE, valueAbsOff, typeByte);
           final int actualWidth;
-          if (typeByte == NUMBER_TYPE_INTEGER) {
+          if (typeByte == NumberTypeTag.INTEGER) {
             actualWidth = 1 + DeltaVarIntCodec.writeSignedToSegment(slottedPage, valueAbsOff + 1, (int) longVal);
           } else {
-            // NUMBER_TYPE_LONG (3)
+            // NumberTypeTag.LONG
             actualWidth = 1 + DeltaVarIntCodec.writeSignedLongToSegment(slottedPage, valueAbsOff + 1, longVal);
           }
           if (actualWidth != valueWidth) {
@@ -7694,21 +7686,13 @@ public enum PageKind {
   private static final ThreadLocal<long[]> DIAG_HEAP_BY_KIND_SCRATCH = ThreadLocal.withInitial(() -> new long[4 * 256]);
 
   /**
-   * Per-thread per-elided-slot type byte ({@code NUMBER_TYPE_INTEGER == 2} or
-   * {@code NUMBER_TYPE_LONG == 3}). Packed in slot-ascending order, length = number of elided slots
-   * on the page. Stored on disk so the reader can re-encode the original heap bytes byte-for-byte
-   * (the varint width depends on whether the value is decoded as int or long).
+   * Per-thread per-elided-slot type byte ({@link NumberTypeTag#INTEGER} or
+   * {@link NumberTypeTag#LONG}, FMT-219). Packed in slot-ascending order, length = number of elided
+   * slots on the page. Stored on disk so the reader can re-encode the original heap bytes
+   * byte-for-byte (the varint width depends on whether the value is decoded as int or long).
    */
   private static final ThreadLocal<byte[]> SLOT_VALUE_TYPE_PACKED_SCRATCH =
       ThreadLocal.withInitial(() -> new byte[PageLayout.SLOT_COUNT]);
-
-  /**
-   * Per-thread per-slot decoded long value scratch. Filled by the writer's pre-scan from
-   * {@link KeyValueLeafPage#getFusedObjectNamedNumberValueLongFromSlot} for fused-NUMBER slots;
-   * consumed by the reader on the inject path.
-   */
-  private static final ThreadLocal<long[]> SLOT_VALUE_LONG_SCRATCH =
-      ThreadLocal.withInitial(() -> new long[PageLayout.SLOT_COUNT]);
 
   /**
    * Per-thread re-encode buffer for the value bytes (1 type byte + up to 10 varint bytes = 11 max).
@@ -7749,21 +7733,14 @@ public enum PageKind {
   private static final ThreadLocal<long[]> NUMBER_VALUES_SCRATCH =
       ThreadLocal.withInitial(() -> new long[PageLayout.SLOT_COUNT]);
 
-  /**
-   * Type byte for {@code Integer} payloads (matches {@link io.sirix.node.NodeKind#serializeNumber}).
-   */
-  private static final byte NUMBER_TYPE_INTEGER = 2;
-
-  /** Type byte for {@code Long} payloads. */
-  private static final byte NUMBER_TYPE_LONG = 3;
 
   /**
    * Lever 3 elision marker stored in {@link #SLOT_VALUE_ELIDED_SCRATCH} for fused
    * {@code OBJECT_NAMED_STRING} (kindId 50) slots. Distinguishes the STRING-elided code path from
    * NUMBER (which stores 2 / 3) and BOOLEAN (which stores {@link #STRING_ELIDE_MARKER + 1}). Value
-   * chosen outside the NUMBER_TYPE_* range so a single equality check disambiguates per-slot kind in
-   * the writer pre-scan, while staying non-zero so the strip pass's {@code slotValueElided[i] != 0}
-   * guard still fires.
+   * chosen outside the {@link NumberTypeTag} range so a single equality check disambiguates per-slot
+   * kind in the writer pre-scan, while staying non-zero so the strip pass's
+   * {@code slotValueElided[i] != 0} guard still fires.
    */
   private static final byte STRING_ELIDE_MARKER = 0x70;
 
@@ -7840,7 +7817,7 @@ public enum PageKind {
    * <p>
    * The on-disk per-elided-slot metadata is 2 bytes:
    * <ul>
-   * <li>1 byte type ({@code NUMBER_TYPE_INTEGER}=2 or {@code NUMBER_TYPE_LONG}=3)</li>
+   * <li>1 byte type ({@link NumberTypeTag#INTEGER} or {@link NumberTypeTag#LONG})</li>
    * <li>1 byte original heap width ({@code 1 + varint bytes})</li>
    * </ul>
    * Storing the width avoids the need to parse the {@link NumberRegion} BEFORE the slottedPage is

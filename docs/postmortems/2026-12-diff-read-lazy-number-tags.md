@@ -15,6 +15,10 @@
   page/lazy branches already use their representation's correct tags. Consumers
   in `DiffReadValues` and `InternalJsonNodeReadOnlyTrx` now see the same numeric
   kind and value as ordinary reads, with no added allocation or traversal.
+- Since 2026-12-06 there is one numbering, not one per representation:
+  [FMT-219](../../spec/FMT-disk-format.md#fmt-219--number-type-tags) gives every encoding the
+  record codec's table through `io.sirix.node.NumberTypeTag`
+  ([write-up](2026-12-06-number-value-heap-tag-table.md)).
 - Why tests missed it: the mutation lane selected a budget fixture that read
   page-bound integers only. Existing number wire tests verified writing and
   ordinary decoding, without comparing primitive access to those values.

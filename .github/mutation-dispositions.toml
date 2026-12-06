@@ -1160,4 +1160,3 @@ JsonDiffSidecarRemovalTest#aDirectoryTheRemovalCannotReadDoesNotFailTheOperation
 update-operations unreadable through POSIX permissions, assumes the listing really fails so the
 case cannot pass vacuously, and requires that the sidecar survive and the caller not be failed. No
 result, error, persisted state, allocation, IO or traversal differs."""
-
