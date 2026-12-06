@@ -2435,7 +2435,6 @@ public enum PageKind {
           final byte[] slotValueDiskTypes = SLOT_VALUE_DISK_TYPE_SCRATCH.get();
           final short[] slotValueOffs = SLOT_VALUE_OFF_SCRATCH.get();
           final short[] slotValueWidths = SLOT_VALUE_WIDTH_SCRATCH.get();
-          final long[] slotValueLongs = SLOT_VALUE_LONG_SCRATCH.get();
           // Diagnostic-only mirror of the payload width, written for EVERY fused-primitive slot; the
           // production array above holds a width only for the slots elision actually covers. Null
           // unless the section diagnostic is on, so the disabled path acquires no ThreadLocal.
@@ -2653,20 +2652,15 @@ public enum PageKind {
                   // and stay inline).
                   final byte typeByte = slottedPage.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fc + valueOff);
                   if (typeByte == NumberTypeTag.INTEGER || typeByte == NumberTypeTag.LONG) {
-                    // Decode the long value; handles both INTEGER and LONG variants.
-                    final long longVal = (typeByte == NumberTypeTag.INTEGER)
-                        ? DeltaVarIntCodec.decodeSignedFromSegment(slottedPage, recordBase + 1 + fc + valueOff + 1)
-                        : DeltaVarIntCodec.decodeSignedLongFromSegment(slottedPage, recordBase + 1 + fc + valueOff + 1);
-                    // Defensive: skip Long.MIN_VALUE (the sentinel buildRegionTable
-                    // uses to tag "not long-decodable"). Storing it would create a
-                    // mismatch between elision-pass count and region count. This
-                    // only triggers for the pathological LONG=Long.MIN_VALUE case;
-                    // INTEGER cannot equal Long.MIN_VALUE since it's outside int range.
-                    if (longVal != Long.MIN_VALUE && slotRegionAbsIdx[slotBits[i] & 0xFFFF] >= 0) {
+                    // The region is the authority: slotRegionAbsIdx holds an index only for slots
+                    // buildRegionTable admitted, which already requires
+                    // getFusedObjectNamedNumberValueLongFromSlot != Long.MIN_VALUE. That excludes a
+                    // stored LONG=Long.MIN_VALUE, whose decode collides with the column's
+                    // "not long-decodable" sentinel, so the value needs no second decode here.
+                    if (slotRegionAbsIdx[slotBits[i] & 0xFFFF] >= 0) {
                       slotValueElided[i] = (byte) (typeByte & 0x7F); // store type in low bits, never 0
                       slotValueOffs[i] = (short) valueOff;
                       slotValueWidths[i] = (short) valueWidth;
-                      slotValueLongs[i] = longVal;
                       valueElidableSlotCount++;
                       valueElidableTotalBytes += valueWidth;
                     }
@@ -7699,14 +7693,6 @@ public enum PageKind {
    */
   private static final ThreadLocal<byte[]> SLOT_VALUE_TYPE_PACKED_SCRATCH =
       ThreadLocal.withInitial(() -> new byte[PageLayout.SLOT_COUNT]);
-
-  /**
-   * Per-thread per-slot decoded long value scratch. Filled by the writer's pre-scan from
-   * {@link KeyValueLeafPage#getFusedObjectNamedNumberValueLongFromSlot} for fused-NUMBER slots;
-   * consumed by the reader on the inject path.
-   */
-  private static final ThreadLocal<long[]> SLOT_VALUE_LONG_SCRATCH =
-      ThreadLocal.withInitial(() -> new long[PageLayout.SLOT_COUNT]);
 
   /**
    * Per-thread re-encode buffer for the value bytes (1 type byte + up to 10 varint bytes = 11 max).

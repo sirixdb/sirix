@@ -24,7 +24,12 @@
   unscaled value); FMT-219 now defines one body per type and the heap image writes the codec's.
 - Why tests missed it: every number test was a round trip through one class, which cannot see the
   numbering it shares with itself. `ColumnarPageExtractorTest` covered strings only. No test compared
-  a tag byte with a table written independently of the encoders.
+  a tag byte with a table written independently of the encoders. The repository already carried a
+  lesson for this hazard from the [numeric-tag postmortem](2026-12-diff-read-lazy-number-tags.md),
+  where a lazy reader decoded a `NodeKind` stream with the packed page's tags: compare numeric reads
+  in every representation. That rule did not prevent this bug because it binds readers, and the
+  divergence here was between two writers; it also left both numberings standing, so a reader
+  following it could still be verified against whichever table its own writer used.
 - Regression test: `ColumnarPageExtractorTest.numberValueRecordsDecodeWithTheOneTagTable` (all six
   types in both record kinds) and `NumberTypeTagConformanceTest` (the tag byte of every type, in
   the record codec and both heap images, against a hand-written table).
@@ -32,5 +37,8 @@
   io.sirix.format.NumberTypeTagConformanceTest`. Before the fix both fail on the `NUMBER_VALUE`
   cases; after it, they pass.
 - Lesson: a persisted enumeration has one definition, which every writer and reader references,
-  and a test pins it against a table written by hand. See [LESSONS.md](../LESSONS.md) (the
+  and a test pins it against a table written by hand. This strengthens the earlier
+  [numeric-tag lesson](../LESSONS.md), which asked for the same value to be compared across
+  representations: comparing reads cannot retire a second numbering, while one shared definition
+  removes the divergence the comparison was watching for. See [LESSONS.md](../LESSONS.md) (the
   [fragment convention](../../changelog.d/README.md)).

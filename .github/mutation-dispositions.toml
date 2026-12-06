@@ -1160,21 +1160,3 @@ JsonDiffSidecarRemovalTest#aDirectoryTheRemovalCannotReadDoesNotFailTheOperation
 update-operations unreadable through POSIX permissions, assumes the listing really fails so the
 case cannot pass vacuously, and requires that the sidecar survive and the caller not be failed. No
 result, error, persisted state, allocation, IO or traversal differs."""
-
-# FMT-219: the value-elision pre-scan picks the zigzag decoder by the Integer/Long tag.
-[[mutant]]
-class = "io.sirix.page.PageKind$1"
-method = "encodeBody"
-descriptor = "(Lio/sirix/node/BytesOut;Ljava/lang/foreign/MemorySegment;I[I[B[I[I[S[IZZJZBLio/sirix/page/pax/RegionTable;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [1012]
-description = "negated conditional"
-kind = "equivalent"
-checked_at = "45fd626e9a255938bed68d0e97256cdd134a95bd"
-justification = """Swapping the int and long zigzag decoders changes only longVal. For an Integer
-tag both decoders return the same value (int and long zigzag agree on every int). longVal is read
-once, by `longVal != Long.MIN_VALUE`, and slotValueLongs is written but never read. A slot is
-elided only when slotRegionAbsIdx >= 0 also holds, and slotRegionAbsIdx (filled with -1) is
-assigned only to slots the number region admitted, which requires
-getFusedObjectNamedNumberValueLongFromSlot != Long.MIN_VALUE: the same exclusion. No elision
-decision, persisted byte, error or cost differs."""

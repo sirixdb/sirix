@@ -173,10 +173,6 @@ final class NumberTypeTagConformanceTest {
   }
 
   /**
-   * One payload format: for every type the whole payload, tag and body, is the same bytes in the
-   * record codec and in both slotted-heap images, and it ends the heap record.
-   */
-  /**
    * FMT-219's body definitions, worked by hand into bytes: little-endian IEEE 754 for Double and
    * Float, zigzag varints for Integer and Long, an unsigned varint length and the big-endian two's
    * complement bytes of {@code BigInteger.toByteArray()} for BigInteger, and that BigInteger body of
@@ -227,6 +223,10 @@ final class NumberTypeTagConformanceTest {
         describe(value) + ": OBJECT_NAMED_NUMBER heap");
   }
 
+  /**
+   * One payload format: for every type the whole payload, tag and body, is the same bytes in the
+   * record codec and in both slotted-heap images, and it ends the heap record.
+   */
   @ParameterizedTest
   @MethodSource("numbers")
   void everyPayloadIsTheSameBytesInEveryEncoding(final Number value, final int expectedTag) {
@@ -409,6 +409,11 @@ final class NumberTypeTagConformanceTest {
       final int priceSlot = indexOf(cases, new BigDecimal("19.99"));
       assertEquals(1999L, page.getFusedObjectNamedNumberValueDecimalFromSlot(priceSlot, scale));
       assertEquals(2, scale[0]);
+      // Likewise for the double column: -12.5 has an exact binary64 image, so the column serves it
+      // and may not answer NaN.
+      final int exactSlot = indexOf(cases, new BigDecimal("-12.5"));
+      assertEquals(-12.5d, page.getFusedObjectNamedNumberValueDoubleFromSlot(exactSlot),
+          "the double column carries a decimal with an exact double image");
     }
   }
 
