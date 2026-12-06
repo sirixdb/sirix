@@ -34,8 +34,13 @@ Commands on this page run from the repository root.
 To make a run a protocol result, name a results ledger:
 
 ```bash
-export SIRIX_BENCH_LEDGER="$HOME/.local/state/sirix-bench/ledger.jsonl"   # any durable path outside a worktree
+export SIRIX_BENCH_LEDGER="${XDG_STATE_HOME:-$HOME/.local/state}/sirix-bench/ledger.jsonl"
 ```
+
+Keep the ledger in that state directory, `${XDG_STATE_HOME:-$HOME/.local/state}/sirix-bench/`: it is
+durable, outside every worktree, and it is where the evidence manifest check
+([CONV-309](../../../../spec/CONV-conventions.md#conv-309--command-line-input-of-the-evidence-scripts))
+reads a ledger from; a ledger anywhere else outside the repository is refused there.
 
 The run then also
 
