@@ -15,8 +15,7 @@ import java.util.Objects;
 final class DiffReadValues {
   private final long[] integers = new long[2];
 
-  boolean changed(final NodeKind oldKind, final JsonNodeReadOnlyTrx oldReader,
-      final JsonNodeReadOnlyTrx newReader) {
+  boolean changed(final NodeKind oldKind, final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader) {
     if (oldKind != newReader.getKind()) {
       return true;
     }

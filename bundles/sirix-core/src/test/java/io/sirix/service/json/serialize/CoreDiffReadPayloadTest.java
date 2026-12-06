@@ -76,10 +76,10 @@ final class CoreDiffReadPayloadTest extends CoreDiffReadFixture {
   }
 
   /**
-   * REST-302 clause 4 and JAPI-301 rest on one node key never carrying two kinds, which is why
-   * every old-side read may use the old revision's kind. A revert rewinds the document, so this
-   * pins that a value of another kind still receives a fresh key, and that the replacement the two
-   * endpoints then show reports its old side from the old revision.
+   * REST-302 clause 4 and JAPI-301 rest on one node key never carrying two kinds, which is why every
+   * old-side read may use the old revision's kind. A revert rewinds the document, so this pins that a
+   * value of another kind still receives a fresh key, and that the replacement the two endpoints then
+   * show reports its old side from the old revision.
    */
   @Test
   void aRevertIssuesAFreshKeyForAnotherKindAndTheReplacementKeepsItsOldSide() throws Exception {

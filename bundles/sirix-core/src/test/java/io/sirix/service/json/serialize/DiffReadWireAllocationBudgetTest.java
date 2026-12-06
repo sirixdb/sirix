@@ -13,8 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * REST-309: repeated diff value output allocates no per-value writer scratch. {@link DiffReadWireTest}
- * owns the lexical escaping oracle.
+ * REST-309: repeated diff value output allocates no per-value writer scratch.
+ * {@link DiffReadWireTest} owns the lexical escaping oracle.
  */
 @Isolated
 final class DiffReadWireAllocationBudgetTest {
