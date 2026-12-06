@@ -38,8 +38,6 @@ public final class DiffReadWork {
 
     default void fileRead(String name) {}
 
-    default void absentOperation(int reads) {}
-
     default void readerOpened() {}
 
     default void readerClosed() {}
@@ -97,12 +95,6 @@ public final class DiffReadWork {
   public void fileWritten() {
     if (observer != null) {
       observer.fileWritten();
-    }
-  }
-
-  public void absentOperation(final int reads) {
-    if (observer != null) {
-      observer.absentOperation(reads);
     }
   }
 

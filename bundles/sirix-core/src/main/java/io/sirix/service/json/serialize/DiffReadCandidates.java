@@ -3,6 +3,7 @@ package io.sirix.service.json.serialize;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -14,6 +15,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
  * intermediate operations and descendants of new/deleted subtrees are resolved by the same oracle.
  */
 public final class DiffReadCandidates {
+  private static final long NO_PARENT = Fixed.NULL_NODE_KEY.getStandardProperty();
   private final LongOpenHashSet keys = new LongOpenHashSet();
   private final LongOpenHashSet structuralKeys = new LongOpenHashSet();
   private final LongOpenHashSet touched = new LongOpenHashSet();
@@ -21,12 +23,12 @@ public final class DiffReadCandidates {
   private final LongOpenHashSet affectedAncestors = new LongOpenHashSet();
   private final Long2IntOpenHashMap affectedChildren = new Long2IntOpenHashMap();
 
-  /** Consume a validated step; callers must establish its identity and integrity first. */
-  public void addStep(final JsonArray operations, final DiffReadWork work) {
+  /**
+   * Consume a validated step; callers must establish its identity and integrity first. It reads no
+   * record and no file, so it needs no cancellation check of its own (REST-310).
+   */
+  public void addStep(final JsonArray operations) {
     for (int i = 0; i < operations.size(); i++) {
-      if ((i & 1023) == 0) {
-        work.check();
-      }
       final JsonObject operation = operations.get(i).getAsJsonObject();
       final JsonObject update = operation.getAsJsonObject("update");
       if (update != null) {
@@ -68,7 +70,6 @@ public final class DiffReadCandidates {
 
   void resolve(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final DiffReadWork work) {
     final Long2LongOpenHashMap oldParents = new Long2LongOpenHashMap();
-    oldParents.defaultReturnValue(-1);
     resolveSide(oldReader, false, oldParents, work);
     resolveSide(newReader, true, oldParents, work);
   }
@@ -83,12 +84,10 @@ public final class DiffReadCandidates {
     while (iterator.hasNext()) {
       final long key = iterator.nextLong();
       if (key > maxKey) {
-        work.absentOperation(0);
         continue;
       }
       work.position(key, reader);
       if (!reader.moveTo(key)) {
-        work.absentOperation(1);
         continue;
       }
       if (structuralKeys.contains(key)) {
@@ -108,7 +107,7 @@ public final class DiffReadCandidates {
         if (!newSide) {
           oldParents.put(child, current);
           affectedChildren.addTo(current, 1);
-        } else if (oldParents.get(child) != current) {
+        } else if (oldParents.getOrDefault(child, NO_PARENT) != current) {
           affectedChildren.addTo(current, 1);
         }
         affectedAncestors.add(current);

@@ -3,6 +3,7 @@ package io.sirix.service.json.serialize;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -269,7 +270,6 @@ final class DiffReadTree {
           throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
         }
       }
-      set(row, AGGREGATED_CHILDREN, (long) last - first + 1);
       for (int i = first; i <= last; i++) {
         final int child =
             buildNode(children.key(i), children.type(i), children.replacement(i), !retained, false, depth + 1);
@@ -317,16 +317,14 @@ final class DiffReadTree {
    * uniform-subtree or node-key arithmetic assumption is involved.
    */
   private void buildStableChildren(final int row, final long parent, final long childCount, final int depth) {
-    position(newReader, parent);
+    // buildNode positioned newReader on this parent and nothing has moved it since.
     long next = newReader.getFirstChildKey();
     long remaining = childCount;
     long remainingSize = withCounts
         ? get(row, SIZE) - 1
         : 0;
     int affecting = candidates.affectedChildren(parent);
-    set(row, AGGREGATED_CHILDREN, childCount);
     while (remaining != 0) {
-      work.check();
       if (affecting == 0 && remaining > runMin) {
         position(newReader, parent);
         final long last = newReader.getLastChildKey();
@@ -336,10 +334,8 @@ final class DiffReadTree {
         set(run, KEY, next);
         set(run, RUN_LAST, last);
         set(run, RUN_LENGTH, remaining);
-        set(run, RETAINED, 1);
         if (withCounts) {
           set(run, SIZE, remainingSize);
-          set(run, OLD_SIZE, remainingSize);
           set(run, DESCS, remainingSize - 1);
         }
         set(run, END, used);
@@ -446,10 +442,7 @@ final class DiffReadTree {
 
   private int add() {
     final int row = used++;
-    final int required = Math.multiplyExact(used, STRIDE);
-    if (required > rows.length) {
-      rows = Arrays.copyOf(rows, Math.max(required, rows.length + (rows.length >>> 1)));
-    }
+    rows = LongArrays.grow(rows, Math.multiplyExact(used, STRIDE));
     Arrays.fill(rows, row * STRIDE, row * STRIDE + STRIDE, 0);
     return row;
   }

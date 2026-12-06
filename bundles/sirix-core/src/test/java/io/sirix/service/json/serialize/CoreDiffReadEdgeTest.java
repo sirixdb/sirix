@@ -2,15 +2,20 @@ package io.sirix.service.json.serialize;
 
 import com.google.gson.JsonObject;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.api.json.JsonNodeTrx;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
-/** REST-303/306/307: empty endpoints, depth, whole unchanged runs, and grouped leading context. */
+/**
+ * REST-303/306/307: empty endpoints, depth, whole unchanged runs, grouped leading context, and
+ * range chunks of uneven size around container units, replacements and a changed scope root.
+ */
 @Isolated
 final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
   @Test
@@ -76,6 +81,45 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
     }
   }
 
+  /**
+   * REST-303/304: an update at every level of a deep document is one change record at its own depth,
+   * and every container on the way stays expanded with the changes below it counted.
+   */
+  @Test
+  void anUpdateAtEveryDepthIsReportedWhereItHappened() throws Exception {
+    final int depth = 40;
+    final StringBuilder json = new StringBuilder();
+    for (int level = 0; level < depth; level++) {
+      json.append('[').append(level).append(',');
+    }
+    json.append('[').append(depth).append(']').append("]".repeat(depth));
+    history("levels", HashType.ROLLING, true, json.toString(), writer -> {
+      for (int level = 0; level <= depth; level++) {
+        final int[] path = new int[level + 1];
+        Arrays.fill(path, 0, level, 1);
+        at(writer, path);
+        writer.setNumberValue(level + 100);
+      }
+      writer.commit();
+    });
+    JsonObject record = read("levels", 1, 2, new CoreDiffRead.Request()).result().json();
+    assertFields(diff(record), "totalChanges", depth + 1, "totalChangeCounts", counts(0, depth + 1, 0, 0));
+    for (int level = 0; level <= depth; level++) {
+      final int below = depth + 1 - level;
+      assertFields(meta(record), "collapsed", false, "change", "unchanged", "changes", below, "changeCounts",
+          counts(0, below, 0, 0));
+      final List<JsonObject> children = children(record);
+      assertEquals(level < depth
+          ? 2
+          : 1, children.size(), "level " + level);
+      assertFields(children.get(0), "value", level + 100);
+      assertFields(meta(children.get(0)), "change", "updated", "oldValue", level);
+      if (level < depth) {
+        record = children.get(1);
+      }
+    }
+  }
+
   @Test
   void emptyDocumentsAndReplacedRootValuesHaveEndpointCounts() throws Exception {
     final long[] oldRoot = new long[1];
@@ -131,5 +175,110 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
         "changeCounts", counts(0, 3, 0, 0), "size", 3, "mods", 3);
     assertFields(meta(records.get(4)), "kind", "group", "groupFirst", keys[6], "groupLast", keys[9], "changes", 4,
         "changeCounts", counts(0, 4, 0, 0), "size", 4, "mods", 4);
+  }
+
+  /**
+   * REST-306 range grouping with {@code u = 3} units and {@code s = 4}: chunk 0 holds the container
+   * unit alone and stays its own collapsed node record, chunk 1 holds both replacements as one group
+   * from the first ghost to the last new side, and the trailing record stays outside every chunk.
+   */
+  @Test
+  void anUnevenRangeSplitKeepsASingleContainerUnitAsItsOwnCollapsedRecord() throws Exception {
+    for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
+      final String resource = "uneven" + hash.name();
+      final long[] keys = new long[5];
+      history(resource, hash, true, "[[0],1,2,3]", writer -> {
+        keys[0] = at(writer, 0);
+        keys[1] = at(writer, 1);
+        keys[3] = at(writer, 3);
+        replaceTwoAfterAnUpdatedContainer(writer, keys);
+        writer.commit();
+      });
+      final JsonObject response = read(resource, 1, 2, new CoreDiffRead.Request().budget(4)).result().json();
+      assertFields(diff(response), "totalChanges", 3, "totalChangeCounts", counts(0, 1, 0, 2), "grouped", true);
+      assertFields(meta(response), "change", "unchanged", "collapsed", false, "changes", 3);
+      final List<JsonObject> records = children(response);
+      assertEquals(3, records.size());
+      final boolean exact = hash == HashType.ROLLING;
+      assertSingleContainerUnit(records.get(0), keys[0], exact);
+      assertFields(meta(records.get(1)), "kind", "group", "collapsed", true, "groupFirst", keys[1], "groupFirstSide",
+          "old", "groupLast", keys[4], "groupLastSide", "new", "groupedChanges", 2, "changes", 2, "changeCounts",
+          counts(0, 0, 0, 2), "size", 4, "descs", 4, "mods", 4, "exact", exact);
+      assertFields(records.get(2), "value", 3);
+      assertFields(meta(records.get(2)), "kind", "node", "nodeKey", keys[3], "change", "unchanged", "collapsed", false);
+    }
+  }
+
+  /**
+   * REST-306: a renamed member is itself a change record, so the budget leaves {@code s = budget - 1}
+   * for its chunks. At budget 4 one chunk takes all three units, from the container on its new side
+   * to the last replacement; at budget 5 the split is the uneven one of the unscoped read.
+   */
+  @Test
+  void aChangedScopeRootLeavesOneChangeRecordLessForItsChunks() throws Exception {
+    for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
+      final String resource = "renamed" + hash.name();
+      final long[] keys = new long[5];
+      final long[] member = new long[1];
+      history(resource, hash, true, "{\"old\":[[0],1,2,3]}", writer -> {
+        member[0] = at(writer, 0);
+        writer.setObjectKeyName("new");
+        keys[0] = at(writer, 0, 0);
+        keys[1] = at(writer, 0, 1);
+        keys[3] = at(writer, 0, 3);
+        replaceTwoAfterAnUpdatedContainer(writer, keys, 0);
+        writer.commit();
+      });
+      final boolean exact = hash == HashType.ROLLING;
+      final CoreDiffRead.Request scoped = new CoreDiffRead.Request().scope(member[0], false);
+      final JsonObject tight = read(resource, 1, 2, scoped.copy().budget(4)).result().json();
+      assertFields(diff(tight), "totalChanges", 4, "totalChangeCounts", counts(0, 2, 0, 2), "grouped", true);
+      assertFields(meta(tight), "change", "updated", "oldName", "old", "collapsed", false, "changes", 3);
+      assertAbsent(meta(tight), "groupedChanges");
+      List<JsonObject> records = children(tight);
+      assertEquals(2, records.size());
+      assertFields(meta(records.get(0)), "kind", "group", "groupFirst", keys[0], "groupFirstSide", "new", "groupLast",
+          keys[4], "groupLastSide", "new", "groupedChanges", 3, "changes", 3, "changeCounts", counts(0, 1, 0, 2));
+      assertFields(meta(records.get(1)), "kind", "node", "nodeKey", keys[3], "change", "unchanged");
+      final JsonObject wider = read(resource, 1, 2, scoped.copy().budget(5)).result().json();
+      assertFields(diff(wider), "totalChanges", 4, "grouped", true);
+      records = children(wider);
+      assertEquals(3, records.size());
+      assertSingleContainerUnit(records.get(0), keys[0], exact);
+      assertFields(meta(records.get(1)), "kind", "group", "groupFirst", keys[1], "groupFirstSide", "old", "groupLast",
+          keys[4], "groupLastSide", "new", "groupedChanges", 2, "changeCounts", counts(0, 0, 0, 2));
+      assertFields(meta(records.get(2)), "kind", "node", "nodeKey", keys[3], "change", "unchanged");
+    }
+  }
+
+  /**
+   * In the array at {@code arrayPath}: updates the value inside the first element, a one-element
+   * array, and replaces the second and third elements by two new strings. Records the new strings'
+   * keys in {@code keys[2]} and {@code keys[4]}.
+   */
+  private static void replaceTwoAfterAnUpdatedContainer(final JsonNodeTrx writer, final long[] keys,
+      final int... arrayPath) {
+    final int[] inner = Arrays.copyOf(arrayPath, arrayPath.length + 2);
+    at(writer, inner);
+    writer.setNumberValue(9);
+    final int[] element = Arrays.copyOf(arrayPath, arrayPath.length + 1);
+    element[arrayPath.length] = 1;
+    for (int removal = 0; removal < 2; removal++) {
+      at(writer, element);
+      writer.remove();
+    }
+    element[arrayPath.length] = 0;
+    at(writer, element);
+    writer.insertStringValueAsRightSibling("a");
+    keys[2] = writer.getNodeKey();
+    writer.insertStringValueAsRightSibling("b");
+    keys[4] = writer.getNodeKey();
+  }
+
+  /** A chunk of one unit is that unit's node record, not expanded, carrying the entry it hides. */
+  private static void assertSingleContainerUnit(final JsonObject record, final long key, final boolean exact) {
+    assertFields(meta(record), "kind", "node", "nodeKey", key, "change", "unchanged", "collapsed", true, "changes", 1,
+        "groupedChanges", 1, "changeCounts", counts(0, 1, 0, 0), "exact", exact);
+    assertEquals(List.of(), children(record));
   }
 }

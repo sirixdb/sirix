@@ -1,15 +1,22 @@
 package io.sirix.service.json.serialize;
 
+import io.sirix.access.Databases;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.budget.EngineWorkCounters;
+import io.sirix.service.json.BasicJsonDiff;
+import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -28,13 +35,7 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
    * evidence lets a computed comparison prune, so the full call reads far past the interval.
    */
   private void wideFixture() {
-    final StringBuilder initial = new StringBuilder("[");
-    for (int value = 0; value < WIDTH; value++) {
-      initial.append(value == 0
-          ? ""
-          : ",").append(value);
-    }
-    history("wide", HashType.NONE, true, initial.append("]").toString(), writer -> {
+    history("wide", HashType.NONE, true, numbers(), writer -> {
       at(writer);
       writer.insertNumberValueAsFirstChild(-1);
       writer.commit();
@@ -73,6 +74,95 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
     assertEquals(names, fileNames(), "and the next call creates none either");
   }
 
+  /**
+   * REST-310 for the flat {@code /diff}: a close during the comparison stops it within the interval,
+   * releases both comparison readers and leaves the next call's answer unchanged.
+   */
+  @Test
+  void aFlatDiffCancelledDuringItsComparisonStopsWithinTheIntervalAndReleasesItsReaders() {
+    wideFixture();
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession("wide")) {
+      final int idle = session.activeTrxCount();
+      final long start = EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read();
+      final String full = flat(session, () -> false, new Readers(), false);
+      final long reads = EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read() - start;
+      assertTrue(reads > 2 * INTERVAL, "the flat comparison must outgrow the interval: " + reads);
+
+      final long flip = 64;
+      final long origin = EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read();
+      final Readers readers = new Readers();
+      assertThrows(DiffReadCancelledException.class, () -> flat(session,
+          () -> EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read() - origin >= flip, readers, false));
+      final long afterClose = EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read() - origin - flip;
+      assertTrue(afterClose <= INTERVAL,
+          "at most " + INTERVAL + " further engine document positionings after the close: " + afterClose);
+      assertEquals(idle, session.activeTrxCount(), "every comparison reader is released");
+      assertEquals(readers.opened, readers.closed);
+      assertEquals(full, flat(session, () -> false, new Readers(), false));
+    }
+  }
+
+  /**
+   * REST-310's test seam for the flat {@code /diff}: a close observed when the comparison starts
+   * stops the call, and the readers it opened are released.
+   */
+  @Test
+  void aFlatDiffClosedAsItsComparisonStartsReleasesBothReaders() {
+    wideFixture();
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession("wide")) {
+      final int idle = session.activeTrxCount();
+      final Readers readers = new Readers();
+      assertThrows(DiffReadCancelledException.class,
+          () -> flat(session, () -> readers.comparisons > 0, readers, false));
+      assertEquals(1, readers.comparisons, "the comparison started");
+      assertEquals(2, readers.opened, "both comparison readers were open");
+      assertEquals(idle, session.activeTrxCount(), "and both are released");
+      assertEquals(readers.opened, readers.closed);
+    }
+  }
+
+  /**
+   * REST-310 while the flat {@code /diff} serializes an inserted subtree with its data: the
+   * fragment's own reads count toward the interval too.
+   */
+  @Test
+  void aFlatDiffCancelledInsideAnInsertedFragmentStopsWithinTheInterval() {
+    history("fragment", HashType.NONE, true, "[]", writer -> {
+      at(writer);
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(numbers()), JsonNodeTrx.Commit.NO);
+      writer.commit();
+    });
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession("fragment")) {
+      final int idle = session.activeTrxCount();
+      final String full = flat(session, () -> false, new Readers(), true);
+      assertTrue(full.contains(",19999]"), "control: the inserted fragment is serialized with its data");
+
+      final long flip = 64;
+      // The comparison opens two readers and the serializer two more; flip once the serializer runs.
+      final Readers readers = new Readers();
+      final long[] origin = {-1};
+      readers.onOpen = () -> {
+        if (readers.opened == 3) {
+          origin[0] = EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read();
+        }
+      };
+      assertThrows(DiffReadCancelledException.class,
+          () -> flat(session,
+              () -> origin[0] >= 0 && EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read() - origin[0] >= flip, readers,
+              true));
+      assertTrue(origin[0] >= 0, "the serializer started");
+      final long afterClose = EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.read() - origin[0] - flip;
+      assertTrue(afterClose <= INTERVAL,
+          "at most " + INTERVAL + " further engine document positionings after the close: " + afterClose);
+      assertEquals(idle, session.activeTrxCount(), "every reader is released");
+      assertEquals(readers.opened, readers.closed);
+      assertEquals(full, flat(session, () -> false, new Readers(), true));
+    }
+  }
+
   @PlannedCoreDiffRead({"REST-310"})
   @Test
   void aCallCancelledAtOnceReadsAtMostTheInterval() throws Exception {
@@ -84,5 +174,48 @@ final class CoreDiffReadCancellationTest extends CoreDiffReadFixture {
     captured.work()
             .assertBetween(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 0, INTERVAL,
                 "a connection already gone stops the call inside the engine positioning interval");
+  }
+
+  /** {@code WIDTH} consecutive numbers as one JSON array. */
+  private static String numbers() {
+    final StringBuilder json = new StringBuilder("[");
+    for (int value = 0; value < WIDTH; value++) {
+      json.append(value == 0
+          ? ""
+          : ",").append(value);
+    }
+    return json.append(']').toString();
+  }
+
+  private static String flat(final JsonResourceSession session, final BooleanSupplier cancelled, final Readers readers,
+      final boolean includeData) {
+    EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS.requireLive();
+    return new BasicJsonDiff("db", new DiffReadWork(cancelled, readers)).generateDiff(session, 1, 2, 0, Long.MAX_VALUE,
+        includeData);
+  }
+
+  /** Counts the reader lifecycle and comparison events the flat diff reports. */
+  private static final class Readers implements DiffReadWork.Observer {
+    private int opened;
+    private int closed;
+    private int comparisons;
+    private Runnable onOpen = () -> {
+    };
+
+    @Override
+    public void readerOpened() {
+      opened++;
+      onOpen.run();
+    }
+
+    @Override
+    public void readerClosed() {
+      closed++;
+    }
+
+    @Override
+    public void comparisonStarted() {
+      comparisons++;
+    }
   }
 }

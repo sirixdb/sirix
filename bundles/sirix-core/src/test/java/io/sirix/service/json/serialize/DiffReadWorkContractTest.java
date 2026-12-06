@@ -111,24 +111,16 @@ final class DiffReadWorkContractTest extends CoreDiffReadFixture {
       public void fileWritten() {
         events.add("written");
       }
-
-      @Override
-      public void absentOperation(final int reads) {
-        events.add("absent:" + reads);
-      }
     });
     work.comparison();
     work.fileRead("diffFromRev1toRev2.json");
     work.fileWritten();
-    work.absentOperation(0);
-    work.absentOperation(1);
-    assertEquals(List.of("comparison", "diffFromRev1toRev2.json", "written", "absent:0", "absent:1"), events);
+    assertEquals(List.of("comparison", "diffFromRev1toRev2.json", "written"), events);
 
     final var unobserved = new DiffReadWork(() -> false, null);
     unobserved.comparison();
     unobserved.fileRead("diffFromRev1toRev2.json");
     unobserved.fileWritten();
-    unobserved.absentOperation(0);
     unobserved.readerOpened();
     unobserved.readerClosed();
   }

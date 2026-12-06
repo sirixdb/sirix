@@ -62,11 +62,7 @@ final class DiffReadJsonWriter {
 
   void field(final String field, final String value) throws IOException {
     name(field);
-    string(value);
-  }
-
-  void string(final String value) throws IOException {
-    beforeValue();
+    named = false;
     quote(StringValue.escape(value));
   }
 
@@ -126,10 +122,9 @@ final class DiffReadJsonWriter {
 
   void number(final long value) throws IOException {
     beforeValue();
-    // Keep the accumulator negative so Long.MIN_VALUE needs no special case.
-    long remaining = value < 0
-        ? value
-        : -value;
+    // Keep the accumulator negative so Long.MIN_VALUE needs no special case: its absolute value
+    // overflows back to itself, which is already negative.
+    long remaining = -Math.abs(value);
     int pos = digits.length;
     do {
       digits[--pos] = (char) ('0' - remaining % 10);

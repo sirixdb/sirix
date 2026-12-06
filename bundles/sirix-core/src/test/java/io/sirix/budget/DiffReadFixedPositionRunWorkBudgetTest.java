@@ -143,8 +143,7 @@ final class DiffReadFixedPositionRunWorkBudgetTest {
       candidates = new DiffReadCandidates();
       candidates.addStep(
           JsonDiffSidecar.read(file, config.getName(), config.getIncarnationId(), 1, 2, config.areDeweyIDsStored)
-                         .getAsJsonArray("diffs"),
-          work);
+                         .getAsJsonArray("diffs"));
     } else {
       candidates = null;
     }

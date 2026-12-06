@@ -1,15 +1,21 @@
 package io.sirix.service.json.serialize;
 
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.settings.Fixed;
+import it.unimi.dsi.fastutil.booleans.BooleanArrays;
+import it.unimi.dsi.fastutil.bytes.ByteArrays;
+import it.unimi.dsi.fastutil.ints.IntArrays;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 
 import java.util.Arrays;
 
 /**
  * REST-302: ordered child matching at one retained parent. Scratch is reused by depth, not
  * allocated for every parent or child. The normal, non-reordered case is linear; only a permutation
- * needs the longest-subsequence pass.
+ * needs the longest-subsequence pass. Only {@link #collect} positions a cursor, and every positioning
+ * checks for cancellation (REST-310); the in-memory passes below need no check of their own.
  */
 final class DiffReadChildren {
   static final byte RETAINED = 0;
@@ -17,18 +23,19 @@ final class DiffReadChildren {
   static final byte DELETED = 2;
   static final byte REPLACED_OLD = 3;
   static final byte REPLACED_NEW = 4;
+  private static final long NO_KEY = Fixed.NULL_NODE_KEY.getStandardProperty();
 
   private final LongArrayList oldKeys = new LongArrayList();
   private final LongArrayList newKeys = new LongArrayList();
   private final Long2IntOpenHashMap oldPositions = new Long2IntOpenHashMap();
-  private int[] newToOld = new int[0];
-  private int[] suffix = new int[0];
-  private int[] fenwick = new int[0];
-  private boolean[] retained = new boolean[0];
+  private int[] newToOld = IntArrays.EMPTY_ARRAY;
+  private int[] suffix = IntArrays.EMPTY_ARRAY;
+  private int[] fenwick = IntArrays.EMPTY_ARRAY;
+  private boolean[] retained = BooleanArrays.EMPTY_ARRAY;
 
-  private long[] keys = new long[0];
-  private long[] replacements = new long[0];
-  private byte[] types = new byte[0];
+  private long[] keys = LongArrays.EMPTY_ARRAY;
+  private long[] replacements = LongArrays.EMPTY_ARRAY;
+  private byte[] types = ByteArrays.EMPTY_ARRAY;
   private int size;
   private boolean identicalOrder;
 
@@ -67,7 +74,7 @@ final class DiffReadChildren {
     identicalOrder = false;
     collect(oldReader, parent, oldKeys, work, purpose);
     collect(newReader, parent, newKeys, work, purpose);
-    matchCollected(work);
+    matchCollected();
   }
 
   /** Recorded-key or page evidence establishes identical child order. */
@@ -99,7 +106,7 @@ final class DiffReadChildren {
       throw new IllegalStateException("Missing retained parent " + parent);
     }
     long key = reader.getFirstChildKey();
-    while (key >= 0) {
+    while (key != NO_KEY) {
       work.position(key, purpose, reader);
       target.add(key);
       if (!reader.moveTo(key)) {
@@ -109,23 +116,17 @@ final class DiffReadChildren {
     }
   }
 
-  private void matchCollected(final DiffReadWork work) {
+  private void matchCollected() {
     final int oldCount = oldKeys.size();
     final int newCount = newKeys.size();
     ensureMatching(newCount, oldCount);
     oldPositions.clear();
     for (int i = 0; i < oldCount; i++) {
-      if ((i & 1023) == 0) {
-        work.check();
-      }
       oldPositions.put(oldKeys.getLong(i), i);
     }
     int last = -1;
     boolean reordered = false;
     for (int i = 0; i < newCount; i++) {
-      if ((i & 1023) == 0) {
-        work.check();
-      }
       final int pos = oldPositions.get(newKeys.getLong(i));
       newToOld[i] = pos;
       retained[i] = pos >= 0;
@@ -135,7 +136,7 @@ final class DiffReadChildren {
       }
     }
     if (reordered) {
-      findInPlaceSet(newCount, oldCount, work);
+      findInPlaceSet(newCount, oldCount);
     }
 
     ensureOutput(Math.addExact(oldCount, newCount));
@@ -143,9 +144,6 @@ final class DiffReadChildren {
     int oldStart = 0;
     int newStart = 0;
     for (int i = 0; i < newCount; i++) {
-      if ((i & 1023) == 0) {
-        work.check();
-      }
       if (retained[i]) {
         final int oldEnd = newToOld[i];
         appendGap(oldStart, oldEnd, newStart, i);
@@ -160,15 +158,14 @@ final class DiffReadChildren {
   /**
    * Longest increasing subsequence of common child positions, tie-broken by lexicographically
    * smallest new positions. Compute the length starting at each common child, then greedily retain
-   * the earliest feasible next child.
+   * the earliest feasible next child. The Fenwick array holds prefix maxima over ranks
+   * {@code 1..oldCount - 1}: a query starts below a child's own rank, so rank {@code oldCount} is
+   * never read and never stored.
    */
-  private void findInPlaceSet(final int newCount, final int oldCount, final DiffReadWork work) {
-    Arrays.fill(fenwick, 0, oldCount + 1, 0);
+  private void findInPlaceSet(final int newCount, final int oldCount) {
+    Arrays.fill(fenwick, 0, oldCount, 0);
     int longest = 0;
     for (int i = newCount - 1; i >= 0; i--) {
-      if ((i & 1023) == 0) {
-        work.check();
-      }
       final int oldPosition = newToOld[i];
       if (oldPosition < 0) {
         suffix[i] = 0;
@@ -182,17 +179,16 @@ final class DiffReadChildren {
       final int length = best + 1;
       suffix[i] = length;
       longest = Math.max(longest, length);
-      for (int j = rank; j <= oldCount; j += j & -j) {
+      for (int j = rank; j < oldCount; j += j & -j) {
         fenwick[j] = Math.max(fenwick[j], length);
       }
     }
+    // After the last pick no later child continues the subsequence, so the length test decides alone
+    // while picks remain and the order test stops the pass afterwards.
     int last = -1;
     for (int i = 0; i < newCount; i++) {
-      if ((i & 1023) == 0) {
-        work.check();
-      }
       final int pos = newToOld[i];
-      final boolean keep = longest > 0 && pos > last && suffix[i] >= longest;
+      final boolean keep = suffix[i] >= longest && pos > last;
       retained[i] = keep;
       if (keep) {
         longest--;
@@ -222,28 +218,17 @@ final class DiffReadChildren {
     replacements[size++] = replacement;
   }
 
+  /** Scratch is rewritten before it is read, so growth keeps none of the old contents. */
   private void ensureMatching(final int newCount, final int oldCount) {
-    if (newToOld.length < newCount) {
-      final int capacity = capacity(newToOld.length, newCount);
-      newToOld = new int[capacity];
-      suffix = new int[capacity];
-      retained = new boolean[capacity];
-    }
-    if (fenwick.length <= oldCount) {
-      fenwick = new int[capacity(fenwick.length, Math.addExact(oldCount, 1))];
-    }
+    newToOld = IntArrays.grow(newToOld, newCount, 0);
+    suffix = IntArrays.grow(suffix, newCount, 0);
+    retained = BooleanArrays.grow(retained, newCount, 0);
+    fenwick = IntArrays.grow(fenwick, oldCount, 0);
   }
 
   private void ensureOutput(final int count) {
-    if (keys.length < count) {
-      final int capacity = capacity(keys.length, count);
-      keys = new long[capacity];
-      replacements = new long[capacity];
-      types = new byte[capacity];
-    }
-  }
-
-  private static int capacity(final int current, final int needed) {
-    return Math.max(needed, Math.max(8, current + (current >>> 1)));
+    keys = LongArrays.grow(keys, count, 0);
+    replacements = LongArrays.grow(replacements, count, 0);
+    types = ByteArrays.grow(types, count, 0);
   }
 }

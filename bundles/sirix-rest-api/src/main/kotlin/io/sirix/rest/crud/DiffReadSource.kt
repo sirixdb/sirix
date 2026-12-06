@@ -46,7 +46,7 @@ internal class DiffReadSource private constructor(val name: String, val candidat
                 val diffs = step.getAsJsonArray("diffs")
                 operations += diffs.size()
                 if (!consecutive && operations >= limit) return null
-                candidates.addStep(diffs, work)
+                candidates.addStep(diffs)
             }
             return DiffReadSource(if (consecutive) "recorded" else "accumulated", candidates)
         }

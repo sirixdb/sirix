@@ -90,9 +90,6 @@ public final class BasicJsonDiff implements DiffObserver, JsonDiff {
         ? DiffOptimized.NO
         : DiffOptimized.HASHED;
     computeDiff(session, oldRevisionNumber, newRevisionNumber, startNodeKey, maxDepth, optimized);
-    if (requestWork != null) {
-      requestWork.check();
-    }
     return new JsonDiffSerializer(this.databaseName, session, oldRevisionNumber, newRevisionNumber, diffs,
         requestWork).serialize(includeData);
   }

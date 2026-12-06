@@ -205,9 +205,6 @@ public final class JsonDiffSerializer {
       final ArrayPositionCache newArrayPositions) {
     final var jsonDiffs = new JsonArray();
     for (final var diffTuple : tuples) {
-      if (requestWork != null) {
-        requestWork.check();
-      }
       final var diffType = diffTuple.getDiff();
 
       // A tuple whose node key does not resolve in its revision is stale (e.g. recorded for a

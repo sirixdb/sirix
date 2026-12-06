@@ -92,9 +92,6 @@ final class DiffReadPageCandidates {
     final IndirectPage newPage = after == null
         ? null
         : newStorage.dereferenceIndirectPageReference(after);
-    if (before != null && oldPage == null || after != null && newPage == null) {
-      return false;
-    }
     for (int i = 0; i < Constants.INP_REFERENCE_COUNT; i++) {
       final PageReference oldChild = oldPage == null
           ? null
@@ -185,7 +182,7 @@ final class DiffReadPageCandidates {
       return false;
     }
     final NodeKind kind = NodeKind.getKind((byte) kindId);
-    if (kind == null || kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING
+    if (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING
         || (!namesSame && kind.isFusedAnyNamed())) {
       return false;
     }

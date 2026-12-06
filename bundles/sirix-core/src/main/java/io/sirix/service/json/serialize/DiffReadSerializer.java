@@ -88,7 +88,7 @@ public final class DiffReadSerializer {
     }
     tree = new DiffReadTree(oldReader, newReader, work, affected, maxLevel, runMin, withCounts);
     tree.build(nodeId, oldSide, first, firstOld, last, lastOld);
-    display = new DiffReadDisplay(tree, maxLevel, budget, runMin, work);
+    display = new DiffReadDisplay(tree, maxLevel, budget, runMin);
     writer = new DiffReadJsonWriter(Objects.requireNonNull(output), pretty);
   }
 
@@ -106,9 +106,6 @@ public final class DiffReadSerializer {
   }
 
   private void record(final int row) throws IOException {
-    if ((row & 1023) == 0) {
-      work.check();
-    }
     final int type = display.type(row);
     writer.object();
     if (type != DiffReadDisplay.NODE) {

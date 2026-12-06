@@ -1,6 +1,6 @@
 package io.sirix.service.json.serialize;
 
-import java.util.Arrays;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 
 import static io.sirix.service.json.serialize.DiffReadTree.AGGREGATED_CHILDREN;
 import static io.sirix.service.json.serialize.DiffReadTree.DELETED;
@@ -16,7 +16,11 @@ import static io.sirix.service.json.serialize.DiffReadTree.UNCHANGED;
 import static io.sirix.service.json.serialize.DiffReadTree.UPDATED;
 import static io.sirix.service.json.serialize.DiffReadTree.UPDATES;
 
-/** REST-306: choose the depth/group budget before emitting anything. */
+/**
+ * REST-306: choose the depth/group budget before emitting anything. The display reads no record: it
+ * works on the tree rows the classification already read, so REST-310's bound on reads after a
+ * close holds without a cancellation check here; the serializer checks before its first read.
+ */
 final class DiffReadDisplay {
   static final int NODE = 0, RUN = 1, GROUP = 2;
   static final int SOURCE = 0, TYPE = 1, END = 2, COLLAPSED = 3, FIRST = 4, LAST = 5, LENGTH = 6, SIZE = 7,
@@ -25,7 +29,6 @@ final class DiffReadDisplay {
 
   private final DiffReadTree tree;
   private final int runMin;
-  private final DiffReadWork work;
   private long[] rows = new long[STRIDE * 32];
   private int used;
   private long[] ownPerDepth = new long[16];
@@ -37,11 +40,9 @@ final class DiffReadDisplay {
   private long units;
   boolean grouped;
 
-  DiffReadDisplay(final DiffReadTree tree, final long maxLevel, final int budget, final int runMin,
-      final DiffReadWork work) {
+  DiffReadDisplay(final DiffReadTree tree, final long maxLevel, final int budget, final int runMin) {
     this.tree = tree;
     this.runMin = runMin;
-    this.work = work;
     final long cap = maxLevel - 1;
     count(0, 0, cap);
     selectDepth(budget);
@@ -49,14 +50,8 @@ final class DiffReadDisplay {
   }
 
   private void count(final int row, final int depth, final long cap) {
-    if ((row & 1023) == 0) {
-      work.check();
-    }
-    if (depth >= ownPerDepth.length) {
-      final int capacity = Math.max(depth + 1, ownPerDepth.length << 1);
-      ownPerDepth = Arrays.copyOf(ownPerDepth, capacity);
-      groupedPerDepth = Arrays.copyOf(groupedPerDepth, capacity);
-    }
+    ownPerDepth = LongArrays.grow(ownPerDepth, depth + 1);
+    groupedPerDepth = LongArrays.grow(groupedPerDepth, depth + 1);
     lastDepth = Math.max(lastDepth, depth);
     if (ownChange(row)) {
       ownPerDepth[depth]++;
@@ -102,10 +97,7 @@ final class DiffReadDisplay {
     return tree.change(row) != REPLACED_NEW && (ownChange(row) || tree.changes(row) > 0);
   }
 
-  private int node(final int source, final int depth) {
-    if ((source & 1023) == 0) {
-      work.check();
-    }
+  private void node(final int source, final int depth) {
     final int row = add();
     set(row, SOURCE, source);
     final boolean wholeRun = source == 0 && tree.rootRunLength > 0;
@@ -139,7 +131,6 @@ final class DiffReadDisplay {
       lowerBounds(row);
     }
     set(row, END, used);
-    return row;
   }
 
   private void wholeRootRun() {
@@ -163,16 +154,15 @@ final class DiffReadDisplay {
     long seen = 0;
     final int end = tree.end(0);
     for (int i = 0; i < groupCount; i++) {
-      if ((i & 1023) == 0) {
-        work.check();
-      }
       final long until = (i + 1L) * units / groupCount;
       int first = -1;
       int last = -1;
       long members = 0;
-      while (scan < end && seen < until) {
+      // selectDepth counted the units over these rows with the same step, so the chunk's last unit
+      // lies before end and the scan stops on it.
+      while (seen < until) {
         if (unit(scan)) {
-          if (first < 0) {
+          if (members == 0) {
             first = scan;
           }
           last = scan;
@@ -233,9 +223,6 @@ final class DiffReadDisplay {
     set(row, FIRST, tree.get(first, KEY));
     set(row, FIRST_OLD, tree.get(first, DiffReadTree.GHOST));
     for (int child = first; child < end; child = tree.end(child)) {
-      if ((child & 1023) == 0) {
-        work.check();
-      }
       final long compressedLength = tree.get(child, DiffReadTree.RUN_LENGTH);
       final long length = Math.max(1, compressedLength);
       set(row, LAST, compressedLength == 0
@@ -338,10 +325,7 @@ final class DiffReadDisplay {
 
   private int add() {
     final int row = used++;
-    final int required = Math.multiplyExact(used, STRIDE);
-    if (required > rows.length) {
-      rows = Arrays.copyOf(rows, Math.max(required, rows.length + (rows.length >>> 1)));
-    }
+    rows = LongArrays.grow(rows, Math.multiplyExact(used, STRIDE));
     return row;
   }
 }

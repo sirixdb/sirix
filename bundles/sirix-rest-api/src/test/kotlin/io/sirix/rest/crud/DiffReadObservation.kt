@@ -52,7 +52,6 @@ internal interface DiffReadObservation {
         val positions: Map<Long, Long>,
         val positionsByRevisionAndPurpose: Map<Int, Map<ReadPurpose, Map<Long, Long>>>,
         val fileReads: Map<String, Int>,
-        val readsPerAbsentOperation: List<Int>,
         val diffNodesVisited: Long,
         val allocatedBytes: Long,
         val openReaders: Int,

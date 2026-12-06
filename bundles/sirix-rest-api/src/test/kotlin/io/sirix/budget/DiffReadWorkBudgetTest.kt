@@ -411,7 +411,6 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             val result = measure("/db/res?diffAgainst=1&revision=3&withMetaData=all", "accumulated")
             // One insert and one delete target the same absent endpoint key, at most one seek per operation.
             assertTrue(result.work.positions.getOrDefault(ephemeral, 0) <= 2)
-            assertTrue(result.work.readsPerAbsentOperation.all { it in 0..1 })
             assertEquals(2, result.work.fileReads.size)
             assertTrue(result.work.fileReads.values.all { it == 1 })
             for ((query, status) in listOf("withMetaData=all" to 200, "withMetaData=all&diffAgainst=9" to 400)) {

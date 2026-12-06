@@ -3,6 +3,9 @@ package io.sirix.service.json.serialize;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -12,6 +15,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * REST-302 through REST-308 at the core boundary, without HTTP: the aggregated tree, its change
@@ -20,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
  */
 @Isolated
 final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
+  private static final int ROOT = 0, A = 1, B = 2, C = 3, X = 4, D = 5, F = 6, E = 7, G = 8;
   private static final Set<String> ENVELOPE = Set.of("version", "database", "resource", "old-revision", "new-revision",
       "totalChanges", "totalChangeCounts", "grouped", "hashed");
 
@@ -179,6 +184,91 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
     assertFields(diff(full), "grouped", false, "totalChanges", 1);
   }
 
+  /**
+   * REST-303/304: below the default budget the tree is {@code tree(∞)}. A change two levels down
+   * keeps its ancestors expanded, while every sibling without a change below it, unchanged, inserted
+   * or deleted, is one collapsed record. Without counts the sizes are the lower bounds over the
+   * records this response serializes; with counts they are the stored subtree sizes.
+   */
+  @PlannedCoreDiffRead({"REST-303", "REST-304"})
+  @Test
+  void siblingsWithoutChangesBelowCollapseBesideADeeperChange() throws Exception {
+    for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
+      final String resource = "res" + hash.name();
+      final long[] keys = new long[9];
+      history(resource, hash, true, "{\"a\":{\"b\":1,\"c\":[0]},\"x\":[1],\"d\":3,\"f\":[0]}", writer -> {
+        keys[ROOT] = at(writer);
+        keys[A] = at(writer, 0);
+        keys[B] = at(writer, 0, 0);
+        keys[C] = at(writer, 0, 1);
+        keys[X] = at(writer, 1);
+        keys[D] = at(writer, 2);
+        keys[F] = at(writer, 3);
+        at(writer, 0, 0);
+        writer.setNumberValue(10);
+        at(writer, 0);
+        writer.insertObjectRecordAsLastChild("e", new NumberValue(5));
+        keys[E] = writer.getNodeKey();
+        at(writer, 1);
+        writer.remove();
+        at(writer);
+        writer.insertObjectRecordAsLastChild("g", new ObjectValue());
+        keys[G] = writer.getNodeKey();
+        writer.insertObjectRecordAsFirstChild("h", new NumberValue(1));
+        writer.commit();
+      });
+      final JsonObject root = read(resource, 1, 2, new CoreDiffRead.Request()).result().json();
+      assertFields(diff(root), "totalChanges", 4, "totalChangeCounts", counts(2, 1, 1, 0), "grouped", false);
+      final List<JsonObject> top = children(root);
+      assertEquals(List.of(keys[A], keys[X], keys[D], keys[F], keys[G]), keys(top));
+      assertEquals(List.of("unchanged", "deleted", "unchanged", "unchanged", "inserted"), changes(top));
+      final JsonObject a = top.get(0);
+      assertEquals(List.of(keys[B], keys[C], keys[E]), keys(children(a)));
+      assertEquals(List.of("updated", "unchanged", "inserted"), changes(children(a)));
+      assertFields(meta(root), "collapsed", false, "changes", 4);
+      assertFields(meta(a), "collapsed", false, "changes", 2);
+      for (final JsonObject leaf : List.of(children(a).get(1), top.get(1), top.get(3), top.get(4))) {
+        assertFields(meta(leaf), "collapsed", true, "changes", 0);
+        assertAbsent(meta(leaf), "groupedChanges");
+        assertEquals(List.of(), children(leaf));
+      }
+      for (final JsonObject value : List.of(children(a).get(0), children(a).get(2), top.get(2))) {
+        assertFields(meta(value), "collapsed", false, "size", 1, "descs", 0, "mods", 0, "exact", true);
+      }
+      if (hash == HashType.NONE) {
+        // One plus the node records serialized below; ghosts count on the old side only.
+        assertFields(meta(root), "size", 8, "oldSize", 7, "descs", 8, "mods", 4, "exact", false);
+        assertFields(meta(a), "size", 4, "oldSize", 3, "descs", 3, "mods", 2, "exact", false);
+        for (final JsonObject unchanged : List.of(children(a).get(1), top.get(3))) {
+          assertFields(meta(unchanged), "size", 1, "oldSize", 1, "descs", 0, "mods", 0, "exact", false);
+        }
+        assertFields(meta(top.get(1)), "oldSize", 1, "descs", 0, "mods", 0, "exact", false);
+        assertFields(meta(top.get(4)), "size", 1, "descs", 0, "mods", 0, "exact", false);
+      } else {
+        final int deleted = subtreeSize(resource, 1, keys[X]);
+        final int insertedMember = subtreeSize(resource, 2, keys[G]);
+        assertFields(meta(root), "size", subtreeSize(resource, 2, keys[ROOT]), "oldSize",
+            subtreeSize(resource, 1, keys[ROOT]), "descs", subtreeSize(resource, 2, keys[ROOT]) - 1 + deleted, "mods",
+            1 + subtreeSize(resource, 2, keys[E]) + deleted + insertedMember, "exact", true);
+        assertFields(meta(a), "size", subtreeSize(resource, 2, keys[A]), "oldSize", subtreeSize(resource, 1, keys[A]),
+            "descs", subtreeSize(resource, 2, keys[A]) - 1, "mods", 1 + subtreeSize(resource, 2, keys[E]), "exact",
+            true);
+        assertFields(meta(top.get(1)), "oldSize", deleted, "descs", deleted - 1, "mods", deleted - 1, "exact", true);
+        assertFields(meta(top.get(4)), "size", insertedMember, "descs", insertedMember - 1, "mods", insertedMember - 1,
+            "exact", true);
+        for (final long unchanged : new long[] {keys[C], keys[F]}) {
+          final int size = subtreeSize(resource, 2, unchanged);
+          final JsonObject record = unchanged == keys[C]
+              ? children(a).get(1)
+              : top.get(3);
+          assertFields(meta(record), "size", size, "oldSize", size, "descs", size - 1, "mods", 0, "exact", true);
+        }
+      }
+      assertAbsent(meta(top.get(1)), "size");
+      assertAbsent(meta(top.get(4)), "oldSize");
+    }
+  }
+
   /** REST-306: a run stands for new-revision records only, so both of its bounds are new. */
   @PlannedCoreDiffRead({"REST-306", "REST-307"})
   @Test
@@ -237,6 +327,60 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
         final List<JsonArray> recorded = steps("res", pair[0], pair[1]);
         final String composed = read("res", pair[0], pair[1], probe.copy().steps(recorded)).result().body();
         final String computed = read("res", pair[0], pair[1], probe.copy()).result().body();
+        assertEquals(computed, composed, "sources differ for revisions " + pair[0] + ".." + pair[1]);
+      }
+    }
+  }
+
+  /**
+   * REST-308 over type-changing replacements (REST-302 clauses 2, 3, 5 and 6): a replacement is one
+   * recorded operation naming two keys, and composing commits must still see both. Each parent holds
+   * one of the edits, so neither entry can be found through the other's parent.
+   */
+  @PlannedCoreDiffRead({"REST-302", "REST-308"})
+  @Test
+  void composedReplacementsAgreeWithTheComputedComparison() throws Exception {
+    final long[] keys = new long[2];
+    history("replace", HashType.NONE, true, "{\"p\":{\"a\":1},\"q\":{\"b\":2}}", writer -> {
+      keys[0] = at(writer, 0);
+      keys[1] = at(writer, 1);
+      at(writer, 0, 0);
+      writer.replaceObjectRecordValue(new StringValue("x"));
+      at(writer, 1);
+      writer.insertObjectRecordAsFirstChild("d", new NumberValue(4));
+      writer.commit();
+      at(writer, 0, 0);
+      writer.remove();
+      at(writer, 1, 0);
+      writer.replaceObjectRecordValue(new StringValue("y"));
+      writer.commit();
+    });
+    for (final int[] pair : new int[][] {{1, 2}, {2, 3}}) {
+      final JsonArray recorded = steps("replace", pair[0], pair[1]).get(0);
+      boolean replaced = false;
+      for (int index = 0; index < recorded.size(); index++) {
+        replaced |= recorded.get(index).getAsJsonObject().has("replace");
+      }
+      assertTrue(replaced, "commit " + pair[0] + ".." + pair[1] + " records a replacement");
+    }
+    // 1..2: a replaced by a string, d inserted. 2..3: the string removed, d replaced. 1..3: the
+    // original a deleted under p and the string d inserted under q, in different parents' gaps.
+    final JsonObject[] expected = {counts(1, 0, 0, 1), counts(0, 0, 1, 1), counts(1, 0, 1, 0)};
+    final int[][] pairs = {{1, 2}, {2, 3}, {1, 3}};
+    for (int index = 0; index < pairs.length; index++) {
+      final int[] pair = pairs[index];
+      final JsonObject computed = read("replace", pair[0], pair[1], new CoreDiffRead.Request()).result().json();
+      assertFields(diff(computed), "totalChangeCounts", expected[index]);
+    }
+    final List<CoreDiffRead.Request> probes =
+        List.of(new CoreDiffRead.Request(), new CoreDiffRead.Request().maxLevel(1),
+            new CoreDiffRead.Request().budget(4).runMin(0), new CoreDiffRead.Request().scope(keys[0], false),
+            new CoreDiffRead.Request().scope(keys[1], false), new CoreDiffRead.Request().pretty());
+    for (final CoreDiffRead.Request probe : probes) {
+      for (final int[] pair : pairs) {
+        final String composed =
+            read("replace", pair[0], pair[1], probe.copy().steps(steps("replace", pair[0], pair[1]))).result().body();
+        final String computed = read("replace", pair[0], pair[1], probe.copy()).result().body();
         assertEquals(computed, composed, "sources differ for revisions " + pair[0] + ".." + pair[1]);
       }
     }
