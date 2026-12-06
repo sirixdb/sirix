@@ -11,6 +11,7 @@ import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.counts.CountModel;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -40,13 +41,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code metadata} object is collected with its node key, and each count is compared with
  * {@link io.sirix.counts.CountOracle}, which walks child and sibling links and reads no stored
  * count. A record page also describes the node it was started at, which may be a leaf, so a page is
- * started at every node of the document in turn.
+ * started at every node of the document in turn, and a page started after a top-level node
+ * describes the document root in its parent wrapper.
  */
 final class JsonSerializerDescendantCountTest {
 
   private static final String DOCUMENT = "{\"p\":{\"q\":[1,[2],{}],\"k\":true},\"t\":{\"u\":[],\"v\":\"w\"}}";
 
   private static final Set<String> CONTAINERS = Set.of("OBJECT", "ARRAY", "OBJECT_NAMED_OBJECT", "OBJECT_NAMED_ARRAY");
+
+  /**
+   * The records of {@link #DOCUMENT} below the document root, counted by hand from the document: the
+   * outer object; its six members p, q, k, t, u and v, each one record carrying its name and its
+   * value; the three elements of q, the number 1, the array [2] and the empty object; and the number
+   * 2 inside [2]. Eleven.
+   */
+  private static final long RECORDS_BELOW_THE_DOCUMENT_ROOT = 11L;
 
   @TempDir
   Path temporary;
@@ -143,6 +153,41 @@ final class JsonSerializerDescendantCountTest {
       }
       assertEquals(CONTAINERS, containerKinds, "a page was started at every container kind");
       assertEquals(4, leaves, "a page was started at every leaf");
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"NO_COUNTS", "COUNTS_NONE", "COUNTS_ROLLING"})
+  @DisplayName("REST-215: a record page's parent wrapper carries the document root's descendantCount exactly when the resource stores counts")
+  void theParentWrapperCarriesTheDocumentRootCount(final CountModel.Settings settings) throws Exception {
+    final Path database = CountModel.JSON.create(temporary, settings);
+    try (final Database<?> db = CountModel.JSON.open(database);
+        final ResourceSession<?, ?> session = CountModel.JSON.session(db)) {
+      try (final NodeTrx writer = session.beginNodeTrx()) {
+        CountModel.JSON.importAsFirstChild(writer, DOCUMENT);
+        writer.commit();
+      }
+
+      final long topLevelNodeKey;
+      try (final JsonNodeReadOnlyTrx reader = ((JsonResourceSession) session).beginNodeReadOnlyTrx()) {
+        assertTrue(reader.moveToDocumentRoot());
+        assertTrue(reader.moveToFirstChild(), "the document has a top-level node to page after");
+        topLevelNodeKey = reader.getNodeKey();
+      }
+
+      final StringWriter out = new StringWriter();
+      new JsonRecordSerializer.Builder((JsonResourceSession) session, 9, out).startNodeKey(topLevelNodeKey)
+                                                                             .withMetaData(true)
+                                                                             .build()
+                                                                             .call();
+
+      final JsonObject metadata = JsonParser.parseString(out.toString()).getAsJsonObject().getAsJsonObject("metadata");
+      final String where = settings + ": " + out;
+      assertEquals("JSON_DOCUMENT", metadata.get("type").getAsString(), where);
+      assertEquals(settings.counts, metadata.has("descendantCount"), where);
+      if (settings.counts) {
+        assertEquals(RECORDS_BELOW_THE_DOCUMENT_ROOT, metadata.get("descendantCount").getAsLong(), where);
+      }
     }
   }
 

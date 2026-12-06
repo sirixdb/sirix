@@ -757,7 +757,7 @@ public final class JsonRecordSerializer implements Callable<Void> {
 
   private static boolean isCountedContainer(final NodeKind kind) {
     return kind == NodeKind.OBJECT || kind == NodeKind.ARRAY || kind == NodeKind.OBJECT_NAMED_OBJECT
-        || kind == NodeKind.OBJECT_NAMED_ARRAY;
+        || kind == NodeKind.OBJECT_NAMED_ARRAY || kind == NodeKind.JSON_DOCUMENT;
   }
 
   /**
