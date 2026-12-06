@@ -230,8 +230,8 @@ public final class ColumnarPageExtractor {
    * @param parentKeys output: delta-decoded parent keys
    * @param numValues output: numeric values decoded as doubles
    * @param numNulls output: true where no value was decoded - a BigInteger or BigDecimal payload, or
-   *        a fused record tagged {@link NumberTypeTag#OVERFLOW_DESCRIPTOR}, whose number lives in
-   *        the same-key overflow page this scan does not read
+   *        a fused record tagged {@link NumberTypeTag#OVERFLOW_DESCRIPTOR}, whose number lives in the
+   *        same-key overflow page this scan does not read
    * @param deweyOffs output: absolute byte offset of DeweyID (or -1)
    * @param deweyLens output: byte length of DeweyID (or 0)
    * @param writePos starting index in output arrays

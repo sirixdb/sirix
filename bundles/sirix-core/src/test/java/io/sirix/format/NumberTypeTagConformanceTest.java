@@ -66,8 +66,7 @@ final class NumberTypeTagConformanceTest {
    * 2^100 written with one fractional digit: binary64 holds the value exactly, while its unscaled
    * form needs fourteen bytes, so both the double and the exact-decimal column decline it.
    */
-  private static final BigDecimal EXACT_DOUBLE_WIDE_UNSCALED =
-      new BigDecimal("1267650600228229401496703205376.0");
+  private static final BigDecimal EXACT_DOUBLE_WIDE_UNSCALED = new BigDecimal("1267650600228229401496703205376.0");
 
   private static final int CAPACITY = 512;
   private static final long NODE_KEY = 71L;
