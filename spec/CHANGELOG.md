@@ -11,6 +11,11 @@
   give it item (5)'s allowance is recorded in MEM-106's Gap/note as the chapter's one open
   question. No requirement text changes.
 
+- Add [FMT-219](FMT-disk-format.md#fmt-219--number-type-tags): one number type tag table (Double 0,
+  Float 1, Integer 2, Long 3, BigInteger 4, BigDecimal 5, and 0x7F as the fused overflow descriptor)
+  for the record codec and every slotted-heap image, frozen at 1.0. The `NUMBER_VALUE` heap image's
+  own numbering is retired before the freeze (maintainer decision of 2026-12-06), and every decoder
+  refuses a tag outside the table.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
