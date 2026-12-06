@@ -644,7 +644,7 @@ Diff admission and final result validation/publication MUST be coordinated with 
 - **Code:** [NumberTypeTag.java](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serializeNumber`, `deserializeNumber`; [NumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/NumberNode.java):`writeNewRecord`, `deserializeNumberFromSegment`; [ObjectNamedNumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedNumberNode.java):`writeNewRecord`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`getFusedObjectNamedNumberValueLongFromSlot`, `getFusedObjectNamedNumberValueDoubleFromSlot`, `getFusedObjectNamedNumberValueDecimalFromSlot`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) (value elision); [ElisionDeriver.java](../bundles/sirix-core/src/main/java/io/sirix/page/ElisionDeriver.java):`deriveTypeAndWidth`; [ColumnarPageExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/page/ColumnarPageExtractor.java):`extractNumbersFromPage`
 - **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`, `numberTagOutsideTheTableIsRefusedNamingIt`, `overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused`; [DerivedElisionSectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DerivedElisionSectionTest.java) (the Integer and Long tags that value elision persists and restores); [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java) (the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images, through the FMT-501 tests)
 - **Evidence class:** code+test (focused execution of the mapped tests)
-- **Gap/note:** Decided by the maintainer on 2026-12-06, before the format freeze. Until then the slotted-heap image of `NUMBER_VALUE` numbered the types with a second table (Integer 0, Long 1, Float 2, Double 3, BigDecimal 4, BigInteger 5), while the record codec, the fused `OBJECT_NAMED_NUMBER` image and every page-level number reader used the table below. That second table is retired; under FMT-401 no reader exists for images written with it. This requirement fixes only the tag byte. The bytes that follow a `BigInteger` or `BigDecimal` tag are still laid out differently in the record codec and in the slotted-heap image of `NUMBER_VALUE`, and are not specified here.
+- **Gap/note:** Decided by the maintainer on 2026-12-06, before the format freeze. Until then the slotted-heap image of `NUMBER_VALUE` numbered the types with a second table (Integer 0, Long 1, Float 2, Double 3, BigDecimal 4, BigInteger 5), while the record codec, the fused `OBJECT_NAMED_NUMBER` image and every page-level number reader used the table below. That second table is retired; under FMT-401 no reader exists for images written with it. The same image also laid out the `BigInteger` and `BigDecimal` bodies differently (a zigzag length, and the scale before the unscaled value); the maintainer decided the same day to make them the codec's bodies, so every number payload is one format.
 
 A number payload is the bytes that carry one JSON number of a record: the value of a
 `NUMBER_VALUE` record and the number of an `OBJECT_NAMED_NUMBER` record. Every number payload MUST
@@ -655,15 +655,18 @@ reader that decodes a number payload from either one, including the page-level r
 value elision and the columnar extractor. No second numbering of these types may exist anywhere in
 a persisted image.
 
-| Tag | Number type | Bytes after the tag (summary) |
+| Tag | Number type | Body: the bytes after the tag |
 |---|---|---|
-| 0 | `Double` | 8 bytes, little-endian IEEE 754 binary64 |
-| 1 | `Float` | 4 bytes, little-endian IEEE 754 binary32 |
-| 2 | `Integer` | zigzag varint |
-| 3 | `Long` | zigzag varint |
-| 4 | `BigInteger` | big-endian two's-complement magnitude with a length prefix |
-| 5 | `BigDecimal` | unscaled `BigInteger` and scale |
+| 0 | `Double` | 8 bytes: the raw IEEE 754 binary64 bits, little-endian (NaN payloads and negative zero preserved) |
+| 1 | `Float` | 4 bytes: the raw IEEE 754 binary32 bits, little-endian |
+| 2 | `Integer` | the zigzag form `(n << 1) ^ (n >> 31)`, read as an unsigned 32-bit value, as an unsigned varint |
+| 3 | `Long` | the zigzag form `(n << 1) ^ (n >> 63)`, read as an unsigned 64-bit value, as an unsigned varint |
+| 4 | `BigInteger` | the byte count of the minimal big-endian two's-complement form (`BigInteger.toByteArray()`, at least one byte) as an unsigned varint, then those bytes |
+| 5 | `BigDecimal` | a `BigInteger` body of the unscaled value, then the scale as an `Integer` body |
 | 0x7F | none: overflow descriptor | nothing; the number is stored in the record's same-key overflow page |
+
+An unsigned varint stores 7 bits per byte, least significant group first, with the high bit of
+every byte but the last set, and uses the fewest bytes that hold the value.
 
 The value 0x7F is not a number type. It is legal only in the slotted-heap image of
 `OBJECT_NAMED_NUMBER`, where it says that the record's number lives in the same-key overflow page;
@@ -678,13 +681,22 @@ values and leave the other types to the full decoder. The table is frozen at 1.0
 renumbered or reused, and a later number type needs an unassigned tag together with the FMT-204
 feature rules.
 
+The body after each tag MUST be the bytes the table defines, and those bytes MUST be identical in
+the record codec and in the slotted-heap image of every record kind: a number payload is one byte
+sequence, whichever encoding carries it.
+
 **Acceptance criteria.** For each of the six types, with ordinary and edge values (zero, the
 minimum and maximum of `Integer` and `Long`, negative zero, NaN and the infinities for `Float` and
 `Double`, a `BigInteger` and a `BigDecimal` wider than 64 bits, a negative scale), write the value
 with the record codec and into the slotted-heap images of `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER`,
 through both the boxed and the primitive `int` and `long` writers. The tag byte of each payload equals the
 table, written by hand in the test and not read from the encoder under test, and each payload decodes
-back to an equal value of the same Java type. A payload with tag 6, 0x7F or 255 is refused by the
+back to an equal value of the same Java type. The whole payload is the same bytes in all three
+encodings and ends the heap record. Hand-worked byte vectors match all three encodings for every
+type. They cover negative and zero values of each type, `Integer` and `Long` at their minimum and
+maximum, a `BigInteger` whose length needs a two-byte varint, a `BigDecimal` with the scale at
+`Integer.MIN_VALUE` and at `Integer.MAX_VALUE`, a negative scale, and an unscaled value of 64 and
+of 1,024 bits. A payload with tag 6, 0x7F or 255 is refused by the
 record codec's decoder and by the `NUMBER_VALUE` heap decoder, naming the tag. Every partial
 reader agrees with the full decoder for every type: it returns the stored value for the types it
 serves and declines the others. These readers are the fused record's primitive read, both bound to

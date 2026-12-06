@@ -273,6 +273,8 @@ public final class NumberNode extends AbstractFlyweightNode
     if (number instanceof Double) {
       return 1 + Double.BYTES;
     }
+    // Big* bodies carry an unsigned varint length; its zigzag width below is never smaller, so the
+    // estimate stays an upper bound.
     if (number instanceof BigDecimal bigDecimal) {
       final int bytes = bigDecimal.unscaledValue().bitLength() / Byte.SIZE + 1;
       final long payloadBytes = 1L + DeltaVarIntCodec.computeSignedEncodedWidth(bigDecimal.scale())
@@ -341,8 +343,8 @@ public final class NumberNode extends AbstractFlyweightNode
    *   Tag 1 = Float (4 bytes, little-endian raw bits)
    *   Tag 2 = Integer (zigzag varint)
    *   Tag 3 = Long (zigzag varint)
-   *   Tag 4 = BigInteger (varint byte-length + bytes)
-   *   Tag 5 = BigDecimal (varint scale + varint byte-length + bytes)
+   *   Tag 4 = BigInteger (unsigned varint byte-length + big-endian two's complement bytes)
+   *   Tag 5 = BigDecimal (a BigInteger body of the unscaled value + zigzag varint scale)
    * </pre>
    *
    * @param segment the MemorySegment containing the serialized number
@@ -363,24 +365,20 @@ public final class NumberNode extends AbstractFlyweightNode
         DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
       case NumberTypeTag.LONG -> // Long (zigzag varlong)
         DeltaVarIntCodec.decodeSignedLongFromSegment(segment, pos);
-      case NumberTypeTag.BIG_DECIMAL -> { // BigDecimal (varint scale + varint byte-length + bytes)
-        final int scale = DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
-        final int scaleWidth = DeltaVarIntCodec.readSignedVarintWidth(segment, pos);
-        pos += scaleWidth;
-        final int bytesLen = DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
-        final int bytesLenWidth = DeltaVarIntCodec.readSignedVarintWidth(segment, pos);
-        pos += bytesLenWidth;
-        final byte[] bytes = new byte[bytesLen];
-        MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, bytes, 0, bytesLen);
-        yield new BigDecimal(new BigInteger(bytes), scale);
-      }
-      case NumberTypeTag.BIG_INTEGER -> { // BigInteger (varint byte-length + bytes)
-        final int bytesLen = DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
-        final int bytesLenWidth = DeltaVarIntCodec.readSignedVarintWidth(segment, pos);
-        pos += bytesLenWidth;
+      case NumberTypeTag.BIG_INTEGER -> { // BigInteger (unsigned varint byte-length + bytes)
+        final int bytesLen = (int) DeltaVarIntCodec.readVarLongFromSegment(segment, pos);
+        pos += DeltaVarIntCodec.readVarintWidth(segment, pos);
         final byte[] bytes = new byte[bytesLen];
         MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, bytes, 0, bytesLen);
         yield new BigInteger(bytes);
+      }
+      case NumberTypeTag.BIG_DECIMAL -> { // BigDecimal (BigInteger body of the unscaled value + zigzag scale)
+        final int bytesLen = (int) DeltaVarIntCodec.readVarLongFromSegment(segment, pos);
+        pos += DeltaVarIntCodec.readVarintWidth(segment, pos);
+        final byte[] bytes = new byte[bytesLen];
+        MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, bytes, 0, bytesLen);
+        pos += bytesLen;
+        yield new BigDecimal(new BigInteger(bytes), DeltaVarIntCodec.decodeSignedFromSegment(segment, pos));
       }
       default -> throw NumberTypeTag.unknownTag(valueType);
     };
@@ -542,25 +540,31 @@ public final class NumberNode extends AbstractFlyweightNode
         pos += Double.BYTES;
       }
       case BigDecimal bigDecimalVal -> {
+        // FMT-219 body, as the record codec writes it: unscaled value, then zigzag scale.
         target.set(ValueLayout.JAVA_BYTE, pos, NumberTypeTag.BIG_DECIMAL);
         pos++;
-        final byte[] bytes = bigDecimalVal.unscaledValue().toByteArray();
+        pos += writeBigIntegerBody(target, pos, bigDecimalVal.unscaledValue());
         pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, bigDecimalVal.scale());
-        pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, bytes.length);
-        MemorySegment.copy(bytes, 0, target, ValueLayout.JAVA_BYTE, pos, bytes.length);
-        pos += bytes.length;
       }
       case BigInteger bigIntegerVal -> {
         target.set(ValueLayout.JAVA_BYTE, pos, NumberTypeTag.BIG_INTEGER);
         pos++;
-        final byte[] bytes = bigIntegerVal.toByteArray();
-        pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, bytes.length);
-        MemorySegment.copy(bytes, 0, target, ValueLayout.JAVA_BYTE, pos, bytes.length);
-        pos += bytes.length;
+        pos += writeBigIntegerBody(target, pos, bigIntegerVal);
       }
       default -> throw new IllegalStateException("Unexpected number type: " + number.getClass());
     }
     return (int) (pos - offset);
+  }
+
+  /**
+   * Write a {@code BigInteger} body exactly as the record codec does (FMT-219): the length of
+   * {@link BigInteger#toByteArray()} as an unsigned varint, then those bytes.
+   */
+  private static int writeBigIntegerBody(final MemorySegment target, final long offset, final BigInteger value) {
+    final byte[] bytes = value.toByteArray();
+    final int lengthWidth = DeltaVarIntCodec.writeVarLongToSegment(target, offset, bytes.length);
+    MemorySegment.copy(bytes, 0, target, ValueLayout.JAVA_BYTE, offset + lengthWidth, bytes.length);
+    return lengthWidth + bytes.length;
   }
 
   @Override
