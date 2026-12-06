@@ -144,11 +144,12 @@ final class ChunkedPageGenerator {
         new LinkedHashMap<>(), Allocators.getInstance().allocate(4096), null, -1);
     final int[] slots = slots(recipe);
     final int[] heapOffsets = new int[32];
+    final boolean storeDescendantCount = config.hasDescendantCounts();
     for (int i = 0; i < slots.length; i++) {
       if (recipe.body() == Body.DEGENERATE) {
         page.setSlot(degenerateRecord(recipe, i), slots[i]);
       } else {
-        writeRecord(page, recipe, i, slots[i], heapOffsets);
+        writeRecord(page, recipe, i, slots[i], heapOffsets, storeDescendantCount);
       }
     }
     return page;
@@ -198,7 +199,7 @@ final class ChunkedPageGenerator {
   }
 
   private static void writeRecord(final KeyValueLeafPage page, final Recipe recipe, final int index, final int slot,
-      final int[] heapOffsets) {
+      final int[] heapOffsets, final boolean storeDescendantCount) {
     final long nodeKey = (PAGE_KEY << Constants.NDP_NODE_COUNT_EXPONENT) + slot;
     final long parentKey = parentKey(recipe, index, nodeKey);
     final long pathNodeKey = pathNodeKey(recipe, index);
@@ -239,13 +240,13 @@ final class ChunkedPageGenerator {
         absOffset = page.prepareHeapForDirectWrite(112, deweyLen);
         recordBytes = ObjectNamedObjectNode.writeNewRecord(page.getSlottedPage(), absOffset, heapOffsets, nodeKey,
             parentKey, rightSib, leftSib, nodeKey + 2, nodeKey + 3, nameKey, pathNodeKey,
-            Constants.NULL_REVISION_NUMBER, 1, hash, 2, 4, true);
+            Constants.NULL_REVISION_NUMBER, 1, hash, 2, 4, storeDescendantCount);
       }
       case OBJECT_NAMED_ARRAY -> {
         absOffset = page.prepareHeapForDirectWrite(112, deweyLen);
         recordBytes = ObjectNamedArrayNode.writeNewRecord(page.getSlottedPage(), absOffset, heapOffsets, nodeKey,
             parentKey, rightSib, leftSib, nodeKey + 2, nodeKey + 3, nameKey, pathNodeKey,
-            Constants.NULL_REVISION_NUMBER, 1, hash, 2, 4, true);
+            Constants.NULL_REVISION_NUMBER, 1, hash, 2, 4, storeDescendantCount);
       }
       default -> {
         absOffset = page.prepareHeapForDirectWrite(96, deweyLen);
