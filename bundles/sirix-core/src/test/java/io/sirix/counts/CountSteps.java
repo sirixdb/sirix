@@ -33,8 +33,9 @@ package io.sirix.counts;
  *
  * <p>
  * TXN-908 is a timed comparison, not a test: its gate definition lives with the benchmark
- * ({@code bundles/sirix-benchmarks}, {@code DescendantCountWriteBenchmark}) and runs once the
- * implementation of steps 2 and 3 exists.
+ * ({@code bundles/sirix-benchmarks}, {@code DescendantCountWriteBenchmark}) and is split by step —
+ * benchmarks 1 and 3 with their counts-off arms run on the step 2 head before step 2 merges, and
+ * benchmark 2 with the hashed import runs on the step 3 head before step 3 merges.
  */
 public final class CountSteps {
 
