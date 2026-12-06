@@ -25,6 +25,10 @@ import kotlin.math.abs
 internal class DiffReadWorkBudgetTest : DiffReadFixture() {
     private data class Sample(val work: DiffReadObservation.Counters, val records: Int, val bytes: Int, val root: JsonObject)
 
+    private val availableConfigurations = listOf(HashType.ROLLING to true, HashType.NONE to false)
+
+    private val independentlyCountedConfiguration = listOf(HashType.NONE to true)
+
     private suspend fun Requests.measure(path: String, source: String?): Sample {
         DiffReadObservation.binding().observe("budget").use { monitor ->
             val response = client.get(port, "127.0.0.1", path).putHeader("X-Test-Observation", "budget").send().coAwait()
@@ -518,9 +522,20 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    fun cappedAndGroupedEditsKeepClassificationWithinWorkBounds(storage: StorageType) =
+        assertCappedAndGroupedEditsKeepClassification(storage, availableConfigurations)
+
+    @ParameterizedTest
+    @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
     @Disabled("Requires CONF-110 independent counts")
-    fun cappedAndGroupedEditsKeepClassificationWithinWorkBounds(storage: StorageType) {
-        for ((hash, withCounts) in listOf(HashType.ROLLING to true, HashType.NONE to true, HashType.NONE to false)) {
+    fun cappedAndGroupedIndependentlyCountedEditsKeepClassificationWithinWorkBounds(storage: StorageType) =
+        assertCappedAndGroupedEditsKeepClassification(storage, independentlyCountedConfiguration)
+
+    private fun assertCappedAndGroupedEditsKeepClassification(
+        storage: StorageType,
+        configurations: List<Pair<HashType, Boolean>>
+    ) {
+        for ((hash, withCounts) in configurations) {
             val width = 1000
             val resource = "hidden${hash.name}$withCounts"
             val branchKeys = mutableSetOf<Long>()
@@ -618,9 +633,20 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
+    fun netZeroHistoryAllowsOnlyClassificationBelowUnchangedCollapse(storage: StorageType) =
+        assertNetZeroHistoryAllowsOnlyClassification(storage, availableConfigurations)
+
+    @ParameterizedTest
+    @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
     @Disabled("Requires CONF-110 independent counts")
-    fun netZeroHistoryAllowsOnlyClassificationBelowUnchangedCollapse(storage: StorageType) {
-        for ((hash, withCounts) in listOf(HashType.ROLLING to true, HashType.NONE to true, HashType.NONE to false)) {
+    fun netZeroIndependentlyCountedHistoryAllowsOnlyClassificationBelowUnchangedCollapse(storage: StorageType) =
+        assertNetZeroHistoryAllowsOnlyClassification(storage, independentlyCountedConfiguration)
+
+    private fun assertNetZeroHistoryAllowsOnlyClassification(
+        storage: StorageType,
+        configurations: List<Pair<HashType, Boolean>>
+    ) {
+        for ((hash, withCounts) in configurations) {
             val width = 1000
             val resource = "netzero${hash.name}$withCounts"
             val hidden = mutableSetOf<Long>()
