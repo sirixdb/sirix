@@ -4,6 +4,9 @@ The requirement text is CONV-307 in spec/CONV-conventions.md; `FailBeforeEntryTe
 part of CONV-308 the check judges. Every test builds its own git repository, so no test depends on
 the history of this one.
 """
+import contextlib
+import gc
+import io
 import json
 import os
 from pathlib import Path
@@ -1199,6 +1202,33 @@ class OutputTest(RepositoryTest):
 
     def test_an_input_error_is_an_annotation(self):
         status, output = self.check('--base-sha', 'main')
+        self.assertEqual(2, status)
+        self.assertTrue(output.startswith('::error::--base-sha must be'), output)
+
+    def test_garbage_an_earlier_test_left_does_not_reach_the_output(self):
+        # An earlier test's unreachable object whose finalizer writes to stderr - as Python 3.14
+        # does for an HTTPError nobody closed - must not end up in this script's output when a
+        # collection runs while the output is captured.
+        class Noisy:
+            def __del__(self):
+                sys.stderr.write('noise from an earlier test\n')
+
+        gc.disable()
+        self.addCleanup(gc.enable)
+        noisy = Noisy()
+        noisy.cycle = noisy
+        del noisy
+        real_main = evidence.main
+
+        def main_collecting_first(arguments):
+            gc.collect()
+            return real_main(arguments)
+
+        around = io.StringIO()
+        with patch.object(evidence, 'main', main_collecting_first), \
+                contextlib.redirect_stderr(around):
+            status, output = self.check('--base-sha', 'main')
+        self.assertEqual('noise from an earlier test\n', around.getvalue())
         self.assertEqual(2, status)
         self.assertTrue(output.startswith('::error::--base-sha must be'), output)
 

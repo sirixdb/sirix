@@ -1,5 +1,6 @@
 """A throwaway git repository for the evidence tooling tests, and the scripts loaded by path."""
 import contextlib
+import gc
 import importlib.util
 import io
 import json
@@ -91,6 +92,9 @@ def fail_before_entry(commit, base, name='fail-before-x', **overrides):
 
 def run_main(module, root, *arguments):
     """Run a script's main against a fixture repository; return (status, output)."""
+    # Finalize what earlier tests left unreachable before capturing, so that a finalizer writing
+    # to stderr (Python 3.14 warns for an HTTPError nobody closed) lands outside this output.
+    gc.collect()
     output = io.StringIO()
     with patch.object(evidence, 'repository_root', return_value=Path(root)), \
             contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):

@@ -17,7 +17,12 @@ with `tests/evidence_fixture.py` (blob `037600b41565010a19f7a55fa565b60c5c1781c7
 and `tests/test_fail_before.py` (blob `c5635a1a1899e8cea44a277b7a32471fc19054b3`), 169 tests (166 of them in the lane). Totals: **2412 mutants, 2154
 killed, 14 timeouts, 2 killed by the memory cap, 240 survived, 2
 without a covering test in the lane**. The blob IDs identify the exact revision measured; run
-`git hash-object` on a file to check it against this record. Every line of both scripts is a line
+`git hash-object` on a file to check it against this record. After the run, the fixture's `run_main` began collecting
+garbage before it captures output, and `test_evidence_manifest.py` gained the regression test for
+that (`OutputTest.test_garbage_an_earlier_test_left_does_not_reach_the_output`); the two files are
+now blobs `6646cfd3419e3de9c3b7a7efda30d751b0a42f28` and `5fe9b3d777dc11a3785895e0edba8da5a02e8414`. Neither script changed, and the change only
+adds a test and a collection before capture, so no mutant killed in the run measured here can
+survive the current tests. Every line of both scripts is a line
 this change wrote, so every survivor is listed here. Mutant names are mutmut's and are valid for
 those blobs only.
 
