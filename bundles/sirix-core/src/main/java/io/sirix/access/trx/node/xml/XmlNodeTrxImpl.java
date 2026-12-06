@@ -908,9 +908,19 @@ final class XmlNodeTrxImpl extends
   /**
    * Counts without hashes: counts every top-level record the import added next to the cursor's anchor
    * (keys above {@code frontier}) and reports the sum to their parent's chain once.
+   *
+   * <p>
+   * An import asked for a sibling position lands below the anchor instead of beside it when its text
+   * starts with a comment, a processing instruction or a text: the shredder inserts such a leading
+   * record as the anchor's first child and the root element as that record's right sibling. Counts
+   * follow the records, so a second walk takes the anchor's leading children above {@code frontier}
+   * and reports their sum to the chain that starts at the anchor. Each walk reports only what it
+   * found.
    */
   private void storeImportedCounts(final InsertPosition insertionPosition, final long frontier) {
+    final long anchorKey = getNodeKey();
     final boolean leftwards = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
+    final boolean beside = leftwards || insertionPosition == InsertPosition.AS_RIGHT_SIBLING;
     boolean found = switch (insertionPosition) {
       case AS_FIRST_CHILD -> moveToFirstChild();
       case AS_RIGHT_SIBLING -> moveToRightSibling();
@@ -927,6 +937,17 @@ final class XmlNodeTrxImpl extends
           : moveToRightSibling();
     }
     countMaintenance.add(storageEngineWriter, parentKey, counted);
+    if (!beside) {
+      return;
+    }
+    moveTo(anchorKey);
+    boolean below = moveToFirstChild();
+    long countedBelow = 0;
+    while (below && getNodeKey() > frontier) {
+      countedBelow += storeImportedSubtreeCounts();
+      below = moveToRightSibling();
+    }
+    countMaintenance.add(storageEngineWriter, anchorKey, countedBelow);
   }
 
   /**

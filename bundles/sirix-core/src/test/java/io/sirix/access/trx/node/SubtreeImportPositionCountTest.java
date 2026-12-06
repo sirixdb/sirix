@@ -10,6 +10,7 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSeam;
 import io.sirix.node.NodeKind;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -202,6 +204,109 @@ final class SubtreeImportPositionCountTest {
 
       try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
         assertCounts(reader, top, anchor, baseRecords, anchorCount, fragmentRecords, position, context + ", reader");
+      }
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, context);
+  }
+
+  /**
+   * TXN-901 for the sibling positions of an XML import whose text starts with a comment or a
+   * processing instruction: the shredder places such a leading record, and with it the whole import,
+   * below the anchor rather than beside it, so the counts have to follow the records wherever they
+   * are. The document root's count is written out by hand from the fixture, and every container is
+   * checked against {@link io.sirix.counts.CountOracle}, which walks child and sibling links and
+   * reads no stored count; both hold whatever the placement is, which is why nothing here asserts
+   * where the import landed. Removing the imported root element afterwards must not be refused: an
+   * ancestor whose count the import never reached would be driven below zero (TXN-902).
+   *
+   * <p>
+   * A leading text is left out because it cannot be imported at all: character data before the root
+   * element is not well-formed XML, so the reader fails in the prolog. The {@code COUNTS_ROLLING}
+   * variants are left out because with node hashes the ancestors of such an import are wrong on main
+   * as well; that belongs to the placement defect, not to counts.
+   */
+  @ParameterizedTest(name = "{0} lead={1}")
+  @CsvSource({"RIGHT_SIBLING,<!--lead-->", "LEFT_SIBLING,<!--lead-->", "RIGHT_SIBLING,<?lead x?>",
+      "LEFT_SIBLING,<?lead x?>"})
+  @DisplayName("TXN-901: an XML import asked for a sibling position counts every record it added, wherever it was placed")
+  void aSiblingImportWithALeadingRecordIsCounted(final Position position, final String lead) throws Exception {
+    final CountModel model = CountModel.XML;
+    final String context = position + " " + lead;
+    final Path database =
+        model.create(Files.createDirectories(temporary.resolve("db")), CountModel.Settings.COUNTS_NONE);
+
+    // Six counted records: r, a, t, b, c and d. The anchor b holds one.
+    final String base = "<r><a>t</a><b><c/></b><d/></r>";
+    // Three more: the leading record, i and j.
+    final String fragment = lead + "<i><j/></i>";
+    final long baseRecords = 6;
+    final long importedRecords = 3;
+
+    try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
+      final long anchor;
+      final long frontier;
+      try (final NodeTrx writer = session.beginNodeTrx()) {
+        model.importAsFirstChild(writer, base);
+        writer.commit();
+        final NodeCursor cursor = (NodeCursor) writer;
+        cursor.moveToDocumentRoot();
+        assertEquals(baseRecords, writer.getDescendantCount(), context + ": records before the import");
+        assertTrue(cursor.moveToFirstChild());
+        assertTrue(cursor.moveToFirstChild());
+        assertTrue(cursor.moveToRightSibling());
+        anchor = cursor.getNodeKey();
+        frontier = writer.getMaxNodeKey();
+      }
+
+      // Not auto-committing: the imported records are counted in one pass after the shredder.
+      final long importedRoot;
+      try (final NodeTrx writer = session.beginNodeTrx()) {
+        final NodeCursor cursor = (NodeCursor) writer;
+        assertTrue(cursor.moveTo(anchor));
+        if (position == Position.RIGHT_SIBLING) {
+          model.importAsRightSibling(writer, fragment);
+        } else {
+          model.importAsLeftSibling(writer, fragment);
+        }
+
+        cursor.moveToDocumentRoot();
+        assertEquals(baseRecords + importedRecords, writer.getDescendantCount(),
+            context + ": document root before the commit");
+        model.assertExact(writer, context + ": writer view before the commit");
+        writer.commit();
+
+        // The import takes the keys above the frontier in the order the shredder inserts them: the
+        // leading record, then the root element.
+        importedRoot = frontier + 2;
+        assertTrue(cursor.moveTo(importedRoot));
+        assertEquals(NodeKind.ELEMENT, cursor.getKind(), context + ": the imported root element");
+        assertEquals("i", ((XmlNodeReadOnlyTrx) writer).getName().getLocalName(),
+            context + ": the imported root element");
+      }
+
+      try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        final NodeCursor cursor = (NodeCursor) reader;
+        cursor.moveToDocumentRoot();
+        assertEquals(baseRecords + importedRecords, reader.getDescendantCount(),
+            context + ": document root after the commit");
+        model.assertExact(reader, context + ": reader view after the commit");
+      }
+
+      try (final NodeTrx writer = session.beginNodeTrx()) {
+        final NodeCursor cursor = (NodeCursor) writer;
+        assertTrue(cursor.moveTo(importedRoot));
+        assertDoesNotThrow(() -> {
+          ((XmlNodeTrx) writer).remove();
+        }, context + ": removing the imported root element");
+        cursor.moveToDocumentRoot();
+        assertEquals(baseRecords + importedRecords - 2, writer.getDescendantCount(),
+            context + ": document root after the removal");
+        model.assertExact(writer, context + ": writer view after the removal");
+        writer.commit();
+      }
+
+      try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        model.assertExact(reader, context + ": reader view after the removal");
       }
     }
     model.assertEveryRevisionExactAfterColdReopen(database, context);

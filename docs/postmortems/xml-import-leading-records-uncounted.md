@@ -32,6 +32,7 @@
 Not fixed here, and present before this change: `insertSubtreeAsRightSibling` and
 `insertSubtreeAsLeftSibling` place such a leading record, and then the whole import, below the
 cursor instead of beside it (the shredder ignores the insert position for comments, processing
-instructions and texts). That placement defect is independent of counts and hashes. It is not
-fixed by this change and has no issue yet; this change's pull request describes it. The
-regression test covers first-child imports for texts with a leading record.
+instructions and texts). That placement defect is independent of counts and hashes. On a resource
+with counts and no node hashes the counts of such an import are stored for the records where they
+are placed, whichever position was asked for (`SubtreeImportPositionCountTest`). It is not fixed
+by this change and has no issue yet; this change's pull request describes it.

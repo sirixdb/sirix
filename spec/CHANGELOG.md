@@ -57,6 +57,8 @@
   the transaction changed can commit; checking every ancestor before the change would break
   TXN-907 clause 1. TXN-908's note now records that its timed comparison is split by step:
   benchmarks 1 and 3 run before step 2 merges, benchmark 2 and the hashed import before step 3.
+  TXN-308's test mapping names `AbstractNodeTrxImplTest.onlyARollbackLetsAWriterWorkAfterAFailedRemoval`
+  for its rollback-only sentence; no requirement text changes.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
