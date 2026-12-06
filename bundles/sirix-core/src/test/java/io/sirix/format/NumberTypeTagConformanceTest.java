@@ -89,6 +89,10 @@ final class NumberTypeTagConformanceTest {
         Arguments.of(BigInteger.ONE.negate(), BIG_INTEGER), Arguments.of(wide, BIG_INTEGER),
         Arguments.of(wide.negate(), BIG_INTEGER),
         Arguments.of(BigInteger.valueOf(Long.MIN_VALUE).subtract(BigInteger.ONE), BIG_INTEGER),
+        Arguments.of(BigInteger.TWO.pow(1023), BIG_INTEGER),
+        Arguments.of(BigInteger.TWO.pow(1023).negate(), BIG_INTEGER),
+        Arguments.of(new BigDecimal("-12.5"), BIG_DECIMAL),
+        Arguments.of(new BigDecimal(BigInteger.TWO.pow(1023), 300), BIG_DECIMAL),
         Arguments.of(BigDecimal.ZERO, BIG_DECIMAL), Arguments.of(new BigDecimal("19.99"), BIG_DECIMAL),
         Arguments.of(new BigDecimal("-0.000"), BIG_DECIMAL), Arguments.of(new BigDecimal(wide, 7), BIG_DECIMAL),
         Arguments.of(new BigDecimal(wide.negate(), 40), BIG_DECIMAL),
@@ -169,16 +173,63 @@ final class NumberTypeTagConformanceTest {
   }
 
   /**
-   * The table's summary column: for the four fixed and varint types the whole payload, not only its
-   * tag, is the same in every encoding. (The {@code BigInteger} and {@code BigDecimal} bodies are not
-   * specified by FMT-219 and are excluded.)
+   * One payload format: for every type the whole payload, tag and body, is the same bytes in the
+   * record codec and in both slotted-heap images, and it ends the heap record.
    */
+  /**
+   * FMT-219's body definitions, worked by hand into bytes: little-endian IEEE 754 for Double and
+   * Float, zigzag varints for Integer and Long, an unsigned varint length and the big-endian two's
+   * complement bytes of {@code BigInteger.toByteArray()} for BigInteger, and that BigInteger body of
+   * the unscaled value followed by the zigzag scale for BigDecimal.
+   */
+  static Stream<Arguments> payloadVectors() {
+    final String twoPow1023 = "8101" + "0080" + "00".repeat(127);
+    return Stream.of(Arguments.of(1.5d, "00000000000000f83f"), Arguments.of(-0.0d, "000000000000000080"),
+        Arguments.of(2.25f, "0100001040"), Arguments.of(-0.0f, "0100000080"), Arguments.of(0, "0200"),
+        Arguments.of(-1, "0201"), Arguments.of(64, "028001"), Arguments.of(Integer.MAX_VALUE, "02feffffff0f"),
+        Arguments.of(Integer.MIN_VALUE, "02ffffffff0f"), Arguments.of(-1L, "0301"),
+        Arguments.of(1L << 31, "038080808010"), Arguments.of(Long.MIN_VALUE, "03ffffffffffffffffff01"),
+        Arguments.of(BigInteger.ZERO, "040100"), Arguments.of(BigInteger.ONE.negate(), "0401ff"),
+        Arguments.of(BigInteger.valueOf(128), "04020080"),
+        Arguments.of(BigInteger.TWO.pow(64).add(BigInteger.ONE), "0409010000000000000001"),
+        Arguments.of(BigInteger.TWO.pow(64).add(BigInteger.ONE).negate(), "0409feffffffffffffffff"),
+        Arguments.of(BigInteger.TWO.pow(1023), "04" + twoPow1023), Arguments.of(new BigDecimal("19.99"), "050207cf04"),
+        Arguments.of(new BigDecimal("-12.5"), "05018302"), Arguments.of(new BigDecimal("-0.000"), "05010006"),
+        Arguments.of(new BigDecimal(BigInteger.ONE, -3), "05010105"),
+        Arguments.of(new BigDecimal(BigInteger.valueOf(5), Integer.MAX_VALUE), "050105feffffff0f"),
+        Arguments.of(new BigDecimal(BigInteger.valueOf(-5), Integer.MIN_VALUE), "0501fbffffffff0f"),
+        Arguments.of(new BigDecimal(BigInteger.ONE.shiftLeft(63), 1), "0509008000000000000000" + "02"),
+        Arguments.of(new BigDecimal(BigInteger.TWO.pow(1023), 300), "05" + twoPow1023 + "d804"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("payloadVectors")
+  void everyEncodingWritesTheSpecifiedPayloadBytes(final Number value, final String expectedHex) {
+    assertEquals(expectedHex, HexFormat.of().formatHex(codecPayload(value)), describe(value) + ": record codec");
+    final MemorySegment numberValue = reusedFrame();
+    final int numberValueLength =
+        NumberNode.writeNewRecord(numberValue, 0L, new int[NodeFieldLayout.NUMBER_VALUE_FIELD_COUNT], NODE_KEY,
+            PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, value);
+    final long numberValueStart = numberValuePayloadStart(numberValue);
+    assertEquals(
+        expectedHex, HexFormat.of()
+                              .formatHex(numberValue.asSlice(numberValueStart, numberValueLength - numberValueStart)
+                                                    .toArray(ValueLayout.JAVA_BYTE)),
+        describe(value) + ": NUMBER_VALUE heap");
+    assertSameNumber(value, bindNumberValue(numberValue).getValue());
+    final MemorySegment fused = reusedFrame();
+    final int fusedLength = ObjectNamedNumberNode.writeNewRecord(fused, 0L,
+        new int[NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT], NODE_KEY, PARENT_KEY, RIGHT_SIBLING_KEY,
+        LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, 0L, value);
+    final long fusedStart = objectNamedNumberPayloadStart(fused);
+    assertEquals(expectedHex,
+        HexFormat.of().formatHex(fused.asSlice(fusedStart, fusedLength - fusedStart).toArray(ValueLayout.JAVA_BYTE)),
+        describe(value) + ": OBJECT_NAMED_NUMBER heap");
+  }
+
   @ParameterizedTest
   @MethodSource("numbers")
-  void fixedAndVarintPayloadsAreTheSameBytesInEveryEncoding(final Number value, final int expectedTag) {
-    if (expectedTag == BIG_INTEGER || expectedTag == BIG_DECIMAL) {
-      return;
-    }
+  void everyPayloadIsTheSameBytesInEveryEncoding(final Number value, final int expectedTag) {
     final byte[] codec = codecPayload(value);
     final MemorySegment numberValue = reusedFrame();
     final int numberValueLength =

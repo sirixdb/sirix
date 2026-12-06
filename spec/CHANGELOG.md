@@ -15,7 +15,9 @@
   Float 1, Integer 2, Long 3, BigInteger 4, BigDecimal 5, and 0x7F as the fused overflow descriptor)
   for the record codec and every slotted-heap image, frozen at 1.0. The `NUMBER_VALUE` heap image's
   own numbering is retired before the freeze (maintainer decision of 2026-12-06), and every decoder
-  refuses a tag outside the table.
+  refuses a tag outside the table. FMT-219 also defines the body after each tag, one byte sequence
+  in every encoding; the `NUMBER_VALUE` heap image's `BigInteger` and `BigDecimal` bodies now match
+  the record codec's.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:

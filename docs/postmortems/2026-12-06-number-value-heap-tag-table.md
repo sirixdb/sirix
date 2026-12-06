@@ -19,7 +19,9 @@
   Float 2, Double 3, BigDecimal 4, BigInteger 5). Each node class decoded only its own writer's
   bytes, so every round trip passed. The extractor was written against the codec table, as its
   comment says, and applied it to both kinds. Each class kept the tags as private literals, so
-  nothing tied the numbering to one place, and no specification named it.
+  nothing tied the numbering to one place, and no specification named it. The same writer also
+  invented its own `BigInteger` and `BigDecimal` bodies (a zigzag length, and the scale before the
+  unscaled value); FMT-219 now defines one body per type and the heap image writes the codec's.
 - Why tests missed it: every number test was a round trip through one class, which cannot see the
   numbering it shares with itself. `ColumnarPageExtractorTest` covered strings only. No test compared
   a tag byte with a table written independently of the encoders.

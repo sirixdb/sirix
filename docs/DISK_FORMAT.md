@@ -498,9 +498,11 @@ fail-fast lookups, never ordinals.
   | 5 | `BigDecimal` |
   | 0x7F | not a number type: an `OBJECT_NAMED_NUMBER` heap image whose number lives in the same-key overflow page |
 
-  Any other tag is refused with an error that names it. The bytes after a `BigInteger` or
-  `BigDecimal` tag are laid out differently in the record codec and in the `NUMBER_VALUE` heap
-  image.
+  Any other tag is refused with an error that names it. The body after the tag is the same bytes
+  in every encoding: Double and Float as their raw little-endian IEEE 754 bits, Integer and Long as
+  zigzag varints, BigInteger as an unsigned varint length followed by `toByteArray()`, and BigDecimal
+  as the BigInteger body of its unscaled value followed by its zigzag varint scale. For example,
+  `19.99` is `05 02 07 cf 04`.
 - **PathStats trailer** (`NodeKind.PATH`, present iff the resource has `withPathStatistics`):
   `[i64 count][i64 nullCount][i64 sum][i64 sumHi][i64 min][i64 max]`
   `[minBytes][maxBytes][hll][u8 minDirty][u8 maxDirty][f64 sumFraction][u8 sumDirty]`
