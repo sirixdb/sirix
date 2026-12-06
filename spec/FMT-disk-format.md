@@ -642,7 +642,7 @@ Diff admission and final result validation/publication MUST be coordinated with 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NumberTypeTag.java](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serializeNumber`, `deserializeNumber`; [NumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/NumberNode.java):`writeNewRecord`, `deserializeNumberFromSegment`; [ObjectNamedNumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedNumberNode.java):`writeNewRecord`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`getFusedObjectNamedNumberValueLongFromSlot`, `getFusedObjectNamedNumberValueDoubleFromSlot`, `getFusedObjectNamedNumberValueDecimalFromSlot`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) (value elision); [ElisionDeriver.java](../bundles/sirix-core/src/main/java/io/sirix/page/ElisionDeriver.java):`deriveTypeAndWidth`; [ColumnarPageExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/page/ColumnarPageExtractor.java):`extractNumbersFromPage`
-- **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`; [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java) (the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images, through the FMT-501 tests)
+- **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`, `numberTagOutsideTheTableIsRefusedNamingIt`, `overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused`; [DerivedElisionSectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DerivedElisionSectionTest.java) (the Integer and Long tags that value elision persists and restores); [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java) (the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images, through the FMT-501 tests)
 - **Evidence class:** code+test (focused execution of the mapped tests)
 - **Gap/note:** Decided by the maintainer on 2026-12-06, before the format freeze. Until then the slotted-heap image of `NUMBER_VALUE` numbered the types with a second table (Integer 0, Long 1, Float 2, Double 3, BigDecimal 4, BigInteger 5), while the record codec, the fused `OBJECT_NAMED_NUMBER` image and every page-level number reader used the table below. That second table is retired; under FMT-401 no reader exists for images written with it. This requirement fixes only the tag byte. The bytes that follow a `BigInteger` or `BigDecimal` tag are still laid out differently in the record codec and in the slotted-heap image of `NUMBER_VALUE`, and are not specified here.
 
@@ -685,8 +685,13 @@ with the record codec and into the slotted-heap images of `NUMBER_VALUE` and `OB
 through both the boxed and the primitive `int` and `long` writers. The tag byte of each payload equals the
 table, written by hand in the test and not read from the encoder under test, and each payload decodes
 back to an equal value of the same Java type. A payload with tag 6, 0x7F or 255 is refused by the
-record codec's decoder and by the `NUMBER_VALUE` heap decoder, naming the tag. The columnar extractor decodes `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` records of
-every type to the stored value.
+record codec's decoder and by the `NUMBER_VALUE` heap decoder, naming the tag. Every partial
+reader agrees with the full decoder for every type: it returns the stored value for the types it
+serves and declines the others. These readers are the fused record's primitive read, both bound to
+a page and decoded from a record image; its hash, which must equal the hash of the decoded record;
+the page's integral, double and exact-decimal slot readers; and the columnar extractor. The
+columnar extractor reads 0x7F on an `OBJECT_NAMED_NUMBER` record as a null row and refuses it on a
+`NUMBER_VALUE` record. Every heap image is written into a reused frame that holds stale bytes.
 
 ### FMT-301 — HOT fanout legality
 

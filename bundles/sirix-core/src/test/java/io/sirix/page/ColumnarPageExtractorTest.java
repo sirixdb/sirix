@@ -412,6 +412,33 @@ final class ColumnarPageExtractorTest {
     page.close();
   }
 
+  /**
+   * FMT-219: 0x7F is the fused record's overflow descriptor, a null row for this page-local scan; on
+   * a fused record any tag outside the table is still refused.
+   */
+  @Test
+  void overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused() {
+    final KeyValueLeafPage page = createPage(0);
+    final double[] numValues = new double[CAPACITY];
+    final boolean[] numNulls = new boolean[CAPACITY];
+    serializeObjectNamedNumberNode(page, 4, 100, 7);
+    final MemorySegment seg = page.getSlottedPage();
+    final long recordBase = PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(seg, 4);
+    final long payload = PageLayout.dataRegionStart(recordBase, NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT)
+        + PageLayout.readFieldOffset(seg, recordBase, NodeFieldLayout.OBJNAMEDNUM_PAYLOAD);
+
+    seg.set(ValueLayout.JAVA_BYTE, payload, (byte) 0x7F);
+    assertEquals(1,
+        extractor.extractNumbersFromPage(page, nodeKeys, parentKeys, numValues, numNulls, deweyOffs, deweyLens, 0));
+    assertTrue(numNulls[0], "an overflow descriptor is a null row");
+
+    seg.set(ValueLayout.JAVA_BYTE, payload, (byte) 6);
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> extractor.extractNumbersFromPage(page,
+        nodeKeys, parentKeys, numValues, numNulls, deweyOffs, deweyLens, 0));
+    assertTrue(refusal.getMessage().contains("tag 6"), refusal.getMessage());
+    page.close();
+  }
+
   // ==================== Helpers ====================
 
   private void serializeNumberNode(final KeyValueLeafPage page, final long nodeKey, final long parentKey,
