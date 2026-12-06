@@ -70,6 +70,11 @@ public final class DiffReadSerializer {
     if (nodeId < 0 || (first < 0) != (last < 0) || maxLevel < 1 || budget < 4 || runMin < 0) {
       throw new IllegalArgumentException("Invalid diff scope or budget");
     }
+    if (first == 0 || last == 0) {
+      // The document node is never a child, so this bound is malformed without reading a record
+      // (REST-301).
+      throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
+    }
     this.first = first;
     this.last = last;
     this.firstOld = firstOld;
