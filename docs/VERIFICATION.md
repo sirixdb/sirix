@@ -685,6 +685,42 @@ python3 -B -m unittest discover -s .github/scripts/tests -p 'test_fail_before.py
 python3 .github/scripts/evidence_manifest.py check --base-sha "$(git rev-parse origin/main)"
 ```
 
+## DCO sign-off check
+
+`DCO sign-off` in [dco.yml](../.github/workflows/dco.yml) requires every commit of a pull request
+to carry a `Signed-off-by: Name <email>` trailer whose email is the commit's author email, compared
+case-insensitively. The sign-off certifies the [Developer Certificate of Origin](../DCO) for that
+commit; [Sign your work](../CONTRIBUTING.md#sign-your-work) explains it to contributors. The rules
+are DCO-2 to DCO-8 in the docstring of
+[`dco_signoff.py`](../.github/scripts/dco_signoff.py).
+
+The check reads every commit reachable from the pull request's head and not from its base, with
+git's own trailer parser, so a sign-off counts only where `git commit -s` puts it: in the trailer
+block at the end of the message. Merge commits are skipped and counted. Commits by the maintainer
+and by the dependency and automation bots are exempt: by author email, or by the GitHub account the
+API attributes the commit to, which is looked up only for a commit that is otherwise failing.
+Exemption follows attribution, which whoever writes a commit controls, so it spares the
+maintainer's and the bots' own work and is not a security boundary; review decides who wrote a
+commit, and a `.mailmap` in the pull request is never applied. Each failing commit is reported as an
+annotation with its short SHA, subject and reason, followed by the commands that fix it. Input the
+check cannot judge - a malformed commit ID, a failing git call, an unanswered account lookup - fails
+closed with status 2, and every run prints how many commits it checked and how each was judged.
+
+The job runs on `pull_request` only, never `pull_request_target`, with `contents: read` and no
+persisted checkout credentials; its read-only token is used only for the account lookup. Like every
+check that runs on `pull_request`, a pull request can change the check itself: such a change is a
+change to the rule and is reviewed as one. Its tests run in the `Python mutation tooling` lane with
+every other repository Python suite, and the script is mutation-tested with mutmut under the rules
+of [CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record); the per-mutant
+record is [`MUTATION_DISPOSITIONS_DCO_SIGNOFF.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_DCO_SIGNOFF.md).
+Locally:
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_dco_signoff.py'
+python3 .github/scripts/dco_signoff.py check --base-sha "$(git rev-parse origin/main)" \
+  --head-sha "$(git rev-parse HEAD)" --repository sirixdb/sirix
+```
+
 ## HOT leaf encoding release acceptance
 
 Use the [paired read and allocation gate](../bundles/sirix-benchmarks/scripts/HOT_LEAF_CODEC_GATE.md)

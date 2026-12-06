@@ -2,6 +2,9 @@
 
 What problem does this solve, and what does the caller observe now?
 
+- [ ] Every commit is signed off (`git commit -s`), certifying the [DCO](../DCO)
+      ([how](../CONTRIBUTING.md#sign-your-work)).
+
 ## Spec
 
 Write this before implementation. Map behaviour, invariants and error cases to tests (or
