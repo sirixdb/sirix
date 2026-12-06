@@ -52,6 +52,19 @@
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
     favours accumulation only on a CONV-302 improvement verdict.
+- Narrow the PR mutation lane's domain and widen its REST test scope (decided for PR 1552):
+  - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) removes the mutants of
+    four Kotlin compiler-generated instruction shapes (null-check intrinsics including `!!`, the
+    coroutine state-machine entry, the suspension check and the Unit bridge return), and only
+    those, after the changed-line restriction, into a census of their own. The close of `use` and
+    the unlock of `withLock` stay in the domain.
+  - [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) and
+    [CONV-203](CONV-conventions.md#conv-203--disposition-review-abuse-limits-and-refactoring): a
+    filtered mutant is not reported or judged, an entry matching one is stale and is deleted, and
+    the filter is not a waiver.
+  - [CONV-204](CONV-conventions.md#conv-204--lane-test-associations): a module whose tests need a
+    service from the repository's own fixture is analysed with it running. REST's Keycloak-backed
+    tests are selected, and code reachable only through a Keycloak-protected route is not exempted.
 - Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
   allocation budget in the repository. That requirement owns the shared instrument's measurement
   contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and
