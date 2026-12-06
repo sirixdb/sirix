@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.pitest.mutationtest.engine.Location;
 import org.pitest.mutationtest.engine.MutationDetails;
 import org.pitest.mutationtest.engine.MutationIdentifier;
@@ -68,7 +69,18 @@ public final class RestrictionCensus {
     if (!written.add(mutation.getId())) {
       return;
     }
-    pending.add(render(mutation));
+    pending.add(render(mutation, null));
+  }
+
+  /**
+   * Records one mutant the compiler-generated filter removed, with the name of the shape that
+   * removed it (CONV-205), unless its identity was recorded before.
+   */
+  public synchronized void record(final MutationDetails mutation, final String shape) {
+    if (!written.add(mutation.getId())) {
+      return;
+    }
+    pending.add(render(mutation, shape));
   }
 
   /** Appends every record taken since the last flush. */
@@ -88,7 +100,7 @@ public final class RestrictionCensus {
     pending.clear();
   }
 
-  private static String render(final MutationDetails mutation) {
+  private static String render(final MutationDetails mutation, final @Nullable String shape) {
     final MutationIdentifier id = mutation.getId();
     final Location location = id.getLocation();
     final StringBuilder json = new StringBuilder(256);
@@ -113,9 +125,11 @@ public final class RestrictionCensus {
         .append(",\"sourceFile\":")
         .append(quote(mutation.getFilename()))
         .append(",\"lineNumber\":")
-        .append(mutation.getLineNumber())
-        .append('}');
-    return json.toString();
+        .append(mutation.getLineNumber());
+    if (shape != null) {
+      json.append(",\"shape\":").append(quote(shape));
+    }
+    return json.append('}').toString();
   }
 
   private static String quote(final String value) {
