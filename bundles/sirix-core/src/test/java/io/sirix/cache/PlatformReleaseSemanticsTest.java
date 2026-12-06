@@ -62,7 +62,10 @@ final class PlatformReleaseSemanticsTest {
   private static final long RUN_BYTES = 4L * MIB;
   private static final long PATTERN = 0x5A5A_C3C3_1234_5678L;
   private static final long SMALLEST_SLOT = FrameSlotAllocator.SIZE_CLASSES[0];
-  /** The smallest map granularity {@code mincore} can report one byte per: 4 KiB on every lane. */
+  /**
+   * The smallest map granularity the kernel can report one entry per — one {@code mincore} byte, one
+   * {@code mach_vm_page_range_query} disposition: 4 KiB on every lane.
+   */
   private static final long SMALLEST_MAP_PAGE_BYTES = 4096L;
 
   private final VirtualMemory vm = VirtualMemory.forCurrentPlatform();
