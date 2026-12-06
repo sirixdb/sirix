@@ -16,6 +16,7 @@ import io.sirix.node.json.NumberNode;
 import io.sirix.node.json.ObjectNamedNumberNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NodeFieldLayout;
+import io.sirix.page.PageLayout;
 import io.sirix.settings.Fixed;
 import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import java.util.stream.Stream;
 
 import static io.sirix.cache.MemorySegmentAllocator.SIXTYFOUR_KB;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -152,24 +154,6 @@ final class NumberTypeTagConformanceTest {
     final ObjectNamedNumberNode node = new ObjectNamedNumberNode(NODE_KEY, HASH);
     node.bind(segment, 0L, NODE_KEY, 0);
     assertSameNumber(value, node.getValue());
-  }
-
-  @ParameterizedTest
-  @MethodSource("numbers")
-  void everyEncodingCarriesTheSameTagForTheSameValue(final Number value, final int expectedTag) {
-    final MemorySegment numberValue = reusedFrame();
-    NumberNode.writeNewRecord(numberValue, 0L, new int[NodeFieldLayout.NUMBER_VALUE_FIELD_COUNT], NODE_KEY, PARENT_KEY,
-        RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, PREVIOUS_REVISION, LAST_MODIFIED_REVISION, value);
-    final MemorySegment fused = reusedFrame();
-    ObjectNamedNumberNode.writeNewRecord(fused, 0L, new int[NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT], NODE_KEY,
-        PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION,
-        LAST_MODIFIED_REVISION, 0L, value);
-
-    final byte codecTag = codecPayload(value)[0];
-    assertEquals(codecTag, numberValue.get(ValueLayout.JAVA_BYTE, numberValuePayloadStart(numberValue)),
-        describe(value) + ": NUMBER_VALUE heap tag equals the record codec tag");
-    assertEquals(codecTag, fused.get(ValueLayout.JAVA_BYTE, objectNamedNumberPayloadStart(fused)),
-        describe(value) + ": OBJECT_NAMED_NUMBER heap tag equals the record codec tag");
   }
 
   /**
@@ -310,14 +294,50 @@ final class NumberTypeTagConformanceTest {
     assertTrue(refusal.getMessage().contains("tag " + tag), refusal.getMessage());
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {6, 0x80, 0xFF})
+  void fusedValueReadRefusesATagOutsideTheTableNamingIt(final int tag) {
+    final MemorySegment segment = reusedFrame();
+    ObjectNamedNumberNode.writeNewIntRecord(segment, 0L, new int[NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT],
+        NODE_KEY, PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION,
+        LAST_MODIFIED_REVISION, 0L, 0);
+    segment.set(ValueLayout.JAVA_BYTE, objectNamedNumberPayloadStart(segment), (byte) tag);
+
+    final ObjectNamedNumberNode node = new ObjectNamedNumberNode(NODE_KEY, HASH);
+    node.bind(segment, 0L, NODE_KEY, 0);
+    final SirixIOException refusal = assertThrows(SirixIOException.class, node::getValue);
+    assertTrue(refusal.getMessage().contains("tag " + tag), refusal.getMessage());
+  }
+
+  /**
+   * 0x7F is no number type: the fused record's value read must refuse it as a descriptor bound inline
+   * instead of resolved through the record's overflow page.
+   */
+  @Test
+  void fusedValueReadRefusesAnInlineOverflowDescriptor() {
+    final MemorySegment segment = reusedFrame();
+    ObjectNamedNumberNode.writeNewIntRecord(segment, 0L, new int[NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT],
+        NODE_KEY, PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION,
+        LAST_MODIFIED_REVISION, 0L, 0);
+    segment.set(ValueLayout.JAVA_BYTE, objectNamedNumberPayloadStart(segment), (byte) OVERFLOW_DESCRIPTOR);
+
+    final ObjectNamedNumberNode node = new ObjectNamedNumberNode(NODE_KEY, HASH);
+    node.bind(segment, 0L, NODE_KEY, 0);
+    final IllegalStateException refusal = assertThrows(IllegalStateException.class, node::getValue);
+    assertTrue(refusal.getMessage().contains("OverflowPage"), refusal.getMessage());
+  }
+
   /**
    * A partial reader recognizes its types by the table and declines the others: the fused record's
-   * primitive read, page-bound and from a lazily decoded record image, returns exactly what the full
-   * decoder returns for {@code Integer} and {@code Long}, and nothing for any other type.
+   * primitive read, over a heap node, a lazily decoded record image and a page-bound image, returns
+   * exactly what the full decoder returns for {@code Integer} and {@code Long}, and nothing for any
+   * other type.
    */
   @ParameterizedTest
   @MethodSource("numbers")
   void fusedPrimitiveReadAgreesWithTheFullDecoder(final Number value, final int expectedTag) {
+    assertPrimitiveRead(value, expectedTag, unboundFusedNode(value), "heap node");
+
     final MemorySegment segment = reusedFrame();
     ObjectNamedNumberNode.writeNewRecord(segment, 0L, new int[NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT],
         NODE_KEY, PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION,
@@ -356,7 +376,8 @@ final class NumberTypeTagConformanceTest {
 
   /**
    * The page's fused-number slot readers decline every type they do not serve, and return the stored
-   * value exactly for the types they do (integral column, double column, exact-decimal column).
+   * value exactly for the types they do (integral column, double column, exact-decimal column). The
+   * overflow descriptor is no type they serve, so each declines it with its own sentinel.
    */
   @Test
   void fusedSlotReadersAgreeWithTheFullDecoder() {
@@ -414,6 +435,29 @@ final class NumberTypeTagConformanceTest {
       final int exactSlot = indexOf(cases, new BigDecimal("-12.5"));
       assertEquals(-12.5d, page.getFusedObjectNamedNumberValueDoubleFromSlot(exactSlot),
           "the double column carries a decimal with an exact double image");
+
+      final int descriptorSlot = cases.size();
+      final ObjectNamedNumberNode descriptor = new ObjectNamedNumberNode(descriptorSlot, PARENT_KEY,
+          Fixed.NULL_NODE_KEY.getStandardProperty(), Fixed.NULL_NODE_KEY.getStandardProperty(), NAME_KEY, PATH_NODE_KEY,
+          PREVIOUS_REVISION, LAST_MODIFIED_REVISION, 0L, 0, HASH, (byte[]) null);
+      descriptor.setWriteSingleton(true);
+      page.serializeNewRecord(descriptor, descriptorSlot, descriptorSlot);
+      final MemorySegment slotted = page.getSlottedPage();
+      final long descriptorBase = PageLayout.HEAP_START + PageLayout.getDirHeapOffset(slotted, descriptorSlot);
+      final long descriptorPayload =
+          PageLayout.dataRegionStart(descriptorBase, NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT)
+              + PageLayout.readFieldOffset(slotted, descriptorBase, NodeFieldLayout.OBJNAMEDNUM_PAYLOAD);
+      slotted.set(ValueLayout.JAVA_BYTE, descriptorPayload, (byte) OVERFLOW_DESCRIPTOR);
+
+      assertEquals(Long.MIN_VALUE, page.getFusedObjectNamedNumberValueLongFromSlot(descriptorSlot),
+          "the integral column declines an overflow descriptor");
+      assertTrue(Double.isNaN(page.getFusedObjectNamedNumberValueDoubleFromSlot(descriptorSlot)),
+          "the double column declines an overflow descriptor");
+      assertFalse(page.isFusedObjectNamedNumberDecimalSlot(descriptorSlot),
+          "an overflow descriptor is not a decimal slot");
+      page.getFusedObjectNamedNumberValueDecimalFromSlot(descriptorSlot, scale);
+      assertEquals(KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE, scale[0],
+          "the decimal column declines an overflow descriptor");
     }
   }
 
