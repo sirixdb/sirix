@@ -281,11 +281,13 @@ The nightly tier is the third tier of the protocol, and a scheduled workflow
 runner. It builds `main`, runs a curated set of JMH benchmarks in 20 fresh processes, and records three
 figures per benchmark in the results ledger as a single-arm run of tier `nightly`:
 
-- **CPU time per operation** and **allocation per operation** are judged. A shared machine's
-  neighbours do not move them, or far less than they move elapsed time.
-- **Wall-clock time** is recorded in the same processes and shown on the dashboard, marked as
-  informational and never judged on a hosted runner. It will be judged on a dedicated benchmark
-  machine, a second runner kind with its own conditions.
+- **Allocation per operation** is judged. It does not depend on the CPU model, so its nights are
+  pooled over every CPU class GitHub's runner pool hands out into one series per benchmark.
+- **CPU time per operation** is recorded and shown per CPU class, informational: it differs between
+  classes and, on one class, moved by more than the 2 % bound from night to night.
+- **Wall-clock time** is recorded in the same processes and analysed, but not drawn on a hosted runner.
+  CPU and wall-clock time will be judged on a dedicated benchmark machine, a second runner kind with
+  its own conditions.
 
 The trend rule of [CONV-304](../spec/CONV-conventions.md#conv-304--nightly-trend-tier) is the judge.
 [Apache Otava](https://otava.apache.org/) (E-divisive means over the nights' levels) runs beside it
@@ -299,9 +301,10 @@ third-party request. A confirmed upward change of a judged series opens one issu
 CONV-304 asks `drift` to be answered with. Close it with the cause, never by widening a bound.
 
 Two rules are enforced in code and not by convention. Nothing public is committed, pushed, deployed or
-opened between 04:00 and 17:30 Europe/Berlin on a weekday: the cron places the job in the evening and
-the publishing code refuses inside the window as well. And nothing is published from a fork, a pull
-request or a topic branch. The pieces, the files and how to run them by hand are in
+opened between 04:00 and 17:30 Europe/Berlin on a weekday: GitHub starts the evening cron 5 to 20 hours
+late, so the publishing code refuses inside the window, the run shows the deferral as a warning, and
+later runs merge the deferred night from its artifact and publish it within the day. And nothing is
+published from a fork, a pull request or a topic branch. The pieces, the files and how to run them by hand are in
 [bench/nightly/README.md](../bundles/sirix-query/bench/nightly/README.md).
 
 Machine-specific details — core assignment, load limits, lock paths — belong to the harness

@@ -5,6 +5,8 @@
     nightly_publish.py push-data  --remote URL [--branch nightly-data] --ledger FILE --night YYYY-MM-DD
                                   --canonical OWNER/NAME
     nightly_publish.py push-pages --remote URL [--branch gh-pages]     --site DIR --canonical OWNER/NAME
+    nightly_publish.py gather-pending --ledger FILE --pending DIR
+    nightly_publish.py dispatch-site --repository OWNER/NAME --workflow FILE --ref BRANCH --canonical OWNER/NAME
 
 `nightly-data` holds one file, `ledger.jsonl`: the results ledger of CONV-303, append-only, one
 commit per night, so the history outlives any workflow artifact. `gh-pages` holds the generated
@@ -20,6 +22,17 @@ Publishing is something public, so it is judged here, in the code that does it:
       (CONV-303: a writer MUST only append and MUST NOT rewrite or remove a line);
     * a token is passed to git as an HTTP header for the one command, never stored in a config file.
 
+A night whose publication the window refused is not lost (CONV-304 Window). Its rows stay in the
+ledger file of that run's artifact, and every later run downloads the artifacts of the earlier
+nightly runs and merges what the data branch lacks (`gather-pending`) before it records or
+publishes, so the rows travel on in each later artifact until a run in an open hour publishes them.
+`nightly-publish.yml` does the same in the evening of every day without measuring anything.
+
+`dispatch-site` starts the deployment of the organisation site that serves the dashboard
+(sirix.io/dashboard), right after the Pages branch moved, with the token in the environment variable
+SIRIXDB_IO_DISPATCH_TOKEN. Without that token it says so and does nothing; it is guarded by the
+window like every other public step.
+
 Standard library and the `git` command line tool.
 """
 
@@ -28,16 +41,21 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 
+import bench_ledger  # noqa: E402
 import nightly_window  # noqa: E402
 
 DATA_BRANCH = "nightly-data"
@@ -162,6 +180,113 @@ def push_pages(
         _git(["push", "--quiet", "--force", "origin", f"HEAD:refs/heads/{branch}"], cwd=work, token=token)
 
 
+def _accepted_nights(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Night to run for every nightly run of the rows that has an accepted measurement."""
+    with_values = {row["run"] for row in rows if row["kind"] == "measurement" and row["accepted"]}
+    return {
+        row["night"]: row["run"]
+        for row in rows
+        if row["kind"] == "run" and row["tier"] == "nightly" and row["run"] in with_values
+    }
+
+
+def merge_pending(ledger: Path, pending: Sequence[Path]) -> tuple[list[str], list[str]]:
+    """Append to `ledger` every nightly run that a pending ledger holds and `ledger` lacks.
+
+    A pending ledger is the ledger file of an earlier run's artifact: the data branch as that run
+    pulled it plus what the run recorded. A run is merged whole, in the order of its identifier (its
+    UTC start), and only by appending (CONV-303). A run whose night the ledger already holds with
+    accepted measurements from another run is skipped and named, because two runs of one night make
+    the trend analysis fail (CONV-304). Returns (merged nights, notes on skipped runs).
+    """
+    rows = bench_ledger.read_ledger(ledger) if ledger.is_file() else []
+    known = {row["run"] for row in rows}
+    held = _accepted_nights(rows)
+    candidates: dict[str, list[dict[str, Any]]] = {}
+    for path in pending:
+        for row in bench_ledger.read_ledger(path):
+            if row["run"] not in known:
+                candidates.setdefault(row["run"], []).append(row)
+    merged, skipped = [], []
+    for run in sorted(candidates):
+        run_rows = _unique(candidates[run])
+        heads = [row for row in run_rows if row["kind"] == "run"]
+        if len(heads) != 1 or heads[0]["tier"] != "nightly":
+            skipped.append(f"run {run}: not one nightly run row; left out")
+            continue
+        night = heads[0]["night"]
+        if night in held:
+            skipped.append(f"run {run}: night {night} is already recorded by run {held[night]}; left out")
+            continue
+        bench_ledger.append_rows(ledger, [heads[0], *(row for row in run_rows if row["kind"] != "run")])
+        held.update(_accepted_nights(run_rows))
+        merged.append(night)
+    return merged, skipped
+
+
+def _unique(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows of one run as several artifacts carry it, each identity once, in first-seen order."""
+    seen: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for row in rows:
+        identity = bench_ledger._row_identity(row)  # noqa: SLF001 - one definition of a row's identity
+        if identity in seen and seen[identity] != row:
+            raise PublishError(f"run {row['run']}: two artifacts disagree about one {row['kind']} row")
+        seen.setdefault(identity, row)
+    return list(seen.values())
+
+
+def pending_ledgers(directory: Path) -> list[Path]:
+    """Every ledger file below a directory of downloaded artifacts, in a stable order."""
+    return sorted(directory.rglob(LEDGER_NAME)) if directory.is_dir() else []
+
+
+SITE_TOKEN_ENV = "SIRIXDB_IO_DISPATCH_TOKEN"
+API = "https://api.github.com"
+
+
+def dispatch_site(
+    repository: str,
+    workflow: str,
+    ref: str,
+    *,
+    token: str | None,
+    now: datetime.datetime | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> str:
+    """Start the site's Pages workflow by a workflow_dispatch event; the outcome as a line for the log.
+
+    Without a token nothing is sent and the line says how to provide one; the run does not fail for it.
+    A refused request (an expired token, a missing permission) raises PublishError.
+    """
+    if not token:
+        return (
+            f"::notice title=Site not dispatched::{SITE_TOKEN_ENV} is not set, so {repository} was not asked to "
+            f"deploy; its own schedule will copy the dashboard later. See the nightly README for the token."
+        )
+    _guard(now, f"dispatching {repository}")
+    request = urllib.request.Request(
+        f"{API}/repos/{repository}/actions/workflows/{workflow}/dispatches",
+        data=json.dumps({"ref": ref}).encode("utf-8"),
+        method="POST",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=30) as response:
+            status = response.status
+    except urllib.error.HTTPError as error:
+        raise PublishError(f"dispatching {repository} {workflow} failed: HTTP {error.code} {error.reason}") from error
+    except urllib.error.URLError as error:
+        raise PublishError(f"dispatching {repository} {workflow} failed: {error.reason}") from error
+    if status != 204:
+        raise PublishError(f"dispatching {repository} {workflow} failed: HTTP {status}, expected 204")
+    return f"dispatched {repository} {workflow} on {ref}"
+
+
 def _token(environment: Mapping[str, str]) -> str | None:
     return environment.get("NIGHTLY_PUSH_TOKEN") or None
 
@@ -178,12 +303,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.choices["push-data"].add_argument("--ledger", required=True, type=Path)
     commands.choices["push-data"].add_argument("--night", required=True)
     commands.choices["push-pages"].add_argument("--site", required=True, type=Path)
-    for name in ("push-data", "push-pages"):
+    gather = commands.add_parser("gather-pending")
+    gather.add_argument("--ledger", required=True, type=Path)
+    gather.add_argument("--pending", required=True, type=Path, help="a directory of downloaded nightly artifacts")
+    site = commands.add_parser("dispatch-site")
+    site.add_argument("--repository", required=True, metavar="OWNER/NAME")
+    site.add_argument("--workflow", required=True)
+    site.add_argument("--ref", required=True)
+    site.add_argument("--now", help="ISO 8601 instant with offset, for tests")
+    for name in ("push-data", "push-pages", "dispatch-site"):
         commands.choices[name].add_argument("--canonical", required=True, metavar="OWNER/NAME")
     args = parser.parse_args(argv)
     token = _token(os.environ)
     try:
-        now = datetime.datetime.fromisoformat(args.now) if args.now else None
+        now = datetime.datetime.fromisoformat(args.now) if getattr(args, "now", None) else None
+        if args.command == "gather-pending":
+            merged, skipped = merge_pending(args.ledger, pending_ledgers(args.pending))
+            for note in skipped:
+                print(f"::warning title=Pending run left out::{note}")
+            print(f"merged {len(merged)} pending night(s){': ' + ', '.join(merged) if merged else ''}")
+            return 0
         if args.command != "pull-data":
             allowed, reason = nightly_window.publish_context(os.environ, canonical=args.canonical)
             if not allowed:
@@ -194,10 +333,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "push-data":
             stored = push_data(args.remote, args.branch, args.ledger, args.night, token=token, now=now)
             print(f"ledger pushed to {args.branch}" if stored else "nothing new to store")
-        else:
+        elif args.command == "push-pages":
             push_pages(args.remote, args.branch, args.site, token=token, now=now)
             print(f"dashboard pushed to {args.branch}")
-    except (PublishError, nightly_window.WindowError, ValueError, OSError) as error:
+        else:
+            print(
+                dispatch_site(
+                    args.repository, args.workflow, args.ref, token=os.environ.get(SITE_TOKEN_ENV) or None, now=now
+                )
+            )
+    except (PublishError, bench_ledger.LedgerError, nightly_window.WindowError, ValueError, OSError) as error:
         print(f"nightly_publish.py: {error}", file=sys.stderr)
         return nightly_window.REFUSED if "refused: " in str(error) else 2
     return 0

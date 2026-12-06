@@ -2,6 +2,17 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
+  on a hosted runner the machine-independent metrics, allocation per operation and the engine's work
+  counters, are judged and pooled over every CPU class of the runner pool, computed when the ledger is
+  read and without rewriting a row; CPU time is informational per CPU class and hosted wall-clock time
+  is no longer drawn. A scheduled night is named by the cron firing it belongs to. The Window paragraph
+  no longer asks the schedule to keep a run out of the window, which 5-20 hour start delays make
+  impossible: a deferred night must not be lost, is merged by every later run and tried at least every
+  six hours, a deferral is a warning on the run, and a publish asks the site that serves the dashboard
+  to deploy it. The 14-night trend rule is unchanged.
+
 - Correct the test mapping of [MEM-106](MEM-memory-pool.md#mem-106--platform-release-primitives)
   item (5): the macOS re-charge test also witnesses per page through `mach_vm_page_range_query`
   that the release reached every page of the run and that `MADV_FREE_REUSE` left none reusable, it

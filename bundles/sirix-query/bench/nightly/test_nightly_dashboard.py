@@ -82,20 +82,49 @@ class DashboardTest(AnalysisTestCase):
         self.assertEqual([], balance.stack)
         self.assertIn("<title>SirixDB nightly benchmarks</title>", text)
 
-    def test_every_benchmark_has_a_card_with_a_chart_per_series(self) -> None:
+    def test_every_benchmark_has_a_card_with_a_chart_per_shown_series(self) -> None:
         text = self.page()
         self.assertEqual(2, text.count("<section class='card'"))
-        self.assertEqual(4, text.count("<figure id='s-"))
-        self.assertEqual(4, text.count("<svg viewBox"))
+        # Alpha's CPU time and pooled allocation and Beta's CPU time; a hosted wall clock is not drawn.
+        self.assertEqual(3, text.count("<figure id='s-"))
+        self.assertEqual(3, text.count("<svg viewBox"))
         self.assertIn("CPU time per operation", text)
         self.assertIn("Allocation per operation", text)
-        self.assertIn("Wall-clock time per operation", text)
+        self.assertNotIn("Wall-clock time per operation", text)
 
-    def test_wall_clock_is_marked_informational_and_cpu_is_not(self) -> None:
+    def test_hosted_cpu_time_is_marked_informational_and_allocation_is_judged(self) -> None:
         text = self.page()
-        self.assertEqual(1, text.count("informational, not judged"))
-        self.assertIn("Wall-clock time is informational", text)
-        self.assertEqual(1, text.count('class="chart info"'))
+        self.assertEqual(2, text.count("informational, not judged"))
+        self.assertIn("Only allocation is judged on a hosted runner", text)
+        self.assertEqual(2, text.count('class="chart info"'))
+        allocation = text.index("<strong>Allocation per operation")
+        self.assertNotIn("informational", text[allocation : text.index("</figcaption>", allocation)])
+
+    def test_a_hosted_wall_clock_change_is_neither_drawn_nor_listed(self) -> None:
+        ledger = Ledger(self.environment)
+        ledger.history({("AlphaBenchmark.encode", WALL): stepped(20, 4, 1000.0, 1.2), ("AlphaBenchmark.encode", ALLOC): quiet(24, 64.0)})
+        analysis = nightly_analysis.analyse(ledger.rows, use_otava=False)
+        wall = next(series for series in analysis["series"] if series["metric"] == WALL)
+        self.assertTrue(wall["changes"])  # analysed and kept in analysis.json ...
+        text = nightly_dashboard.render(analysis, repository=None)
+        self.assertNotIn(wall["id"], text)  # ... but not on the page
+        self.assertIn("No change point has been detected in any series.", text)
+        self.assertEqual(1, text.count("<figure id='s-"))
+        # A shown series' change is still listed beside a hidden one.
+        both = Ledger(self.environment)
+        both.history({("AlphaBenchmark.encode", WALL): stepped(20, 4, 1000.0, 1.2), ("AlphaBenchmark.encode", ALLOC): stepped(20, 4, 64.0, 1.25)})
+        text = nightly_dashboard.render(nightly_analysis.analyse(both.rows, use_otava=False), repository=None)
+        self.assertEqual(1, text.count("<td>slower</td>"))
+        self.assertIn("Allocation per operation</span>", text)
+
+    def test_a_dedicated_machine_still_shows_its_wall_clock(self) -> None:
+        ledger = Ledger(self.environment, runner=None)
+        ledger.history({("AlphaBenchmark.encode", WALL): quiet(16, 1000.0)})
+        text = nightly_dashboard.render(nightly_analysis.analyse(ledger.rows, use_otava=False), repository=None)
+        self.assertIn("<strong>Wall-clock time per operation", text)
+        self.assertEqual(["gh-test"], re.findall(r"<h3 class='cpu-class'>([^<]*)</h3>", text))  # judged, so not informational
+        self.assertNotIn("measured on", text)
+        self.assertRegex(text, r"commit [0-9a-f]{12}</title></circle>")
 
     def test_changes_and_releases_are_drawn_where_they_belong(self) -> None:
         text = self.page()
@@ -148,8 +177,8 @@ class DashboardTest(AnalysisTestCase):
     def test_the_summary_counts_judged_series_only(self) -> None:
         text = self.page()
         summary = re.search(r"Judged series on the latest night: (.*?)</p>", text).group(1)
-        # Alpha CPU is in drift, Alpha allocation and Beta CPU are in their window: three judged series.
-        self.assertEqual(3, sum(int(n) for n in re.findall(r"</span> (\d+)", summary)))
+        # On a hosted runner only Alpha's pooled allocation is judged; the CPU series are informational.
+        self.assertEqual(1, sum(int(n) for n in re.findall(r"</span> (\d+)", summary)))
 
     def test_values_are_shown_in_units_that_fit(self) -> None:
         cases = {
@@ -422,19 +451,23 @@ class DashboardDetailTest(AnalysisTestCase):
         order = [text.index(title) for title in ("<strong>CPU time per operation", "<strong>Allocation per operation", "<strong>Wall-clock time per operation")]
         self.assertEqual(sorted(order), order)
 
-    def test_each_cpu_class_is_drawn_under_its_own_heading_and_never_joined(self) -> None:
+    def test_pooled_allocation_comes_first_and_cpu_time_has_a_heading_per_class(self) -> None:
         one = Ledger(self.environment, HOSTED, conditions="class-a")
-        one.history({("AlphaBenchmark.encode", CPU): quiet(16, 1000.0), ("AlphaBenchmark.encode", ALLOC): quiet(16, 64.0)})
+        one.history({("AlphaBenchmark.encode", CPU): quiet(8, 1000.0), ("AlphaBenchmark.encode", ALLOC): quiet(8, 64.0)})
         two = Ledger(self.environment, HOSTED, conditions="class-b", first_run=1000)
-        two.history({("AlphaBenchmark.encode", CPU): quiet(16, 1500.0)})
-        text = nightly_dashboard.render(nightly_analysis.analyse(one.rows + two.rows, use_otava=False), repository=None)
+        for index in range(8, 16):
+            two.night(index, {("AlphaBenchmark.encode", CPU): 1500.0, ("AlphaBenchmark.encode", ALLOC): 64.0})
+        analysis = nightly_analysis.analyse(one.rows + two.rows, use_otava=False)
+        text = nightly_dashboard.render(analysis, repository=None)
         self.assertEqual(1, text.count("<section class='card'"))
-        self.assertEqual(3, text.count("<figure id='s-"))
-        self.assertEqual(2, text.count("<h3 class='cpu-class'>"))
-        a, b = text.index("<h3 class='cpu-class'>class-a"), text.index("<h3 class='cpu-class'>class-b")
-        self.assertLess(a, text.index("<strong>Allocation per operation"))
-        self.assertLess(text.index("<strong>Allocation per operation"), b)
-        self.assertEqual(text.count("<svg viewBox"), 3)  # one polyline per series: no chart holds two classes
+        self.assertEqual(3, text.count("<figure id='s-"))  # one allocation chart for both classes, two CPU charts
+        headings = re.findall(r"<h3 class='cpu-class'>([^<]*)</h3>", text)
+        self.assertEqual(["all CPU classes, pooled", "class-a (informational)", "class-b (informational)"], headings)
+        self.assertLess(text.index("<strong>Allocation per operation"), text.index("<strong>CPU time per operation"))
+        pooled = next(series for series in analysis["series"] if series["pooled"])
+        self.assertEqual(16, len(pooled["nights"]))
+        self.assertEqual(16, text.count("measured on class-"))  # every pooled night names its CPU class
+        self.assertEqual(text.count("<svg viewBox"), 3)  # no CPU chart holds two classes
         balance = Balance()
         balance.feed(text)
         self.assertEqual([], balance.problems)

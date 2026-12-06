@@ -3,9 +3,11 @@
 
 One page, no script and no request to any other host: the charts are inline SVG drawn here, the
 style is inline, the only links are to this repository's commits and tags. Per benchmark it shows
-the judged series, CPU time and allocation, and the wall-clock series marked as informational
-(a hosted runner's neighbours move wall-clock time, so it is never judged there). Every chart
-carries the change points of both detectors and the releases (git tags) that fall in its range.
+first the judged series, allocation per operation pooled over every CPU class of the hosted pool
+(CONV-304), and then CPU time per operation, one chart per CPU class, marked informational. The
+wall-clock series of a hosted runner are analysed but not drawn: a shared runner's neighbours move
+them, and CPU time already shows the same. On a dedicated machine every series is judged and drawn.
+Every chart carries the change points of both detectors and the releases (git tags) in its range.
 
     nightly_dashboard.py --analysis analysis.json --out DIR [--repository OWNER/NAME]
 
@@ -86,6 +88,15 @@ footer{margin-top:36px;color:var(--muted);font-size:13px}
 
 def _date(night: str) -> datetime.date:
     return datetime.date.fromisoformat(night)
+
+
+def is_shown(series: Mapping[str, Any]) -> bool:
+    """Every series except a hosted runner's wall clock, which the page leaves out (CONV-304)."""
+    return not (
+        series["runner"] == "hosted"
+        and series["metric"] != "cpu_ns_per_op"
+        and not bench_trend.is_machine_independent(series["metric"])
+    )
 
 
 def title_of(metric: str) -> str:
@@ -176,9 +187,10 @@ def chart_svg(series: Mapping[str, Any], releases: Sequence[Mapping[str, str]], 
         klass = STATE_CLASS.get(entry["state"], "")
         radius = 3.6 if klass else 2.4
         klass = f"dot {klass}".strip()
+        where = f", measured on {entry['conditions']}" if series.get("pooled") and entry.get("conditions") else ""
         tip = (
             f"{entry['night']}: {format_value(entry['level'], series['unit'])} "
-            f"(median of {entry['processes']}), {entry['state']}, commit {entry['commit'][:12]}"
+            f"(median of {entry['processes']}), {entry['state']}, commit {entry['commit'][:12]}{where}"
         )
         out.append(
             f'<circle class="{klass}" cx="{x_of(day):.1f}" cy="{y_of(entry["level"]):.1f}" r="{radius}">'
@@ -212,6 +224,8 @@ def _range_link(repository: str | None, change: Mapping[str, Any]) -> str:
 def _changes_table(analysis: Mapping[str, Any], repository: str | None, labels: Mapping[Any, str]) -> str:
     rows = []
     for series in analysis["series"]:
+        if not is_shown(series):
+            continue
         for change in series["changes"]:
             rows.append((change["night"], series, change))
     if not rows:
@@ -272,9 +286,9 @@ def _lead(analysis: Mapping[str, Any], repository: str | None) -> str:
     rule = html.escape(f"https://github.com/{repository}/blob/main/spec/CONV-conventions.md#conv-304--nightly-trend-tier")
     otava = " with Apache Otava as a second opinion" if analysis["otava"] else ""
     return (
-        f"<p class='lead'>Latest night: <strong>{latest}</strong>. CPU time and allocation per operation, recorded "
-        f"every night in fresh processes on a GitHub-hosted runner and judged by the nightly trend rule "
-        f"(<a href='{rule}'>CONV-304</a>){otava}.</p>"
+        f"<p class='lead'>Latest night: <strong>{latest}</strong>. Allocation and CPU time per operation, recorded "
+        f"every night in fresh processes on a GitHub-hosted runner. Allocation is judged by the nightly trend rule "
+        f"(<a href='{rule}'>CONV-304</a>){otava}, pooled over every CPU class the runner pool hands out.</p>"
     )
 
 
@@ -283,7 +297,8 @@ def render(analysis: Mapping[str, Any], *, repository: str | None = None, genera
     labels = nightly_analysis.series_labels(analysis["series"])
     groups: dict[str, list[Mapping[str, Any]]] = {}
     for series in analysis["series"]:
-        groups.setdefault(nightly_analysis.full_name(series), []).append(series)
+        if is_shown(series):
+            groups.setdefault(nightly_analysis.full_name(series), []).append(series)
     stamp = generated or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     page = [
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
@@ -292,9 +307,11 @@ def render(analysis: Mapping[str, Any], *, repository: str | None = None, genera
         f"<style>{STYLE}</style></head><body><main>",
         "<h1>SirixDB nightly benchmarks</h1>",
         _lead(analysis, repository),
-        "<div class='banner'><strong>Wall-clock time is informational.</strong> A shared runner's neighbours move "
-        "elapsed time, so wall-clock series are drawn dashed and grey, are never judged and never open an issue. "
-        "CPU time and allocation are judged. Wall-clock time will be judged on a dedicated benchmark machine.</div>",
+        "<div class='banner'><strong>Only allocation is judged on a hosted runner.</strong> Allocation does not "
+        "depend on the CPU model, so its nights are pooled over every CPU class into one series per benchmark. "
+        "CPU time differs between CPU classes and moves with a shared runner's neighbours by more than the 2% "
+        "bound night to night: it is drawn per CPU class, dashed and grey, never judged and never opens an issue. "
+        "Wall-clock time is not shown here; it will be judged on a dedicated benchmark machine.</div>",
         _summary(analysis),
         "<div class='legend'>"
         "<span><i style='border-color:var(--drift)'></i>CONV-304 change (the judge)</span>"
@@ -310,6 +327,7 @@ def render(analysis: Mapping[str, Any], *, repository: str | None = None, genera
         members = sorted(
             groups[name],
             key=lambda item: (
+                not item.get("pooled", False),  # the pooled, judged series first
                 item["conditions"],
                 JUDGED_ORDER.index(item["metric"]) if item["metric"] in JUDGED_ORDER else len(JUDGED_ORDER),
                 item["id"],
@@ -324,11 +342,17 @@ def render(analysis: Mapping[str, Any], *, repository: str | None = None, genera
         shown_class = None
         for series in members:
             if series["conditions"] != shown_class:
-                # CONV-303: each CPU class is a series of its own; its charts sit under its own heading.
+                # A pooled series spans every CPU class; any other series is one CPU class (CONV-303) or one
+                # dedicated condition, and its charts sit under that heading.
                 if shown_class is not None:
                     page.append("</div>")
                 shown_class = series["conditions"]
-                page.append(f"<h3 class='cpu-class'>{html.escape(shown_class)}</h3><div class='charts'>")
+                heading = (
+                    "all CPU classes, pooled"
+                    if series.get("pooled")
+                    else f"{shown_class}{' (informational)' if series['informational'] else ''}"
+                )
+                page.append(f"<h3 class='cpu-class'>{html.escape(heading)}</h3><div class='charts'>")
             latest = series["nights"][-1] if series["nights"] else None
             title = title_of(series["metric"])
             tag = " <span class='pill'>informational, not judged</span>" if series["informational"] else ""

@@ -350,7 +350,7 @@ fresh-process equality; the measured sub-byte residual is recorded in the
 - **Code:** [bench_ledger.py](../bundles/sirix-query/bench/common/bench_ledger.py) `capture_environment`, `fingerprint_fields`, `fingerprint`, `parse_runner`, `class_conditions_id`, `parse_conditions`, `validate_row`, `append_rows`, `begin`, `record`, `commit`, `jmh_rows`; `bench_run_begin` in [bench-common.sh](../bundles/sirix-query/bench/common/bench-common.sh); [cold-rounds.sh](../bundles/sirix-query/bench/clickbench/cold-rounds.sh); [run-benchmark.sh](../bundles/sirix-query/bench/jsonbench/run-benchmark.sh); [CONDITIONS.md](../docs/bench/CONDITIONS.md).
 - **Verified by:** [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py) `EnvironmentCaptureTest`, `CaptureDetailTest`, `RuntimeVersionTest`, `FingerprintTest`, `RunnerTest`, `CpuLegTest`, `ConditionsRecordTest`, `ConditionsDetailTest`, `RowSchemaTest`, `RowDetailTest`, `LedgerFileTest`, `LedgerFileDetailTest`, `RunDirectoryTest`, `ImporterTest`, `ImporterDetailTest`, `CommandLineTest`, `CommandLineDetailTest`; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py) `JsonBenchKitTest`, `ClickBenchColdRoundsTest`.
 - **Evidence class:** code+test (local execution, historical mutation results and pending remeasurement recorded in [MUTATION_DISPOSITIONS.md](../bundles/sirix-query/bench/common/MUTATION_DISPOSITIONS.md); the `Benchmark protocol tooling` CI job arrives with the same change and has not reported for this baseline)
-- **Gap/note:** The ClickBench cold rounds and the JSONBench runner record by themselves; the JMH module and the bitemporal kit do not, and their drivers call `bench_ledger.py`. The capture reads Linux sources; on another system each probe is recorded as unavailable. A kit does not know the runtime of an arm it launches through Gradle or of an ahead-of-time image and records it as unavailable unless the driver states it. The evidence a `continues` entry names is judged in review, not by the tool. The ledger of a dedicated measuring machine is local to it and is not committed; a pull request cites the rows it relies on. The nightly tier's ledger (CONV-304) is the one exception: the scheduled workflow appends to `ledger.jsonl` on the `nightly-data` branch, one commit per night, so that its history outlives any workflow artifact; no one else writes to that branch. A hosted runner cannot be found in the conditions record before it has run once: the first night on a new class of runner (a new CPU model, a new runner label) starts that class's own baseline by the automatic class rule below, and no maintainer edit is needed for it; only an incomplete fingerprint is refused.
+- **Gap/note:** The ClickBench cold rounds and the JSONBench runner record by themselves; the JMH module and the bitemporal kit do not, and their drivers call `bench_ledger.py`. The capture reads Linux sources; on another system each probe is recorded as unavailable. A kit does not know the runtime of an arm it launches through Gradle or of an ahead-of-time image and records it as unavailable unless the driver states it. The evidence a `continues` entry names is judged in review, not by the tool. The ledger of a dedicated measuring machine is local to it and is not committed; a pull request cites the rows it relies on. The nightly tier's ledger (CONV-304) is the one exception: the nightly workflows append to `ledger.jsonl` on the `nightly-data` branch, so that its history outlives any workflow artifact; no one else writes to that branch. A hosted runner cannot be found in the conditions record before it has run once: the first night on a new class of runner (a new CPU model, a new runner label) starts that class's own baseline by the automatic class rule below, and no maintainer edit is needed for it; only an incomplete fingerprint is refused.
 
 **Ledger.** Every timed run under the benchmark protocol — a per-change gate, a control such as an
 A/A run, a nightly run — MUST append its rows to the results ledger, the file `SIRIX_BENCH_LEDGER`
@@ -459,7 +459,8 @@ the ledger MUST find the latest entry containing its fingerprint and record that
 naming the fingerprint and the fields that differ from the
 previous run in the ledger, except for a hosted runner as the next paragraph says. Rows that carry
 different conditions ids MUST NOT be compared with each other, in a trend window or in a learned
-threshold.
+threshold, with one exception: the machine-independent metrics of hosted runs, which CONV-304 pools
+over the CPU classes of one runner pool.
 
 **Automatic class baseline.** A hosted runner's *CPU class* is its fingerprint: provider, label,
 architecture, CPU model, logical CPU count and memory in whole GiB. A run whose `runner` is
@@ -475,10 +476,14 @@ is the id the run derived and whose Fingerprint row holds the fingerprint: it na
 condition and keeps the series. An entry that holds the fingerprint under another id starts a new
 condition under that id, and nothing recorded under the derived id is compared with it. The
 existing entries stay valid and win over a derived id. The rule gives no run the right to compare
-with another class: a night is judged only against earlier nights of the same conditions id
-(CONV-304), with Apache Otava's change points computed per series and so per class, and a
-change of CPU class on a day is a new series that has no history, not a change in an old one.
-A class has no judged state until it has the recorded nights CONV-304 requires. A run still
+a time with another class: a CPU-time or wall-clock figure is compared only with earlier nights of the
+same conditions id (CONV-304), with Apache Otava's change points computed per series and so per class,
+and a change of CPU class on a day is a new series of those metrics that has no history, not a change
+in an old one. A machine-independent metric (CONV-304: allocation per operation and the engine's work
+counters) does not depend on the CPU model; its hosted series is pooled over every class of the runner
+pool and keeps its history when GitHub hands out another class. The pooling is computed when the
+ledger is read; a recorded row keeps the conditions id it was written with and is never rewritten.
+A class has no state of its own for a time until it has the recorded nights CONV-304 requires. A run still
 MUST refuse to start when its `runner` is `dedicated` or absent, or when a field of the hosted
 class is unavailable (a CPU model that could not be read, a logical CPU count of zero, a memory
 size that is not a number): a class built from an incomplete fingerprint would merge unlike
@@ -489,23 +494,32 @@ machines.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [bench_trend.py](../bundles/sirix-query/bench/common/bench_trend.py) `nightly_series`, `state_of`, `is_informational`, `report`; the nightly recorder and publisher in [bench/nightly](../bundles/sirix-query/bench/nightly/README.md): `nightly_run.py` `run_night`, `nightly_analysis.py` `analyse`, `actionable`, `series_labels`, `nightly_window.py` `verdict`, `publish_context`, `nightly_publish.py`, `nightly_issues.py` `open_issues`, `nightly_dashboard.py`; the workflow [nightly-bench.yml](../.github/workflows/nightly-bench.yml); [DEVELOPMENT.md](../docs/DEVELOPMENT.md#the-nightly-tier).
-- **Verified by:** [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py) `QuartileTest`, `StateTest`, `SeriesTest`, `ReportTest`, `ZeroLevelTest`, `HostedRunnerTest`; in [bench/nightly](../bundles/sirix-query/bench/nightly): `test_nightly_run.py`, `test_nightly_analysis.py` (`CpuClassTest`, `LabelTest`), `test_nightly_window.py` (including the workflow's cron against the window on every day of three years), `test_nightly_publish.py`, `test_nightly_issues.py`, `test_nightly_dashboard.py` (including `DashboardLabelTest` for label and anchor compatibility).
+- **Code:** [bench_trend.py](../bundles/sirix-query/bench/common/bench_trend.py) `nightly_series`, `series_conditions`, `is_machine_independent`, `is_pooled`, `state_of`, `is_informational`, `report`; the nightly recorder and publisher in [bench/nightly](../bundles/sirix-query/bench/nightly/README.md): `nightly_run.py` `run_night`, `nightly_analysis.py` `analyse`, `actionable`, `series_labels`, `nightly_window.py` `verdict`, `scheduled_night`, `publish_context`, `nightly_publish.py` `merge_pending`, `dispatch_site`, `download-pending.sh`, `nightly_issues.py` `open_issues`, `nightly_dashboard.py` `is_shown`; the workflows [nightly-bench.yml](../.github/workflows/nightly-bench.yml) and [nightly-publish.yml](../.github/workflows/nightly-publish.yml); [DEVELOPMENT.md](../docs/DEVELOPMENT.md#the-nightly-tier).
+- **Verified by:** [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py) `QuartileTest`, `StateTest`, `SeriesTest`, `ReportTest`, `ZeroLevelTest`, `HostedRunnerTest`, `PooledSeriesTest` (on the recorded ledger of 2026-12-06); in [bench/nightly](../bundles/sirix-query/bench/nightly): `test_nightly_run.py`, `test_nightly_analysis.py` (`CpuClassTest`, `ChangeTest`, `LabelTest`), `test_nightly_window.py` (`NightTest`; `WorkflowScheduleTest`, the publication path against the window on every day of three years with every start delay up to 20 hours), `test_nightly_publish.py` (`PendingNightTest` on the recorded artifacts of the two deferred nights, `SiteDispatchTest`), `test_nightly_issues.py`, `test_nightly_dashboard.py` (including `DashboardLabelTest` for label and anchor compatibility).
 - **Evidence class:** code+test (local execution on constructed histories, historical mutation results and pending remeasurement recorded in [MUTATION_DISPOSITIONS.md](../bundles/sirix-query/bench/common/MUTATION_DISPOSITIONS.md); the `Benchmark protocol tooling` CI job arrives with the same change and has not reported for this baseline)
-- **Gap/note:** A scheduled workflow now runs the nightly on GitHub-hosted runners (stage 1): CPU time and allocation per operation of a curated JMH set, judged here; wall-clock time recorded as information. No night had been recorded when this text was written, so the constants below have not met real nightly data; they are to be re-examined, in a change of their own, once the first window of nights exists. Wall-clock time on a dedicated benchmark machine (stage 2) is not scheduled by this requirement: it will be a second runner kind and its own conditions. Apache Otava runs beside the rule and is advisory; adopting it as the judge needs a decision recorded here and is not made. The workflow has not yet run on `main`, so the CPU-time noise of a hosted runner against the 2% bound is unmeasured. Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class (CONV-303), not by its kernel or image. Decided by the maintainer on 2026-11-28: each CPU class of the hosted pool is a series of its own (CONV-303 automatic class baseline); the dashboard draws the classes separately and never joins them.
+- **Gap/note:** A scheduled workflow now runs the nightly on GitHub-hosted runners (stage 1): CPU time and allocation per operation of a curated JMH set, judged here; wall-clock time recorded as information. No night had been recorded when this text was written, so the constants below have not met real nightly data; they are to be re-examined, in a change of their own, once the first window of nights exists. Wall-clock time on a dedicated benchmark machine (stage 2) is not scheduled by this requirement: it will be a second runner kind and its own conditions. Apache Otava runs beside the rule and is advisory; adopting it as the judge needs a decision recorded here and is not made. The workflow has not yet run on `main`, so the CPU-time noise of a hosted runner against the 2% bound is unmeasured. Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class (CONV-303), not by its kernel or image. Decided by the maintainer on 2026-11-28: each CPU class of the hosted pool is a series of its own (CONV-303 automatic class baseline); the dashboard draws the classes separately and never joins them. Decided by the maintainer on 2026-12-06, superseding the 2026-11-28 decision for allocation: the first nights (2026-11-28 to 2026-12-06) drew three CPU classes in six published nights, so no per-class series could reach its window for weeks, and on one CPU model (AMD EPYC 7763, three nights) the night-to-night spread of CPU time was 0.5-20 % (median 2.5 %, 12 of 24 series above 2 %) and about that of wall-clock time; allocation was identical on all three classes (spread at most 2 % for 18 of 22 series over all six nights). On a hosted runner the machine-independent metrics are therefore judged, pooled over the CPU classes, and CPU time is informational per class; hosted wall-clock time is no longer drawn. GitHub starts the scheduled run 5 to 20 hours late (observed 2026-11-28 to 2026-12-06), so the schedule cannot keep a run out of the window; the Window paragraph keeps the guard in code and requires that a deferred night is not lost. Two nights, 2026-11-30 and 2026-12-01, were deferred and are recovered from their artifacts by the same mechanism while those artifacts last (until 2026-12-30). The engine's work counters are named here as machine-independent but no nightly records one yet.
 
 **Run.** A nightly run measures one arm, `head`: the default branch's build at that night's commit,
 with at least 20 accepted fresh processes for every benchmark, under the machine rules of the
 benchmark protocol. It records tier `nightly` and its `night` in the ledger (CONV-303).
 
 A nightly run on a hosted runner (CONV-303 `runner`) cannot have the quiet machine those rules ask
-for, and records it: its judged figures are those a neighbour does not move, the process CPU time
-per operation (`cpu_ns_per_op`) and the allocation per operation measured as CONV-302 defines it.
-Its wall-clock figures are recorded beside them and are informational. One night is one run: a
-second run with accepted measurements for the same night is refused before it measures.
+for, and records it: its judged figures are the *machine-independent* ones, which neither a neighbour
+nor the CPU model moves: the allocation per operation measured as CONV-302 defines it
+(`alloc_bytes_per_op`) and every engine work counter recorded per operation (a metric named
+`work_<counter>_per_op`). The process CPU time per operation (`cpu_ns_per_op`) and the wall-clock time
+are recorded beside them and are informational. One night is one run: a second run with accepted
+measurements for the same night is refused before it measures. A scheduled run's night is the UTC
+date after the cron firing it belongs to, however late the run starts, so that a run that starts many
+hours late and the next firing's run never claim one night; a manually dispatched run's night is the
+UTC date it starts on.
 
 **Series and level.** A series is the set of accepted measurements that share conditions id, kit,
-benchmark, params, metric, binary kind, runtime and runner kind. A night's level *L* in a series is the median
+benchmark, params, metric, binary kind, runtime and runner kind. For a machine-independent metric of a
+hosted run the conditions id in this key is the runner pool's, `pooled-<provider>-<label>` (lowercased,
+every run of other characters one hyphen, as CONV-303 names a class), so the series holds the nights of
+every CPU class of that pool; the run's own conditions id stays in the ledger and is shown per night.
+A night's level *L* in a series is the median
 of that night's accepted values. A night with fewer than 20 of them is not a recorded night of that
 series, and two runs with accepted measurements for one night and series MUST make the analysis
 fail, naming both.
@@ -529,8 +543,11 @@ next night repeats it.
 
 **Report.** For every series whose state is not `steady` the report MUST give the state, *D* and
 *Φ* in percent, the night's commit and, for `drift` and `faster`, the night and commit before the
-first night of the unbroken run of exceeding nights. A wall-clock series of a hosted runner is analysed and listed like the others and marked
-informational; it MUST NOT make the report alarm or open an issue. The tier MUST NOT pass or fail a change.
+first night of the unbroken run of exceeding nights. A CPU-time or wall-clock series of a hosted
+runner is analysed per CPU class and listed like the others and marked informational; it MUST NOT make
+the report alarm or open an issue. The dashboard MUST show a hosted runner's judged series first, one
+per benchmark and metric over all CPU classes, then its CPU time per CPU class marked informational, and
+MUST NOT draw a hosted wall-clock series; `analysis.json` keeps every series. The tier MUST NOT pass or fail a change.
 The default report date MUST be the latest `night` of a nightly run row, selected before filtering
 usable measurements. If the requested or default night has no recorded series, the report MUST
 name that night and exit with error status 2 rather than select an earlier night. A series with
@@ -568,10 +585,16 @@ keep their existing title and body format:
   in `analysis.json`.
 
 **Window.** Nothing public MUST be committed, pushed, deployed or opened by the nightly tier between
-04:00 and 17:30 Europe/Berlin on Monday to Friday, local time, whatever the offset from UTC. The
-schedule MUST place the whole job, with the latest start GitHub may allow, outside that window on
-every day, and the code that pushes or opens MUST itself refuse inside it, and when it could not
-finish before it opens; the schedule alone does not satisfy this paragraph.
+04:00 and 17:30 Europe/Berlin on Monday to Friday, local time, whatever the offset from UTC. GitHub
+may start a scheduled run many hours late (5 to 20 hours have been observed), so the schedule cannot
+keep a run out of that window: the code that pushes, deploys or opens MUST itself refuse inside it,
+and when it could not finish before it opens. A night whose publication is refused MUST NOT be lost:
+its rows MUST be kept where the next run finds them, every later run MUST merge them into the ledger
+it records into and publishes, by appending whole runs only, and a run MUST try to publish them at
+least every six hours, so that whatever delay GitHub adds some try falls outside the window. A refused
+publication MUST be shown on the run as a warning that names the deferral, not as a plain success.
+After the dashboard is published, the run MUST ask the site that serves it to deploy it; without the
+credential for that it MUST say so and MUST NOT fail.
 
 ### CONV-305 — Nightly benchmark set and the document-read benchmark
 
@@ -987,7 +1010,7 @@ and a weekly/RC crash lane are required follow-up work, not completed by Markdow
 | CONV-301 | LifecycleWorkBudgetTest and LifecycleLockAllocationBudgetTest locally verify the lifecycle refinement. **Planned:** Budget inventory reconciliation against executable work-counter assertions; execute the six mapped suites and the Work budgets block for affected product changes. | proposed |
 | CONV-302 | [test_timed_gate.py](../bundles/sirix-query/bench/common/test_timed_gate.py): pinned thresholds, scale invariance, the 2026-11-23 A/A control, shifted arms, the stop rule, allocation and the error cases; [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): allocation legs refused unless measured with escape analysis off, the Graal JIT disabled (HotSpot C2), a non-collecting collector and a fixed batch, and their figure per operation; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py) `ClickBenchColdRoundsTest`. | partial |
 | CONV-303 | [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): capture, fingerprint, hosted runner class (`RunnerTest`), CPU leg (`CpuLegTest`), conditions record, row schema, append-only file, run directory, importers; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py). | partial |
-| CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series; [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule, publisher, issues, dashboard. | partial |
+| CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series, hosted allocation pooled over CPU classes (on the recorded ledger); [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule with start delays up to 20 hours, night naming, deferred nights merged from recorded artifacts, site dispatch, publisher, issues, dashboard. | partial |
 | CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the document-read benchmark's setup checks; a smoke run of each added entry, recorded in its pull request. | partial |
 | CONV-306 | [Exact-zero allocation budget evidence mapping](#conv-306--exact-zero-allocation-budgets), and the inventory of suites measured on that instrument. | enforced |
 | CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
