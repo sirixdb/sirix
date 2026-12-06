@@ -217,20 +217,24 @@ public final class ColumnarPageExtractor {
    *
    * <p>
    * Handles NUMBER_VALUE (kindId=28) and fused OBJECT_NAMED_NUMBER (kindId=49). The number payload
-   * format is: {@code [numberType:1][numberData:variable]}. For the hot path, only Double, Float,
-   * Integer, and Long types are decoded. BigInteger and BigDecimal are skipped (they'd require
-   * allocation).
+   * format is: {@code [numberType:1][numberData:variable]}, with the tag from the one table of
+   * {@link NumberTypeTag} (FMT-219). For the hot path, only Double, Float, Integer, and Long types
+   * are decoded. BigInteger and BigDecimal are skipped (they'd require allocation). The overflow
+   * descriptor of a fused record is a null row, because this page-local scan cannot read the same-key
+   * overflow page; every other tag outside the table is refused.
    * </p>
    *
    * @param kvlPage the page to extract from
    * @param nodeKeys output: absolute node keys
    * @param parentKeys output: delta-decoded parent keys
    * @param numValues output: numeric values decoded as doubles
-   * @param numNulls output: true if value could not be decoded (BigInteger/BigDecimal)
+   * @param numNulls output: true where no value was decoded - a BigInteger or BigDecimal payload, or
+   *        a fused record whose number lives in its overflow page
    * @param deweyOffs output: absolute byte offset of DeweyID (or -1)
    * @param deweyLens output: byte length of DeweyID (or 0)
    * @param writePos starting index in output arrays
    * @return new write position (writePos + number of extracted rows)
+   * @throws io.sirix.exception.SirixIOException if a payload carries a tag outside the FMT-219 table
    */
   public int extractNumbersFromPage(final KeyValueLeafPage kvlPage, final long[] nodeKeys, final long[] parentKeys,
       final double[] numValues, final boolean[] numNulls, final int[] deweyOffs, final int[] deweyLens, int writePos) {
