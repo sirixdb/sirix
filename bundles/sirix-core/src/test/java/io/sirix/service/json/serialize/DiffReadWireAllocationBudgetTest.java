@@ -12,7 +12,10 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** REST-303/305/309: a diff value has the plain read's JSON escaping, without per-value scratch. */
+/**
+ * REST-309: repeated diff value output allocates no per-value writer scratch. {@link DiffReadWireTest}
+ * owns the lexical escaping oracle.
+ */
 @Isolated
 final class DiffReadWireAllocationBudgetTest {
   private static final String[] VALUES =

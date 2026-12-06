@@ -3,7 +3,10 @@ package io.sirix.service.json.serialize;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,7 @@ import java.util.Map;
 import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 /**
  * REST-303/305/307: inherited insertions and ghosts preserve every JSON kind at either scoped
@@ -68,6 +72,48 @@ final class CoreDiffReadPayloadTest extends CoreDiffReadFixture {
           assertFields(meta(records.get(0)), "oldName", "oldName");
         }
       }
+    }
+  }
+
+  /**
+   * REST-302 clause 4 and JAPI-301 rest on one node key never carrying two kinds, which is why
+   * every old-side read may use the old revision's kind. A revert rewinds the document, so this
+   * pins that a value of another kind still receives a fresh key, and that the replacement the two
+   * endpoints then show reports its old side from the old revision.
+   */
+  @Test
+  void aRevertIssuesAFreshKeyForAnotherKindAndTheReplacementKeepsItsOldSide() throws Exception {
+    for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
+      final String resource = "revertKind" + hash.name();
+      final long[] member = new long[2];
+      history(resource, hash, true, "{}", writer -> {
+        at(writer);
+        writer.insertObjectRecordAsFirstChild("a", new NumberValue(1));
+        writer.commit();
+        member[0] = at(writer, 0);
+        writer.revertTo(1);
+        writer.commit();
+        at(writer);
+        writer.insertObjectRecordAsFirstChild("a", new StringValue("x"));
+        writer.commit();
+        member[1] = at(writer, 0);
+      });
+      assertNotEquals(member[0], member[1], resource + ": a kind change must not reuse the old key (JAPI-301)");
+      final JsonObject response = read(resource, 2, 4, new CoreDiffRead.Request()).result().json();
+      assertFields(diff(response), "totalChanges", 1, "totalChangeCounts", counts(0, 0, 0, 1));
+      final List<JsonObject> records = children(response);
+      assertEquals(List.of(member[0], member[1]), keys(records), resource);
+      assertEquals(List.of("replaced-old", "replaced-new"), changes(records), resource);
+      final JsonObject ghost = records.get(0);
+      assertFields(ghost, "key", "a");
+      assertEquals(new JsonPrimitive(1), ghost.get("value"), resource);
+      assertFields(meta(ghost), "type", "OBJECT_NAMED_NUMBER", "oldValue", new JsonPrimitive(1), "replacedBy",
+          member[1], "oldSize", subtreeSize(resource, 2, member[0]));
+      final JsonObject replacement = records.get(1);
+      assertFields(replacement, "key", "a");
+      assertEquals(new JsonPrimitive("x"), replacement.get("value"), resource);
+      assertFields(meta(replacement), "type", "OBJECT_NAMED_STRING", "oldType", "OBJECT_NAMED_NUMBER", "oldValue",
+          new JsonPrimitive(1), "replaces", member[0]);
     }
   }
 

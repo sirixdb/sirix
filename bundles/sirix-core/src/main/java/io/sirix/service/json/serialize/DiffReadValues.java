@@ -15,14 +15,15 @@ import java.util.Objects;
 final class DiffReadValues {
   private final long[] integers = new long[2];
 
-  boolean changed(final NodeKind kind, final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader) {
-    if (kind != newReader.getKind()) {
+  boolean changed(final NodeKind oldKind, final JsonNodeReadOnlyTrx oldReader,
+      final JsonNodeReadOnlyTrx newReader) {
+    if (oldKind != newReader.getKind()) {
       return true;
     }
-    if (kind.isFusedAnyNamed() && !Arrays.equals(oldReader.getNameBytes(), newReader.getNameBytes())) {
+    if (oldKind.isFusedAnyNamed() && !Arrays.equals(oldReader.getNameBytes(), newReader.getNameBytes())) {
       return true;
     }
-    return switch (kind) {
+    return switch (oldKind) {
       case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> numberChanged(oldReader, newReader);
       case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> oldReader.getBooleanValue() != newReader.getBooleanValue();
       case STRING_VALUE, OBJECT_NAMED_STRING -> !Arrays.equals(oldReader.getValueBytes(), newReader.getValueBytes());

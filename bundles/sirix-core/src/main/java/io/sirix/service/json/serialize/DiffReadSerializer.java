@@ -228,14 +228,15 @@ public final class DiffReadSerializer {
     switch (change) {
       case UPDATED -> {
         position(oldReader, key);
-        writer.field("oldType", oldReader.getKind().name());
-        if (kind.isFusedAnyNamed()) {
+        final NodeKind updatedOldKind = oldReader.getKind();
+        writer.field("oldType", updatedOldKind.name());
+        if (updatedOldKind.isFusedAnyNamed()) {
           writer.name("oldName");
           writer.string(oldReader.getNameBytes());
         }
-        if (!DiffReadTree.container(kind)) {
+        if (!DiffReadTree.container(updatedOldKind)) {
           writer.name("oldValue");
-          value(oldReader, kind);
+          value(oldReader, updatedOldKind);
         }
       }
       case DELETED, REPLACED_OLD -> {

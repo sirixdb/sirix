@@ -192,17 +192,18 @@ final class DiffReadTree {
     long previousChildren = 0;
     if (retained) {
       position(oldReader, key);
+      final NodeKind oldKind = oldReader.getKind();
       previousChildren = childCount(oldReader, kind);
       set(row, OLD_CHILD_COUNT, previousChildren);
       set(row, AGGREGATED_CHILDREN, childCount == 0 && previousChildren == 0
           ? 0
           : 1);
       if (withCounts) {
-        set(row, OLD_SIZE, container(kind)
+        set(row, OLD_SIZE, container(oldKind)
             ? oldReader.getDescendantCount() + 1
             : 1);
       }
-      if ((candidates == null || candidates.touches(key)) && changed(kind)) {
+      if ((candidates == null || candidates.touches(key)) && changed(oldKind)) {
         type = UPDATED;
       }
     }
@@ -401,8 +402,8 @@ final class DiffReadTree {
     }
   }
 
-  private boolean changed(final NodeKind kind) {
-    return values.changed(kind, oldReader, newReader);
+  private boolean changed(final NodeKind oldKind) {
+    return values.changed(oldKind, oldReader, newReader);
   }
 
   private void position(final JsonNodeReadOnlyTrx reader, final long key) {
