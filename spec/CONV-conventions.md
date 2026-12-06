@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), and every exact-zero allocation budget in the repository (CONV-306). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof and the command-line input both accept (CONV-307 to CONV-309). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
@@ -723,6 +723,176 @@ position among the measured windows follows compiler load and timing.
 | `sirix-query` `StoredDateTimeAllocationBudgetTest` | the fixed-layout primitive parse, a repeated stored field cast | no top tier |
 | `sirix-query` `BitemporalLoaderBudgetTest` | canonical event parsing, the interval replacement/read/write cycle | no top tier |
 
+### CONV-307 — Evidence manifest and its freshness check
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [evidence_manifest.py](../.github/scripts/evidence_manifest.py) `load_manifest`, `validate_entry`, `neutral_path`, `comment_free_tokens`, `freshness`, `changed_manifests`, `ledger_mismatch`, `rerun_entry`, `record_command`, `record_ledger`, `check`; the `Evidence manifest` job of [gradle.yml](../.github/workflows/gradle.yml).
+- **Verified by:** [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ManifestFormatTest`, `FreshnessTest`, `NeutralChangeTest`, `CommentOnlyTest`, `ScopeTest`, `LedgerEntryTest`, `RerunTest`, `RecordTest`, `FailClosedTest`, `OutputTest`, `CommandLineTest`.
+- **Evidence class:** code+test (local execution; mutation results in [MUTATION_DISPOSITIONS_EVIDENCE.md](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md); the CI job arrives with the same change and has not reported for this baseline)
+- **Gap/note:** Added on 2026-12-05. Evidence that is not a CI check - a timed gate's ledger rows (CONV-302, CONV-303), a locally run scoped mutation re-proof, a clean-JVM allocation run, a command listed under *Validation* - was bound to the change only by the prose that cited it, and a commit pushed after the evidence (an automated fix, a rebase, a review fix) could change what had been measured without anyone noticing. A pull request without a manifest passes the check: carrying one is not yet required, and requiring it is a later decision. The check proves the evidence was produced on the tree that merges, or on one that differs from it only in text no build reads; it does not prove the evidence is adequate, which stays with the spec tests, the PR mutation lane and the budgets. A ledger row is compared with its entry only where the ledger is readable; CI has no ledger and compares by commit alone. Cheap commands are re-run only by `check --rerun` on the operator's machine; the CI job does not execute commands from the manifest.
+
+**The manifest.** A pull request MAY carry evidence manifests: UTF-8 JSON files under
+`.github/evidence/` named `[a-z0-9][a-z0-9._-]*\.json`, not made of digits only. A manifest is an
+object with `schema` (the integer 1) and `entries`, a non-empty list. Every entry is an object with
+`id` (a name matching `[a-z0-9][a-z0-9._-]*`, unique in its manifest), `kind` and `commit`: the
+full 40-digit lowercase hexadecimal ID of the commit the evidence was produced on. The kinds:
+
+| `kind` | Further fields | Meaning |
+|---|---|---|
+| `command` | `argv` (non-empty list of strings), `exit` (integer), `rerun` (boolean) | a command run at `commit` from the repository root, with the exit status it returned; `rerun` marks it cheap enough to run again |
+| `ledger` | `run` (a CONV-303 run ID), `arm` (`baseline`, `candidate` or `head`) | a timed run of the results ledger whose `arm` measured `commit`; never run by the check |
+| `fail-before` | the fields of CONV-308 | a regression test's fail-before proof |
+
+An entry MUST NOT carry a field its kind does not name, so a misspelt field cannot pass unread.
+A manifest stays in the repository after merge as the record of what the change relied on.
+
+**Freshness.** The check judges a manifest against a *head* commit: the head of the pull request,
+never a merge of it with its target. An entry is **fresh** when its `commit` is the head, or when
+every path that `git diff --no-renames <commit> <head>` names is *neutral*; otherwise it is
+**stale**, and the check MUST fail, naming each path that is not neutral. A path is neutral when:
+
+1. it lies under `.github/evidence/`, `docs/` or `changelog.d/`; or
+2. it ends in `.md` and no component of it is `src`; or
+3. it ends in `.java` or `.py`, exists at both commits as a regular file with the same mode, and
+   its token sequence with comments and whitespace removed is equal at both commits.
+
+For rule 3, Java comments are `//` line comments and `/* */` block comments outside string,
+character and text-block literals; Python comments are what the standard tokenizer reports as
+comments, and a docstring is not a comment. In Java, whitespace or a comment between two operator
+characters is kept as one separator, because it decides whether they form one operator (`- -`
+against `--`). A removed Java comment that holds a Unicode escape
+(`\u`) MUST make the file not neutral, because such an escape can end a comment and so change the
+program. A file that cannot be tokenized is not neutral. Nothing else is neutral: a build script,
+a test resource or a Kotlin file changed after the evidence makes it stale, even when the change
+looks harmless.
+
+**Scope.** In a pull request the check reads the manifests the change adds or modifies between the
+merge base of the base commit and the head; a manifest that is already on the target branch is
+history and is not judged again, and a pull request with none passes, saying so. A manifest named
+on the command line is judged whatever the range.
+
+**Ledger rows.** When a results ledger is named (`--ledger`, or `SIRIX_BENCH_LEDGER`; where it may lie is CONV-309), a `ledger`
+entry MUST match a `run` row of that ledger with the same run ID whose arm `arm` records the entry's
+`commit` and `dirty: false`; a missing row or a different commit fails the check. Without a ledger
+the entry is judged by its commit alone, and the output says that the row was not read. Every
+line of the ledger MUST be a JSON object, blank lines included, or the check fails closed; a run
+row whose `arms` is not an object has no arm.
+
+**Re-running.** `check --rerun` additionally runs every `command` entry whose `rerun` is true, at
+the head, from the repository root, with no shell, and MUST fail when the exit status differs from
+the recorded one. It MUST refuse to run in a working tree that differs from the head in any tracked
+or untracked file outside `.github/evidence/`. It never runs a `ledger` entry and never a command
+whose `rerun` is false; those are compared by commit only, so the check never repeats timed work.
+
+**Recording.** `record` runs a command in a clean working tree (the same cleanliness rule) and writes
+its entry, with the head as `commit` and the exit status it returned; `record-ledger` writes a
+`ledger` entry and, when a ledger is named, checks it as above before writing. An entry whose `id` is
+already in the manifest is replaced, so evidence is re-recorded rather than accumulated. A manifest
+is written as JSON indented by two spaces with a final newline, so a change to it reviews line by
+line.
+
+**Fail closed.** A manifest that is not valid UTF-8 JSON or not in the shape above, an unknown
+`schema` or `kind`, a duplicate `id`, a commit that is not in the clone, a head or base commit that
+is not a full lowercase commit ID, and a git invocation that fails each exit 2 with a message naming
+the manifest and the cause, never 0. A stale entry, a re-run whose status differs, a ledger mismatch
+and a `fail-before` entry that does not prove (CONV-308) exit 1. Every judged entry is reported as
+`<manifest>:<id>: <verdict>` and every failure also as a GitHub annotation on the manifest.
+
+### CONV-308 — Mechanical fail-before proof
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [fail_before.py](../.github/scripts/fail_before.py) `parse_test`, `project_directories`, `test_source_changes`, `gradle_command`, `read_results`, `classify`, `prove`; [evidence_manifest.py](../.github/scripts/evidence_manifest.py) `fail_before_holds`.
+- **Verified by:** [test_fail_before.py](../.github/scripts/tests/test_fail_before.py) `TestSelectionTest`, `TestSourcesTest`, `ProofTest`, `OutcomeTest`, `CheckoutRestoreTest`, `LimiterTest`, `FailClosedTest`, `CommandLineTest`; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`.
+- **Evidence class:** code+test (local execution against a fixture repository with a stand-in Gradle wrapper; mutation results in [MUTATION_DISPOSITIONS_EVIDENCE.md](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md))
+- **Gap/note:** Added on 2026-12-05. [DEVELOPMENT.md](../docs/DEVELOPMENT.md#2-tests-are-derived-from-the-requirements-not-from-the-code) requires a bug fix's regression test to fail on `main` first; until now that run was attested in prose only. The proof applies every test source the change touches, so a regression test that shares its source set with a new feature's test, which does not compile without the feature, cannot be proven this way; such a change records the failing run as before. The script runs in the operator's checkout, not in CI, because it needs the build's JDK and a full Gradle run per arm.
+
+**Input.** The script takes a base commit (the target branch, as a ref or ID, in the forms CONV-309 allows) and one or more named
+regression tests. A test is a Gradle test task path `:<project>:<task>` and a test filter (the
+`--tests` syntax: a class, a method, or a pattern with `*`). The project MUST be one that
+`settings.gradle` includes. The task name MUST end in `test` or `Test`, and neither the project nor
+the task may contain `bench`, `jmh`, `perf` or `timed` in any case: the proof runs no timed work.
+
+**The two arms.** With *B* the merge base of the base commit and the head:
+
+1. **Head.** Each test runs at the head. It *passes* when its task exits 0 and its results report at
+   least one test case that ran (not skipped) and no failure or error.
+2. **Base with the head's tests.** The working tree is set to *B*, and then every test source the
+   change touches between *B* and the head is taken from the head: added and modified files are
+   written as the head has them, and deleted ones are removed. A test source is a path with the
+   component pair `src/test`. Nothing else of the head is applied. Each test runs again; it *fails
+   before* when its results report at least one failed or errored test case.
+
+The base arm runs only for the tests that pass at the head; a test that does not pass there is not
+proven whatever the base would do, and its base fields stay empty.
+
+A run that leaves no results - a compile failure, a filter that matches no test, a task the base
+does not have - neither passes nor fails before: it is `no-result`, and an exit status alone MUST
+NOT count as a failure, because a build that does not compile observes no bug. A test is **proven**
+only when it passes at the head and fails before. The results are the JUnit XML files of the task's
+default results directory, which the script empties before each run so that no earlier run is read.
+
+**The working tree.** The script MUST refuse to start in a working tree that differs from the head
+in any tracked or untracked file outside `.github/evidence/`, and when *B* is the head or the change
+touches no test source. It MUST restore the head - the same branch when it started on one - when it
+returns, whether the arms succeeded, failed or were interrupted by an exception, and the manifest it
+writes MUST reflect the arms' results even though the base arm replaced the working tree. When a
+restore is impossible (the process is killed), the head is recoverable with `git checkout -f` of the
+starting branch, which the script prints before it moves the tree.
+
+**Limits.** The arms run one Gradle invocation at a time, never in parallel, with `--no-daemon`, the
+test JVM heap given by `--heap` (default 2g) and the Gradle JVM at 2g, and `--rerun` on the test task
+so an up-to-date check cannot skip it. When `SIRIX_BUILD_LIMITER` is set it is split like a shell
+word list and prefixed to every Gradle invocation, so a machine's build limiter (a memory gate or a
+slot lock) decides when each run starts. `SIRIX_BENCH_LEDGER` and `SIRIX_BENCH_TIER` are removed
+from the environment of every run.
+
+**Output.** For each test the script writes a `fail-before` entry (CONV-307) into the manifest it is
+given, with `commit` the head, `base` *B*, `task`, `filter`, and for each arm its exit status
+(`head_exit`, `base_exit`), its result counts (`head_tests`, `head_failed`, `head_skipped`,
+`base_tests`, `base_failed`) - an exit status or count is `null` for an arm that did not run or left
+no results - and `verdict`: `no-result` when the head arm left no results, `fails-at-head` when it
+did not pass, `no-result` when the base arm left none, `passes-before` when nothing failed there,
+and `proven` otherwise, in that order. It
+exits 0 when every test is proven, 1 otherwise, and 2 on refused input. The freshness check treats a
+`fail-before` entry whose `verdict` is not `proven`, or whose counts contradict its verdict, or whose
+`base` is not an ancestor of its `commit`, as a failure.
+
+### CONV-309 — Command-line input of the evidence scripts
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [evidence_manifest.py](../.github/scripts/evidence_manifest.py) `require_commit`, `require_revision`, `confined`, `ledger_roots`, `load_manifest`, `manifest_target`, `load_ledger`, and every git invocation; [fail_before.py](../.github/scripts/fail_before.py) `heap_size`, `prove`.
+- **Verified by:** [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`, `RecordTest`, `FailClosedTest`; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py) `FailClosedTest`, `LimiterTest`.
+- **Evidence class:** code+test (local execution; mutation results in [MUTATION_DISPOSITIONS_EVIDENCE.md](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md))
+- **Gap/note:** Added on 2026-12-05. The scripts of CONV-307 and CONV-308 are run by contributors and by automated agents, whose arguments are untrusted text: nothing from the command line may reach git as an option or name a file outside the places the evidence belongs. `git checkout` takes no `--end-of-options`; the script passes it only commit IDs that git itself printed, peeled.
+
+Values from the command line or from a manifest reach git and the file system only in these forms;
+anything else exits 2 naming the option and the value, before git runs.
+
+1. **Revisions.** `--base-sha`, `--head`, `--commit` and every commit of a manifest MUST be full
+   40-character lowercase hexadecimal commit IDs. `fail_before.py --base` MUST be a hexadecimal
+   object name of 4 to 40 lowercase digits, or a ref name that starts with a letter or digit, holds
+   only letters, digits, `.`, `_`, `/` and `-`, and holds no `..`, `//`, `/.`, no component ending
+   in `.lock`, and no final `/` or `.`; so no revision can begin with `-` or carry revision syntax
+   (`@{`, `~`, `^`, `:`).
+2. **Options end.** Every git invocation that accepts `--end-of-options` MUST pass it before the
+   first revision, and `--` before the first path.
+3. **Manifests.** A manifest named on the command line MUST resolve, with every symbolic link and
+   `..` resolved first, to a path inside the repository root; a manifest that `record`,
+   `record-ledger` or `fail_before.py` writes MUST resolve inside `.github/evidence/` as well.
+4. **Ledgers.** A results ledger (`--ledger` or `SIRIX_BENCH_LEDGER`) MUST resolve, with every
+   symbolic link and `..` resolved first, inside the repository root or inside the ledger state
+   directory `$XDG_STATE_HOME/sirix-bench/`; when `XDG_STATE_HOME` is unset or not an absolute
+   path, `$HOME/.local/state` stands for it. A path is inside a directory only when the directory
+   is a whole-component prefix of it: `sirix-bench-other/` is not inside `sirix-bench/`.
+5. **Heap.** `--heap` MUST be a positive decimal number of ASCII digits followed by `m` or `g`; the
+   value passed to Gradle is rebuilt from that number and unit.
+
 ## Status and terminology (CONV-101, CONV-102)
 
 | Status | Meaning |
@@ -802,3 +972,6 @@ and a weekly/RC crash lane are required follow-up work, not completed by Markdow
 | CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series; [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule, publisher, issues, dashboard. | partial |
 | CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the document-read benchmark's setup checks; a smoke run of each added entry, recorded in its pull request. | partial |
 | CONV-306 | [Exact-zero allocation budget evidence mapping](#conv-306--exact-zero-allocation-budgets), and the inventory of suites measured on that instrument. | enforced |
+| CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
+| CONV-308 | [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): test selection, test sources, the two arms against a fixture repository with a stand-in Gradle wrapper, outcomes, restoring the checkout, the build limiter and fail-closed input; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`. | partial |
+| CONV-309 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`: manifest and ledger roots on each side of each boundary (inside, outside, symbolic-link and `..` escapes, `XDG_STATE_HOME` set, unset and relative), revisions accepted and refused; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): a refused `--base` and `--heap`. | partial |
