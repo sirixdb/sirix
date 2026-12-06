@@ -1595,6 +1595,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       mutationSequence++;
       markStructuralMutation();
       afterRevert();
+
+      // Last, so a revert that fails anywhere above keeps the marker: the replacement writer is the
+      // safe lineage the rollback-only marker waits for (TXN-308). The half-applied records of the
+      // failed operation went with the closed writer's intent log, and every piece of
+      // transaction-owned state that observed them — hashing, both count maintenances, the node
+      // factory, the index listeners, the update operations — has just been rebuilt against
+      // `revision`. Leaving it set would refuse every mutation and commit on a writer that holds
+      // nothing of the failure, so a counted removal discarded by revert would need a rollback of
+      // an already emptied page transaction to go on (TXN-906).
+      rollbackOnlyCause = null;
     } finally {
       executionLock.unlock();
     }
