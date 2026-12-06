@@ -65,6 +65,26 @@
   - [CONV-204](CONV-conventions.md#conv-204--lane-test-associations): a module whose tests need a
     service from the repository's own fixture is analysed with it running. REST's Keycloak-backed
     tests are selected, and code reachable only through a Keycloak-protected route is not exempted.
+- Settle what the diff read's surviving mutants left open (decided for PR 1552):
+  - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope) and
+    [REST-307](REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range): `HEAD` refuses the diff-only
+    parameters without `diffAgainst` as `GET` does, and a child-range bound of key 0 is malformed,
+    refused before any diff is computed.
+  - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): a non-integer
+    `diffAccumulationMaxOperations` is refused at start-up, and FMT-218's rule for results computed
+    across an incarnation change binds the diff read.
+  - [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
+    clause 8 bounds child matching for an unchanged child order at `2 × (w_old + w_new)` steps;
+    an evidence-free computed comparison of a parent's child lists is classification, not `P`; the
+    allocation sentence admits the amortized growth of request-local tables, and integral numbers
+    are classified and emitted without allocating.
+  - [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): page loads after a close
+    are bounded like record reads, and every request, completed, failed or cancelled, releases its
+    readers and database handle even when one release fails.
+  - [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity): a sidecar fragment that
+    carries `data` is refused and the computed diff served.
+  - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
+    SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
 - Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
   allocation budget in the repository. That requirement owns the shared instrument's measurement
   contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and
