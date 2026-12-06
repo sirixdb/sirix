@@ -12,4 +12,6 @@ section: Changed
   change are not readable. A number payload with a tag outside the table is now refused with a
   `SirixIOException` naming the tag, where the record codec threw an `AssertionError`. The columnar
   page extractor, which decoded `NUMBER_VALUE` payloads with the codec table, now returns the stored
-  values ([write-up](docs/postmortems/2026-12-06-number-value-heap-tag-table.md)).
+  values. The unused public abstract class `io.sirix.node.json.AbstractNumberNode` is removed,
+  because its number decoder had no subclass or caller and contradicted the FMT-219 bodies
+  ([write-up](docs/postmortems/2026-12-06-number-value-heap-tag-table.md)).
