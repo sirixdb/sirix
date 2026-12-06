@@ -216,10 +216,10 @@ final class PlatformReleaseSemanticsTest {
    * MEM-106 (5): the populated run's release lowers the process footprint by its size, up to
    * {@link #unrelatedFootprintAllowance} for memory that other owners in the process gain while the
    * release runs. {@code ri_phys_footprint} is process-wide and moves in whole pages: on the macOS CI
-   * runners a JIT or GC thread grew it by up to 64 KiB between two adjacent samples, and a first
-   * downcall on the sampling thread by up to 196 KiB. Which pages of the run were released is
-   * witnessed exactly per page by {@link MacPageDispositions}; this check bounds the footprint the
-   * release returned.
+   * runners a JIT or GC thread grew it by up to 128 KiB between two adjacent samples in a fresh JVM,
+   * and a first downcall on the sampling thread by up to 196 KiB. Which pages of the run were
+   * released is witnessed exactly per page by {@link MacPageDispositions}; this check bounds the
+   * footprint the release returned.
    */
   static void assertReleaseFootprint(final long populated, final long released, final long runBytes) {
     final long dropped = populated - released;
@@ -231,7 +231,7 @@ final class PlatformReleaseSemanticsTest {
   /**
    * The process-footprint growth of other memory owners a release window tolerates: 1/8 of the run.
    */
-  static long unrelatedFootprintAllowance(final long runBytes) {
+  private static long unrelatedFootprintAllowance(final long runBytes) {
     return runBytes / 8;
   }
 
@@ -406,7 +406,7 @@ final class PlatformReleaseSemanticsTest {
                         ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
     }
 
-    /** Pages of {@code run} that the release advice marked reusable and that are still present. */
+    /** Pages of {@code run} that the release advice marked reusable. */
     long reusablePages(final MemorySegment run) {
       return count(run, PAGE_REUSABLE, PAGE_REUSABLE);
     }

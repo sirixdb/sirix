@@ -196,7 +196,7 @@ final class MemTestOracleRegressionTest {
     final long run = 4L * 1024L * 1024L;
     final long page = 16L * 1024L;
     final long populated = 100L * run;
-    final long allowance = PlatformReleaseSemanticsTest.unrelatedFootprintAllowance(run);
+    final long allowance = 512L * 1024L;
     assertDoesNotThrow(() -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run, run),
         "a release that returns exactly the run passes");
     // Measured on macOS CI (run 47573652236): another thread grew the process by two pages while the
@@ -206,10 +206,10 @@ final class MemTestOracleRegressionTest {
         "two pages of unrelated growth during a complete release pass");
     assertDoesNotThrow(
         () -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run + allowance, run),
-        "unrelated growth up to the allowance passes");
+        "growth up to MEM-106 (5)'s documented eighth of the 4 MiB run, 524288 bytes, passes");
     assertThrows(AssertionError.class,
         () -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run + allowance + page, run),
-        "one page beyond the allowance is rejected");
+        "one page beyond the documented 524288-byte allowance is rejected");
     assertThrows(AssertionError.class,
         () -> PlatformReleaseSemanticsTest.assertReleaseFootprint(populated, populated - run / 2L, run),
         "a release that returns half of the run is rejected");
