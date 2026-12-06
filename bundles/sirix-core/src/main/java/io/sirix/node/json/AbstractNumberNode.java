@@ -32,6 +32,7 @@ import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.delegates.NodeDelegate;
 import io.sirix.node.delegates.StructNodeDelegate;
 import io.sirix.node.interfaces.immutable.ImmutableJsonNode;
@@ -111,20 +112,20 @@ public abstract class AbstractNumberNode extends AbstractStructForwardingNode im
       useMemorySegment = false; // Switch to using the read value directly next time.
 
       var source = new MemorySegmentBytesIn(memorySegment);
-      final var valueType = source.readByte();
+      final byte valueType = source.readByte();
 
       switch (valueType) {
-        case 0 -> number = source.readDouble();
-        case 1 -> number = source.readFloat();
-        case 2 -> number = source.readInt();
-        case 3 -> number = source.readLong();
-        case 4 -> number = deserializeBigInteger(source);
-        case 5 -> {
+        case NumberTypeTag.DOUBLE -> number = source.readDouble();
+        case NumberTypeTag.FLOAT -> number = source.readFloat();
+        case NumberTypeTag.INTEGER -> number = source.readInt();
+        case NumberTypeTag.LONG -> number = source.readLong();
+        case NumberTypeTag.BIG_INTEGER -> number = deserializeBigInteger(source);
+        case NumberTypeTag.BIG_DECIMAL -> {
           final BigInteger bigInt = deserializeBigInteger(source);
           final int scale = source.readInt();
           number = new BigDecimal(bigInt, scale);
         }
-        default -> throw new AssertionError("Type not known.");
+        default -> throw NumberTypeTag.unknownTag(valueType);
       }
     }
     return number;

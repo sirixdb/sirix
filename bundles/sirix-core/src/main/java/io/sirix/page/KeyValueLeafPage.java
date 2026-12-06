@@ -21,6 +21,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.Arrays;
 import java.util.Objects;
 import io.sirix.node.NodeKind;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
@@ -3475,10 +3476,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long dataStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT;
     final long payloadStart = dataStart + fieldOff;
     final byte numberType = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
-    if (numberType == NUMBER_TYPE_INTEGER) {
+    if (numberType == NumberTypeTag.INTEGER) {
       return DeltaVarIntCodec.decodeSignedFromSegment(sp, payloadStart + 1);
     }
-    if (numberType == NUMBER_TYPE_LONG) {
+    if (numberType == NumberTypeTag.LONG) {
       return DeltaVarIntCodec.decodeSignedLongFromSegment(sp, payloadStart + 1);
     }
     return Long.MIN_VALUE; // Sentinel: caller falls back to full path
@@ -3526,7 +3527,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
-    if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) != NUMBER_TYPE_BIG_DECIMAL) {
+    if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) != NumberTypeTag.BIG_DECIMAL) {
       scaleOut[0] = DECIMAL_SCALE_UNAVAILABLE;
       return 0L;
     }
@@ -3582,7 +3583,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
-    return sp.get(ValueLayout.JAVA_BYTE, payloadStart) == NUMBER_TYPE_BIG_DECIMAL;
+    return sp.get(ValueLayout.JAVA_BYTE, payloadStart) == NumberTypeTag.BIG_DECIMAL;
   }
 
   public double getFusedObjectNamedNumberValueDoubleFromSlot(final int slotNumber) {
@@ -3594,13 +3595,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
     final byte numberType = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
-    if (numberType == NUMBER_TYPE_DOUBLE) {
+    if (numberType == NumberTypeTag.DOUBLE) {
       return Double.longBitsToDouble(sp.get(LE.LONG, payloadStart + 1));
     }
-    if (numberType == NUMBER_TYPE_FLOAT) {
+    if (numberType == NumberTypeTag.FLOAT) {
       return Float.intBitsToFloat(sp.get(LE.INT, payloadStart + 1));
     }
-    if (numberType == NUMBER_TYPE_BIG_DECIMAL) {
+    if (numberType == NumberTypeTag.BIG_DECIMAL) {
       // jn:store parses every fractional JSON number into a BigDecimal, so WITHOUT this arm the
       // double column would only ever exist for shredder-ingested resources. A decimal joins the
       // column only when its double image is EXACT — `new BigDecimal(d)` is the exact-value
@@ -3989,12 +3990,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         : Arrays.copyOf(distinct, n);
   }
 
-  /** Number payload type code for Integer (varint). See NodeKind.serializeNumber. */
-  private static final byte NUMBER_TYPE_DOUBLE = 0;
-  private static final byte NUMBER_TYPE_FLOAT = 1;
-  private static final byte NUMBER_TYPE_BIG_DECIMAL = 5;
-  private static final byte NUMBER_TYPE_INTEGER = 2;
-  private static final byte NUMBER_TYPE_LONG = 3;
   private static final int NUMBER_VALUE_KIND_ID = 28;
   private static final int STRING_VALUE_KIND_ID = 30;
   /** {@link #STRING_VALUE_KIND_ID}, for the serializer in {@code PageKind}. */

@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -636,6 +636,58 @@ Diff admission and final result validation/publication MUST be coordinated with 
 
 **Acceptance criteria.** Serve the diff of a revision pair whose sidecar carries the live incarnation id and observe the sidecar's own operations. Truncate to r and reissue the removed revision numbers with commits that publish no sidecar, then observe the computed diff of the new timeline for every reissued pair, and the pairs at or below r still served from their sidecars. Restore the removed sidecar file byte for byte and observe the same computed diff, with the refusal counted and the request still answered. Corrupt only the `incarnation-id` member, by absence, wrong length, upper-case digits, a non-string type and a different id, and observe a refusal in each case. Repeat the truncate/reissue sequence through REST with `include-data=true`, including a byte-for-byte surviving enriched cache; observe the new timeline and no internal fields. Observe both cache forms removed on restore and above a truncate frontier, both retained forms restamped, retained sidecar operations served with one cache read and no identity refusal, and a foreign retained file left refused. Inject directory iteration failure after opening and observe the caller still succeeds. Deterministically change the incarnation after computing an old enriched diff but before publication; observe recomputation, no destroyed operations served or persisted, and failure when the pair no longer exists. At the physical truncate boundary, observe admission excluded and caches still awaiting final cleanup. Observe that a sibling resource's sidecars and the truncated resource's retained pairs survive a truncate.
 
+### FMT-219 — Number type tags
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NumberTypeTag.java](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serializeNumber`, `deserializeNumber`; [NumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/NumberNode.java):`writeNewRecord`, `deserializeNumberFromSegment`; [ObjectNamedNumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedNumberNode.java):`writeNewRecord`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`getFusedObjectNamedNumberValueLongFromSlot`, `getFusedObjectNamedNumberValueDoubleFromSlot`, `getFusedObjectNamedNumberValueDecimalFromSlot`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) (value elision); [ElisionDeriver.java](../bundles/sirix-core/src/main/java/io/sirix/page/ElisionDeriver.java):`deriveTypeAndWidth`; [ColumnarPageExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/page/ColumnarPageExtractor.java):`extractNumbersFromPage`
+- **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`; [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java) (the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images, through the FMT-501 tests)
+- **Evidence class:** code+test (focused execution of the mapped tests)
+- **Gap/note:** Decided by the maintainer on 2026-12-06, before the format freeze. Until then the slotted-heap image of `NUMBER_VALUE` numbered the types with a second table (Integer 0, Long 1, Float 2, Double 3, BigDecimal 4, BigInteger 5), while the record codec, the fused `OBJECT_NAMED_NUMBER` image and every page-level number reader used the table below. That second table is retired; under FMT-401 no reader exists for images written with it. This requirement fixes only the tag byte. The bytes that follow a `BigInteger` or `BigDecimal` tag are still laid out differently in the record codec and in the slotted-heap image of `NUMBER_VALUE`, and are not specified here.
+
+A number payload is the bytes that carry one JSON number of a record: the value of a
+`NUMBER_VALUE` record and the number of an `OBJECT_NAMED_NUMBER` record. Every number payload MUST
+begin with exactly one tag byte that names the payload's number type, and that byte MUST come from
+the table below. The same table MUST be used by every encoding of every record kind that carries a
+number payload: the record codec in `NodeKind`, the slotted-heap image of each kind, and every
+reader that decodes a number payload from either one, including the page-level region builders,
+value elision and the columnar extractor. No second numbering of these types may exist anywhere in
+a persisted image.
+
+| Tag | Number type | Bytes after the tag (summary) |
+|---|---|---|
+| 0 | `Double` | 8 bytes, little-endian IEEE 754 binary64 |
+| 1 | `Float` | 4 bytes, little-endian IEEE 754 binary32 |
+| 2 | `Integer` | zigzag varint |
+| 3 | `Long` | zigzag varint |
+| 4 | `BigInteger` | big-endian two's-complement magnitude with a length prefix |
+| 5 | `BigDecimal` | unscaled `BigInteger` and scale |
+| 0x7F | none: overflow descriptor | nothing; the number is stored in the record's same-key overflow page |
+
+The value 0x7F is not a number type. It is legal only in the slotted-heap image of
+`OBJECT_NAMED_NUMBER`, where it says that the record's number lives in the same-key overflow page;
+no number type may ever be assigned to it.
+
+A writer MUST choose the tag from the Java type of the value it stores and MUST NOT write any other
+tag value. A reader MUST refuse a payload whose tag is not in the table with an error that names
+the tag, rather than decoding it as some other type (FMT-207); a number decoder MUST also refuse
+0x7F, which only the overflow resolution of `OBJECT_NAMED_NUMBER` interprets. A reader that decodes only
+some of the types, such as the integral or double number columns, MUST recognize them by these tag
+values and leave the other types to the full decoder. The table is frozen at 1.0: no value may be
+renumbered or reused, and a later number type needs an unassigned tag together with the FMT-204
+feature rules.
+
+**Acceptance criteria.** For each of the six types, with ordinary and edge values (zero, the
+minimum and maximum of `Integer` and `Long`, negative zero, NaN and the infinities for `Float` and
+`Double`, a `BigInteger` and a `BigDecimal` wider than 64 bits, a negative scale), write the value
+with the record codec and into the slotted-heap images of `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER`,
+through both the boxed and the primitive `int` and `long` writers. The tag byte of each payload equals the
+table, written by hand in the test and not read from the encoder under test, and each payload decodes
+back to an equal value of the same Java type. A payload with tag 6, 0x7F or 255 is refused by the
+record codec's decoder and by the `NUMBER_VALUE` heap decoder, naming the tag. The columnar extractor decodes `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` records of
+every type to the stored value.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -996,6 +1048,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-216 | See [FMT-216 evidence and remaining gaps](#fmt-216--projection-overflow-envelope-and-codecs). | partial |
 | FMT-217 | HOTLeafBodyEncodingTest, ProjectionOverflowEncodingTest and ProjectionSortedFullImagePackingTest. **Planned:** FrameSelectionConformance and paired latency, allocation and size gates. | partial |
 | FMT-218 | See [FMT-218 evidence and remaining gaps](#fmt-218--update-diff-sidecar-identity). | partial |
+| FMT-219 | See [FMT-219 evidence and remaining gaps](#fmt-219--number-type-tags). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |
