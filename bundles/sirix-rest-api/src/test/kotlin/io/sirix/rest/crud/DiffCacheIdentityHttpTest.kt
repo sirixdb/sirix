@@ -173,6 +173,75 @@ class DiffCacheIdentityHttpTest {
         }
     }
 
+    /**
+     * REST-208: the sidecar and the computed diff represent the same change. Each fragment entry a
+     * request receives from the retained sidecar equals the one it receives once the sidecar is gone,
+     * a cache miss under FMT-218: for the filtered request with and without data and the unfiltered
+     * enriched diff.
+     */
+    @Test
+    fun sidecarAndComputedFlatDiffsCarryTheSameFragmentEntries(): Unit = runBlocking {
+        val databasePath = directory.resolve("sirix-data/database")
+        val changes = createFragmentRevisions(databasePath)
+        val updates = databasePath.resolve("resources/resource/update-operations")
+        val requests = listOf(true to "&startNodeKey=${changes.start}&maxDepth=2",
+            false to "&startNodeKey=${changes.start}&maxDepth=2", true to "")
+        val fragments = listOf("insert" to changes.inserted, "insert" to changes.insertedBelowDepth,
+            "replace" to changes.replacing)
+        val probe = DiffReadObservation.binding()
+        OfflineRestServer.withHttp(directory) { client, port ->
+            // Awaiting each whole request includes the enriched cache the unfiltered one publishes.
+            suspend fun responses() = requests.map { (includeData, filter) ->
+                probe.observe("parity").use { monitor ->
+                    val response = diff(client, port, includeData, filter, "parity")
+                    withContext(Dispatchers.IO) { monitor.awaitFinished() }
+                    response
+                }
+            }
+            val fromSidecar = responses()
+            Files.delete(updates.resolve("diffFromRev1toRev2.json"))
+            Files.delete(updates.resolve("diffFromRev1toRev2-enriched.json"))
+            val computed = responses()
+            val mismatches = mutableListOf<String>()
+            for ((index, request) in requests.withIndex()) {
+                // The tampered value proves the sidecar served the first pass, the original one the computation.
+                assertEquals("CACHED-OPERATIONS", fromSidecar[index].change("update", changes.updated)?.getString("value"))
+                assertEquals("y", computed[index].change("update", changes.updated)?.getString("value"))
+                for ((kind, key) in fragments) {
+                    val recorded = fromSidecar[index].change(kind, key)
+                    val compared = computed[index].change(kind, key)
+                    if (recorded != compared) {
+                        mismatches.add("include-data=${request.first}${request.second} $kind $key: sidecar $recorded, computed $compared")
+                    }
+                }
+            }
+            assertEquals(emptyList<String>(), mismatches)
+        }
+    }
+
+    /**
+     * REST-208: a filtered diff anchored at a node that the second revision deleted holds that node's
+     * delete and nothing else, whether the sidecar serves it or, once the sidecar is gone, the
+     * computed comparison does.
+     */
+    @Test
+    fun aDiffAnchoredAtADeletedNodeHoldsOnlyItsDeleteFromEitherSource(): Unit = runBlocking {
+        val databasePath = directory.resolve("sirix-data/database")
+        val deleted = createRevisionDeletingTheLastItem(databasePath)
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val fromSidecar = diff(client, port, false, "&startNodeKey=$deleted")
+            Files.delete(databasePath.resolve("resources/resource/update-operations/diffFromRev1toRev2.json"))
+            val computed = diff(client, port, false, "&startNodeKey=$deleted")
+            for ((source, response) in listOf("sidecar" to fromSidecar, "computed" to computed)) {
+                val changes = response.getJsonArray("diffs").map { operation ->
+                    val entry = (operation as JsonObject).first()
+                    "${entry.key} ${(entry.value as JsonObject).getLong("nodeKey")}"
+                }
+                assertEquals(listOf("delete $deleted"), changes, source)
+            }
+        }
+    }
+
     /** FMT-218 / CONV-301: a resource without Dewey metadata cannot use subtree sidecars. */
     @Test
     fun filteredRequestsWithoutDeweyMetadataDoNotReadSidecars() = runBlocking {

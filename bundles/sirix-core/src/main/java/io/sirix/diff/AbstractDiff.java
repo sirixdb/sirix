@@ -51,6 +51,13 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   private final long oldMaxDepth;
 
   /**
+   * How many levels below the start node the cursors begin: 1 when the comparison starts at the
+   * document node, whose child, the root value, is where the cursors stand; 0 when it starts at a
+   * node, which is level 0 of its own subtree. The depth cap counts levels below the start node.
+   */
+  private final int firstLevel;
+
+  /**
    * Determines transaction movement.
    */
   private enum Move {
@@ -126,10 +133,6 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    */
   private final boolean oldRtxMoved;
 
-  /**
-   * Determines if the GUI uses the algorithm or not.
-   */
-  private final boolean isGUI;
 
   /**
    * Determines if it's the first diff-comparison.
@@ -177,6 +180,9 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
             : builder.hashKind;
         newRtxMoved = moveTo(newRtx, builder.newStartKey);
         oldRtxMoved = moveTo(oldRtx, builder.oldStartKey);
+        firstLevel = oldRtx.getKind() == documentNode()
+            ? 1
+            : 0;
         if (newRtx.getKind() == documentNode()) {
           moveToFirstChild(newRtx);
         }
@@ -203,7 +209,6 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     diff = DiffType.SAME;
     diffKind = builder.kind;
     depth = new DepthCounter(builder.newDepth, builder.oldDepth);
-    isGUI = builder.isGUI;
     isFirst = true;
   }
 
@@ -233,16 +238,12 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     assert diff != null;
     assert diffKind != null;
 
-    if (!newRtxMoved) {
-      fireDeletes();
-      if (!isGUI || depth.getNewDepth() == 0) {
+    if (!newRtxMoved || !oldRtxMoved) {
+      // The start node exists in one revision at most, so its subtree was inserted or deleted as a
+      // whole. The other cursor stands where the failed move left it, outside that subtree.
+      if (newRtxMoved) {
         fireInserts();
-      }
-      return;
-    }
-    if (!oldRtxMoved) {
-      fireInserts();
-      if (!isGUI || depth.getOldDepth() == 0) {
+      } else if (oldRtxMoved) {
         fireDeletes();
       }
       return;
@@ -439,7 +440,7 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       // legacy OBJECT_KEY). The pre-fusion exclusion of OBJECT_KEY from depth
       // tracking is therefore obsolete; no kind needs to be excluded here.
       if (rtx.getKind() != documentNode() && ((diffKind == DiffOptimized.HASHED && diff == DiffType.SAMEHASH)
-          || (oldMaxDepth > 0 && depth.getOldDepth() + 1 >= oldMaxDepth))) {
+          || (oldMaxDepth > 0 && depth.getOldDepth() + firstLevel >= oldMaxDepth))) {
         moved = moveToRightSibling(rtx);
 
         if (!moved) {
