@@ -9,13 +9,14 @@ import java.util.ServiceLoader
  * Only tagged requests are observed. The adapter may live entirely in test code.
  */
 internal interface DiffReadObservation {
-    enum class Hold { NONE, COMPARISON, COMPOSITION }
+    enum class Hold { NONE, START, COMPARISON, COMPOSITION, FINISHED }
     /** Count recovery and sibling-order comparison are disjoint from all other purposes. */
     enum class ReadPurpose { CLASSIFICATION, CHILD_COUNT_RECOVERY, SIBLING_ORDER, SIZING, SERIALIZATION }
 
     /**
      * Match one HTTP request by its X-Test-Observation header. Start counters at request dispatch.
-     * Hold pauses its worker on entry to comparison, or after the first file during composition.
+     * Hold pauses its worker when it starts, on entry to comparison, after the first file during
+     * composition, or when it finishes with its result validated.
      */
     fun observe(id: String, hold: Hold = Hold.NONE): Observation
 
@@ -52,7 +53,6 @@ internal interface DiffReadObservation {
         val positions: Map<Long, Long>,
         val positionsByRevisionAndPurpose: Map<Int, Map<ReadPurpose, Map<Long, Long>>>,
         val fileReads: Map<String, Int>,
-        val readsPerAbsentOperation: List<Int>,
         val diffNodesVisited: Long,
         val allocatedBytes: Long,
         val openReaders: Int,

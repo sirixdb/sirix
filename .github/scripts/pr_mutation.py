@@ -98,6 +98,18 @@ MIN_MODULE_SECONDS = 120
 CHANGED_LINES_FILE = 'changed-lines.tsv'
 CHANGED_LINES_HEADER = '# sirix-changed-lines 1'
 CENSUS_FILE = 'census.jsonl'
+# CONV-205: the closed list of Kotlin compiler-generated instruction shapes leaves the mutation
+# domain. The in-repo KOTLINGENERATED interceptor records every mutant it removed, with its shape,
+# in this census of its own; nothing it removes is a status or a score.
+GENERATED_CENSUS_FILE = 'generated-census.jsonl'
+# CONV-204: the lane-wide baseline exclusions, the only test tags no module's analysis runs. The
+# reporter passes them to Gradle and names them in its summary, so the two cannot drift apart.
+EXCLUDED_TAGS = ('benchmark',)
+# CONV-204: services a module's analysis starts from its own test fixture, so the tests that need
+# them are selected like any other. Gradle starts and stops them around the module's PIT task.
+SERVICES = {'sirix-rest-api': ('Keycloak (the module\'s Docker Compose test fixture)',)}
+GENERATED_SHAPES = ('K1_NULL_CHECK_INTRINSIC', 'K2_STATE_MACHINE_ENTRY', 'K3_SUSPENSION_CHECK',
+                    'K4_UNIT_BRIDGE_RETURN')
 # PIT's XML listener serialises at the end of the run, so a killed process wrote a 0-byte report
 # and discarded every finished mutant. The STREAM listener flushes each analysed class as it
 # arrives; the reporter falls back to it and tolerates a record torn by the kill (CONV-202).
@@ -597,6 +609,11 @@ def is_clean(results):
         # so the reporter's independent attribution decides and this run proves nothing (CONV-205).
         if result.get('census', {}).get('violations'):
             return False
+        # The compiler-generated filter is closed to its table (CONV-205): a record outside it,
+        # or one the reporter cannot read, means a mutant left the domain unjudged.
+        generated = result.get('generated', {})
+        if generated.get('violations') or generated.get('malformed') or generated.get('readable') is False:
+            return False
         # PIT mutated the targets and no mutant of theirs is on a changed line: nothing to judge.
         if result.get('off_diff_only'):
             continue
@@ -925,18 +942,24 @@ class CompiledClasses:
 
     def find(self, name):
         if name not in self.cache:
-            self.cache[name] = None
-            relative = Path(*name.split('.'))
-            for directory in sorted(MODULES):
-                for language in ('java', 'kotlin'):
-                    path = (self.root / 'bundles' / directory / f'build/classes/{language}/main'
-                            / relative.parent / (relative.name + '.class'))
-                    if path.is_file():
-                        self.cache[name] = read_class(path.read_bytes())
-                        break
-                if self.cache[name] is not None:
-                    break
+            located = self.locate(name)
+            self.cache[name] = None if located is None else read_class(located[1].read_bytes())
         return self.cache[name]
+
+    def module_of(self, name):
+        """The lane module whose compiled main classes hold `name`, or None."""
+        located = self.locate(name)
+        return None if located is None else MODULES[located[0]]
+
+    def locate(self, name):
+        relative = Path(*name.split('.'))
+        for directory in sorted(MODULES):
+            for language in ('java', 'kotlin'):
+                path = (self.root / 'bundles' / directory / f'build/classes/{language}/main'
+                        / relative.parent / (relative.name + '.class'))
+                if path.is_file():
+                    return directory, path
+        return None
 
 
 def declared_tests(root):
@@ -1003,6 +1026,12 @@ def judge_entry(entry, context):
     stale = static_staleness(context['compiled'], entry, context['tests'])
     if stale:
         return 'stale', stale
+    generated = context.get('generated', {}).get(identity)
+    if generated:
+        # Outside the mutation domain (CONV-205): the entry has no mutant left to dispose of.
+        return 'stale', (f"the compiler-generated filter removes this mutant ({generated['shape']}, "
+                         f"{generated['source']}:{generated['line']}), so the entry disposes of "
+                         f'nothing; delete it')
     mutant = context['mutants'].get(identity)
     if mutant and entry['kind'] == 'equivalent' and mutant['status'] == 'KILLED':
         return 'contradicted', (f"{mutant['killing_test'] or 'a test'} detects this mutant, so "
@@ -1073,16 +1102,23 @@ def judge_unmatched_entry(entry, context, added):
     return 'out of scope', 'class not mutated in this run'
 
 
-def judge_dispositions(entries, errors, base_text, context):
-    """Judge every entry; `context` holds the run's mutants, classes and changed lines."""
+def judge_dispositions(entries, errors, base_text, context, owned=None):
+    """Judge every entry; `context` holds the run's mutants, classes and changed lines.
+
+    `owned`, when given, says which entries this job judges: a lane split into jobs judges each
+    entry in exactly one of them, the one that analyses the entry's module (CONV-204).
+    """
     base_entries, base_errors = parse_dispositions(base_text)
     if base_errors:
         base_entries = []  # an invalid base makes every entry new: stricter, never laxer
     context = {**context, 'base_keys': {entry_key(entry) for entry in base_entries},
                'base_identities': {identity_of(entry) for entry in base_entries}}
     head_keys = {entry_key(entry) for entry in entries}
-    judged, accepted = [], {}
+    judged, accepted, elsewhere = [], {}, 0
     for entry in entries:
+        if owned is not None and not owned(entry):
+            elsewhere += 1
+            continue
         state, action = judge_entry(entry, context)
         added = entry_key(entry) not in context['base_keys']
         record = {name: entry[name] for name in COMMON_FIELDS}
@@ -1102,7 +1138,8 @@ def judge_dispositions(entries, errors, base_text, context):
             're_confirmed': sum(record['added'] == 're-confirmation' for record in added),
             'removed': sum(entry_key(entry) not in head_keys for entry in base_entries)
                        - sum(record['added'] == 're-confirmation' for record in added),
-            'entries': judged, 'failing': sum(record['failing'] for record in judged),
+            'entries': judged, 'elsewhere': elsewhere,
+            'failing': sum(record['failing'] for record in judged),
             'clean': not errors and not any(record['failing'] for record in judged)}, accepted
 
 
@@ -1232,6 +1269,41 @@ def format_census(result):
     return lines
 
 
+def format_test_scope(result):
+    """Which tests the selection could not reach, and which services ran for it (CONV-204)."""
+    if 'excluded_tags' not in result:
+        return []
+    tags = ', '.join(f'`{escape(tag)}`' for tag in result['excluded_tags']) or 'none'
+    text = f'Excluded test tags: {tags}.'
+    if result.get('services'):
+        text += (' Started for the tests that need it: '
+                 + ', '.join(escape(service) for service in result['services']) + '.')
+    return [text, '']
+
+
+def format_generated(result):
+    """What the compiler-generated filter removed: counts per shape, never a score (CONV-205)."""
+    generated = result.get('generated')
+    if not generated or not (generated['count'] or generated['malformed'] or generated['violations']
+                             or generated.get('readable') is False):
+        return []
+    counts = ', '.join(f"{shape} {generated['shapes'][shape]}" for shape in GENERATED_SHAPES)
+    lines = [f"Kotlin compiler-generated mutants removed from the domain: {generated['count']} "
+             f"({counts}). They were never run, so they carry no status and no score. "
+             f"Identities: `{Path(generated['file']).name}`.", '']
+    if generated['malformed'] or generated.get('readable') is False:
+        lines.extend([f"Records of that census the run could not read: {generated['malformed']}. "
+                      'This fails the run (CONV-205):', ''])
+        lines.extend('- ' + escape(value) for value in generated['unreadable'])
+        lines.append('')
+    if generated['violations']:
+        lines.extend(['The filter removed mutants outside its closed table, which fails this run '
+                      '(CONV-205):', ''])
+        lines.extend('- ' + escape(value) for value in generated['violations'][:SUMMARY_MUTANT_LIMIT])
+        lines.append('')
+    return lines
+
+
 def format_advisory(result, full_scope=False):
     """Undetected class debt in the requested scope. Never blocking."""
     advisory = result if full_scope else result.get('unchanged')
@@ -1266,7 +1338,9 @@ def format_dispositions(dispositions, associations):
     lines = ['## Mutation dispositions', '',
              f"Entries added: {dispositions['added']} (new: {dispositions['new']}, "
              f"re-confirmed: {dispositions['re_confirmed']}). Removed: {dispositions['removed']}. "
-             f"Failing entries: {dispositions['failing']}. Merge-base file: {dispositions['base']}.",
+             f"Failing entries: {dispositions['failing']}. Merge-base file: {dispositions['base']}."
+             + (f" Entries judged by the other mutation job: {dispositions['elsewhere']}."
+                if dispositions.get('elsewhere') else ''),
              '']
     if dispositions['errors']:
         lines.extend([f"`{dispositions['file']}` is invalid; no entry applies:", ''])
@@ -1338,7 +1412,8 @@ def format_full_scope(window, results, stale, associations):
     return '\n'.join(lines)
 
 
-def format_summary(results, dispositions=None, associations=None):
+def format_summary(results, dispositions=None, associations=None, partition=None,
+                   artifact='pr-mutation'):
     lines = ['# Changed-source mutation testing', '',
              'Blocking criterion: undetected mutants on the lines this pull request changed, '
              'unless a reviewed disposition accepts them (CONV-202). '
@@ -1346,7 +1421,13 @@ def format_summary(results, dispositions=None, associations=None):
              'the ones removed off the diff are counted here and measured by the scheduled '
              'full-scope report (CONV-206). '
              'Informational unless `MUTATION_BLOCKING` is enabled. Full reports, targets and logs '
-             'are in the `pr-mutation` artifact.', '']
+             f'are in the `{escape(artifact)}` artifact.', '']
+    if partition is not None:
+        lines.extend([f"This job analyses {', '.join(escape(name) for name in partition['modules'])}"
+                      + (' and judges the disposition entries of classes no module compiles'
+                         if partition['unlocated'] else '')
+                      + '. The other modules are analysed, and their entries judged, by the lane\'s '
+                      'other mutation job; the pull request needs both verdicts (CONV-204).', ''])
     lines.extend(format_dispositions(dispositions, associations))
     if not results:
         return '\n'.join(lines + ['No changed main Java/Kotlin sources; PIT skipped.', ''])
@@ -1360,6 +1441,7 @@ def format_summary(results, dispositions=None, associations=None):
             lines.extend([f"Changed target classes: {len(result['targets'])}. "
                           f"Test patterns: {len(result['tests'])}. "
                           'Requested mutant scope: the changed lines, without a per-class limit.', ''])
+            lines.extend(format_test_scope(result))
         if result.get('off_diff_only'):
             lines.extend(['No mutant of this module sits on a changed line: PIT generated '
                           f"{result['census']['count']} mutant(s) for these classes and the "
@@ -1379,6 +1461,7 @@ def format_summary(results, dispositions=None, associations=None):
         lines.extend(format_verdict(result))
         lines.extend(format_report(result))
         lines.extend(format_census(result))
+        lines.extend(format_generated(result))
         lines.extend(format_advisory(result))
     return '\n'.join(lines)
 
@@ -1448,7 +1531,8 @@ def prepare_analysis(root, directory, module, sources, result, associations=None
     # No per-class sample (CONV-205): every mutant the lane generates on a changed line is
     # analysed, so a changed-line count is a complete measurement rather than a sample.
     result.update(targets=targets, tests=tests, unmapped=unmapped, resolution=mapping,
-                  mutants_per_class=None, restricted=restrict)
+                  mutants_per_class=None, restricted=restrict, excluded_tags=list(EXCLUDED_TAGS),
+                  services=list(SERVICES.get(module, ())))
     if not tests:
         raise Unmapped('No test maps to any changed source; PIT has no baseline to collect')
     target_file = directory / 'targets.txt'
@@ -1458,7 +1542,8 @@ def prepare_analysis(root, directory, module, sources, result, associations=None
                '--no-daemon',
                f'-PprMutationModule={module}', f'-PprMutationTargetsFile={target_file}',
                f'-PprMutationReportDir={directory / "report"}',
-               f'-PprMutationTests={",".join(tests)}']
+               f'-PprMutationTests={",".join(tests)}',
+               f'-PprMutationExcludedTags={",".join(EXCLUDED_TAGS)}']
     if restrict:
         if not index:
             # Restricting to an empty map would mutate nothing and report success (CONV-205).
@@ -1467,6 +1552,10 @@ def prepare_analysis(root, directory, module, sources, result, associations=None
         # parser reads only a feature's first parameter, so the census has no knob of its own.
         command.append(f'-PprMutationChangedLinesFile='
                        f'{write_changed_lines(directory / CHANGED_LINES_FILE, index)}')
+        # CONV-205: the lane's domain excludes the closed list of compiler-generated shapes; a
+        # module without Kotlin sources records nothing. A focused rerun and the scheduled report
+        # (CONV-206) ask for every mutant, so they run without the filter.
+        command.append(f'-PprMutationGeneratedCensusFile={directory / GENERATED_CENSUS_FILE}')
     return command
 
 
@@ -1553,6 +1642,61 @@ def attach_census(result, path, index):
     result['_census'] = records
 
 
+def read_generated(path):
+    """What the compiler-generated filter removed, judged again by the reporter (CONV-205).
+
+    Counts per shape, never a status. A record that names no listed shape, or a class not compiled
+    from Kotlin, is a violation: the filter is closed to its table, and such a record means it
+    removed a mutant the domain keeps, which fails the run.
+    """
+    generated = {'file': str(path), 'count': 0, 'shapes': {shape: 0 for shape in GENERATED_SHAPES},
+                 'violations': [], 'malformed': 0, 'unreadable': [], 'readable': True}
+    records = {}
+    if not path.exists():
+        return generated, records
+    try:
+        lines = path.read_bytes().splitlines()
+    except OSError as error:
+        generated.update(malformed=1, unreadable=[reason(error)], readable=False)
+        return generated, records
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line.decode('utf-8'))
+            identity = census_identity(record)
+            shape = record['shape']
+            if not isinstance(shape, str):
+                raise ValueError('census `shape` must be a string')
+        except (ValueError, TypeError, KeyError) as error:
+            generated['malformed'] += 1
+            if len(generated['unreadable']) < CENSUS_REASON_LIMIT:
+                generated['unreadable'].append(f'line {number}: {reason(error)}')
+            continue
+        problem = None
+        if shape not in GENERATED_SHAPES:
+            problem = f'names no listed shape ({shape})'
+        elif not record['sourceFile'].endswith('.kt'):
+            problem = 'is in a class not compiled from Kotlin'
+        if problem is not None:
+            violation = f"{record['class']}:{record['lineNumber']} ({record['mutator']}) {problem}"
+            if violation not in generated['violations']:
+                generated['violations'].append(violation)
+            continue
+        if identity not in records:
+            records[identity] = {'line': record['lineNumber'], 'source': record['sourceFile'],
+                                 'shape': shape}
+            generated['shapes'][shape] += 1
+    generated['count'] = len(records)
+    return generated, records
+
+
+def attach_generated(result, path):
+    generated, records = read_generated(path)
+    result['generated'] = generated
+    result['_generated'] = records
+
+
 def resolve_empty_scope(result, index, evidence):
     """Promote a census-explained empty report only on accepted completion evidence."""
     if not evidence.permits('empty_scope'):
@@ -1605,10 +1749,11 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
     report = directory / 'report/mutations.xml'
     stream = directory / 'report' / STREAM_FILE
     census = directory / CENSUS_FILE
+    generated = directory / GENERATED_CENSUS_FILE
     index, executed = {}, False
     try:
         # Never attach cached/rerun output to a new selection, even when mapping fails.
-        for stale in (report, stream, census):
+        for stale in (report, stream, census, generated):
             if stale.exists():
                 stale.unlink()
         index = changed_line_index(root / 'bundles' / DIRECTORIES[module], lines)
@@ -1632,6 +1777,7 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
     empty_report = attach_report(result, report, index, stream)
     if restrict:
         attach_census(result, census, index)
+    attach_generated(result, generated)
     value = ModuleEvidence(directory, result, result.get('targets', []), executed,
                            report_supplied=True,
                            report_valid=(result.pop('_report_valid', False)
@@ -1651,12 +1797,15 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
     return result
 
 
-def write_results(output, results, dispositions=None, associations=None):
+def write_results(output, results, dispositions=None, associations=None, partition=None):
     modules = [{key: value for key, value in result.items() if not key.startswith('_')}
                for result in results]
-    document = {'modules': modules, 'dispositions': dispositions, 'associations': associations}
+    document = {'modules': modules, 'dispositions': dispositions, 'associations': associations,
+                'partition': partition}
     (output / 'results.json').write_text(json.dumps(document, indent=2) + '\n')
-    (output / 'summary.md').write_text(format_summary(results, dispositions, associations))
+    # CI uploads the output directory as the job's artifact under the directory's own name.
+    (output / 'summary.md').write_text(format_summary(results, dispositions, associations,
+                                                      partition, output.name))
 
 
 def merge_base_file(root, base, path):
@@ -1693,7 +1842,7 @@ def class_evidence(results):
     return evidence
 
 
-def judge_run(root, results, changed, base_text):
+def judge_run(root, results, changed, base_text, partition=None):
     """Judge the dispositions file against this run and decide each module's changed mutants."""
     path = root / DISPOSITIONS_FILE
     entries, errors = parse_dispositions(path.read_text() if path.is_file() else None)
@@ -1712,14 +1861,24 @@ def judge_run(root, results, changed, base_text):
             mutants.setdefault(mutant['identity'], mutant)
     # Census identities prove a mutant exists without proving anything about its status, which is
     # what keeps staleness and re-identification judgeable in a changed-line-only run (CONV-202).
-    census = {}
+    census, generated = {}, {}
     for result in results:
         for identity, record in result.get('_census', {}).items():
             census.setdefault(identity, record)
+        for identity, record in result.get('_generated', {}).items():
+            generated.setdefault(identity, record)
     context = {'compiled': CompiledClasses(root), 'tests': test_names, 'mutants': mutants,
-               'census': census, 'changed_index': global_changed_index(root, changed),
+               'census': census, 'generated': generated,
+               'changed_index': global_changed_index(root, changed),
                'evidence': class_evidence(results)}
-    verdict, accepted = judge_dispositions(entries, errors, base_text, context)
+    owned = None
+    if partition is not None:
+        compiled = context['compiled']
+
+        def owned(entry):
+            module = compiled.module_of(entry['class'])
+            return partition['unlocated'] if module is None else module in partition['modules']
+    verdict, accepted = judge_dispositions(entries, errors, base_text, context, owned)
     for result in results:
         apply_dispositions(result, accepted, verdict['entries'])
     return verdict
@@ -1767,8 +1926,30 @@ def analyze_modules(root, output, selected, changed, seconds, associations, rest
     return results
 
 
-def run(root, output, seconds, blocking):
+def partition_of(only, skip):
+    """The modules one job of a split lane analyses, or None when one job runs them all (CONV-204).
+
+    `only` names the modules of a job of their own; `skip` names those another job analyses. The
+    job that skips also judges every disposition entry whose class no module compiles, so each
+    entry is judged by exactly one job.
+    """
+    if only and skip:
+        raise ValueError('--only and --skip exclude each other')
+    unknown = sorted(name for name in set(only) | set(skip) if name not in DIRECTORIES)
+    if unknown:
+        raise ValueError('Unknown module(s): ' + ', '.join(unknown))
+    if not only and not skip:
+        return None
+    modules = set(only) if only else set(DIRECTORIES) - set(skip)
+    return {'modules': sorted(modules), 'unlocated': not only}
+
+
+def run(root, output, seconds, blocking, only=(), skip=()):
+    partition = partition_of(only, skip)
     selected, changed, base_text = read_selection(output)
+    if partition is not None:
+        selected = {module: sources for module, sources in selected.items()
+                    if module in partition['modules']}
     associations, association_errors = load_associations(root)
     association_verdict = {'file': ASSOCIATIONS_FILE, 'errors': association_errors,
                            'count': len(associations)}
@@ -1776,8 +1957,8 @@ def run(root, output, seconds, blocking):
         root, output, selected, changed, seconds, associations, restrict=True,
         progress=lambda interim: write_results(output, interim,
                                                associations=association_verdict))
-    dispositions = judge_run(root, results, changed, base_text)
-    write_results(output, results, dispositions, association_verdict)
+    dispositions = judge_run(root, results, changed, base_text, partition)
+    write_results(output, results, dispositions, association_verdict, partition)
     clean = is_clean(results) and dispositions['clean'] and not association_errors
     return int(blocking and not clean)
 
@@ -2058,6 +2239,16 @@ def check_dispositions(root, reports, base, sampled, censuses=()):
     """
     _, lines = changed_sources(root, base, current_commit(root))
     index = global_changed_index(root, lines)
+    # The compiler-generated census (CONV-205) is read on its own: it proves no generated set,
+    # only that the filter removed a mutant, which makes a matching entry stale.
+    generated, generated_summaries = {}, []
+    for path in dict.fromkeys(Path(value).resolve() for value in censuses):
+        if path.name == GENERATED_CENSUS_FILE:
+            summary, records = read_generated(path)
+            generated_summaries.append(summary)
+            for identity, record in records.items():
+                generated.setdefault(identity, record)
+    censuses = [value for value in censuses if Path(value).name != GENERATED_CENSUS_FILE]
     evidence = load_evidence(reports, censuses, index, sampled)
     records, census, results = [], {}, []
     for module in evidence:
@@ -2067,7 +2258,7 @@ def check_dispositions(root, reports, base, sampled, censuses=()):
     entries, errors = read_dispositions(root)
     context = {'compiled': CompiledClasses(root), 'tests': lambda: declared_tests(root),
                'mutants': {record['identity']: record for record in records}, 'census': census,
-               'changed_index': index,
+               'generated': generated, 'changed_index': index,
                'evidence': class_evidence(results)}
     verdict, accepted = judge_dispositions([] if errors else entries, errors,
                                            merge_base_file(root, base, DISPOSITIONS_FILE), context)
@@ -2082,6 +2273,10 @@ def check_dispositions(root, reports, base, sampled, censuses=()):
         if supplied.completion.rejections and not supplied.errors:
             lines_out.append(f'Generated set incompletely loaded for {supplied.path}; '
                              + supplied.completion.action)
+    for summary in generated_summaries:
+        lines_out.extend(format_generated({'generated': summary}))
+    generated_failed = any(summary['malformed'] or summary['violations']
+                           or summary.get('readable') is False for summary in generated_summaries)
     for record in verdict['entries']:
         if record['state'] != 'out of scope':
             marker = 'FAIL' if record['failing'] else 'ok'
@@ -2090,7 +2285,7 @@ def check_dispositions(root, reports, base, sampled, censuses=()):
     lines_out.extend(f"FAIL mutant {value['mutant']}: {value['reason']}"
                      for value in module['changed']['failing'])
     failing = bool(errors or any(value.completion.failed for value in evidence) or verdict['failing']
-                   or module['changed']['failing'])
+                   or module['changed']['failing'] or generated_failed)
     return failing, '\n'.join(lines_out)
 
 
@@ -2225,6 +2420,10 @@ def build_parser():
     select.add_argument('--head')
     analysis.add_argument('--seconds', type=int, default=2400)
     analysis.add_argument('--blocking', action='store_true')
+    analysis.add_argument('--only', action='append', default=[], metavar='MODULE',
+                          help='analyse only this module, in a job of its own; repeatable')
+    analysis.add_argument('--skip', action='append', default=[], metavar='MODULE',
+                          help='leave this module to another job; repeatable')
     full.add_argument('--seconds', type=int, default=5400,
                       help="the report's own budget; never the PR lane's")
     full.add_argument('--window-days', type=int, default=WINDOW_DAYS,
@@ -2239,8 +2438,9 @@ def build_parser():
     dispositions.add_argument('--sampled', action='store_true',
                               help='the reports come from a rerun with a per-class mutant limit')
     dispositions.add_argument('--census', action='append', default=[],
-                              help="a lane census.jsonl of mutants removed off the diff; "
-                                   'repeatable')
+                              help="a lane census.jsonl of mutants removed off the diff, or a "
+                                   'generated-census.jsonl of compiler-generated mutants removed '
+                                   'from the domain; repeatable')
     evidence = commands.add_parser(
         'counterfactual', help='local: produce killed-out-of-lane evidence for one mutant')
     evidence.add_argument('--patch', required=True,
@@ -2294,7 +2494,11 @@ def main():
         if args.window_days <= 0:
             parser.error('--window-days must be positive')
         return full_scope(root, output, args.seconds, args.window_days)
-    return run(root, output, args.seconds, args.blocking)
+    try:
+        partition_of(args.only, args.skip)
+    except ValueError as error:
+        parser.error(str(error))
+    return run(root, output, args.seconds, args.blocking, args.only, args.skip)
 
 
 if __name__ == '__main__':

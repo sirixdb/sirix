@@ -1223,6 +1223,120 @@ class LaneCommandTest(unittest.TestCase):
             self.assertEqual(invocations, [':sirix-core:pitest', ':sirix-query:pitest'])
 
 
+
+
+class TestScopeContractTest(unittest.TestCase):
+    """CONV-204: the excluded tags the summary names are the ones PIT was told to exclude."""
+
+    def command(self, module):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = root / 'out' / module
+            directory.mkdir(parents=True)
+            result = {}
+            with patch.object(mutation, 'resolve_targets', return_value=(['a.Foo'], [])), \
+                 patch.object(mutation, 'test_scope', return_value=(['a.FooTest*'], [], {})):
+                command = mutation.prepare_analysis(root, directory, module, ['src/main/java/a/Foo.java'],
+                                                    result, None, {('a', 'Foo.java'): {3}}, True)
+            return command, result
+
+    def test_the_excluded_tags_reach_gradle_and_the_result_alike(self):
+        for module in ('sirix-core', 'sirix-rest-api'):
+            with self.subTest(module=module):
+                command, result = self.command(module)
+                self.assertIn('-PprMutationExcludedTags=benchmark', command)
+                self.assertEqual(result['excluded_tags'], ['benchmark'])
+
+    def test_rest_runs_with_keycloak_and_never_asks_for_offline_tests_only(self):
+        command, result = self.command('sirix-rest-api')
+        self.assertEqual([value for value in command if 'OfflineOnly' in value], [])
+        self.assertEqual(len(result['services']), 1)
+        self.assertIn('Keycloak', result['services'][0])
+        self.assertEqual(self.command('sirix-core')[1]['services'], [])
+
+    def test_the_summary_names_the_excluded_tags_and_the_started_service(self):
+        _, result = self.command('sirix-rest-api')
+        text = mutation.format_summary([{'module': 'sirix-rest-api', 'state': 'complete', **result}])
+        self.assertIn('Excluded test tags: `benchmark`. Started for the tests that need it: Keycloak', text)
+        _, core = self.command('sirix-core')
+        text = mutation.format_summary([{'module': 'sirix-core', 'state': 'complete', **core}])
+        self.assertIn('Excluded test tags: `benchmark`.', text)
+        self.assertNotIn('Started for the tests', text)
+
+
+class GeneratedCensusTest(unittest.TestCase):
+    """CONV-205: the compiler-generated filter's census is counted per shape and closed to its table."""
+
+    RECORD = {'class': 'io.sirix.rest.crud.DiffHandler', 'method': 'compute',
+              'descriptor': '()Ljava/lang/String;',
+              'mutator': 'org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator',
+              'indexes': [58], 'description': 'removed call to kotlin/jvm/internal/Intrinsics::'
+                                              'checkNotNullExpressionValue',
+              'sourceFile': 'DiffHandler.kt', 'lineNumber': 115, 'shape': 'K1_NULL_CHECK_INTRINSIC'}
+
+    CLEAN = {'state': 'complete', 'total': 1, 'changed': {'failing': []}, 'census': {'violations': []}}
+
+    def read(self, *records, raw=None):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / mutation.GENERATED_CENSUS_FILE
+            text = raw if raw is not None else ''.join(json.dumps(record) + '\n' for record in records)
+            path.write_text(text)
+            return mutation.read_generated(path)
+
+    def test_the_lane_asks_for_the_census_in_the_module_directory_and_a_rerun_does_not(self):
+        for restrict in (True, False):
+            with self.subTest(restrict=restrict), LaneCommandTest.prepared(
+                    LaneCommandTest(), restrict=restrict) as (command, _, directory):
+                found = [value for value in command if value.startswith('-PprMutationGeneratedCensusFile=')]
+                self.assertEqual(found, [f'-PprMutationGeneratedCensusFile='
+                                         f'{directory / mutation.GENERATED_CENSUS_FILE}'] if restrict else [])
+
+    def test_each_identity_counts_once_under_its_shape(self):
+        other = {**self.RECORD, 'indexes': [26], 'mutator': 'org.pitest.mutationtest.engine.gregor.'
+                 'mutators.returns.NullReturnValsMutator', 'shape': 'K4_UNIT_BRIDGE_RETURN'}
+        generated, records = self.read(self.RECORD, self.RECORD, other)
+        self.assertEqual(generated['count'], 2)
+        self.assertEqual(generated['shapes'], {'K1_NULL_CHECK_INTRINSIC': 1, 'K2_STATE_MACHINE_ENTRY': 0,
+                                               'K3_SUSPENSION_CHECK': 0, 'K4_UNIT_BRIDGE_RETURN': 1})
+        self.assertEqual(len(records), 2)
+        self.assertTrue(mutation.is_clean([{**self.CLEAN, 'generated': generated}]))
+
+    def test_an_absent_census_removes_nothing_and_stays_clean(self):
+        generated, records = mutation.read_generated(Path('/nonexistent') / mutation.GENERATED_CENSUS_FILE)
+        self.assertEqual((generated['count'], records), (0, {}))
+        self.assertTrue(mutation.is_clean([{**self.CLEAN, 'generated': generated}]))
+        self.assertEqual(mutation.format_generated({'generated': generated}), [])
+
+    def test_a_record_outside_the_table_fails_the_run(self):
+        for change, problem in (({'shape': 'K5_USE_CLOSE'}, 'names no listed shape (K5_USE_CLOSE)'),
+                                ({'sourceFile': 'DiffHandler.java'}, 'is in a class not compiled from Kotlin')):
+            with self.subTest(problem=problem):
+                generated, records = self.read({**self.RECORD, **change})
+                self.assertEqual(records, {})
+                self.assertEqual(generated['violations'],
+                                 [f"io.sirix.rest.crud.DiffHandler:115 ({self.RECORD['mutator']}) {problem}"])
+                self.assertFalse(mutation.is_clean([{**self.CLEAN, 'generated': generated}]))
+                self.assertIn('outside its closed table', '\n'.join(mutation.format_generated(
+                    {'generated': generated})))
+
+    def test_a_malformed_record_fails_the_run_and_says_why(self):
+        missing = dict(self.RECORD)
+        del missing['shape']
+        generated, _ = self.read(raw=json.dumps(missing) + '\n{"class": \n')
+        self.assertEqual(generated['malformed'], 2)
+        self.assertIn("line 1: census record has no 'shape' field", generated['unreadable'])
+        self.assertFalse(mutation.is_clean([{**self.CLEAN, 'generated': generated}]))
+
+    def test_the_summary_counts_per_shape_and_claims_no_score(self):
+        generated, _ = self.read(self.RECORD)
+        text = '\n'.join(mutation.format_generated({'generated': generated}))
+        self.assertIn('Kotlin compiler-generated mutants removed from the domain: 1 '
+                      '(K1_NULL_CHECK_INTRINSIC 1, K2_STATE_MACHINE_ENTRY 0, K3_SUSPENSION_CHECK 0, '
+                      'K4_UNIT_BRIDGE_RETURN 0).', text)
+        self.assertIn('no status and no score', text)
+        self.assertNotIn('killed', text.lower())
+
+
 class FullScopeTest(unittest.TestCase):
     """CONV-206: the scheduled debt report - every line, no verdict, no outcome."""
 

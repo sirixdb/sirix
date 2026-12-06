@@ -44,6 +44,20 @@ internal class DiffReadRequestTest : DiffReadFixture() {
         }
     }
 
+    /** REST-208: the flat diff refuses every pair outside `1 <= first-revision < second-revision`. */
+    @Test
+    fun flatDiffRefusesRevisionPairsOutOfOrder() {
+        pair()
+        http {
+            for (pair in listOf("first-revision=2&second-revision=2", "first-revision=2&second-revision=1",
+                "first-revision=0&second-revision=2", "first-revision=1&second-revision=0")) {
+                val response = get("/db/res/diff?$pair")
+                assertEquals(400, response.statusCode(), pair)
+                assertFalse(requireNotNull(response.bodyAsString()).contains("\"diffs\""), pair)
+            }
+        }
+    }
+
     @PlannedDiffRead
     @Test
     fun selectsOneRevisionAndReportsItsEnvelope() {
@@ -131,6 +145,28 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             assertEquals(400, head.statusCode())
             assertNull(head.getHeader("Sirix-Diff-Source"))
             assertTrue(get(base + valid + "&revision=999").statusCode() in 400..599)
+        }
+    }
+
+    /**
+     * REST-301 on HEAD (pending decision): without `diffAgainst`, a diff-only parameter, `startNodeSide`
+     * `old` or `startNodeSide` without `startNodeKey` is refused. A HEAD response has no body, so only
+     * the status is observable; the plain HEAD and the explicit default side are the controls.
+     */
+    @PlannedDiffRead
+    @Test
+    fun headRefusesDiffOnlyParametersWithoutDiffAgainst() {
+        pair()
+        http {
+            suspend fun head(query: String) = client.head(port, "127.0.0.1", "/db/res?withMetaData=all$query")
+                .putHeader("Accept", "application/json").send().coAwait()
+            for (query in listOf("", "&startNodeSide=new&startNodeKey=2")) {
+                assertEquals(200, head(query).statusCode(), query)
+            }
+            for (query in listOf("&rootSide=old", "&lastChildKey=2", "&lastChildSide=new", "&changeBudget=4",
+                "&runMin=8", "&startNodeSide=old&startNodeKey=2", "&startNodeSide=new")) {
+                assertEquals(400, head(query).statusCode(), query)
+            }
         }
     }
 

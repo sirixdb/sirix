@@ -1,10 +1,13 @@
 package io.sirix.service.json;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.json.serialize.JsonSerializer;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -94,6 +97,75 @@ public final class BasicJsonDiffTest {
         }
       }
     }
+  }
+
+  /**
+   * REST-301 leaves the flat diff response (REST-208) unchanged. A sibling move made through the Java
+   * API, to the front and to the end, on resources with and without hashes, keeps the operation list
+   * the flat diff computed before the diff-annotated read existed.
+   */
+  @Test
+  public void aSiblingMoveKeepsTheFlatOperationList() {
+    final String[][] documents = {{"[\"a\",\"b\",\"c\"]", "string", "\"a\"", "\"b\""},
+        {"[{\"x\":1},{\"y\":2},{\"z\":3}]", "jsonFragment", "\"{\\\"x\\\":1}\"", "\"{\\\"y\\\":2}\""}};
+    final var database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile());
+    int resources = 0;
+    for (final String[] document : documents) {
+      for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
+        final String resource = "move" + resources++;
+        database.createResource(ResourceConfiguration.newBuilder(resource).hashKind(hash).build());
+        try (final var session = database.beginResourceSession(resource); final var writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document[0]), JsonNodeTrx.Commit.NO);
+          writer.commit();
+          final long[] keys = new long[3];
+          assertTrue(writer.moveTo(1));
+          assertTrue(writer.moveToFirstChild());
+          for (int index = 0; index < 3; index++) {
+            keys[index] = writer.getNodeKey();
+            writer.moveToRightSibling();
+          }
+          // [a, b, c] -> [c, a, b]
+          assertTrue(writer.moveTo(1));
+          writer.moveSubtreeToFirstChild(keys[2]);
+          writer.commit();
+          // [c, a, b] -> [c, b, a]
+          assertTrue(writer.moveTo(keys[1]));
+          writer.moveSubtreeToRightSibling(keys[0]);
+          writer.commit();
+
+          final String context = resource + " " + hash + " " + document[0];
+          final long a = keys[0];
+          final long b = keys[1];
+          final long c = keys[2];
+          assertEquals(context,
+              JsonParser.parseString("[" + delete(a, 0) + "," + delete(b, 1) + ","
+                  + insert(a, c, 1, document[1], document[2]) + "," + insert(b, a, 2, document[1], document[3]) + "]"),
+              flatDiffs(database.getName(), session, 1, 2));
+          assertEquals(context,
+              JsonParser.parseString("[" + delete(a, 1) + "," + insert(a, b, 2, document[1], document[2]) + "]"),
+              flatDiffs(database.getName(), session, 2, 3));
+        }
+      }
+    }
+  }
+
+  private static String delete(final long key, final int index) {
+    return "{\"delete\":{\"nodeKey\":" + key + ",\"path\":\"/[" + index + "]\"}}";
+  }
+
+  private static String insert(final long key, final long anchor, final int index, final String type,
+      final String data) {
+    return "{\"insert\":{\"nodeKey\":" + key + ",\"insertPositionNodeKey\":" + anchor
+        + ",\"insertPosition\":\"asRightSibling\",\"path\":\"/[" + index + "]\",\"type\":\"" + type + "\",\"data\":"
+        + data + "}}";
+  }
+
+  private static JsonElement flatDiffs(final String database, final JsonResourceSession session, final int oldRevision,
+      final int newRevision) {
+    return JsonParser.parseString(
+        new BasicJsonDiff(database).generateDiff(session, oldRevision, newRevision, 0, Long.MAX_VALUE, true))
+                     .getAsJsonObject()
+                     .getAsJsonArray("diffs");
   }
 
   @Test

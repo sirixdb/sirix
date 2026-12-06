@@ -1106,6 +1106,11 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     return new Builder(resMgr, null, revisions).byteStream(stream);
   }
 
+  /** Byte-pipeline builder borrowing an existing single-revision reader. */
+  public static Builder newBuilder(final JsonNodeReadOnlyTrx reader, final OutputStream stream) {
+    return new Builder(reader, null).byteStream(stream);
+  }
+
   public static Builder newBuilder(final JsonResourceSession resMgr, final Writer stream, final int... revisions) {
     return new Builder(resMgr, stream, revisions);
   }
