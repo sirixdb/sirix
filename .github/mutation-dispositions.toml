@@ -23,6 +23,47 @@
 # After a refactor, `pr_mutation.py dispositions --check/--remap` lists stale entries and
 # proposes their new identities for review.
 
+# REST-309/310: individually reviewed identities from PR #1552's complete PIT report.
+[[mutant]]
+class = "io.sirix.service.json.serialize.DiffReadWork"
+method = "position"
+descriptor = "(JLio/sirix/service/json/serialize/DiffReadWork$Purpose;Lio/sirix/api/NodeReadOnlyTrx;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [8]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "9f6d51dc346e77de9b10186883ef678bd26ae86d"
+justification = """REST-310: positions is a private counter, initially zero, observed only
+through (positions++ & 1023) == 0. For every number n of calls, including signed-int
+wraparound, n and -n have low ten bits zero at exactly the same calls. Decrementing
+therefore checks cancellation at precisely the same positionings as incrementing.
+The observer still receives the same key, purpose and revision once per call. Both
+updates perform one integer arithmetic operation; no output, exception, allocation,
+IO, iteration or cancellation-predicate work differs. Both the complete CI report
+from run 47604278066 and the focused public-boundary rerun report SURVIVED for this
+identity. DiffReadWorkContractTest exercises default and explicit purposes, callback
+delivery and cancellation through real tracked readers."""
+
+[[mutant]]
+class = "io.sirix.service.json.serialize.DiffReadCursor"
+method = "moveToDocumentRoot"
+descriptor = "()Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [16]
+description = "replaced boolean return with true for io/sirix/service/json/serialize/DiffReadCursor::moveToDocumentRoot"
+kind = "equivalent"
+checked_at = "9f6d51dc346e77de9b10186883ef678bd26ae86d"
+justification = """REST-309 / committed-reader contract: every revision, including an
+empty document, has document node 0. An open engine reader's moveToDocumentRoot()
+therefore returns true. This mutant retains the delegate movement and work reporting
+and changes only the returned boolean to the same true value. Delegate exceptions,
+including use after close, still propagate before the return. No admitted cursor
+state changes results, errors, ownership, allocations, IO or positioning work. Both
+the complete CI report from run 47604278066 and the focused public-boundary rerun
+report SURVIVED for this identity. DiffReadWorkContractTest checks document-root
+movement as well as successful and failed parent, child, sibling and key movements
+against an independent real reader."""
+
 # REST-213: RoutingContext.queryParam returns a list even when the name is absent.
 [[mutant]]
 class = "io.sirix.rest.crud.json.JsonGet"

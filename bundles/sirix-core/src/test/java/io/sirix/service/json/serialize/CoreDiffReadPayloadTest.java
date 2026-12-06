@@ -30,6 +30,71 @@ final class CoreDiffReadPayloadTest extends CoreDiffReadFixture {
       "{\"text\":\"é中😀\\n\\\"\\\\/\",\"number\":2147483648,\"decimal\":1.25,\"bool\":false,"
           + "\"nil\":null,\"object\":{},\"array\":[\"nested\",-9223372036854775808]}";
 
+  /** REST-302: a retained member's name participates in equality for every JSON kind. */
+  @Test
+  void retainedMemberRenamesAreUpdatesEvenWhenTheirValuesStayEqual() throws Exception {
+    final List<String> payloads = List.of("\"same\"", "42", "1.25", "false", "null", "{\"nested\":1}", "[1]");
+    for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
+      for (int index = 0; index < payloads.size(); index++) {
+        final String resource = "rename" + hash.name() + index;
+        history(resource, hash, true, "{\"old\":" + payloads.get(index) + "}", writer -> {
+          at(writer, 0);
+          writer.setObjectKeyName("new");
+          writer.commit();
+        });
+        // Both candidate sources must compare names even when the value itself is unchanged.
+        for (final boolean recorded : new boolean[] {false, true}) {
+          final var request = new CoreDiffRead.Request();
+          if (recorded) {
+            request.steps(steps(resource, 1, 2));
+          }
+          final JsonObject response = read(resource, 1, 2, request).result().json();
+          assertFields(diff(response), "totalChanges", 1, "totalChangeCounts", counts(0, 1, 0, 0));
+          final List<JsonObject> records = children(response);
+          assertEquals(1, records.size());
+          assertFields(records.getFirst(), "key", "new");
+          assertFields(meta(records.getFirst()), "change", "updated", "oldName", "old", "changes", 0);
+        }
+      }
+    }
+  }
+
+  /** REST-302/307: unrelated edits cannot turn an equal scoped primitive into an update. */
+  @Test
+  void equalScopedPrimitivesStayUnchangedOnBothSidesAndSources() throws Exception {
+    final var expected = JsonParser.parseString("[\"same\",42,4294967296,1.25,false,null]").getAsJsonArray();
+    for (final boolean named : new boolean[] {false, true}) {
+      final String resource = "equal" + named;
+      final String initial = named
+          ? "{\"s\":\"same\",\"i\":42,\"l\":4294967296,\"d\":1.25,\"b\":false,\"n\":null,\"edit\":0}"
+          : "[\"same\",42,4294967296,1.25,false,null,0]";
+      final long[] keys = new long[expected.size()];
+      history(resource, HashType.NONE, true, initial, writer -> {
+        for (int index = 0; index < keys.length; index++) {
+          keys[index] = at(writer, index);
+        }
+        at(writer, keys.length);
+        writer.setNumberValue(1);
+        writer.commit();
+      });
+      for (int index = 0; index < keys.length; index++) {
+        for (final boolean old : new boolean[] {false, true}) {
+          for (final boolean recorded : new boolean[] {false, true}) {
+            final var request = new CoreDiffRead.Request().scope(keys[index], old);
+            if (recorded) {
+              request.steps(steps(resource, 1, 2));
+            }
+            final JsonObject response = read(resource, 1, 2, request).result().json();
+            assertFields(diff(response), "totalChanges", 0, "totalChangeCounts", counts(0, 0, 0, 0));
+            assertFields(meta(response), "change", "unchanged", "changes", 0);
+            assertAbsent(meta(response), "oldName", "oldValue", "oldType");
+            assertEquals(expected.get(index), response.get("value"));
+          }
+        }
+      }
+    }
+  }
+
   @Test
   void retainedPrimitiveUpdatesKeepTheirOldValuesForNamedAndArrayRecords() throws Exception {
     for (final boolean named : new boolean[] {false, true}) {
