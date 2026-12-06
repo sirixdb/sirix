@@ -159,9 +159,7 @@ final class NumberTypeTagConformanceTest {
 
     assertEquals(expectedTag, segment.get(ValueLayout.JAVA_BYTE, objectNamedNumberPayloadStart(segment)) & 0xFF,
         describe(value) + ": OBJECT_NAMED_NUMBER heap tag");
-    final ObjectNamedNumberNode node = new ObjectNamedNumberNode(NODE_KEY, HASH);
-    node.bind(segment, 0L, NODE_KEY, 0);
-    assertSameNumber(value, node.getValue());
+    assertSameNumber(value, bindFusedNumber(segment).getValue());
   }
 
   /**
@@ -262,6 +260,7 @@ final class NumberTypeTagConformanceTest {
         NODE_KEY, PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION,
         LAST_MODIFIED_REVISION, 0L, value);
     assertEquals(INTEGER, fused.get(ValueLayout.JAVA_BYTE, objectNamedNumberPayloadStart(fused)));
+    assertSameNumber(Integer.valueOf(value), bindFusedNumber(fused).getValue());
   }
 
   @ParameterizedTest
@@ -279,6 +278,7 @@ final class NumberTypeTagConformanceTest {
         NODE_KEY, PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION,
         LAST_MODIFIED_REVISION, 0L, value);
     assertEquals(LONG, fused.get(ValueLayout.JAVA_BYTE, objectNamedNumberPayloadStart(fused)));
+    assertSameNumber(Long.valueOf(value), bindFusedNumber(fused).getValue());
   }
 
   @ParameterizedTest
@@ -311,8 +311,7 @@ final class NumberTypeTagConformanceTest {
         LAST_MODIFIED_REVISION, 0L, 0);
     segment.set(ValueLayout.JAVA_BYTE, objectNamedNumberPayloadStart(segment), (byte) tag);
 
-    final ObjectNamedNumberNode node = new ObjectNamedNumberNode(NODE_KEY, HASH);
-    node.bind(segment, 0L, NODE_KEY, 0);
+    final ObjectNamedNumberNode node = bindFusedNumber(segment);
     final SirixIOException refusal = assertThrows(SirixIOException.class, node::getValue);
     assertTrue(refusal.getMessage().contains("tag " + tag), refusal.getMessage());
   }
@@ -329,8 +328,7 @@ final class NumberTypeTagConformanceTest {
         LAST_MODIFIED_REVISION, 0L, 0);
     segment.set(ValueLayout.JAVA_BYTE, objectNamedNumberPayloadStart(segment), (byte) OVERFLOW_DESCRIPTOR);
 
-    final ObjectNamedNumberNode node = new ObjectNamedNumberNode(NODE_KEY, HASH);
-    node.bind(segment, 0L, NODE_KEY, 0);
+    final ObjectNamedNumberNode node = bindFusedNumber(segment);
     final IllegalStateException refusal = assertThrows(IllegalStateException.class, node::getValue);
     assertTrue(refusal.getMessage().contains("OverflowPage"), refusal.getMessage());
   }
@@ -350,8 +348,7 @@ final class NumberTypeTagConformanceTest {
     ObjectNamedNumberNode.writeNewRecord(segment, 0L, new int[NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT],
         NODE_KEY, PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION,
         LAST_MODIFIED_REVISION, 0L, value);
-    final ObjectNamedNumberNode bound = new ObjectNamedNumberNode(NODE_KEY, HASH);
-    bound.bind(segment, 0L, NODE_KEY, 0);
+    final ObjectNamedNumberNode bound = bindFusedNumber(segment);
     assertPrimitiveRead(value, expectedTag, bound, "page-bound");
 
     final ResourceConfiguration configuration = new ResourceConfiguration.Builder("numbers").build();
@@ -375,8 +372,7 @@ final class NumberTypeTagConformanceTest {
     ObjectNamedNumberNode.writeNewRecord(segment, 0L, new int[NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT],
         NODE_KEY, PARENT_KEY, RIGHT_SIBLING_KEY, LEFT_SIBLING_KEY, NAME_KEY, PATH_NODE_KEY, PREVIOUS_REVISION,
         LAST_MODIFIED_REVISION, 0L, value);
-    final ObjectNamedNumberNode bound = new ObjectNamedNumberNode(NODE_KEY, HASH);
-    bound.bind(segment, 0L, NODE_KEY, 0);
+    final ObjectNamedNumberNode bound = bindFusedNumber(segment);
 
     assertEquals(unboundFusedNode(value).computeHash(Bytes.threadLocalHashBuffer()),
         bound.computeHash(Bytes.threadLocalHashBuffer()), describe(value) + ": page-bound hash");
@@ -532,6 +528,12 @@ final class NumberTypeTagConformanceTest {
 
   private static NumberNode bindNumberValue(final MemorySegment segment) {
     final NumberNode node = new NumberNode(NODE_KEY, HASH);
+    node.bind(segment, 0L, NODE_KEY, 0);
+    return node;
+  }
+
+  private static ObjectNamedNumberNode bindFusedNumber(final MemorySegment segment) {
+    final ObjectNamedNumberNode node = new ObjectNamedNumberNode(NODE_KEY, HASH);
     node.bind(segment, 0L, NODE_KEY, 0);
     return node;
   }
