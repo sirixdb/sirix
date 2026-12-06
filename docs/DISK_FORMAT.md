@@ -493,7 +493,7 @@ fail-fast lookups, never ordinals.
   carries its own length. A processing-instruction record stores no descendant count; it keeps its
   child-count field.
 - **Number type tags**: a number payload starts with one tag byte, and the two encodings of a
-  record number their types differently. Neither table may be renumbered.
+  record number their types differently.
 
   | Number type | Record codec (`NodeKind.serializeNumber`) | Slotted-heap image of `NUMBER_VALUE` (`NumberNode.serializeNumberToSegment`) |
   | --- | --- | --- |

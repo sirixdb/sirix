@@ -1509,6 +1509,7 @@ final class XmlNodeTrxImpl extends
       lock.lock();
     }
 
+    boolean countedOperationStarted = false;
     try {
       // Inside the lock, like every other mutator: running the count/auto-commit check unlocked
       // raced against the delay-scheduled commit thread (#1062).
@@ -1520,9 +1521,11 @@ final class XmlNodeTrxImpl extends
       }
       // One count bracket for the whole removal: the removed subtree, a text record merged away and
       // every path node the removal drops are applied once per ancestor (TXN-901, TXN-902). It opens
-      // after the last refusal; a failure from here on leaves the removal half done, and the
-      // rollback that has to follow discards the bracket.
+      // after the last refusal; a failure from here on leaves the removal half done and marks the
+      // transaction rollback-only, so the rollback it then requires discards the bracket and
+      // everything the half-removal collected.
       beginCountedOperation();
+      countedOperationStarted = true;
       if (kind == NodeKind.ATTRIBUTE) {
         final AttributeNode node =
             storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
@@ -1635,6 +1638,11 @@ final class XmlNodeTrxImpl extends
       }
 
       return this;
+    } catch (final RuntimeException | Error failure) {
+      if (countedOperationStarted) {
+        markRollbackOnly(failure);
+      }
+      throw failure;
     } finally {
       if (lock != null) {
         lock.unlock();
