@@ -1850,3 +1850,21 @@ description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpre
 kind = "equivalent"
 checked_at = "24efc9549b19d5f5f9f2588965cda8bbf613f6bf"
 justification = "REST-210 / XmlDBStore.create with parser stream and XmlStoreOptions returns the created collection or throws. This compiler-generated assertion checks that non-null delegate result before wrap, whose own non-null parameter contract remains. No admitted successful creation can return null. Removing it changes no response, error, persisted resource, allocation, IO or iteration. XmlSessionStoreOptionsTest uses the real store and verifies created content and persisted ROLLING through this overload. The complete local changed-line REST PIT report measures this exact identity as SURVIVED."
+
+# FMT-219: the value-elision pre-scan picks the zigzag decoder by the Integer/Long tag.
+[[mutant]]
+class = "io.sirix.page.PageKind$1"
+method = "encodeBody"
+descriptor = "(Lio/sirix/node/BytesOut;Ljava/lang/foreign/MemorySegment;I[I[B[I[I[S[IZZJZBLio/sirix/page/pax/RegionTable;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [1012]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "45fd626e9a255938bed68d0e97256cdd134a95bd"
+justification = """Swapping the int and long zigzag decoders changes only longVal. For an Integer
+tag both decoders return the same value (int and long zigzag agree on every int). longVal is read
+once, by `longVal != Long.MIN_VALUE`, and slotValueLongs is written but never read. A slot is
+elided only when slotRegionAbsIdx >= 0 also holds, and slotRegionAbsIdx (filled with -1) is
+assigned only to slots the number region admitted, which requires
+getFusedObjectNamedNumberValueLongFromSlot != Long.MIN_VALUE: the same exclusion. No elision
+decision, persisted byte, error or cost differs."""

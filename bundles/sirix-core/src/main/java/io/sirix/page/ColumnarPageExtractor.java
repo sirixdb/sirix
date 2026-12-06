@@ -3,6 +3,7 @@ package io.sirix.page;
 import io.sirix.node.LE;
 import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.NodeKind;
+import io.sirix.node.NumberTypeTag;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -69,13 +70,6 @@ public final class ColumnarPageExtractor {
 
   /** Payload field index for OBJECT_NAMED_NUMBER. */
   private static final int OBJNAMEDNUM_PAYLOAD_IDX = NodeFieldLayout.OBJNAMEDNUM_PAYLOAD;
-
-  /** Number type bytes — matching NodeKind.serializeNumber format. */
-  private static final byte NUM_TYPE_DOUBLE = 0;
-  private static final byte NUM_TYPE_FLOAT = 1;
-  private static final byte NUM_TYPE_INTEGER = 2;
-  private static final byte NUM_TYPE_LONG = 3;
-  // Types 4 (BigInteger) and 5 (BigDecimal) are skipped on the hot path
 
   static {
     assert NodeFieldLayout.NUMVAL_PARENT_KEY == NodeFieldLayout.STRVAL_PARENT_KEY
@@ -223,20 +217,24 @@ public final class ColumnarPageExtractor {
    *
    * <p>
    * Handles NUMBER_VALUE (kindId=28) and fused OBJECT_NAMED_NUMBER (kindId=49). The number payload
-   * format is: {@code [numberType:1][numberData:variable]}. For the hot path, only Double, Float,
-   * Integer, and Long types are decoded. BigInteger and BigDecimal are skipped (they'd require
-   * allocation).
+   * format is: {@code [numberType:1][numberData:variable]}, with the tag from the one table of
+   * {@link NumberTypeTag} (FMT-219). For the hot path, only Double, Float, Integer, and Long types
+   * are decoded. BigInteger and BigDecimal are skipped (they'd require allocation). The overflow
+   * descriptor of a fused record is a null row, because this page-local scan cannot read the same-key
+   * overflow page; every other tag outside the table is refused.
    * </p>
    *
    * @param kvlPage the page to extract from
    * @param nodeKeys output: absolute node keys
    * @param parentKeys output: delta-decoded parent keys
    * @param numValues output: numeric values decoded as doubles
-   * @param numNulls output: true if value could not be decoded (BigInteger/BigDecimal)
+   * @param numNulls output: true where no value was decoded - a BigInteger or BigDecimal payload, or
+   *        a fused record whose number lives in its overflow page
    * @param deweyOffs output: absolute byte offset of DeweyID (or -1)
    * @param deweyLens output: byte length of DeweyID (or 0)
    * @param writePos starting index in output arrays
    * @return new write position (writePos + number of extracted rows)
+   * @throws io.sirix.exception.SirixIOException if a payload carries a tag outside the FMT-219 table
    */
   public int extractNumbersFromPage(final KeyValueLeafPage kvlPage, final long[] nodeKeys, final long[] parentKeys,
       final double[] numValues, final boolean[] numNulls, final int[] deweyOffs, final int[] deweyLens, int writePos) {
@@ -297,27 +295,38 @@ public final class ColumnarPageExtractor {
 
         parentKeys[writePos] = DeltaVarIntCodec.decodeDeltaFromSegment(page, dataStart + parentOff, nodeKey);
 
-        // Parse number payload: [numberType:1][numberData:variable]
+        // Parse number payload: [numberType:1][numberData:variable]. Both kinds tag it with the
+        // one FMT-219 table, so one switch serves NUMBER_VALUE and OBJECT_NAMED_NUMBER alike.
         final long payloadAbs = dataStart + payloadOff;
         final byte numType = page.get(ValueLayout.JAVA_BYTE, payloadAbs);
         final double numValue;
         boolean isNull = false;
 
         switch (numType) {
-          case NUM_TYPE_DOUBLE:
+          case NumberTypeTag.DOUBLE:
             numValue = page.get(LE.DOUBLE, payloadAbs + 1);
             break;
-          case NUM_TYPE_FLOAT:
+          case NumberTypeTag.FLOAT:
             numValue = page.get(LE.FLOAT, payloadAbs + 1);
             break;
-          case NUM_TYPE_INTEGER:
+          case NumberTypeTag.INTEGER:
             numValue = DeltaVarIntCodec.decodeSignedFromSegment(page, payloadAbs + 1);
             break;
-          case NUM_TYPE_LONG:
+          case NumberTypeTag.LONG:
             numValue = DeltaVarIntCodec.decodeSignedLongFromSegment(page, payloadAbs + 1);
             break;
+          case NumberTypeTag.BIG_INTEGER:
+          case NumberTypeTag.BIG_DECIMAL:
+            // Decoding would allocate — skip, mark as null
+            numValue = Double.NaN;
+            isNull = true;
+            break;
           default:
-            // BigInteger (4) or BigDecimal (5) — skip, mark as null
+            // Kept out of the case labels so the switch stays a dense 0..5 table.
+            if (numType != NumberTypeTag.OVERFLOW_DESCRIPTOR || kindId != KIND_OBJECT_NAMED_NUMBER) {
+              throw NumberTypeTag.unknownTag(numType);
+            }
+            // The number lives in the same-key overflow page, which this page-local scan cannot read.
             numValue = Double.NaN;
             isNull = true;
             break;

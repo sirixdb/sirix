@@ -43,6 +43,7 @@ import io.sirix.node.BytesOut;
 import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.SirixDeweyID;
 
 import java.lang.foreign.MemorySegment;
@@ -125,8 +126,6 @@ public final class NumberNode extends AbstractFlyweightNode
   private static final byte BOXED_PAYLOAD = 0;
   private static final byte INT_PAYLOAD = 1;
   private static final byte LONG_PAYLOAD = 2;
-  private static final byte INTEGER_WIRE_TAG = 0;
-  private static final byte LONG_WIRE_TAG = 1;
 
   /** Kind, offset table, and worst-case structural metadata, excluding the numeric payload. */
   private static final int SERIALIZED_METADATA_UPPER_BOUND = 47;
@@ -274,6 +273,8 @@ public final class NumberNode extends AbstractFlyweightNode
     if (number instanceof Double) {
       return 1 + Double.BYTES;
     }
+    // Big* bodies carry an unsigned varint length; its zigzag width below is never smaller, so the
+    // estimate stays an upper bound.
     if (number instanceof BigDecimal bigDecimal) {
       final int bytes = bigDecimal.unscaledValue().bitLength() / Byte.SIZE + 1;
       final long payloadBytes = 1L + DeltaVarIntCodec.computeSignedEncodedWidth(bigDecimal.scale())
@@ -334,54 +335,52 @@ public final class NumberNode extends AbstractFlyweightNode
 
   /**
    * Deserialize a Number value directly from a MemorySegment. Format must match
-   * {@link #serializeNumberToSegment} exactly:
+   * {@link #serializeNumberToSegment} exactly. The tag byte comes from the one table of
+   * {@link NumberTypeTag} (FMT-219), shared with the record codec:
    *
    * <pre>
-   *   Type 0 = Integer (zigzag varint)
-   *   Type 1 = Long (zigzag varlong)
-   *   Type 2 = Float (4 bytes, native endian raw bits)
-   *   Type 3 = Double (8 bytes, native endian raw bits)
-   *   Type 4 = BigDecimal (varint scale + varint byte-length + bytes)
-   *   Type 5 = BigInteger (varint byte-length + bytes)
+   *   Tag 0 = Double (8 bytes, little-endian raw bits)
+   *   Tag 1 = Float (4 bytes, little-endian raw bits)
+   *   Tag 2 = Integer (zigzag varint)
+   *   Tag 3 = Long (zigzag varint)
+   *   Tag 4 = BigInteger (unsigned varint byte-length + big-endian two's complement bytes)
+   *   Tag 5 = BigDecimal (a BigInteger body of the unscaled value + zigzag varint scale)
    * </pre>
    *
    * @param segment the MemorySegment containing the serialized number
    * @param offset the byte offset of the number type byte
    * @return the deserialized Number
+   * @throws io.sirix.exception.SirixIOException if the tag is not in the FMT-219 table
    */
   static Number deserializeNumberFromSegment(final MemorySegment segment, final long offset) {
     final byte valueType = segment.get(ValueLayout.JAVA_BYTE, offset);
     long pos = offset + 1;
 
     return switch (valueType) {
-      case 0 -> // Integer (zigzag varint)
-        DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
-      case 1 -> // Long (zigzag varlong)
-        DeltaVarIntCodec.decodeSignedLongFromSegment(segment, pos);
-      case 2 -> // Float (4 bytes raw bits, native endian)
-        Float.intBitsToFloat(segment.get(LE.INT, pos));
-      case 3 -> // Double (8 bytes raw bits, native endian)
+      case NumberTypeTag.DOUBLE -> // Double (8 bytes raw bits, little-endian)
         Double.longBitsToDouble(segment.get(LE.LONG, pos));
-      case 4 -> { // BigDecimal (varint scale + varint byte-length + bytes)
-        final int scale = DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
-        final int scaleWidth = DeltaVarIntCodec.readSignedVarintWidth(segment, pos);
-        pos += scaleWidth;
-        final int bytesLen = DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
-        final int bytesLenWidth = DeltaVarIntCodec.readSignedVarintWidth(segment, pos);
-        pos += bytesLenWidth;
-        final byte[] bytes = new byte[bytesLen];
-        MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, bytes, 0, bytesLen);
-        yield new BigDecimal(new BigInteger(bytes), scale);
-      }
-      case 5 -> { // BigInteger (varint byte-length + bytes)
-        final int bytesLen = DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
-        final int bytesLenWidth = DeltaVarIntCodec.readSignedVarintWidth(segment, pos);
-        pos += bytesLenWidth;
+      case NumberTypeTag.FLOAT -> // Float (4 bytes raw bits, little-endian)
+        Float.intBitsToFloat(segment.get(LE.INT, pos));
+      case NumberTypeTag.INTEGER -> // Integer (zigzag varint)
+        DeltaVarIntCodec.decodeSignedFromSegment(segment, pos);
+      case NumberTypeTag.LONG -> // Long (zigzag varlong)
+        DeltaVarIntCodec.decodeSignedLongFromSegment(segment, pos);
+      case NumberTypeTag.BIG_INTEGER -> { // BigInteger (unsigned varint byte-length + bytes)
+        final int bytesLen = (int) DeltaVarIntCodec.readVarLongFromSegment(segment, pos);
+        pos += DeltaVarIntCodec.readVarintWidth(segment, pos);
         final byte[] bytes = new byte[bytesLen];
         MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, bytes, 0, bytesLen);
         yield new BigInteger(bytes);
       }
-      default -> throw new IllegalStateException("Unknown flyweight number type: " + valueType);
+      case NumberTypeTag.BIG_DECIMAL -> { // BigDecimal (BigInteger body of the unscaled value + zigzag scale)
+        final int bytesLen = (int) DeltaVarIntCodec.readVarLongFromSegment(segment, pos);
+        pos += DeltaVarIntCodec.readVarintWidth(segment, pos);
+        final byte[] bytes = new byte[bytesLen];
+        MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, bytes, 0, bytesLen);
+        pos += bytesLen;
+        yield new BigDecimal(new BigInteger(bytes), DeltaVarIntCodec.decodeSignedFromSegment(segment, pos));
+      }
+      default -> throw NumberTypeTag.unknownTag(valueType);
     };
   }
 
@@ -467,11 +466,11 @@ public final class NumberNode extends AbstractFlyweightNode
     switch (primitiveType) {
       case BOXED_PAYLOAD -> pos += serializeNumberToSegment(target, pos, fallbackValue);
       case INT_PAYLOAD -> {
-        target.set(ValueLayout.JAVA_BYTE, pos++, INTEGER_WIRE_TAG);
+        target.set(ValueLayout.JAVA_BYTE, pos++, NumberTypeTag.INTEGER);
         pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, (int) primitiveValue);
       }
       case LONG_PAYLOAD -> {
-        target.set(ValueLayout.JAVA_BYTE, pos++, LONG_WIRE_TAG);
+        target.set(ValueLayout.JAVA_BYTE, pos++, NumberTypeTag.LONG);
         pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, primitiveValue);
       }
       default -> throw new IllegalArgumentException("Unknown primitive number type: " + primitiveType);
@@ -512,53 +511,60 @@ public final class NumberNode extends AbstractFlyweightNode
   }
 
   /**
-   * Serialize a Number value directly to a MemorySegment. Format: [numberType:1][numberData:variable]
+   * Serialize a Number value directly to a MemorySegment. Format:
+   * [numberType:1][numberData:variable], with the tag from {@link NumberTypeTag} (FMT-219).
    */
   private static int serializeNumberToSegment(final MemorySegment target, final long offset, final Number number) {
     long pos = offset;
     switch (number) {
       case Integer intVal -> {
-        target.set(ValueLayout.JAVA_BYTE, pos, (byte) 0);
+        target.set(ValueLayout.JAVA_BYTE, pos, NumberTypeTag.INTEGER);
         pos++;
         pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, intVal);
       }
       case Long longVal -> {
-        target.set(ValueLayout.JAVA_BYTE, pos, (byte) 1);
+        target.set(ValueLayout.JAVA_BYTE, pos, NumberTypeTag.LONG);
         pos++;
         pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, longVal);
       }
       case Float floatVal -> {
-        target.set(ValueLayout.JAVA_BYTE, pos, (byte) 2);
+        target.set(ValueLayout.JAVA_BYTE, pos, NumberTypeTag.FLOAT);
         pos++;
         target.set(LE.INT, pos, Float.floatToRawIntBits(floatVal));
         pos += Float.BYTES;
       }
       case Double doubleVal -> {
-        target.set(ValueLayout.JAVA_BYTE, pos, (byte) 3);
+        target.set(ValueLayout.JAVA_BYTE, pos, NumberTypeTag.DOUBLE);
         pos++;
         target.set(LE.LONG, pos, Double.doubleToRawLongBits(doubleVal));
         pos += Double.BYTES;
       }
       case BigDecimal bigDecimalVal -> {
-        target.set(ValueLayout.JAVA_BYTE, pos, (byte) 4);
+        // FMT-219 body, as the record codec writes it: unscaled value, then zigzag scale.
+        target.set(ValueLayout.JAVA_BYTE, pos, NumberTypeTag.BIG_DECIMAL);
         pos++;
-        final byte[] bytes = bigDecimalVal.unscaledValue().toByteArray();
+        pos += writeBigIntegerBody(target, pos, bigDecimalVal.unscaledValue());
         pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, bigDecimalVal.scale());
-        pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, bytes.length);
-        MemorySegment.copy(bytes, 0, target, ValueLayout.JAVA_BYTE, pos, bytes.length);
-        pos += bytes.length;
       }
       case BigInteger bigIntegerVal -> {
-        target.set(ValueLayout.JAVA_BYTE, pos, (byte) 5);
+        target.set(ValueLayout.JAVA_BYTE, pos, NumberTypeTag.BIG_INTEGER);
         pos++;
-        final byte[] bytes = bigIntegerVal.toByteArray();
-        pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, bytes.length);
-        MemorySegment.copy(bytes, 0, target, ValueLayout.JAVA_BYTE, pos, bytes.length);
-        pos += bytes.length;
+        pos += writeBigIntegerBody(target, pos, bigIntegerVal);
       }
       default -> throw new IllegalStateException("Unexpected number type: " + number.getClass());
     }
     return (int) (pos - offset);
+  }
+
+  /**
+   * Write a {@code BigInteger} body exactly as the record codec does (FMT-219): the length of
+   * {@link BigInteger#toByteArray()} as an unsigned varint, then those bytes.
+   */
+  private static int writeBigIntegerBody(final MemorySegment target, final long offset, final BigInteger value) {
+    final byte[] bytes = value.toByteArray();
+    final int lengthWidth = DeltaVarIntCodec.writeVarLongToSegment(target, offset, bytes.length);
+    MemorySegment.copy(bytes, 0, target, ValueLayout.JAVA_BYTE, offset + lengthWidth, bytes.length);
+    return lengthWidth + bytes.length;
   }
 
   @Override

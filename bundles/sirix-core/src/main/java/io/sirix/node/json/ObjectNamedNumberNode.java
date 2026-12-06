@@ -44,6 +44,7 @@ import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.node.NodeKind;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
@@ -142,14 +143,12 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
   private static final byte INT_PAYLOAD = 1;
   private static final byte LONG_PAYLOAD = 2;
   private static final byte OVERFLOW_PAYLOAD = 3;
-  private static final byte INTEGER_WIRE_TAG = 2;
-  private static final byte LONG_WIRE_TAG = 3;
 
   /**
    * The side-slot record carries only scan-visible fused-field metadata. The authoritative number
    * remains in the same-key {@code OverflowPage} and must be resolved before exposing its value.
    */
-  public static final byte PAYLOAD_TYPE_OVERFLOW = 0x7f;
+  public static final byte PAYLOAD_TYPE_OVERFLOW = NumberTypeTag.OVERFLOW_DESCRIPTOR;
 
   /**
    * Conservative upper bound for the kind, offset table, metadata fields, and one-byte payload
@@ -330,11 +329,11 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
           page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
       final long payloadStart = dataRegionStart + payloadFieldOff;
       final byte wireTag = page.get(ValueLayout.JAVA_BYTE, payloadStart);
-      if (wireTag == INTEGER_WIRE_TAG) {
+      if (wireTag == NumberTypeTag.INTEGER) {
         valueOut[index] = DeltaVarIntCodec.decodeSignedFromSegment(page, payloadStart + 1L);
         return PrimitiveNumberValue.INT;
       }
-      if (wireTag == LONG_WIRE_TAG) {
+      if (wireTag == NumberTypeTag.LONG) {
         valueOut[index] = DeltaVarIntCodec.decodeSignedLongFromSegment(page, payloadStart + 1L);
         return PrimitiveNumberValue.LONG;
       }
@@ -353,11 +352,11 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
 
     final BytesIn<?> bytesIn = createBytesIn(valueOffset);
     final byte wireTag = bytesIn.readByte();
-    if (wireTag == INTEGER_WIRE_TAG) {
+    if (wireTag == NumberTypeTag.INTEGER) {
       valueOut[index] = DeltaVarIntCodec.decodeSigned(bytesIn);
       return PrimitiveNumberValue.INT;
     }
-    if (wireTag == LONG_WIRE_TAG) {
+    if (wireTag == NumberTypeTag.LONG) {
       valueOut[index] = DeltaVarIntCodec.decodeSignedLong(bytesIn);
       return PrimitiveNumberValue.LONG;
     }
@@ -464,13 +463,11 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
         pos += numBytes;
       }
       case INT_PAYLOAD -> {
-        // NodeKind.serializeNumber's stable wire tag for Integer.
-        target.set(ValueLayout.JAVA_BYTE, pos++, INTEGER_WIRE_TAG);
+        target.set(ValueLayout.JAVA_BYTE, pos++, NumberTypeTag.INTEGER);
         pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, (int) primitiveValue);
       }
       case LONG_PAYLOAD -> {
-        // NodeKind.serializeNumber's stable wire tag for Long.
-        target.set(ValueLayout.JAVA_BYTE, pos++, LONG_WIRE_TAG);
+        target.set(ValueLayout.JAVA_BYTE, pos++, NumberTypeTag.LONG);
         pos += DeltaVarIntCodec.writeSignedLongToSegment(target, pos, primitiveValue);
       }
       case OVERFLOW_PAYLOAD -> target.set(ValueLayout.JAVA_BYTE, pos++, PAYLOAD_TYPE_OVERFLOW);
@@ -695,11 +692,11 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
           page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
       final long payloadStart = dataRegionStart + payloadOffset;
       final byte tag = page.get(ValueLayout.JAVA_BYTE, payloadStart);
-      if (tag == INTEGER_WIRE_TAG) {
+      if (tag == NumberTypeTag.INTEGER) {
         bytes.writeInt(DeltaVarIntCodec.decodeSignedFromSegment(page, payloadStart + 1));
         return bytes.hashDirect(hashFunction);
       }
-      if (tag == LONG_WIRE_TAG) {
+      if (tag == NumberTypeTag.LONG) {
         bytes.writeLong(DeltaVarIntCodec.decodeSignedLongFromSegment(page, payloadStart + 1));
         return bytes.hashDirect(hashFunction);
       }

@@ -2729,6 +2729,10 @@ public enum NodeKind implements DeweyIdSerializer {
    * Float, Integer, Long, BigInteger, and BigDecimal.
    * 
    * <h2>Encoding Format</h2>
+   * <p>
+   * The leading tag byte comes from the one table of {@link NumberTypeTag} (FMT-219), which every
+   * slotted-heap image of a number uses as well.
+   * </p>
    * <ul>
    * <li>Type 0: Double (8 bytes) - full IEEE 754 precision needed</li>
    * <li>Type 1: Float (4 bytes) - full IEEE 754 precision needed</li>
@@ -2751,29 +2755,29 @@ public enum NodeKind implements DeweyIdSerializer {
   public static void serializeNumber(final Number value, final BytesOut<?> sink) {
     switch (value) {
       case final Double val -> {
-        sink.writeByte((byte) 0);
+        sink.writeByte(NumberTypeTag.DOUBLE);
         sink.writeDouble(val);
       }
       case final Float val -> {
-        sink.writeByte((byte) 1);
+        sink.writeByte(NumberTypeTag.FLOAT);
         sink.writeFloat(val);
       }
       case final Integer val -> {
-        sink.writeByte((byte) 2);
+        sink.writeByte(NumberTypeTag.INTEGER);
         // Use zigzag + varint encoding for compact representation
         DeltaVarIntCodec.encodeSigned(sink, val);
       }
       case final Long val -> {
-        sink.writeByte((byte) 3);
+        sink.writeByte(NumberTypeTag.LONG);
         // Use zigzag + varint encoding for compact representation
         DeltaVarIntCodec.encodeSignedLong(sink, val);
       }
       case final BigInteger bigInteger -> {
-        sink.writeByte((byte) 4);
+        sink.writeByte(NumberTypeTag.BIG_INTEGER);
         serializeBigInteger(sink, bigInteger);
       }
       case final BigDecimal bigDecimal -> {
-        sink.writeByte((byte) 5);
+        sink.writeByte(NumberTypeTag.BIG_DECIMAL);
         final BigInteger bigInt = bigDecimal.unscaledValue();
         final int scale = bigDecimal.scale();
         serializeBigInteger(sink, bigInt);
@@ -2793,22 +2797,23 @@ public enum NodeKind implements DeweyIdSerializer {
    * 
    * @param source the source to read from
    * @return the deserialized Number
+   * @throws io.sirix.exception.SirixIOException if the tag is not in the FMT-219 table
    */
   public static Number deserializeNumber(final BytesIn<?> source) {
-    final var valueType = source.readByte();
+    final byte valueType = source.readByte();
 
     return switch (valueType) {
-      case 0 -> source.readDouble();
-      case 1 -> source.readFloat();
-      case 2 -> DeltaVarIntCodec.decodeSigned(source); // Varint-encoded Integer
-      case 3 -> DeltaVarIntCodec.decodeSignedLong(source); // Varint-encoded Long
-      case 4 -> deserializeBigInteger(source);
-      case 5 -> {
+      case NumberTypeTag.DOUBLE -> source.readDouble();
+      case NumberTypeTag.FLOAT -> source.readFloat();
+      case NumberTypeTag.INTEGER -> DeltaVarIntCodec.decodeSigned(source); // Varint-encoded Integer
+      case NumberTypeTag.LONG -> DeltaVarIntCodec.decodeSignedLong(source); // Varint-encoded Long
+      case NumberTypeTag.BIG_INTEGER -> deserializeBigInteger(source);
+      case NumberTypeTag.BIG_DECIMAL -> {
         final BigInteger bigInt = deserializeBigInteger(source);
         final int scale = DeltaVarIntCodec.decodeSigned(source); // Varint-encoded scale
         yield new BigDecimal(bigInt, scale);
       }
-      default -> throw new AssertionError("Type not known.");
+      default -> throw NumberTypeTag.unknownTag(valueType);
     };
   }
 

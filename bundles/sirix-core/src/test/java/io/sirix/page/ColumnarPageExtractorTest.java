@@ -2,7 +2,10 @@ package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
+import io.sirix.exception.SirixIOException;
 import io.sirix.node.DeltaVarIntCodec;
+import io.sirix.node.json.NumberNode;
+import io.sirix.node.json.ObjectNamedNumberNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
@@ -14,12 +17,15 @@ import org.junit.jupiter.api.Test;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 
 import static io.sirix.cache.MemorySegmentAllocator.SIXTYFOUR_KB;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -350,7 +356,107 @@ final class ColumnarPageExtractorTest {
     page.close();
   }
 
+  /**
+   * FMT-219 regression: {@code NUMBER_VALUE} heap payloads were tagged with a second table (Integer
+   * 0, Long 1, Float 2, Double 3), while this extractor decodes the one table (Double 0, Float 1,
+   * Integer 2, Long 3), so an array's integer 7 came back as the double whose bits were its varint.
+   */
+  @Test
+  void numberValueRecordsDecodeWithTheOneTagTable() {
+    final KeyValueLeafPage page = createPage(0);
+    final double[] numValues = new double[CAPACITY];
+    final boolean[] numNulls = new boolean[CAPACITY];
+    final Number[] stored = {7, -3_000_000_000L, 2.5f, -1.25d, BigInteger.TEN, new BigDecimal("1.5")};
+    for (int i = 0; i < stored.length; i++) {
+      serializeNumberNode(page, i, 100 + i, stored[i]);
+      serializeObjectNamedNumberNode(page, 10 + i, 200 + i, stored[i]);
+    }
+
+    final int writePos =
+        extractor.extractNumbersFromPage(page, nodeKeys, parentKeys, numValues, numNulls, deweyOffs, deweyLens, 0);
+
+    assertEquals(2 * stored.length, writePos);
+    for (int row = 0; row < writePos; row++) {
+      final int slot = (int) nodeKeys[row];
+      final int index = slot < 10
+          ? slot
+          : slot - 10;
+      final Number expected = stored[index];
+      final boolean big = expected instanceof BigInteger || expected instanceof BigDecimal;
+      assertEquals(big, numNulls[row], "slot " + slot + " null flag");
+      if (!big) {
+        assertEquals(expected.doubleValue(), numValues[row], "slot " + slot + " value");
+      }
+      assertEquals(slot < 10
+          ? 100 + index
+          : 200 + index, parentKeys[row], "slot " + slot + " parent key");
+    }
+    page.close();
+  }
+
+  @Test
+  void numberTagOutsideTheTableIsRefusedNamingIt() {
+    final KeyValueLeafPage page = createPage(0);
+    final double[] numValues = new double[CAPACITY];
+    final boolean[] numNulls = new boolean[CAPACITY];
+    serializeNumberNode(page, 3, 100, 7);
+    final MemorySegment seg = page.getSlottedPage();
+    final long recordBase = PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(seg, 3);
+    final long payload = PageLayout.dataRegionStart(recordBase, NodeFieldLayout.NUMBER_VALUE_FIELD_COUNT)
+        + PageLayout.readFieldOffset(seg, recordBase, NodeFieldLayout.NUMVAL_PAYLOAD);
+    seg.set(ValueLayout.JAVA_BYTE, payload, (byte) 0x7F);
+
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> extractor.extractNumbersFromPage(page,
+        nodeKeys, parentKeys, numValues, numNulls, deweyOffs, deweyLens, 0));
+    assertTrue(refusal.getMessage().contains("tag 127"), refusal.getMessage());
+    page.close();
+  }
+
+  /**
+   * FMT-219: 0x7F is the fused record's overflow descriptor, a null row for this page-local scan; on
+   * a fused record any tag outside the table is still refused.
+   */
+  @Test
+  void overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused() {
+    final KeyValueLeafPage page = createPage(0);
+    final double[] numValues = new double[CAPACITY];
+    final boolean[] numNulls = new boolean[CAPACITY];
+    serializeObjectNamedNumberNode(page, 4, 100, 7);
+    final MemorySegment seg = page.getSlottedPage();
+    final long recordBase = PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(seg, 4);
+    final long payload = PageLayout.dataRegionStart(recordBase, NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT)
+        + PageLayout.readFieldOffset(seg, recordBase, NodeFieldLayout.OBJNAMEDNUM_PAYLOAD);
+
+    seg.set(ValueLayout.JAVA_BYTE, payload, (byte) 0x7F);
+    assertEquals(1,
+        extractor.extractNumbersFromPage(page, nodeKeys, parentKeys, numValues, numNulls, deweyOffs, deweyLens, 0));
+    assertTrue(numNulls[0], "an overflow descriptor is a null row");
+
+    seg.set(ValueLayout.JAVA_BYTE, payload, (byte) 6);
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> extractor.extractNumbersFromPage(page,
+        nodeKeys, parentKeys, numValues, numNulls, deweyOffs, deweyLens, 0));
+    assertTrue(refusal.getMessage().contains("tag 6"), refusal.getMessage());
+    page.close();
+  }
+
   // ==================== Helpers ====================
+
+  private void serializeNumberNode(final KeyValueLeafPage page, final long nodeKey, final long parentKey,
+      final Number value) {
+    final NumberNode node = new NumberNode(nodeKey, parentKey, 0, 0, Fixed.NULL_NODE_KEY.getStandardProperty(),
+        Fixed.NULL_NODE_KEY.getStandardProperty(), 0, value, HASH_FN, (byte[]) null);
+    node.setWriteSingleton(true);
+    page.serializeNewRecord(node, nodeKey, (int) (nodeKey & (Constants.NDP_NODE_COUNT - 1)));
+  }
+
+  private void serializeObjectNamedNumberNode(final KeyValueLeafPage page, final long nodeKey, final long parentKey,
+      final Number value) {
+    final ObjectNamedNumberNode node =
+        new ObjectNamedNumberNode(nodeKey, parentKey, Fixed.NULL_NODE_KEY.getStandardProperty(),
+            Fixed.NULL_NODE_KEY.getStandardProperty(), 5, 1L, 0, 0, 0L, value, HASH_FN, (byte[]) null);
+    node.setWriteSingleton(true);
+    page.serializeNewRecord(node, nodeKey, (int) (nodeKey & (Constants.NDP_NODE_COUNT - 1)));
+  }
 
   private void assertStringAt(final MemorySegment seg, final int offset, final int length, final String expected) {
     final byte[] bytes = new byte[length];

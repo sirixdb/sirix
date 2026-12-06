@@ -80,7 +80,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest"]
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
@@ -307,7 +307,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 
 [[association]]
 class = "io.sirix.page.KeyValueLeafPage"
-tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
+tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.DerivedElisionSectionTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"
@@ -488,3 +488,21 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
 tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest"]
+
+# FMT-219: one number type tag table. The conformance test writes and decodes every number type
+# through these classes; the value-elision test persists and restores the fused number tags.
+[[association]]
+class = "io.sirix.node.NodeKind"
+tests = ["io.sirix.format.NumberTypeTagConformanceTest"]
+
+[[association]]
+class = "io.sirix.node.json.NumberNode"
+tests = ["io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.ColumnarPageExtractorTest"]
+
+[[association]]
+class = "io.sirix.node.json.ObjectNamedNumberNode"
+tests = ["io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.ColumnarPageExtractorTest"]
+
+[[association]]
+class = "io.sirix.page.ElisionDeriver"
+tests = ["io.sirix.page.DerivedElisionSectionTest"]
