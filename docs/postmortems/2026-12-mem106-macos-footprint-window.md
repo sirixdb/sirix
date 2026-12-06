@@ -81,5 +81,6 @@ samples but the release; every check runs after the second sample. With that, ME
 
 In fresh JVMs, adjacent sample pairs taken after the test still differed in 3 to 10 of 300 cases,
 by up to 128 KiB, from JIT activity. That leaves a small chance that MEM-106 (1)'s exact
-process-wide bound fails in a cold JVM. Bounding it the way (5) is bounded needs a change to
-MEM-106's requirement text, which is not part of this fix.
+process-wide bound fails in a cold JVM. Bounding it the way (5) is bounded would change the exact
+bound stated for item (1) of MEM-106's Verified by mapping, not the chapter's normative MUST
+prose; that is an open captain decision, recorded in MEM-106's Gap/note and not part of this fix.
