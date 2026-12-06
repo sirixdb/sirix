@@ -4105,8 +4105,8 @@ public enum PageKind {
      *
      * <p>
      * Values whose payload type is not int/long (BigDecimal, double, float) are skipped — the slow-path
-     * {@code getNumberValueLongFromSlot} returns {@link Long#MIN_VALUE} as a sentinel, and the caller
-     * still sees the correct answer via the inline-slot fallback path.
+     * {@code getFusedObjectNamedNumberValueLongFromSlot} returns {@link Long#MIN_VALUE} as a sentinel,
+     * and the caller still sees the correct answer via the inline-slot fallback path.
      *
      * <p>
      * Values whose parent OBJECT_KEY is not on the same page are tagged with {@code -1} — the scan

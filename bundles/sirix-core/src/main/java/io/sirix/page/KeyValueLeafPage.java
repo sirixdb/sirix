@@ -3460,8 +3460,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /**
    * Decode the inline numeric value from an OBJECT_NAMED_NUMBER slot (kindId 49) directly off the
    * slotted page. Returns {@link Long#MIN_VALUE} if the payload's number type is not Integer or Long
-   * (e.g. float/double/BigDecimal) — caller falls back to the cursor path. Mirrors
-   * {@link #getNumberValueLongFromSlot} for the fused shape.
+   * (e.g. float/double/BigDecimal) — caller falls back to the cursor path.
    *
    * <p>
    * Caller must verify the slot holds {@code OBJECT_NAMED_NUMBER}.
