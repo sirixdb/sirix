@@ -151,13 +151,16 @@ final class PlatformReleaseSemanticsTest {
     final Residency residency = OS.isLinux()
         ? new LinuxResidency()
         : new MacFootprint();
+    warmReleaseWindow(residency, runA);
+    // Only the release runs between the two samples: on macOS they read the process-wide footprint,
+    // so any other work here, even building an assertion message, is charged to the release.
     final long before = residency.bytes(runA);
-    assertTrue(before >= RUN_BYTES - RUN_BYTES / 8, "precondition: the pattern-filled run is resident, was " + before);
-
-    assertTrue(MemPlatformSeam.releaseRun(vm, runA));
+    final boolean released = MemPlatformSeam.releaseRun(vm, runA);
     // No read or write of runA between the release and this measurement.
     final long after = residency.bytes(runA);
 
+    assertTrue(before >= RUN_BYTES - RUN_BYTES / 8, "precondition: the pattern-filled run is resident, was " + before);
+    assertTrue(released, "the release call reports success");
     assertTrue(before - after >= RUN_BYTES,
         "resident memory dropped by " + (before - after) + " bytes, less than the run size " + RUN_BYTES);
   }
@@ -174,9 +177,11 @@ final class PlatformReleaseSemanticsTest {
     // so any work of this thread between the two footprint samples counts against the release.
     final long residentWhenPopulated = pages.residentBytesOrUnknown(runC);
     assertEquals(0L, dispositions.reusablePages(runC), "precondition: no page of the populated run is reusable");
+    warmReleaseWindow(footprint, runC);
     final long populated = footprint.bytes(runC);
-    assertTrue(MemPlatformSeam.releaseRun(vm, runC), "the populated run releases");
+    final boolean releaseSucceeded = MemPlatformSeam.releaseRun(vm, runC);
     final long released = footprint.bytes(runC);
+    assertTrue(releaseSucceeded, "the populated run releases");
     assertEquals(0L, dispositions.chargedPages(runC),
         "every page of the released run is reusable or reclaimed, so none is charged to the footprint");
     assertReleaseFootprint(populated, released, RUN_BYTES);
@@ -195,6 +200,16 @@ final class PlatformReleaseSemanticsTest {
         + recharged + " touched=" + touched + " run=" + RUN_BYTES + ", resident bytes of the run: whenPopulated="
         + residentWhenPopulated + " afterRecharge=" + residentAfterRecharge);
     assertRechargeFootprint(released, recharged, touched, RUN_BYTES, residentBacking);
+  }
+
+  /**
+   * Runs, once, every call a release window makes, so that their first-call work (the reflective
+   * release accessor, the measurement downcall) happens before the window and not inside it. The
+   * warm-up release takes one granule of {@code runB}, which neither measured run overlaps.
+   */
+  private void warmReleaseWindow(final Residency residency, final MemorySegment measured) {
+    assertTrue(MemPlatformSeam.releaseRun(vm, runB.asSlice(0, granule)), "the warm-up release succeeds");
+    residency.bytes(measured);
   }
 
   /**
