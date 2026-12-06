@@ -3484,13 +3484,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return Long.MIN_VALUE; // Sentinel: caller falls back to full path
   }
 
-  /**
-   * Decode the inline value from an OBJECT_NAMED_NUMBER slot as a double, or {@link Double#NaN} when
-   * the payload is not Double/Float-typed. NaN is a safe sentinel: JSON has no NaN literal, so no
-   * stored value can collide with it. The companion of
-   * {@link #getFusedObjectNamedNumberValueLongFromSlot}, for the values that method declines —
-   * together they cover every numeric type the double-region writer can column-ize.
-   */
   /** Written to {@code scaleOut[0]} when a slot holds no decimal this column can carry exactly. */
   public static final int DECIMAL_SCALE_UNAVAILABLE = Integer.MIN_VALUE;
 
@@ -3585,6 +3578,14 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return sp.get(ValueLayout.JAVA_BYTE, payloadStart) == NumberTypeTag.BIG_DECIMAL;
   }
 
+  /**
+   * Decode the inline value from an OBJECT_NAMED_NUMBER slot as a double, or {@link Double#NaN} when
+   * the payload has no exact double image — every type but Double, Float and a BigDecimal whose
+   * double image round-trips. NaN is a safe sentinel: JSON has no NaN literal, so no stored value can
+   * collide with it. The companion of {@link #getFusedObjectNamedNumberValueLongFromSlot}, for the
+   * values that method declines — together they cover every numeric type the double-region writer can
+   * column-ize.
+   */
   public double getFusedObjectNamedNumberValueDoubleFromSlot(final int slotNumber) {
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {

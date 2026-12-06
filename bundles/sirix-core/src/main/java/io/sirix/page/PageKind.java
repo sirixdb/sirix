@@ -4101,23 +4101,7 @@ public enum PageKind {
      * Build the PAX {@link RegionTable} for {@code page} by walking the compact slot descriptors that
      * the serializer's single bitmap pass already collected, collecting each fused OBJECT_NAMED_NUMBER
      * slot's value (long) and its parent OBJECT_KEY's nameKey, and encoding them via
-     * {@link NumberRegion}.
-     *
-     * <p>
-     * Values whose payload type is not int/long (BigDecimal, double, float) are skipped — the slow-path
-     * {@code getFusedObjectNamedNumberValueLongFromSlot} returns {@link Long#MIN_VALUE} as a sentinel,
-     * and the caller still sees the correct answer via the inline-slot fallback path.
-     *
-     * <p>
-     * Values whose parent OBJECT_KEY is not on the same page are tagged with {@code -1} — the scan
-     * operator's fallback branch handles them.
-     *
-     * <p>
-     * Returns {@code null} when the page has no numeric values (common for path-summary and index
-     * pages).
-     */
-    /**
-     * Build the PAX region table and, when {@code slotRegionAbsIdx} is non-null, record for every
+     * {@link NumberRegion}. When {@code slotRegionAbsIdx} is non-null, also record for every
      * contributing fused-primitive slot the <em>absolute index</em> its value occupies in its region's
      * value sequence.
      *
@@ -4134,6 +4118,19 @@ public enum PageKind {
      * Indices are assigned by replaying the contributor lists against the <em>winning</em> payload's
      * tag layout, because the name-tagged and path-tagged encoders group values differently and only
      * one of them is kept.
+     *
+     * <p>
+     * Values whose payload type is not int/long (BigDecimal, double, float) are skipped — the slow-path
+     * {@code getFusedObjectNamedNumberValueLongFromSlot} returns {@link Long#MIN_VALUE} as a sentinel,
+     * and the caller still sees the correct answer via the inline-slot fallback path.
+     *
+     * <p>
+     * Values whose parent OBJECT_KEY is not on the same page are tagged with {@code -1} — the scan
+     * operator's fallback branch handles them.
+     *
+     * <p>
+     * Returns {@code null} when the page has no numeric values (common for path-summary and index
+     * pages).
      */
     private static RegionTable buildRegionTable(final KeyValueLeafPage page, final MemorySegment slottedPage,
         final ResourceConfiguration resourceConfig, final int populatedCount, final int[] slotKindIds,
