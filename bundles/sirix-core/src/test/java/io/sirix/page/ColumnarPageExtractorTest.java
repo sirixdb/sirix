@@ -25,6 +25,7 @@ import static io.sirix.cache.MemorySegmentAllocator.SIXTYFOUR_KB;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -390,6 +391,32 @@ final class ColumnarPageExtractorTest {
       assertEquals(slot < 10
           ? 100 + index
           : 200 + index, parentKeys[row], "slot " + slot + " parent key");
+    }
+    page.close();
+  }
+
+  /**
+   * FMT-219: this reader's output domain is {@code double}, so it serves a {@code Long} as Java's
+   * long-to-double conversion of the stored value — a row, not a null, and above 2^53 not the stored
+   * value either. The expectation is that conversion applied to the value written, never a number
+   * read back from the extractor.
+   */
+  @Test
+  void aLongAboveTheDoubleDomainIsServedRoundedRatherThanDeclined() {
+    final KeyValueLeafPage page = createPage(0);
+    final double[] numValues = new double[CAPACITY];
+    final boolean[] numNulls = new boolean[CAPACITY];
+    final long stored = (1L << 60) + 1L;
+    serializeNumberNode(page, 2, 100, stored);
+    serializeObjectNamedNumberNode(page, 6, 200, stored);
+
+    assertEquals(2,
+        extractor.extractNumbersFromPage(page, nodeKeys, parentKeys, numValues, numNulls, deweyOffs, deweyLens, 0));
+    for (int row = 0; row < 2; row++) {
+      final long slot = nodeKeys[row];
+      assertFalse(numNulls[row], "slot " + slot + ": a Long is a type this reader serves");
+      assertEquals((double) stored, numValues[row], "slot " + slot + ": the stored Long widened to double");
+      assertNotEquals(stored, (long) numValues[row], "slot " + slot + ": and 2^60 + 1 has no exact double image");
     }
     page.close();
   }

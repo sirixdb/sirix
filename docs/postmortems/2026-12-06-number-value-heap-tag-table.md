@@ -38,7 +38,7 @@
   cases; after it, they pass.
 - Lesson: a persisted enumeration has one definition, which every writer and reader references,
   and a test pins it against a table written by hand. This strengthens the earlier
-  [numeric-tag lesson](../LESSONS.md), which asked for the same value to be compared across
-  representations: comparing reads cannot retire a second numbering, while one shared definition
-  removes the divergence the comparison was watching for. See [LESSONS.md](../LESSONS.md) (the
-  [fragment convention](../../changelog.d/README.md)).
+  [numeric-tag lesson](../lessons.d/diff-read-lazy-number-tags.md), which asked for the same value
+  to be compared across representations: comparing reads cannot retire a second numbering, while
+  one shared definition removes the divergence the comparison was watching for. See
+  [LESSONS.md](../LESSONS.md) (the [fragment convention](../../changelog.d/README.md)).

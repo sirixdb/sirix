@@ -73,7 +73,9 @@ public final class NumberTypeTag {
 
   /**
    * Not a number type. Legal only in the slotted-heap image of {@code OBJECT_NAMED_NUMBER}, where it
-   * says the record's number lives in the same-key overflow page. Every number decoder refuses it.
+   * says the record's number lives in the same-key overflow page. A decoder that materializes the
+   * number refuses it; a page-local scan of that kind, such as {@code ColumnarPageExtractor},
+   * reports it as a null row instead, because the overflow page is not its to read.
    */
   public static final byte OVERFLOW_DESCRIPTOR = 0x7F;
 

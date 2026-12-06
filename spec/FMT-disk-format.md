@@ -673,11 +673,27 @@ The value 0x7F is not a number type. It is legal only in the slotted-heap image 
 no number type may ever be assigned to it.
 
 A writer MUST choose the tag from the Java type of the value it stores and MUST NOT write any other
-tag value. A reader MUST refuse a payload whose tag is not in the table with an error that names
-the tag, rather than decoding it as some other type (FMT-207); a number decoder MUST also refuse
-0x7F, which only the overflow resolution of `OBJECT_NAMED_NUMBER` interprets. A reader that decodes only
-some of the types, such as the integral or double number columns, MUST recognize them by these tag
-values and leave the other types to the full decoder. The table is frozen at 1.0: no value may be
+tag value. A decoder that materializes the number — the record codec's decoder, the `NUMBER_VALUE`
+heap decoder and the fused record's value read — MUST refuse a payload whose tag names none of the
+six number types, with an error that names the tag, rather than decoding it as some other type
+(FMT-207). None of them may materialize 0x7F as a number either: only the overflow resolution of
+`OBJECT_NAMED_NUMBER` interprets that byte, so a materializing decoder that meets it inline MUST
+fail rather than return a value. The record codec's decoder and the `NUMBER_VALUE` heap decoder
+refuse it as the out-of-table tag it is there; the fused record's value read refuses it as a
+descriptor bound inline instead of resolved through its overflow page. A page-local partial reader
+of `OBJECT_NAMED_NUMBER`, such as the columnar extractor, MUST instead report 0x7F as a null row,
+because the number lives in the same-key overflow page that such a reader does not read, and MUST
+still refuse every other tag outside the table.
+
+A reader that decodes only some of the types, such as the integral or double number columns, MUST
+recognize them by these tag values and leave the other types to the full decoder. It returns the
+values of the types it serves in its own output domain, which need not hold every stored value
+exactly. The two readers whose domain is `double` show both ends of that: the page's double column
+serves `Double`, `Float` and a `BigDecimal` whose double image is exact, declining every other type
+and every inexact decimal, so what it does carry it carries exactly; the columnar extractor also
+serves `Integer` and `Long`, widening them with Java's long-to-double conversion, so a `Long` above
+2^53 comes back rounded. A reader whose domain loses values this way MUST NOT be used where the
+stored value is required. The table is frozen at 1.0: no value may be
 renumbered or reused, and a later number type needs an unassigned tag together with the FMT-204
 feature rules.
 
@@ -698,12 +714,16 @@ maximum, a `BigInteger` whose length needs a two-byte varint, a `BigDecimal` wit
 `Integer.MIN_VALUE` and at `Integer.MAX_VALUE`, a negative scale, and an unscaled value of 64 and
 of 1,024 bits. A payload with tag 6, 0x7F or 255 is refused by the
 record codec's decoder and by the `NUMBER_VALUE` heap decoder, naming the tag. Every partial
-reader agrees with the full decoder for every type: it returns the stored value for the types it
-serves and declines the others. These readers are the fused record's primitive read, both bound to
-a page and decoded from a record image; its hash, which must equal the hash of the decoded record;
-the page's integral, double and exact-decimal slot readers; and the columnar extractor. The
-columnar extractor reads 0x7F on an `OBJECT_NAMED_NUMBER` record as a null row and refuses it on a
-`NUMBER_VALUE` record. Every heap image is written into a reused frame that holds stale bytes.
+reader agrees with the full decoder for every type: it returns the values of the types it serves,
+in its own output domain, and declines the others. These readers are the fused record's primitive
+read, both bound to a page and decoded from a record image; its hash, which must equal the hash of
+the decoded record; the page's integral, double and exact-decimal slot readers; and the columnar
+extractor. The two readers whose domain is `double` differ there, and each difference is pinned: the
+page's double column declines a decimal without an exact double image and carries one that has it,
+while the columnar extractor widens a `Long` of 2^60 + 1 to the double Java's conversion of that
+value yields, which is not the stored value. The columnar extractor reads 0x7F on an
+`OBJECT_NAMED_NUMBER` record as a null row and refuses it on a `NUMBER_VALUE` record. Every heap
+image is written into a reused frame that holds stale bytes.
 
 ### FMT-301 — HOT fanout legality
 
