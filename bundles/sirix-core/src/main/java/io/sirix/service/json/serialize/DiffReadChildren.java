@@ -14,8 +14,9 @@ import java.util.Arrays;
 /**
  * REST-302: ordered child matching at one retained parent. Scratch is reused by depth, not
  * allocated for every parent or child. The normal, non-reordered case is linear; only a permutation
- * needs the longest-subsequence pass. Only {@link #collect} positions a cursor, and every positioning
- * checks for cancellation (REST-310); the in-memory passes below need no check of their own.
+ * needs the longest-subsequence pass. Only {@link #collect} positions a cursor, and every
+ * positioning checks for cancellation (REST-310); the in-memory passes below need no check of their
+ * own.
  */
 final class DiffReadChildren {
   static final byte RETAINED = 0;

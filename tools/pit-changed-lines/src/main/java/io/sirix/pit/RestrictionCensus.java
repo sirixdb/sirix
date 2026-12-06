@@ -73,8 +73,8 @@ public final class RestrictionCensus {
   }
 
   /**
-   * Records one mutant the compiler-generated filter removed, with the name of the shape that
-   * removed it (CONV-205), unless its identity was recorded before.
+   * Records one mutant the compiler-generated filter removed, with the name of the shape that removed
+   * it (CONV-205), unless its identity was recorded before.
    */
   public synchronized void record(final MutationDetails mutation, final String shape) {
     if (!written.add(mutation.getId())) {

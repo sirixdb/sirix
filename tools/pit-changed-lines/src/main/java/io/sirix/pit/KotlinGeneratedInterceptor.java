@@ -19,14 +19,15 @@ import org.pitest.mutationtest.engine.MutationDetails;
  *
  * <p>
  * A mutant is removed when its class was compiled from a {@code .kt} source, its mutator is the one
- * its shape names, and every instruction index of its identity lies on that shape. Every other mutant
- * is kept, including one in an inlined library body whose effect the source states, such as the close
- * call of {@code use} or the unlock of {@code withLock}. Each removed mutant is recorded, with its
- * shape, in a census of its own, so nothing leaves the lane's results unseen.
+ * its shape names, and every instruction index of its identity lies on that shape. Every other
+ * mutant is kept, including one in an inlined library body whose effect the source states, such as
+ * the close call of {@code use} or the unlock of {@code withLock}. Each removed mutant is recorded,
+ * with its shape, in a census of its own, so nothing leaves the lane's results unseen.
  *
  * <p>
  * It runs as a {@link InterceptorType#FILTER}, after the changed-line restriction (a
- * {@link InterceptorType#PRE_SCAN_FILTER}), so it only ever judges mutants on a pull request's lines.
+ * {@link InterceptorType#PRE_SCAN_FILTER}), so it only ever judges mutants on a pull request's
+ * lines.
  */
 public final class KotlinGeneratedInterceptor implements MutationInterceptor {
 

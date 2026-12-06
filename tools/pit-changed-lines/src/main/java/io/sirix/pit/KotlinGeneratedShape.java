@@ -14,8 +14,8 @@ import org.objectweb.asm.tree.VarInsnNode;
 
 /**
  * The instruction shapes the Kotlin compiler emits as null-safety and coroutine machinery, whose
- * mutants CONV-205 excludes from the lane's mutation domain. The list is closed: a shape that is not
- * here stays in the domain until the requirement's table is amended.
+ * mutants CONV-205 excludes from the lane's mutation domain. The list is closed: a shape that is
+ * not here stays in the domain until the requirement's table is amended.
  *
  * <p>
  * Each shape names the one PIT mutator whose mutant it removes, so a different mutation of the same
@@ -32,7 +32,10 @@ enum KotlinGeneratedShape {
     }
   },
 
-  /** The {@code ResultKt.throwOnFailure} call that begins case 0 of a state machine's label switch, removed. */
+  /**
+   * The {@code ResultKt.throwOnFailure} call that begins case 0 of a state machine's label switch,
+   * removed.
+   */
   K2_STATE_MACHINE_ENTRY(Mutators.VOID_CALL) {
     @Override
     boolean matches(final List<AbstractInsnNode> instructions, final AbstractInsnNode instruction) {
@@ -46,7 +49,10 @@ enum KotlinGeneratedShape {
     }
   },
 
-  /** A reference comparison of a suspending call's result with the {@code COROUTINE_SUSPENDED} marker, negated. */
+  /**
+   * A reference comparison of a suspending call's result with the {@code COROUTINE_SUSPENDED} marker,
+   * negated.
+   */
   K3_SUSPENSION_CHECK(Mutators.NEGATE_CONDITIONAL) {
     @Override
     boolean matches(final List<AbstractInsnNode> instructions, final AbstractInsnNode instruction) {
@@ -59,13 +65,15 @@ enum KotlinGeneratedShape {
     }
   },
 
-  /** An {@code ARETURN} of {@code kotlin.Unit.INSTANCE}, loaded by the instruction before it, replaced. */
+  /**
+   * An {@code ARETURN} of {@code kotlin.Unit.INSTANCE}, loaded by the instruction before it,
+   * replaced.
+   */
   K4_UNIT_BRIDGE_RETURN(Mutators.NULL_RETURN) {
     @Override
     boolean matches(final List<AbstractInsnNode> instructions, final AbstractInsnNode instruction) {
-      return instruction.getOpcode() == Opcodes.ARETURN
-          && previousReal(instruction) instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETSTATIC
-          && UNIT.equals(field.owner) && "INSTANCE".equals(field.name);
+      return instruction.getOpcode() == Opcodes.ARETURN && previousReal(instruction) instanceof FieldInsnNode field
+          && field.getOpcode() == Opcodes.GETSTATIC && UNIT.equals(field.owner) && "INSTANCE".equals(field.name);
     }
   };
 
@@ -142,7 +150,10 @@ enum KotlinGeneratedShape {
     return current;
   }
 
-  /** Every store to {@code slot} in the method is the marker {@code IntrinsicsKt.getCOROUTINE_SUSPENDED()} returned. */
+  /**
+   * Every store to {@code slot} in the method is the marker
+   * {@code IntrinsicsKt.getCOROUTINE_SUSPENDED()} returned.
+   */
   private static boolean holdsOnlyTheSuspensionMarker(final List<AbstractInsnNode> instructions, final int slot) {
     boolean stored = false;
     for (final AbstractInsnNode instruction : instructions) {
@@ -157,14 +168,15 @@ enum KotlinGeneratedShape {
     return stored;
   }
 
-  /** PIT 1.25.5 mutator ids, as {@code mutations.xml} reports them. A holder: enum constants cannot name later statics. */
+  /**
+   * PIT 1.25.5 mutator ids, as {@code mutations.xml} reports them. A holder: enum constants cannot
+   * name later statics.
+   */
   static final class Mutators {
     static final String VOID_CALL = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator";
-    static final String NEGATE_CONDITIONAL =
-        "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator";
+    static final String NEGATE_CONDITIONAL = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator";
     static final String NULL_RETURN = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator";
 
-    private Mutators() {
-    }
+    private Mutators() {}
   }
 }

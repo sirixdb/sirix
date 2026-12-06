@@ -58,8 +58,10 @@ final class KotlinGeneratedInterceptorTest {
     final Outcome outcome = filter(KotlinShapes.class);
     assertEquals(List.of(), outcome.removedShapes("explicitNullCheck"));
     assertTrue(outcome.keptAny("explicitNullCheck"));
-    assertTrue(outcome.kept("closesItsReader").stream()
-                      .anyMatch(mutation -> mutation.getDescription().contains("closeFinally")),
+    assertTrue(
+        outcome.kept("closesItsReader")
+               .stream()
+               .anyMatch(mutation -> mutation.getDescription().contains("closeFinally")),
         "the inlined close of use is the program's stated effect and stays in the domain");
   }
 
@@ -68,7 +70,8 @@ final class KotlinGeneratedInterceptorTest {
     final Outcome outcome = filter(KotlinShapes.class);
     assertEquals(List.of("K4_UNIT_BRIDGE_RETURN"), outcome.removedShapes("unitLambda$lambda"));
     assertEquals(List.of(), outcome.removedShapes("objectLambda$lambda"));
-    assertTrue(outcome.kept("objectLambda$lambda").stream()
+    assertTrue(outcome.kept("objectLambda$lambda")
+                      .stream()
                       .anyMatch(mutation -> mutation.getMutator().equals(KotlinGeneratedShape.Mutators.NULL_RETURN)));
   }
 
@@ -77,9 +80,11 @@ final class KotlinGeneratedInterceptorTest {
     final Outcome outcome = filter(KotlinShapes.class);
     assertEquals(List.of("K2_STATE_MACHINE_ENTRY", "K3_SUSPENSION_CHECK", "K3_SUSPENSION_CHECK"),
         outcome.removedShapes("awaitsTwice").stream().sorted().toList());
-    assertEquals(2, outcome.kept("awaitsTwice").stream()
-                           .filter(mutation -> mutation.getDescription().contains("throwOnFailure"))
-                           .count(),
+    assertEquals(2,
+        outcome.kept("awaitsTwice")
+               .stream()
+               .filter(mutation -> mutation.getDescription().contains("throwOnFailure"))
+               .count(),
         "a throwOnFailure after a resumption propagates the awaited call's failure and stays");
   }
 
@@ -87,15 +92,16 @@ final class KotlinGeneratedInterceptorTest {
   void keepsEveryMutantOfAClassNotCompiledFromKotlin() throws IOException {
     final Outcome outcome = filter(JavaIntrinsicCall.class);
     assertTrue(outcome.removed.isEmpty());
-    assertTrue(outcome.kept("checked").stream()
+    assertTrue(outcome.kept("checked")
+                      .stream()
                       .anyMatch(mutation -> mutation.getDescription().contains("Intrinsics::checkNotNull")));
   }
 
   @Test
   void censusesEveryRemovedMutantWithItsShape() throws IOException {
     final Outcome outcome = filter(KotlinShapes.class);
-    final List<String> records = Files.readAllLines(directory.resolve("generated-census.jsonl"),
-        StandardCharsets.UTF_8);
+    final List<String> records =
+        Files.readAllLines(directory.resolve("generated-census.jsonl"), StandardCharsets.UTF_8);
     assertEquals(outcome.removed.size(), records.size());
     // A parameter check precedes the function's first line-number entry, so its line is 0.
     for (final String record : records) {
@@ -106,8 +112,8 @@ final class KotlinGeneratedInterceptorTest {
 
   @Test
   void runsAsAFilterAfterTheChangedLineRestriction() {
-    assertEquals(InterceptorType.FILTER, new KotlinGeneratedInterceptor(
-        RestrictionCensus.at(directory.resolve("c.jsonl"))).type());
+    assertEquals(InterceptorType.FILTER,
+        new KotlinGeneratedInterceptor(RestrictionCensus.at(directory.resolve("c.jsonl"))).type());
     assertTrue(InterceptorType.PRE_SCAN_FILTER.ordinal() < InterceptorType.FILTER.ordinal());
   }
 

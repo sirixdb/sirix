@@ -17,14 +17,13 @@ import org.pitest.plugin.FeatureParameter;
  *
  * <p>
  * {@code file} is required and is the feature's only parameter, for the reason
- * {@link ChangedLineInterceptorFactory} gives: PIT 1.25.5 reads a feature's first parameter only.
- * A filter that removed mutants without recording them would hide them from the lane's results.
+ * {@link ChangedLineInterceptorFactory} gives: PIT 1.25.5 reads a feature's first parameter only. A
+ * filter that removed mutants without recording them would hide them from the lane's results.
  */
 public final class KotlinGeneratedInterceptorFactory implements MutationInterceptorFactory {
 
-  private static final FeatureParameter FILE = FeatureParameter.named("file")
-                                                               .withDescription(
-                                                                   "Path of the census of removed mutants (required)");
+  private static final FeatureParameter FILE =
+      FeatureParameter.named("file").withDescription("Path of the census of removed mutants (required)");
 
   @Override
   public String description() {
