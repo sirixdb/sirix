@@ -22,7 +22,12 @@
   heterogeneous object subtrees with the same ten updates or nested deletions.
   It compares both sparse sources byte for byte to a full scoped endpoint comparison,
   checks exact run length and independently summed heterogeneous subtree weights, and
-  checks identical cursor work as the suffix grows. Both cases pass. An additional
+  checks identical cursor work as the suffix grows. Both cases pass.
+  Before-fix execution: at 369b52f0a with only its production change reverted
+  (`DiffReadCandidates`, `DiffReadDisplay`, `DiffReadTree` restored to the parent) and the test
+  kept, both rows fail `recorded work must not grow with the unchanged suffix`: 3,217 versus
+  30,217 recorded reads (counts off) and 3,205 versus 30,205 (counts on). With the change
+  re-applied in the same tree, both rows pass. An additional
   untimed six-member uniform-object differential found 575 recorded reads at both
   widths for updates, 603 for nested deletions, and 29,000–300,000 reads in the full
   comparison control. No wall-clock result is claimed.

@@ -24,6 +24,17 @@
   cancellation arm and the existing FMT-218 cache identity and reader-release cases. The flat
   sidecar path consumes one validated document and borrows its tracked reader for fragments;
   cache publication occurs only after successful HTTP completion.
+- Before-fix execution: on 9f6d51dc, both cases pass unchanged (control). Each arm then
+  restored exactly one original mechanism with the test unchanged. Restoring the static
+  monitor on `DiffFactory.invokeJsonDiff` fails `heldComparisonCannotSerializeOtherRequests`:
+  a flat diff of another pair waits behind the held comparison until the client's 10 s idle
+  limit closes it (`HttpClosedException: Connection was closed`). Ignoring the request
+  cancellation token in the flat diff handler fails
+  `closingComputedOrComposingRequestStopsWorkAndReleasesItsReaders` for
+  `/db/res/diff?first-revision=1&second-revision=3`: record reads after the close exceed the
+  4,096 bound. Restoring ordered worker dispatch alone does not fail the held case in the
+  offline harness, and why is not established; this test is therefore not evidence for that
+  mechanism.
 - Lesson: a diff is a read-only request-owned computation. Never guard the comparison with a
   process- or resource-wide monitor or await another request's result; check cancellation on
   bounded cursor steps, including serialization, and release readers on every exit.

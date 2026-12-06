@@ -29,10 +29,13 @@
   Command: `./gradlew :sirix-core:test --tests io.sirix.budget.DiffReadScopedWorkBudgetTest --tests io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest`.
   The focused review execution passed all six cases without errors or skips;
   a temporary Gradle configuration excluded unrelated isolated task dependencies.
-  The phase requires all fixes before its single focused verification, so no
-  before-fix execution is claimed. On the prior code, the missing candidates
-  force `buildNode` to position the hidden children before collapsing them,
-  violating the test's zero-hidden-position assertion.
+  Before-fix execution: at 17a1f8b91 with only its production change reverted
+  (`DiffReadPageCandidates`, `DiffReadSerializer`, `DiffReadTree` restored to the
+  parent) and the test kept, `scopedNoOpReadsDoNotVisitGrowingHiddenSubtrees` fails
+  on both storage backends with `immutable hidden descendants must not be
+  positioned`: expected 0, was 4,000. The missing candidates force `buildNode` to
+  position the hidden children before collapsing them. With the change re-applied
+  in the same tree, all four cases pass.
 - Lesson: separate evidence acquisition cost from scope applicability, and give
   persisted capability availability one owner. See [lessons](../LESSONS.md).
   Count-option integration, full mutation/allocation verification and dedicated
