@@ -471,7 +471,7 @@ class FakeResponse:
 
 
 class SiteDispatchTest(unittest.TestCase):
-    """Captain's call 3 (A): after a publish the nightly starts the organisation site's Pages workflow."""
+    """The maintainer's call 3 (A): after a publish the nightly starts the organisation site's Pages workflow."""
 
     def setUp(self) -> None:
         self.requests: list[Any] = []
@@ -496,6 +496,9 @@ class SiteDispatchTest(unittest.TestCase):
         self.assertEqual({"ref": "master"}, json.loads(request.data))
         self.assertEqual("Bearer t0ken", request.get_header("Authorization"))
         self.assertEqual("application/vnd.github+json", request.get_header("Accept"))
+        # The request GitHub's REST reference documents: a JSON body, on the API version the call was written for.
+        self.assertEqual("application/json", request.get_header("Content-type"))
+        self.assertEqual("2022-11-28", request.get_header("X-github-api-version"))
         self.assertEqual(30, timeout)
 
     def test_without_a_token_nothing_is_sent_and_the_run_is_told_so(self) -> None:

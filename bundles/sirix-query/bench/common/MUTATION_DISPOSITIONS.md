@@ -245,3 +245,41 @@ not a mutation run of the simplified review result.
 real: 20 fresh processes of three benchmarks through `nightly_run.py` into a ledger that
 `bench_ledger.py`, `nightly_analysis.py` and `bench_trend.py` read back; its CPU figure agrees with the
 wall-clock figure of the single-threaded benchmarks to within the noise.
+
+## Deferred nights, pooled hosted allocation and the site dispatch (CONV-303/CONV-304, 2026-12-06)
+
+mutmut 3.8.1 over the 22 functions the change touched (`bench_trend`: `is_machine_independent`,
+`is_informational`, `is_pooled`, `pool_id`, `series_conditions`, `nightly_series`; `nightly_window`:
+`scheduled_night`, `_utc`, `main`; `nightly_publish`: `_accepted_nights`, `merge_pending`, `_unique`,
+`pending_ledgers`, `dispatch_site`, `main`; `nightly_analysis`: `analyse_series`, `analyse`;
+`nightly_dashboard`: `is_shown`, `chart_svg`, `_changes_table`, `_lead`, `render`), the common and nightly
+suites as the oracle, judged on changed lines only. 1559 mutants: 1313 killed, 246 survived. 171 survivors
+sit on lines the change did not touch (the existing argument parsers, chart layout and page sections) and are
+covered by the earlier sections. The first run left 113 survivors on changed lines; the behaviours they
+exposed as untested now have tests (a night carried on by several later artifacts is merged once; a run
+left out does not stop the runs after it; `dispatch-site` judges the window at `--now`; every subcommand's
+required options; a refused `night` prints nothing on standard output, which the workflow reads; every
+time of day is a valid schedule; a pool id has no hyphen at either end; a shown change is listed beside a
+hidden one; a dedicated machine's wall clock has a plain class heading; the dispatch request carries
+GitHub's documented JSON content type and API version). 75 remain:
+
+- **Equivalent, 21.**
+  - `pool_id` `strip("XX-XX")`: the name is lower-cased before the strip, so only `-` can match.
+  - `scheduled_night` without `second=0` or `microsecond=0`: the firing keeps the start's seconds, and it
+    is compared with the start only when their hour and minute are equal, where it is not later either way.
+  - `_utc` `or` → `and`: a `tzinfo` whose `utcoffset()` is `None` cannot come from `fromisoformat` or
+    `now(timezone.utc)`, the only sources of an instant.
+  - `merge_pending` `!= "XXrunXX"` / `!= "RUN"`: the run row then appears twice in one append, and
+    `bench_ledger.append_rows` writes a row identity once.
+  - `pending_ledgers` `... or True`: `rglob` of a missing directory yields nothing.
+  - `dispatch_site` `method=None` or omitted: `urllib` sends a request with a body as `POST`.
+    `encode("UTF-8")`: the same codec. The case of the header names (8 mutants): `urllib.request.Request`
+    stores every header name capitalised.
+  - `render` `item.get("pooled", None | True | omitted)`: `analyse` sets `pooled` on every series.
+- **Message and help text, 45.** `argparse` help and metavar strings of the new options (28), the text of
+  the refusals in `scheduled_night`, `_utc`, `_unique` and `dispatch_site`'s window guard (4; the refusal
+  itself and its exit code are asserted), and the banner prose of the page (13; its presence and its
+  claims are asserted through `Only allocation is judged`).
+- **Untouched lines matched by text, 9.** `nightly_window.main`'s `check` duration and its error print
+  (5), `nightly_analysis.analyse`'s unit default, re-wrapped onto its own line without change (3), and
+  `render`'s current-level line (1); none is new behaviour.
