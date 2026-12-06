@@ -96,8 +96,9 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                     withContext(Dispatchers.IO) { publishCache(databaseName, resourceName, cache, work) }
                 }
             }
-        } catch (e: DiffReadCancelledException) {
-            if (!cancelled.get()) throw e
+        } catch (_: DiffReadCancelledException) {
+            // Only this request's work throws it, and only after its close handler set the flag,
+            // which is never reset: the connection is gone, so there is no response to write.
         } finally {
             observer?.requestFinished()
         }
@@ -105,7 +106,6 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
     }
 
     private fun compute(ctx: RoutingContext, databaseName: String, resourceName: String, work: DiffReadWork, deferCache: (PendingCache) -> Unit): String {
-        work.check()
         var diffString: String? = null
         openDatabase(databaseName).use { database ->
             val resourceSession = database.beginResourceSession(resourceName)
@@ -124,7 +124,8 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                     // (old=second, new=first) instead of an error.
                     val firstRevisionNumber = requireIntParam("first-revision", firstRevision)
                     val secondRevisionNumber = requireIntParam("second-revision", secondRevision)
-                    if (firstRevisionNumber < 1 || secondRevisionNumber < 1) {
+                    // second-revision >= 2 follows from this bound and the ordering check below.
+                    if (firstRevisionNumber < 1) {
                         throw IllegalArgumentException("Revisions must be >= 1.")
                     }
                     if (firstRevisionNumber >= secondRevisionNumber) {
@@ -170,7 +171,6 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
             }
         }
 
-        work.check()
         logger.debug("Open databases after: ${DatabasesInternals.getOpenDatabases()}")
         return requireNotNull(diffString)
     }
@@ -219,7 +219,6 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                 session.assertAccess(secondRevision)
                 resourceSession.resourceConfig.incarnationId
             }
-            work?.check()
             val result = run {
                 val cached = if (!cacheable) null else if (includeData) {
                     readValidPublicDiffFile(enrichedPath, databaseName, resourceName, incarnationId,
@@ -229,9 +228,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                         firstRevision, secondRevision, work)
                 }
                 val result = cached ?: compute()
-                work?.check()
                 commitLock.withLock {
-                    work?.check()
                     if (resourceSession.resourceConfig.incarnationId != incarnationId) {
                         null
                     } else {
@@ -264,7 +261,6 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         sidecarEligible: Boolean,
         work: DiffReadWork
     ): String {
-        work.check()
         if (sidecarEligible && resourceSession.resourceConfig.areDeweyIDsStored) {
             val document = readValidSidecar(diffPath, resourceSession, databaseName, resourceName,
                 firstRevision, secondRevision, work)
@@ -498,10 +494,10 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                 }
                 if (includeData && id.isDescendantOrSelfOf(rootDeweyId) &&
                     id.level - rootDeweyId.level <= maxDepthAsLong) {
-                    StringWriter().use { writer ->
-                        JsonSerializer.Builder(rtx, writer).startNodeKey(nodeKey).build().call()
-                        payload.addProperty("data", writer.toString())
-                    }
+                    // Closing a StringWriter has no effect, so it needs no scope.
+                    val writer = StringWriter()
+                    JsonSerializer.Builder(rtx, writer).startNodeKey(nodeKey).build().call()
+                    payload.addProperty("data", writer.toString())
                 } else if (!includeData) {
                     payload.remove("data")
                 }

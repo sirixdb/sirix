@@ -7,7 +7,6 @@ import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.authorization.RoleBasedAuthorization
 import io.vertx.ext.auth.oauth2.OAuth2Auth
-import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
@@ -30,7 +29,7 @@ class GetHandler(
     private val authz: AuthorizationProvider,
     private val diffAccumulationMaxOperations: Long = 0
 ) {
-    suspend fun handle(ctx: RoutingContext): Route {
+    suspend fun handle(ctx: RoutingContext) {
         val context = ctx.vertx().orCreateContext
         val databaseName: String? = ctx.pathParam("database")
         val resourceName: String? = ctx.pathParam("resource")
@@ -51,7 +50,7 @@ class GetHandler(
                     DiffReadHandler.rejectWithoutDiff(ctx)
                     dispatchByAcceptHeader(ctx.request().getHeader(HttpHeaders.ACCEPT) ?: "application/json", ctx)
                 }
-                return ctx.currentRoute()!!
+                return
             } finally {
                 observer?.requestFinished()
             }
@@ -75,8 +74,6 @@ class GetHandler(
         } else {
             dispatchByAcceptHeader(acceptHeader, ctx)
         }
-
-        return ctx.currentRoute()!!
     }
 
     private suspend fun executeGlobalQuery(

@@ -100,12 +100,14 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
             if (!allocation.isThreadAllocatedMemoryEnabled) allocation.isThreadAllocatedMemoryEnabled = true
             worker = Thread.currentThread().threadId()
             startedBytes = allocation.getThreadAllocatedBytes(worker)
+            if (hold == DiffReadObservation.Hold.START) pause()
         }
 
         override fun workerFinished() {
             synchronized(lock) {
                 allocated = allocation.getThreadAllocatedBytes(worker) - startedBytes - traceBytes
             }
+            if (hold == DiffReadObservation.Hold.FINISHED) pause()
         }
 
         // Exclude allocations made by the observer's map/list/counter recording,

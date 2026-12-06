@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -49,6 +51,26 @@ internal class DiffReadSourceTest : DiffReadFixture() {
                 bytes(consecutive, "recorded")
             }
         }
+    }
+
+    /** REST-308: the setting is an integer even beyond the 32-bit range, where a JSON configuration yields a long. */
+    @Test
+    fun aLongValuedSettingEnablesAccumulation() {
+        threeRevisions()
+        lateinit var oracle: ByteArray
+        http { oracle = bytes(span, "computed") }
+        http(JsonObject().put("diffAccumulationMaxOperations", 5_000_000_000L)) {
+            assertArrayEquals(oracle, bytes(span, "accumulated"))
+        }
+    }
+
+    /** REST-308 (pending decision): a non-integer setting is refused at start-up, naming the setting. */
+    @Test
+    fun aNonIntegerSettingIsRefusedAtStartUp() {
+        val refused = assertThrows(IllegalArgumentException::class.java) {
+            http(JsonObject().put("diffAccumulationMaxOperations", 1.5)) {}
+        }
+        assertTrue(requireNotNull(refused.message).contains("diffAccumulationMaxOperations"), refused.message)
     }
 
     @Test

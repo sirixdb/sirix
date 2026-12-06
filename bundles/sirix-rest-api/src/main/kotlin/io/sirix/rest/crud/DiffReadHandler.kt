@@ -28,10 +28,10 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         require(metadata != null && metadata != "nodeKey" && metadata != "nodeKeyAndChildCount") {
             "diffAgainst requires full withMetaData"
         }
+        // A body `query` cannot arrive: only GET reaches this point, and its route has no body handler.
         for (parameter in REFUSED) {
             require(ctx.queryParam(parameter).isEmpty()) { "$parameter is not supported with diffAgainst" }
         }
-        require(ctx.body().asJsonObject()?.containsKey("query") != true) { "query is not supported with diffAgainst" }
 
         val nodeId = ctx.queryParam("nodeId").firstOrNull()?.let { requireLongParam("nodeId", it) } ?: 0L
         val rootSide = ctx.queryParam("rootSide").firstOrNull() ?: "new"
@@ -83,10 +83,10 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
                     .putHeader("Sirix-Diff-Source", body.source)
                     .end(body.buffer)
             }
-        } catch (e: DiffReadCancelledException) {
-            // Connection already closed. Both read transactions were released
-            // by their owning use scopes; do not try to serialize an error.
-            if (!cancelled.get()) throw e
+        } catch (_: DiffReadCancelledException) {
+            // Connection already closed: only this request's work throws it, and only after its
+            // close handler set the flag, which is never reset. Both read transactions were
+            // released by their owning scopes; do not try to serialize an error.
         }
     }
 
@@ -151,7 +151,6 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
                     }
                     // Do not hold the commit lock during reader admission or comparison:
                     // history retirement fences readers before acquiring this lock.
-                    work.check()
                     if (lock.withLock { session.resourceConfig.incarnationId == incarnation }) {
                         return@sessionScope result
                     }
