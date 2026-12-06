@@ -851,16 +851,6 @@ public final class ResourceConfiguration {
     return descendantCounts;
   }
 
-  /**
-   * CONF-110's one forbidden combination: node hashes are computed over subtrees whose size the count
-   * field holds, so a hashed resource always has counts.
-   *
-   * @return the refusal's message, or {@code null} when the pair is legal
-   */
-  private static @Nullable String refusedCombination(final HashType hashKind, final boolean descendantCounts) {
-    return DescendantCountSupport.refusedCombination(hashKind, descendantCounts);
-  }
-
   /** Whether this internal resource runs the aggregate kernel directly. */
   public boolean aggregateKernel() {
     return aggregateKernel;
@@ -1232,7 +1222,7 @@ public final class ResourceConfiguration {
         throw new SirixIOException(configFile + ": missing required resource settings field '" + DESCENDANT_COUNTS_NAME
             + "'; 1.0 has no reader for settings written without it");
       }
-      final String refusedCombination = refusedCombination(hashing, descendantCounts);
+      final String refusedCombination = DescendantCountSupport.refusedCombination(hashing, descendantCounts);
       if (refusedCombination != null) {
         throw new SirixIOException(configFile + ": " + refusedCombination);
       }
@@ -1964,7 +1954,7 @@ public final class ResourceConfiguration {
      * @return a new {@link ResourceConfiguration} instance
      */
     public ResourceConfiguration build() {
-      final String refusedCombination = refusedCombination(hashType, descendantCounts);
+      final String refusedCombination = DescendantCountSupport.refusedCombination(hashType, descendantCounts);
       if (refusedCombination != null) {
         throw new IllegalArgumentException(refusedCombination);
       }
