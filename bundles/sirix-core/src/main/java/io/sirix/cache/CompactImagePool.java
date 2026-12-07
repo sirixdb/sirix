@@ -722,6 +722,12 @@ public final class CompactImagePool {
    * handle is reused for the image that evicted it, so a closed image must not be touched again:
    * {@link #segment()} refuses a pool-block-backed image no guard holds, and a handle the pool has
    * rebound answers for the key that took it.
+   *
+   * <p>
+   * Closing a handle exactly once is the holder's part of that contract, and the pool can hold it to
+   * that only while the handle is still its own: the reuse that keeps an evicting decode free of
+   * allocation leaves nothing behind to tell a former holder's extra close from the one close of the
+   * key that took the handle over, and that close drops the new holder's guard.
    */
   public static final class Image {
 
@@ -766,7 +772,9 @@ public final class CompactImagePool {
     }
 
     /**
-     * The image's bytes: its block, or its scratch buffer; at least {@link #bytes()} long.
+     * The image's bytes: exactly {@link #bytes()} of them, in its block or in its scratch buffer. The
+     * slack of the size class belongs to the storage, not to the image, so a read past the image fails
+     * this view's bounds check instead of reaching what an earlier image left in the block.
      *
      * <p>
      * This and the other accessors read the cache half's state under the lock that publishes it, so a
@@ -783,13 +791,13 @@ public final class CompactImagePool {
             throw new IllegalStateException(
                 "the compact image of key " + key + " is closed; a handle is valid from its decode until its close");
           }
-          return held.segment;
+          return held.segment.asSlice(0L, bytes);
         }
         final ScratchLease lease = scratch;
         if (lease == null) {
           throw new IllegalStateException("the compact image of key " + key + " is closed and holds no memory");
         }
-        return lease.segment();
+        return lease.segment().asSlice(0L, bytes);
       }
     }
 

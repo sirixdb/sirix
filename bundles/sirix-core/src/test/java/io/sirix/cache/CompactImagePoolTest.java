@@ -162,7 +162,8 @@ final class CompactImagePoolTest {
       assertTrue(image.scratchBacked());
       assertFalse(image.retainedByCache());
       assertEquals(64L, image.bytes());
-      assertTrue(image.segment().byteSize() >= 64L);
+      assertEquals(64L, image.segment().byteSize(),
+          "a scratch-backed handle shows its image, not the size-classed buffer behind it");
       image.close();
       assertEquals(0L, pool.slabBytes());
       assertEquals(0, pool.cachedImageCount());
@@ -433,15 +434,20 @@ final class CompactImagePoolTest {
       final CompactImagePool.Image third = pool.decode(3L, 60_000);
       final CompactImagePool.Image fourth = pool.decode(4L, 60_000);
       second.segment().set(ValueLayout.JAVA_LONG, 0L, 22L);
-      final CompactImagePool.Image fifth = pool.decode(5L, 60_000);
+      final CompactImagePool.Image fifth = pool.decode(5L, 58_000);
       assertSame(first, fifth, "the evicted image's handle serves the image that evicted it");
       assertEquals(60_000L, pool.evictedImageBytes());
       assertEquals(4, pool.cachedImageCount(), "the evicted key left the cache; the four guarded images stay");
+      assertEquals(58_000L, fifth.segment().byteSize(),
+          "a smaller image of the class reuses the block and shows only its own bytes");
+      assertThrows(IndexOutOfBoundsException.class, () -> fifth.segment().get(ValueLayout.JAVA_BYTE, 58_000L),
+          "what the evicted image left in the block is out of the new one's reach");
 
       final CompactImagePool.Image overflow = pool.decode(6L, 60_000);
       assertTrue(overflow.scratchBacked(), "every image of the class is guarded now");
       assertNotSame(second, overflow, "a guarded image is neither evicted nor rebound");
       assertEquals(22L, second.segment().get(ValueLayout.JAVA_LONG, 0L), "and keeps its own bytes");
+      assertEquals(60_000L, second.segment().byteSize(), "a guarded image shows its own bytes, not its block's");
       for (final CompactImagePool.Image image : List.of(second, third, fourth, fifth, overflow)) {
         image.close();
       }
