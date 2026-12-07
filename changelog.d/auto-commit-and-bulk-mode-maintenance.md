@@ -26,10 +26,11 @@ section: Fixed
   rest of the transaction. The import now marks the transaction rollback-only and restores the
   mode, as a failed JSON import already does (TXN-308).
 - **A large processing instruction reads back correctly on a hashed resource.** The reader of a
-  processing instruction's record image consumed an 8-byte node hash and a descendant count that
-  the writer of that image never wrote. On a resource with `hashKind` ROLLING, every processing
-  instruction stored outside the flyweight form — a content of 960 to 1003 bytes, which the node
-  factory cannot write within the per-record size cap — therefore read its compressed flag, its
-  content length and its content from the wrong offsets, and the first read of its value threw
-  `NegativeArraySizeException`. A processing instruction is a leaf: its image carries neither field
+  processing instruction's record image consumed an 8-byte node hash that the writer of that image
+  never wrote, before the descendant count the writer did write, which left it 8 bytes ahead. On a
+  resource with `hashKind` ROLLING, every processing instruction stored outside the flyweight form —
+  from a content of 960 bytes on, which the node factory cannot write within the per-record size cap
+  — therefore read its compressed flag, its content length and its content from the wrong offsets,
+  and the first read of its value threw `NegativeArraySizeException`. A processing instruction is a
+  leaf: its image now carries neither field
   ([FMT-501](spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records)).
