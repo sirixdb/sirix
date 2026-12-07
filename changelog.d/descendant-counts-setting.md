@@ -27,3 +27,14 @@ section: Added
   [TXN-901](spec/TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness),
   [JAPI-112](spec/JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal),
   [REST-214](spec/REST-api.md#rest-214--descendant-count-creation-parameter)).
+
+  On upgrade, a full-metadata read changes shape, because the field now follows the resource's
+  setting instead of the node's hash. On the default settings — no node hashes, counts on — every
+  container in a `withMetaData=true` response carries `descendantCount` where the response carried
+  none before: the field used to be emitted only beside a nonzero node hash, and a resource without
+  hashes has none. With `hashKind` ROLLING the field is gone from leaves: the wrapper metadata of a
+  paginated read (`nextTopLevelNodes`, `startNodeKey`) carried `"descendantCount":0` for a leaf and
+  now carries it on containers only, as the unbounded and the `maxLevel`/`maxChildren` reads already
+  did. With `descendantCounts` false no read carries the field, at either hash kind
+  ([REST-215](spec/REST-api.md#rest-215--descendant-counts-in-serialized-metadata),
+  [docs/API_COMPATIBILITY.md](docs/API_COMPATIBILITY.md)).

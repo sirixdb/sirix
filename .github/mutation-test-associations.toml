@@ -679,7 +679,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.node.xml.PINode"
-tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.UpdateTest"]
+tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.node.xml.PISingletonReaderTest"]
 
 [[association]]
 class = "io.sirix.node.xml.XmlDocumentRootNode"
