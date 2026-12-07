@@ -404,8 +404,13 @@ public final class CompactImagePool {
   }
 
   /**
-   * Test seam: refuse every lease of {@link #leaseImage(long)}, as a full account refuses it: the
-   * relief still runs, and the decoder's scratch fallback follows.
+   * Test-only seam; production code must never call it. It refuses every lease of
+   * {@link #leaseImage(long)} exactly as a full account refuses it — the relief still runs for a
+   * class that has carved blocks, and the decoder's scratch fallback follows — so that an
+   * engine-level test can drive a refused lease through the real decode path on the process-wide
+   * pool. While it is on, <em>every</em> compact decode in the process lands in an uncached scratch
+   * image that the HOT fragment cache refuses to retain: a caller that leaves it on disables the
+   * compact-image pool for the rest of the JVM.
    */
   public static void setRefuseEngineLeasesForTesting(final boolean refuse) {
     refuseEngineLeases = refuse;
@@ -763,38 +768,50 @@ public final class CompactImagePool {
     /**
      * The image's bytes: its block, or its scratch buffer; at least {@link #bytes()} long.
      *
+     * <p>
+     * This and the other accessors read the cache half's state under the lock that publishes it, so a
+     * handle answers the same to its decoder and to any other thread it is handed to.
+     *
      * @throws IllegalStateException if no guard holds this pool-block-backed image: it was closed by
      *         its last holder, and its block and this handle may already serve another key
      */
     public MemorySegment segment() {
-      final Block held = block;
-      if (held != null) {
-        if (guards <= 0) {
-          throw new IllegalStateException(
-              "the compact image of key " + key + " is closed; a handle is valid from its decode until its close");
+      synchronized (pool.cacheLock) {
+        final Block held = block;
+        if (held != null) {
+          if (guards <= 0) {
+            throw new IllegalStateException(
+                "the compact image of key " + key + " is closed; a handle is valid from its decode until its close");
+          }
+          return held.segment;
         }
-        return held.segment;
+        final ScratchLease lease = scratch;
+        if (lease == null) {
+          throw new IllegalStateException("the compact image of key " + key + " is closed and holds no memory");
+        }
+        return lease.segment();
       }
-      final ScratchLease lease = scratch;
-      if (lease == null) {
-        throw new IllegalStateException("the compact image of key " + key + " is closed and holds no memory");
-      }
-      return lease.segment();
     }
 
     /** The image size this handle was decoded for. */
     public long bytes() {
-      return bytes;
+      synchronized (pool.cacheLock) {
+        return bytes;
+      }
     }
 
     /** Whether the cache half retains this image after it is closed. */
     public boolean retainedByCache() {
-      return cached;
+      synchronized (pool.cacheLock) {
+        return cached;
+      }
     }
 
     /** Whether the image lives in a scratch lease outside the account. */
     public boolean scratchBacked() {
-      return block == null && scratch != null && scratch.isHeld();
+      synchronized (pool.cacheLock) {
+        return block == null && scratch != null && scratch.isHeld();
+      }
     }
 
     /**

@@ -1,5 +1,6 @@
 package io.sirix.cache;
 
+import io.sirix.cache.CompactImagePool.Relief;
 import io.sirix.cache.HeapCacheBudget.Pool;
 import io.sirix.index.hot.cache.HOTFragmentCache;
 import io.sirix.index.hot.cache.HOTLookupCache;
@@ -249,6 +250,13 @@ public final class BufferManagerImpl implements BufferManager {
   private volatile boolean isShutdown = false;
 
   /**
+   * The compact-image relief this manager registered, or {@code null} when it registered none. Its
+   * {@link #close()} withdraws it again: the relief is the pool's only way back to a block (MEM-302),
+   * so a closed manager's emptied compact half must not keep answering for it.
+   */
+  private final @Nullable Relief engineRelief;
+
+  /**
    * Create a BufferManagerImpl with specified cache sizes.
    * <p>
    * Record cache sizes are in bytes. Metadata uses a legacy estimate of 1,000 bytes per entry; the
@@ -417,7 +425,10 @@ public final class BufferManagerImpl implements BufferManager {
       FrameSlotAllocator.setPressureListener(pressureListener);
       // A compact-image lease the pool refuses evicts one compact image of the requested block class
       // from this cache's compact half, the owner of the pool's images (MEM-301).
-      CompactImagePool.setEngineRelief(hotLeafFragmentCache.compactImages()::evictOneCompactImageOfClass);
+      engineRelief = hotLeafFragmentCache.compactImages()::evictOneCompactImageOfClass;
+      CompactImagePool.setEngineRelief(engineRelief);
+    } else {
+      engineRelief = null;
     }
 
     revisionRootPageCache = new RevisionRootPageCache(maxRevisionRootPageCache);
@@ -669,6 +680,11 @@ public final class BufferManagerImpl implements BufferManager {
   @Override
   public void close() {
     if (!isShutdown) {
+      // Withdraw the compact-image relief before the compact half it evicts from is torn down. Only
+      // this manager's own relief: a newer manager has taken over and keeps answering for the pool.
+      if (engineRelief != null && CompactImagePool.engineRelief() == engineRelief) {
+        CompactImagePool.setEngineRelief(null);
+      }
       stopClockSweepers();
       // Release the buffers. Without this, closing a manager only stopped its sweeper threads and
       // left every cached page alive: the caches went unreachable along with the manager, and their

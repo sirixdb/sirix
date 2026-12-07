@@ -21,7 +21,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -30,6 +32,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * HOT leaves, record fragments, native HOT fragments), and nothing else: frames of other classes
  * and the heap caches stay. A byte shortfall sheds every cache as before. Each relief is logged
  * with the shortfall kind, its amount, the requesting class and the bytes each frame tier freed.
+ *
+ * <p>
+ * The same registering constructor installs the compact-image relief of MEM-301, so the lifetime of
+ * that registration is pinned here too: a manager answers for the pool until it closes, and never
+ * after.
  */
 @ResourceLock("FrameSlotAllocator.pressureListener")
 final class BufferManagerImplPressureTest {
@@ -40,6 +47,7 @@ final class BufferManagerImplPressureTest {
 
   private final HeapCacheBudget heap = new HeapCacheBudget(Runtime.getRuntime().maxMemory(), ignored -> null);
   private FrameSlotAllocator.PressureListener previousListener;
+  private CompactImagePool.Relief previousRelief;
   private BufferManagerImpl manager;
   private ShardedPageCache<CacheablePage> recordPages;
   private ShardedPageCache<CacheablePage> hotLeaves;
@@ -49,6 +57,7 @@ final class BufferManagerImplPressureTest {
   @BeforeEach
   void setUp() {
     previousListener = FrameSlotAllocator.pressureListener();
+    previousRelief = CompactImagePool.engineRelief();
     manager = new BufferManagerImpl(1L << 20, 64L << 20, 16L << 20, 4, 4, 4, heap);
     recordPages = MemCacheSeam.recordPages(manager);
     hotLeaves = MemCacheSeam.hotLeaves(manager);
@@ -62,6 +71,7 @@ final class BufferManagerImplPressureTest {
       manager.close();
     } finally {
       FrameSlotAllocator.setPressureListener(previousListener);
+      CompactImagePool.setEngineRelief(previousRelief);
     }
   }
 
@@ -75,6 +85,27 @@ final class BufferManagerImplPressureTest {
     manager.getPageCache().put(key, page);
     assertNotNull(manager.getPageCache().get(key));
     return key;
+  }
+
+  @Test
+  @DisplayName("MEM-301: a manager is the compact-image relief until it closes, and a newer one's relief stays")
+  void aClosedManagerStopsBeingTheCompactImageRelief() {
+    final CompactImagePool.Relief fixtureRelief = CompactImagePool.engineRelief();
+    assertNotNull(fixtureRelief, "a registering manager installs its compact half as the pool's relief");
+
+    final BufferManagerImpl second = new BufferManagerImpl(1L << 20, 1L << 20, 1L << 20, 4, 4, 4, heap);
+    try {
+      final CompactImagePool.Relief secondRelief = CompactImagePool.engineRelief();
+      assertNotNull(secondRelief);
+      assertNotSame(fixtureRelief, secondRelief, "the newer manager's compact half takes over as the relief");
+
+      manager.close();
+      assertSame(secondRelief, CompactImagePool.engineRelief(),
+          "closing an older manager must not withdraw the newer manager's relief");
+    } finally {
+      second.close();
+    }
+    assertNull(CompactImagePool.engineRelief(), "the manager that was the relief withdrew it when it closed");
   }
 
   @Test

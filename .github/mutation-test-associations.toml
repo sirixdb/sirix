@@ -771,7 +771,7 @@ tests = ["io.sirix.page.DerivedElisionSectionTest"]
 # MEM-301/302: the spec-derived account suite and the engine's ownership of an image's pool block.
 [[association]]
 class = "io.sirix.cache.CompactImagePool"
-tests = ["io.sirix.cache.CompactImageAccountTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest"]
+tests = ["io.sirix.cache.CompactImageAccountTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest"]
 
 [[association]]
 class = "io.sirix.index.hot.cache.HOTFragmentCache"
