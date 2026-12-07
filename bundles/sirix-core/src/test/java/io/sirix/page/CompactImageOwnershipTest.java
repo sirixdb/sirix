@@ -16,6 +16,7 @@ import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -62,9 +63,19 @@ final class CompactImageOwnershipTest {
   /** Above every block class of the pool. */
   private static final int NO_SUCH_CLASS = 63;
 
+  /** The process-wide relief these tests displace by building their own buffer manager. */
+  private CompactImagePool.Relief previousRelief;
+
+  @BeforeEach
+  void rememberTheRelief() {
+    previousRelief = CompactImagePool.engineRelief();
+  }
+
   @AfterEach
   void acceptLeasesAgain() {
     CompactImagePool.setRefuseEngineLeasesForTesting(false);
+    // A buffer manager this test closed must not stay the relief of the rest of the fork.
+    CompactImagePool.setEngineRelief(previousRelief);
   }
 
   @Test

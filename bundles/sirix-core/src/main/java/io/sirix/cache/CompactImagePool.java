@@ -67,6 +67,18 @@ import java.util.concurrent.atomic.AtomicReference;
  * cached until evicted. Image handles are recycled, so a warm hit or an evicting miss allocates
  * nothing. A key names one image: a decode of a cached key with another size replaces the entry.
  *
+ * <p>
+ * An {@link Image} handle is valid from the {@link #decode(long, long) decode} that answered with
+ * it until that holder's {@link Image#close() close}. Afterwards the pool may evict the image and
+ * bind the same handle object to another key on a later decode, so a holder that keeps a closed
+ * handle reads another image. {@link Image#segment()} refuses an unguarded pool-block-backed image
+ * rather than show bytes no guard covers.
+ *
+ * <p>
+ * This half serves the specification seam of MEM-301 (one charged account for the images the engine
+ * holds). The engine itself leases through {@link #leaseImage(long)} and caches its decoded images
+ * in the HOT fragment cache's compact half, which is also the {@link Relief} of a refused lease.
+ *
  * <h2>Reuse is dirty</h2>
  *
  * Nothing zeroes a reused block, exactly as for frame slots: the writer overwrites the bytes it
@@ -340,16 +352,24 @@ public final class CompactImagePool {
 
   /**
    * Register the cache whose images back this process's pool, or {@code null} to clear it. The buffer
-   * manager registers its HOT fragment cache's compact half.
+   * manager registers its HOT fragment cache's compact half. The relief is process-wide: a caller
+   * that installs its own reads {@link #engineRelief()} first and puts that one back afterwards.
    */
   public static void setEngineRelief(final @Nullable Relief relief) {
     engineRelief = relief;
   }
 
+  /** The registered relief, or {@code null}: what {@link #setEngineRelief(Relief)} has to restore. */
+  public static @Nullable Relief engineRelief() {
+    return engineRelief;
+  }
+
   /**
    * A block for a decoded image of {@code bytes} from the process allocator's pool. When the class
    * has no free block and the account cannot grow, one cached image of the same class is evicted
-   * first, which covers exactly the shortfall, and the lease is retried once.
+   * first, which covers exactly the shortfall, and the lease is retried once. A class that has carved
+   * no block at all (a zero share, or a class that never grew) is refused without asking the relief:
+   * no image anywhere holds a block of it, so its scan could only come back empty.
    *
    * @param bytes the image size; a zero-length image takes the smallest block
    * @return the block, or {@code null} when the account still refuses: the caller then decodes into
@@ -366,9 +386,15 @@ public final class CompactImagePool {
     if (block != null || relief == null || size > MAX_BLOCK_BYTES) {
       return block;
     }
-    return relief.evictOneImageOfClass(classIndexFor((int) size))
+    final int classIndex = classIndexFor((int) size);
+    return pool.hasBlocksOfClass(classIndex) && relief.evictOneImageOfClass(classIndex)
         ? leaseUnlessRefused(pool, size)
         : null;
+  }
+
+  /** Whether the class has carved a block, so that a cached image can be holding one of them. */
+  private boolean hasBlocksOfClass(final int classIndex) {
+    return classes[classIndex].hasBlocks();
   }
 
   private static @Nullable Block leaseUnlessRefused(final CompactImagePool pool, final long size) {
@@ -413,6 +439,11 @@ public final class CompactImagePool {
   /**
    * The image of {@code key}, {@code imageBytes} long: the cached image when there is one, otherwise
    * a block for a fresh image that the cache retains, otherwise an uncached scratch lease.
+   *
+   * <p>
+   * The handle is valid until the returned guard is closed. Afterwards the pool may evict the image
+   * and bind this handle object to another key on a later decode, so its holder must drop it with the
+   * guard; {@link Image#segment()} refuses an unguarded pool-block-backed handle.
    *
    * @param key the image's identity; one key names one image
    * @param imageBytes the image's size; positive
@@ -471,9 +502,9 @@ public final class CompactImagePool {
     return image;
   }
 
-  // The paths that leave the warm state allocate a handle: the scratch fallback, an image replaced
-  // by another size and the last close of an uncached image. A warm hit, and a miss that evicts and
-  // reuses the evicted image's handle, allocate nothing (MEM-301).
+  // Two paths allocate a handle: a miss served from a free block, in pooledImage above, and the
+  // scratch fallback here. A warm hit, a release, and a miss that evicts and reuses the evicted
+  // image's handle and block, allocate nothing (MEM-301).
   private Image scratchBackedImage(final long imageBytes) {
     final Image image = new Image(this);
     image.scratch = new ScratchLease(allocator).acquire(imageBytes, ScratchUse.PAGE);
@@ -683,7 +714,9 @@ public final class CompactImagePool {
 
   /**
    * A decoded image: one guard on a cache entry, or an uncached scratch lease. An evicted image's
-   * handle is reused for the image that evicted it, so a closed image must not be touched again.
+   * handle is reused for the image that evicted it, so a closed image must not be touched again:
+   * {@link #segment()} refuses a pool-block-backed image no guard holds, and a handle the pool has
+   * rebound answers for the key that took it.
    */
   public static final class Image {
 
@@ -703,7 +736,7 @@ public final class CompactImagePool {
 
     private boolean cached;
 
-    /** Release-order neighbours among the unguarded cached images of a class; spare-list link. */
+    /** Release-order neighbours in the per-class LRU list of unguarded cached images. */
     private @Nullable Image prev;
 
     private @Nullable Image next;
@@ -727,12 +760,26 @@ public final class CompactImagePool {
       this.cached = false;
     }
 
-    /** The image's bytes: its block, or its scratch buffer; at least {@link #bytes()} long. */
+    /**
+     * The image's bytes: its block, or its scratch buffer; at least {@link #bytes()} long.
+     *
+     * @throws IllegalStateException if no guard holds this pool-block-backed image: it was closed by
+     *         its last holder, and its block and this handle may already serve another key
+     */
     public MemorySegment segment() {
       final Block held = block;
-      return held != null
-          ? held.segment
-          : Objects.requireNonNull(scratch, "image is closed").segment();
+      if (held != null) {
+        if (guards <= 0) {
+          throw new IllegalStateException(
+              "the compact image of key " + key + " is closed; a handle is valid from its decode until its close");
+        }
+        return held.segment;
+      }
+      final ScratchLease lease = scratch;
+      if (lease == null) {
+        throw new IllegalStateException("the compact image of key " + key + " is closed and holds no memory");
+      }
+      return lease.segment();
     }
 
     /** The image size this handle was decoded for. */
@@ -750,7 +797,11 @@ public final class CompactImagePool {
       return block == null && scratch != null && scratch.isHeld();
     }
 
-    /** Drop this guard. A cached image stays cached; an uncached one returns its memory. */
+    /**
+     * Drop this guard. A cached image stays cached; an uncached one returns its memory. The handle is
+     * spent: once its last guard is gone the pool may evict the image and bind this handle to another
+     * key, so no holder may read it again.
+     */
     public void close() {
       pool.release(this);
     }
@@ -828,6 +879,11 @@ public final class CompactImagePool {
       this.blockBytes = blockBytes;
       this.slabBytes = slabBytesOfClass(blockBytes);
       this.blocksPerSlab = (int) (slabBytes / blockBytes);
+    }
+
+    /** Whether this class has carved a block; a lock-free read of the published directory. */
+    boolean hasBlocks() {
+      return blocks.get().length != 0;
     }
 
     /** Carved blocks not on the free stack. Walks the stack: cold, and exact only when quiescent. */

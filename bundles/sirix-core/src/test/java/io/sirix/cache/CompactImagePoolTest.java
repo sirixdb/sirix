@@ -152,6 +152,12 @@ final class CompactImagePoolTest {
     final CompactImagePool pool = new CompactImagePool(allocator, 0L);
     try {
       assertNull(pool.lease(64));
+      final int[] asked = {-1};
+      assertNull(CompactImagePool.leaseImage(pool, classIndex -> {
+        asked[0] = classIndex;
+        return true;
+      }, 64), "a zero share serves no engine lease either");
+      assertEquals(-1, asked[0], "a zero share carves no block, so the relief has nothing to free");
       final CompactImagePool.Image image = pool.decode(1L, 64);
       assertTrue(image.scratchBacked());
       assertFalse(image.retainedByCache());
@@ -257,6 +263,8 @@ final class CompactImagePoolTest {
       assertEquals(1, pool.cachedImageCount());
       assertEquals(3000L, pool.cachedImageBytes());
       assertEquals(1, pool.leasedBlockCount(), "the unguarded old image gave its block back");
+      assertThrows(IllegalStateException.class, unguarded::segment,
+          "the replaced image holds no memory of its own any more");
 
       final CompactImagePool.Image guarded = pool.decode(2L, 1000);
       guarded.segment().set(ValueLayout.JAVA_LONG, 0L, 42L);
@@ -360,7 +368,7 @@ final class CompactImagePoolTest {
       asked[0] = -1;
       final CompactImagePool.Block small = CompactImagePool.leaseImage(pool, refusing, 0);
       assertNull(small, "a zero-length image takes the smallest class, which the full account refuses");
-      assertEquals(0, asked[0], "the smallest class was asked for");
+      assertEquals(-1, asked[0], "the smallest class carved no block, so no cached image can hold one");
       assertNull(CompactImagePool.leaseImage(pool, refusing, CompactImagePool.MAX_BLOCK_BYTES + 1L));
     } finally {
       held.forEach(CompactImagePool.Block::close);
@@ -399,6 +407,42 @@ final class CompactImagePoolTest {
       final CompactImagePool.Image overflow = pool.decode(7L, 60_000);
       assertTrue(overflow.scratchBacked(), "every image of the class is held, so the decode falls back");
       for (final CompactImagePool.Image image : List.of(images[1], fifth, again, full, overflow)) {
+        image.close();
+      }
+    } finally {
+      pool.shutdown();
+      allocator.shutdown();
+    }
+  }
+
+  @Test
+  @DisplayName("a closed image shows no bytes, and the image that evicts it takes its handle; a guarded one keeps both")
+  void aClosedImageShowsNoBytes() {
+    final FrameSlotAllocator allocator = newAllocator();
+    final CompactImagePool pool = new CompactImagePool(allocator, UNIT);
+    try {
+      final CompactImagePool.Image first = pool.decode(1L, 60_000);
+      first.segment().set(ValueLayout.JAVA_LONG, 0L, 11L);
+      first.close();
+      assertTrue(first.retainedByCache(), "a closed image stays cached until it is evicted");
+      assertThrows(IllegalStateException.class, first::segment,
+          "a handle is valid from its decode until its close, cached or not");
+
+      // One slab unit holds four 64 KiB blocks: three more guarded images fill the class.
+      final CompactImagePool.Image second = pool.decode(2L, 60_000);
+      final CompactImagePool.Image third = pool.decode(3L, 60_000);
+      final CompactImagePool.Image fourth = pool.decode(4L, 60_000);
+      second.segment().set(ValueLayout.JAVA_LONG, 0L, 22L);
+      final CompactImagePool.Image fifth = pool.decode(5L, 60_000);
+      assertSame(first, fifth, "the evicted image's handle serves the image that evicted it");
+      assertEquals(60_000L, pool.evictedImageBytes());
+      assertEquals(4, pool.cachedImageCount(), "the evicted key left the cache; the four guarded images stay");
+
+      final CompactImagePool.Image overflow = pool.decode(6L, 60_000);
+      assertTrue(overflow.scratchBacked(), "every image of the class is guarded now");
+      assertNotSame(second, overflow, "a guarded image is neither evicted nor rebound");
+      assertEquals(22L, second.segment().get(ValueLayout.JAVA_LONG, 0L), "and keeps its own bytes");
+      for (final CompactImagePool.Image image : List.of(second, third, fourth, fifth, overflow)) {
         image.close();
       }
     } finally {
