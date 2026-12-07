@@ -6,6 +6,8 @@ package io.sirix.cache;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
@@ -46,9 +48,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * <h2>Size classes</h2>
  *
  * Blocks from {@value #MIN_BLOCK_BYTES} bytes to {@value #MAX_BLOCK_BYTES} bytes: multiples of
- * {@value #MIN_BLOCK_BYTES} up to {@value #SUBDIVIDED_FROM}, then eight classes per power of two,
- * so a block's slack stays under an eighth of it. A class's slab is the smallest multiple of the
- * slab unit that holds two of its blocks.
+ * {@value #MIN_BLOCK_BYTES} up to {@value #SUBDIVIDED_FROM}, where a block's slack stays under
+ * {@value #MIN_BLOCK_BYTES} bytes but can be half of a small block, then eight classes per power of
+ * two, where the slack stays under an eighth of the block. A class's slab is the smallest multiple
+ * of the slab unit that holds two of its blocks.
  *
  * <h2>The pool half: {@link #lease(long)}</h2>
  *
@@ -94,10 +97,16 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class CompactImagePool {
 
+  private static final Logger LOGGER = LoggerFactory.getLogger(CompactImagePool.class);
+
   /** The unit in which the account grows: every slab is a multiple of it. */
   static final long SLAB_UNIT_BYTES = 256L * 1024L;
 
-  /** Eight steps per power of two bound a class's slack at an eighth of its block. */
+  /**
+   * Eight steps per power of two bound a class's slack at an eighth of its block above
+   * {@link #SUBDIVIDED_FROM}; below it the {@value #MIN_BLOCK_BYTES}-byte granularity is the bound,
+   * which is up to half of a small block.
+   */
   private static final int CLASSES_PER_OCTAVE = 8;
 
   /**
@@ -140,6 +149,12 @@ public final class CompactImagePool {
   private final AtomicLong slabBytes = new AtomicLong();
 
   private final SizeClass[] classes;
+
+  /**
+   * Per class: whether a refused engine lease of it has already told that its images are read without
+   * being retained. Raced reads log a line twice at worst, which is why no barrier guards it.
+   */
+  private final boolean[] retentionLossWarned = new boolean[CLASS_COUNT];
 
   /** Set once by {@link #shutdown()}; growth and handouts check it. */
   private volatile boolean stopped;
@@ -397,13 +412,35 @@ public final class CompactImagePool {
   static @Nullable Block leaseImage(final CompactImagePool pool, final @Nullable Relief relief, final long bytes) {
     final long size = Math.max(1L, bytes);
     final Block block = leaseUnlessRefused(pool, size);
-    if (block != null || relief == null || size > MAX_BLOCK_BYTES) {
+    if (block != null || size > MAX_BLOCK_BYTES) {
       return block;
     }
     final int classIndex = classIndexFor((int) size);
-    return pool.hasBlocksOfClass(classIndex) && relief.evictOneImageOfClass(classIndex)
-        ? leaseUnlessRefused(pool, size)
-        : null;
+    if (relief != null && pool.hasBlocksOfClass(classIndex) && relief.evictOneImageOfClass(classIndex)) {
+      final Block relieved = leaseUnlessRefused(pool, size);
+      if (relieved != null) {
+        return relieved;
+      }
+    }
+    pool.warnLostRetentionOnce(classIndex);
+    return null;
+  }
+
+  /**
+   * Tell once per class that the account can spare it no block, so the decode of an image of that
+   * size falls back to an uncached scratch image and nothing retains it: the engine re-reads such an
+   * image on every access until the share or the resource's image sizes change (MEM-301 known limit).
+   * Only a refused lease reaches this.
+   */
+  private void warnLostRetentionOnce(final int classIndex) {
+    if (stopped || retentionLossWarned[classIndex]) {
+      return;
+    }
+    retentionLossWarned[classIndex] = true;
+    LOGGER.warn(
+        "Compact-image retention is off for {} B blocks: the compact-image share of {} B can spare none of them, "
+            + "so compact images of that size are read without being retained (MEM-301 known limit)",
+        blockBytesOfClass(classIndex), shareBytes);
   }
 
   /** Whether the class has carved a block, so that a cached image can be holding one of them. */

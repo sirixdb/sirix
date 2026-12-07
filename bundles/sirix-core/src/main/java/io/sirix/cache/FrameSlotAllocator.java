@@ -526,8 +526,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     pressureListener = listener;
   }
 
-  /** Test seam: the registered listener, so a test can restore it instead of dropping it. */
-  static PressureListener pressureListener() {
+  /**
+   * The registered listener, or {@code null}: what a caller that installs its own has to put back,
+   * like {@link CompactImagePool#engineRelief()}.
+   */
+  public static PressureListener pressureListener() {
     return pressureListener;
   }
 

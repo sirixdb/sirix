@@ -3,9 +3,14 @@
  */
 package io.sirix.cache;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.slf4j.LoggerFactory;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -188,6 +193,39 @@ final class CompactImagePoolTest {
       assertEquals(0L, pool.slabBytes(), "nothing is mapped, so nothing is charged above the share");
       assertEquals(0, pool.cachedImageCount());
     } finally {
+      pool.shutdown();
+      allocator.shutdown();
+    }
+  }
+
+  @Test
+  @DisplayName("a refused engine lease says once per class that its images are no longer retained")
+  void aRefusedClassTellsOnceThatItsImagesAreNotRetained() {
+    final FrameSlotAllocator allocator = newAllocator();
+    final CompactImagePool pool = new CompactImagePool(allocator, 0L);
+    final Logger logger = (Logger) LoggerFactory.getLogger(CompactImagePool.class);
+    final Level previous = logger.getLevel();
+    final ListAppender<ILoggingEvent> log = new ListAppender<>();
+    log.start();
+    logger.addAppender(log);
+    logger.setLevel(Level.WARN);
+    try {
+      // 600 B and 700 B share the 1,024-byte class; 5,000 B takes the 5,120-byte class.
+      assertNull(CompactImagePool.leaseImage(pool, null, 600L), "a zero share refuses every lease");
+      assertNull(CompactImagePool.leaseImage(pool, null, 700L));
+      assertNull(CompactImagePool.leaseImage(pool, null, 5_000L));
+      final List<String> warnings = log.list.stream()
+                                            .filter(event -> event.getLevel() == Level.WARN)
+                                            .map(ILoggingEvent::getFormattedMessage)
+                                            .toList();
+      assertEquals(2, warnings.size(), "one line per refused class, whatever the number of refusals: " + warnings);
+      assertTrue(warnings.get(0).contains("1024 B"), warnings.get(0));
+      assertTrue(warnings.get(0).contains("0 B"), "the share an operator would have to raise: " + warnings.get(0));
+      assertTrue(warnings.get(1).contains("5120 B"), warnings.get(1));
+    } finally {
+      logger.setLevel(previous);
+      logger.detachAppender(log);
+      log.stop();
       pool.shutdown();
       allocator.shutdown();
     }

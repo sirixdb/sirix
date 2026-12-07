@@ -6,6 +6,7 @@ package io.sirix.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.BufferManagerImpl;
 import io.sirix.cache.CompactImagePool;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.cache.HOTFragmentCache;
@@ -66,16 +67,22 @@ final class CompactImageOwnershipTest {
   /** The process-wide relief these tests displace by building their own buffer manager. */
   private CompactImagePool.Relief previousRelief;
 
+  /** The process-wide pressure listener that same constructor displaces. */
+  private FrameSlotAllocator.PressureListener previousListener;
+
   @BeforeEach
-  void rememberTheRelief() {
+  void rememberTheProcessWideState() {
     previousRelief = CompactImagePool.engineRelief();
+    previousListener = FrameSlotAllocator.pressureListener();
   }
 
   @AfterEach
   void acceptLeasesAgain() {
     CompactImagePool.setRefuseEngineLeasesForTesting(false);
-    // A buffer manager this test closed must not stay the relief of the rest of the fork.
+    // A buffer manager this test closed must not stay the relief or the pressure listener of the
+    // rest of the fork: its caches are empty, so every later shortfall would be relieved by nothing.
     CompactImagePool.setEngineRelief(previousRelief);
+    FrameSlotAllocator.setPressureListener(previousListener);
   }
 
   @Test
