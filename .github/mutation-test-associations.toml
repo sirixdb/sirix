@@ -647,7 +647,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.node.NodeKind"
-tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.page.DetachedCountFieldOverflowTest"]
+tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.NumberTypeTagConformanceTest"]
 
 [[association]]
 class = "io.sirix.node.interfaces.FlyweightNode"
@@ -752,10 +752,6 @@ tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.se
 
 # FMT-219: one number type tag table. The conformance test writes and decodes every number type
 # through these classes; the value-elision test persists and restores the fused number tags.
-[[association]]
-class = "io.sirix.node.NodeKind"
-tests = ["io.sirix.format.NumberTypeTagConformanceTest"]
-
 [[association]]
 class = "io.sirix.node.json.ObjectNamedNumberNode"
 tests = ["io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.ColumnarPageExtractorTest"]
