@@ -34,5 +34,8 @@ Not fixed here, and present before this change: `insertSubtreeAsRightSibling` an
 cursor instead of beside it (the shredder ignores the insert position for comments, processing
 instructions and texts). That placement defect is independent of counts and hashes. On a resource
 with counts and no node hashes the counts of such an import are stored for the records where they
-are placed, whichever position was asked for (`SubtreeImportPositionCountTest`). It is not fixed
-by this change and has no issue yet; this change's pull request describes it.
+are placed, whichever position was asked for (`SubtreeImportPositionCountTest`). With `hashKind`
+ROLLING the counts and the hashes of the ancestors of such an import are wrong, as on main: the
+pass after the import looks for the imported records beside the cursor and takes the record it
+finds there instead. It is not fixed by this change and has no issue yet; this change's pull
+request describes it.

@@ -58,7 +58,11 @@
   TXN-907 clause 1. TXN-908's note now records that its timed comparison is split by step:
   benchmarks 1 and 3 run before step 2 merges, benchmark 2 and the hashed import before step 3.
   TXN-308's test mapping names `AbstractNodeTrxImplTest.onlyARollbackLetsAWriterWorkAfterAFailedRemoval`
-  for its rollback-only sentence; no requirement text changes.
+  for its rollback-only sentence; no requirement text changes. TXN-901's note records a known gap:
+  an XML import asked for a sibling position whose text starts with a comment or a processing
+  instruction is placed below the cursor, a defect present before descendant counts; with
+  `hashKind` NONE its counts are exact for the tree as stored, with ROLLING its counts and its
+  ancestors' hashes are wrong until the placement is fixed.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
