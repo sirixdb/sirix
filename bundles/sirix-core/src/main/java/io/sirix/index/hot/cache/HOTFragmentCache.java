@@ -41,6 +41,15 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
     compactEnabled = heapMaxWeightBytes != 0;
   }
 
+  /**
+   * Whether the compact half may retain anything: a zero allowance disables it. The buffer manager
+   * reads a hot-images share too small for one compact-image pool slab unit as zero, so such a share
+   * arrives here as a disabled half.
+   */
+  public boolean compactEnabled() {
+    return compactEnabled;
+  }
+
   /** The allocator-frame half, bounded by the off-heap-derived fragment budget. */
   public ShardedPageCache<HOTLeafPage> nativeImages() {
     return nativeImages;

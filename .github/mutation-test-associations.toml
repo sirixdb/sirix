@@ -281,7 +281,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest"]
+tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]
 
 # MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
@@ -775,4 +775,4 @@ tests = ["io.sirix.cache.CompactImageAccountTest", "io.sirix.page.CompactImageOw
 
 [[association]]
 class = "io.sirix.index.hot.cache.HOTFragmentCache"
-tests = ["io.sirix.page.CompactImageOwnershipTest"]
+tests = ["io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]

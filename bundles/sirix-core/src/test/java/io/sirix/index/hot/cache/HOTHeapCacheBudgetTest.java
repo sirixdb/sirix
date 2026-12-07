@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -49,6 +50,13 @@ final class HOTHeapCacheBudgetTest {
   private static final long OFF_HEAP_FRAGMENT_SHARE = HOT_BUDGET / 4;
 
   private static final long CEILING = 8L << 20;
+
+  /**
+   * The unit the compact-image pool grows its account in, as documented for
+   * {@code sirix.hotHeapCache.maxBytes} in {@code docs/PROJECTION_READ_PERFORMANCE.md} and by
+   * MEM-302: a ceiling below one of these can hold no pool block, so it can retain no compact image.
+   */
+  private static final long SLAB_UNIT = 256L * 1024L;
 
   private HeapCacheBudget allocation = new HeapCacheBudget(Runtime.getRuntime().maxMemory(), ignored -> null);
 
@@ -126,6 +134,44 @@ final class HOTHeapCacheBudgetTest {
     loaded.releaseGuard();
     assertTrue(image.isClosed(), "the final reader releases the uncached image");
     disabled.clear();
+  }
+
+  /**
+   * A positive ceiling the pool cannot spend is worse than none: the half stays enabled, every decode
+   * misses it and holds a scratch lease instead, and a sweeper and the pool's relief answer for a
+   * cache that can never hold anything. Such a ceiling must therefore disable retention exactly as
+   * zero does, while the smallest spendable ceiling, one slab unit, still retains.
+   */
+  @Test
+  void aCeilingBelowOneSlabUnitDisablesRetentionLikeZeroAndOneUnitRetains() {
+    withCeiling(Long.toString(SLAB_UNIT - 1), () -> {
+      try (BufferManagerImpl manager = manager()) {
+        assertEquals(0, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
+            "a ceiling that funds no pool block must disable the compact half");
+        assertEquals(0, manager.getHOTMiniPageCacheMaxWeightBytes(), "and the share it caps along with it");
+        final PageReference key = new PageReference().setKey(11).setDatabaseId(1).setResourceId(3);
+        final HOTLeafPage image = sparseDeltaFragment(1);
+        final Cache<PageReference, HOTLeafPage> fragments = manager.getHOTLeafFragmentCache();
+        final HOTLeafPage loaded = fragments.getOrLoadAndGuard(key, ignored -> image);
+        assertEquals(image, loaded, "the reader is still served, uncached");
+        assertNull(fragments.get(key), "nothing may be retained");
+        assertEquals(0, manager.getHeapHOTLeafFragmentCacheCurrentWeightBytes());
+        loaded.releaseGuard();
+        assertTrue(image.isClosed(), "the final reader releases the uncached image");
+      }
+    });
+    withCeiling(Long.toString(SLAB_UNIT), () -> {
+      try (BufferManagerImpl manager = manager()) {
+        assertEquals(SLAB_UNIT, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
+            "one whole slab unit is spendable, so the ceiling stands and the half stays enabled");
+        final PageReference key = new PageReference().setKey(12).setDatabaseId(1).setResourceId(3);
+        final Cache<PageReference, HOTLeafPage> fragments = manager.getHOTLeafFragmentCache();
+        fragments.put(key, sparseDeltaFragment(2));
+        assertNotNull(fragments.get(key), "a ceiling of one slab unit retains");
+        assertTrue(manager.getHeapHOTLeafFragmentCacheCurrentWeightBytes() > 0,
+            "and charges the retained image to the compact half");
+      }
+    });
   }
 
   /**

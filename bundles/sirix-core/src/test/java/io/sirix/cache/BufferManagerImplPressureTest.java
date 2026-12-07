@@ -109,6 +109,28 @@ final class BufferManagerImplPressureTest {
   }
 
   @Test
+  @DisplayName("MEM-301: a manager whose compact retention is off never becomes the pool's relief")
+  void aManagerWithoutACompactHalfRegistersNoRelief() {
+    final CompactImagePool.Relief fixtureRelief = CompactImagePool.engineRelief();
+    assertNotNull(fixtureRelief, "a registering manager with a spendable share installs its relief");
+
+    // A share below the pool's slab unit funds no block, so this manager's compact half owns none.
+    final HeapCacheBudget subUnitShare = new HeapCacheBudget(Runtime.getRuntime().maxMemory(),
+        name -> BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY.equals(name)
+            ? "131072"
+            : null);
+    try (BufferManagerImpl withoutCompactHalf =
+        new BufferManagerImpl(1L << 20, 1L << 20, 1L << 20, 4, 4, 4, subUnitShare)) {
+      assertEquals(0L, withoutCompactHalf.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
+          "the share funds no block, so the compact half is disabled");
+      assertSame(fixtureRelief, CompactImagePool.engineRelief(),
+          "a half that can hold no compact image must not take over as the pool's relief");
+    }
+    assertSame(fixtureRelief, CompactImagePool.engineRelief(),
+        "and closing it must leave the relief of the manager that owns one");
+  }
+
+  @Test
   @DisplayName("MEM-103: a slot shortfall evicts one record-page frame of its class and nothing else")
   void aSlotShortfallEvictsOneFrameOfItsClassFromTheFirstTier() {
     final FramePageStub record = FramePageStub.ofFrame(1, SIXTY_FOUR_KIB).cachedIn(recordPages);

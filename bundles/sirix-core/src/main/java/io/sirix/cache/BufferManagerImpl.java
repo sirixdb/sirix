@@ -358,7 +358,14 @@ public final class BufferManagerImpl implements BufferManager {
     // is skipped entirely when the record-page cache is disabled (budget 0), where ShardedPageCache
     // reads a non-positive maximum as "unbounded" and a floor would create an uncapped cache.
     final long hotLeafBudget = maxRecordPageCacheWeight / 4;
-    final long hotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
+    final long configuredHotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
+    final long hotHeapBudget = CompactImagePool.effectiveShareBytes(configuredHotHeapBudget);
+    if (hotHeapBudget != configuredHotHeapBudget) {
+      LOGGER.warn(
+          "Compact-image retention is off: {}={} B is below the {} B slab unit the compact-image pool "
+              + "grows in, so the share funds no block and is read as zero",
+          HOT_HEAP_CACHE_BYTES_PROPERTY, configuredHotHeapBudget, CompactImagePool.slabUnitBytes());
+    }
     final long hotFragmentBudget = hotLeafBudget <= 0
         ? hotLeafBudget
         : Math.min(hotLeafBudget / 2, Math.max(hotLeafBudget / 4, MIN_HOT_FRAGMENT_BUDGET_BYTES));
@@ -424,9 +431,14 @@ public final class BufferManagerImpl implements BufferManager {
     if (registerPressureListener) {
       FrameSlotAllocator.setPressureListener(pressureListener);
       // A compact-image lease the pool refuses evicts one compact image of the requested block class
-      // from this cache's compact half, the owner of the pool's images (MEM-301).
-      engineRelief = hotLeafFragmentCache.compactImages()::evictOneCompactImageOfClass;
-      CompactImagePool.setEngineRelief(engineRelief);
+      // from this cache's compact half, the owner of the pool's images (MEM-301). A disabled compact
+      // half owns none, so it never becomes the pool's relief.
+      if (hotLeafFragmentCache.compactEnabled()) {
+        engineRelief = hotLeafFragmentCache.compactImages()::evictOneCompactImageOfClass;
+        CompactImagePool.setEngineRelief(engineRelief);
+      } else {
+        engineRelief = null;
+      }
     } else {
       engineRelief = null;
     }
@@ -625,7 +637,7 @@ public final class BufferManagerImpl implements BufferManager {
     }
 
     // Start ClockSweeper for the compact (frame-less) half of HOTLeafFragmentCache (GLOBAL)
-    {
+    if (hotLeafFragmentCache.compactEnabled()) {
       final ShardedPageCache.Shard<HOTLeafPage> shard =
           hotLeafFragmentCache.compactImages().getShard(new PageReference());
       final ClockSweeper sweeper =

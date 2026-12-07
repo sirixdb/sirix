@@ -7,5 +7,7 @@ section: Fixed
   share, and stay charged until the allocator shuts down. A decode costs 192 B less heap and no
   longer jitters with garbage-collection timing. When the pool's account is full, the decoder evicts
   one compact image of the same size class and otherwise decodes into scratch memory that the
-  fragment cache does not retain
+  fragment cache does not retain. A `sirix.hotHeapCache.maxBytes` below one 256 KiB unit funds no
+  block, so it now turns compact retention off like zero, with a warning naming the minimum, rather
+  than leaving a cache, a sweeper and an eviction hook for images that can never be kept
   ([write-up](docs/postmortems/2026-11-compact-image-decode-arena.md#resolution-one-account-in-the-allocator-budget)).

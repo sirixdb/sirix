@@ -174,6 +174,26 @@ final class CompactImagePoolTest {
   }
 
   @Test
+  @DisplayName("a share below one slab unit is read as zero, never rounded up to one")
+  void aSubUnitShareIsReadAsZero() {
+    final FrameSlotAllocator allocator = newAllocator();
+    final CompactImagePool pool = new CompactImagePool(allocator, UNIT - 1L);
+    try {
+      assertEquals(0L, pool.shareBytes(), "a share that cannot fund one whole slab unit funds nothing");
+      assertNull(pool.lease(CompactImagePool.MIN_BLOCK_BYTES), "even the smallest block needs a whole slab unit");
+      final CompactImagePool.Image image = pool.decode(1L, CompactImagePool.MIN_BLOCK_BYTES);
+      assertTrue(image.scratchBacked(), "a decode the account cannot place lands in scratch");
+      assertFalse(image.retainedByCache());
+      image.close();
+      assertEquals(0L, pool.slabBytes(), "nothing is mapped, so nothing is charged above the share");
+      assertEquals(0, pool.cachedImageCount());
+    } finally {
+      pool.shutdown();
+      allocator.shutdown();
+    }
+  }
+
+  @Test
   @DisplayName("concurrent leases never hand one block to two holders")
   void concurrentLeasesAreExclusive() throws InterruptedException {
     final FrameSlotAllocator allocator = newAllocator();

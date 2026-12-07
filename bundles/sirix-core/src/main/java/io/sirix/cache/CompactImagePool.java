@@ -28,9 +28,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * commitment (so a shortfall first claims recycled frames, MEM-103). The account is
  * {@code slabBytes + fallbackImageBytes +
  * metadataBytes}; it never exceeds {@link #shareBytes()}, the owner's share (in the engine, the
- * heap-derived {@code HOT_IMAGES} ceiling). This pool has no fallback images and no native metadata
- * of its own: an image it cannot place in a block is served from a scratch lease outside the
- * account, and block bookkeeping lives on the Java heap. A refused reservation makes the pool
+ * heap-derived {@code HOT_IMAGES} ceiling), and a share too small for one slab unit is
+ * {@link #effectiveShareBytes(long) read as zero}. This pool has no fallback images and no native
+ * metadata of its own: an image it cannot place in a block is served from a scratch lease outside
+ * the account, and block bookkeeping lives on the Java heap. A refused reservation makes the pool
  * refuse the lease; nothing is mapped and nothing is charged for it.
  *
  * <h2>Slabs are not elastic</h2>
@@ -166,10 +167,12 @@ public final class CompactImagePool {
   private volatile long evictedImageBytes;
 
   /**
-   * A pool charged to {@code allocator}, whose account never exceeds {@code shareBytes}.
+   * A pool charged to {@code allocator}, whose account never exceeds the
+   * {@link #effectiveShareBytes(long) usable part} of {@code shareBytes}.
    *
    * @param allocator the allocator whose budget the account is reserved from
-   * @param shareBytes the owner's share; {@code 0} refuses every block
+   * @param shareBytes the owner's share; {@code 0}, or anything below one slab unit, refuses every
+   *        block
    * @throws IllegalArgumentException if {@code shareBytes} is negative
    */
   CompactImagePool(final FrameSlotAllocator allocator, final long shareBytes) {
@@ -182,7 +185,7 @@ public final class CompactImagePool {
     }
     this.allocator = Objects.requireNonNull(allocator, "allocator");
     this.memory = Objects.requireNonNull(memory, "memory");
-    this.shareBytes = shareBytes;
+    this.shareBytes = effectiveShareBytes(shareBytes);
     classes = new SizeClass[CLASS_COUNT];
     for (int i = 0; i < CLASS_COUNT; i++) {
       classes[i] = new SizeClass(this, i, blockBytesOfClass(i));
@@ -192,6 +195,17 @@ public final class CompactImagePool {
   /** The unit in which the account grows: every mapped slab is a whole number of these. */
   static long slabUnitBytes() {
     return SLAB_UNIT_BYTES;
+  }
+
+  /**
+   * The usable part of a configured share: every slab is a whole {@link #slabUnitBytes() slab unit},
+   * so a share that cannot fund one funds nothing and is read as zero, here and wherever an owner
+   * reads the share. It is never rounded up; the pool maps no byte its owner did not grant.
+   */
+  static long effectiveShareBytes(final long configuredBytes) {
+    return configuredBytes < SLAB_UNIT_BYTES
+        ? 0L
+        : configuredBytes;
   }
 
   // ===== The account =====
