@@ -151,10 +151,10 @@ public final class CompactImagePool {
   private final SizeClass[] classes;
 
   /**
-   * Per class: whether a refused engine lease of it has already told that its images are read without
-   * being retained. Raced reads log a line twice at worst, which is why no barrier guards it.
+   * Per class: whether a refused engine lease of it has already been noted. Raced reads log a line
+   * twice at worst, which is why no barrier guards it.
    */
-  private final boolean[] retentionLossWarned = new boolean[CLASS_COUNT];
+  private final boolean[] refusedClassNoted = new boolean[CLASS_COUNT];
 
   /** Set once by {@link #shutdown()}; growth and handouts check it. */
   private volatile boolean stopped;
@@ -422,24 +422,24 @@ public final class CompactImagePool {
         return relieved;
       }
     }
-    pool.warnLostRetentionOnce(classIndex);
+    pool.noteRefusedClassOnce(classIndex);
     return null;
   }
 
   /**
-   * Tell once per class that the account can spare it no block, so the decode of an image of that
-   * size falls back to an uncached scratch image and nothing retains it: the engine re-reads such an
-   * image on every access until the share or the resource's image sizes change (MEM-301 known limit).
-   * Only a refused lease reaches this.
+   * Note once per class that the account could spare it no block, which lasts as long as the
+   * shortfall does: the class serves again as soon as one of its blocks is free or evictable. A share
+   * of zero is not noted, there being no shortfall to report — the owner switched retention off, and
+   * the configuration read that did so says it once.
    */
-  private void warnLostRetentionOnce(final int classIndex) {
-    if (stopped || retentionLossWarned[classIndex]) {
+  private void noteRefusedClassOnce(final int classIndex) {
+    if (stopped || shareBytes == 0L || refusedClassNoted[classIndex]) {
       return;
     }
-    retentionLossWarned[classIndex] = true;
+    refusedClassNoted[classIndex] = true;
     LOGGER.warn(
-        "Compact-image retention is off for {} B blocks: the compact-image share of {} B can spare none of them, "
-            + "so compact images of that size are read without being retained (MEM-301 known limit)",
+        "Compact-image block class of {} B could not get a block (HOT_IMAGES share {} B): images of that size are "
+            + "read through scratch without being retained while it lasts; logged once per class",
         blockBytesOfClass(classIndex), shareBytes);
   }
 

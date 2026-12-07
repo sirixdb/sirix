@@ -199,10 +199,11 @@ final class CompactImagePoolTest {
   }
 
   @Test
-  @DisplayName("a refused engine lease says once per class that its images are no longer retained")
-  void aRefusedClassTellsOnceThatItsImagesAreNotRetained() {
+  @DisplayName("a refused class is noted once; a share the owner set to zero is not noted at all")
+  void aRefusedClassIsNotedOncePerClassAndNeverForADisabledShare() {
     final FrameSlotAllocator allocator = newAllocator();
-    final CompactImagePool pool = new CompactImagePool(allocator, 0L);
+    final CompactImagePool disabled = new CompactImagePool(allocator, 0L);
+    final CompactImagePool oneUnit = new CompactImagePool(allocator, UNIT);
     final Logger logger = (Logger) LoggerFactory.getLogger(CompactImagePool.class);
     final Level previous = logger.getLevel();
     final ListAppender<ILoggingEvent> log = new ListAppender<>();
@@ -210,25 +211,39 @@ final class CompactImagePoolTest {
     logger.addAppender(log);
     logger.setLevel(Level.WARN);
     try {
-      // 600 B and 700 B share the 1,024-byte class; 5,000 B takes the 5,120-byte class.
-      assertNull(CompactImagePool.leaseImage(pool, null, 600L), "a zero share refuses every lease");
-      assertNull(CompactImagePool.leaseImage(pool, null, 700L));
-      assertNull(CompactImagePool.leaseImage(pool, null, 5_000L));
-      final List<String> warnings = log.list.stream()
-                                            .filter(event -> event.getLevel() == Level.WARN)
-                                            .map(ILoggingEvent::getFormattedMessage)
-                                            .toList();
-      assertEquals(2, warnings.size(), "one line per refused class, whatever the number of refusals: " + warnings);
-      assertTrue(warnings.get(0).contains("1024 B"), warnings.get(0));
-      assertTrue(warnings.get(0).contains("0 B"), "the share an operator would have to raise: " + warnings.get(0));
-      assertTrue(warnings.get(1).contains("5120 B"), warnings.get(1));
+      assertNull(CompactImagePool.leaseImage(disabled, null, 600L), "a zero share refuses every lease");
+      assertNull(CompactImagePool.leaseImage(disabled, null, 5_000L));
+      assertEquals(List.of(), warnings(log), "retention the owner switched off is no shortfall to report");
+
+      // One slab unit, carved into 1,024-byte blocks by the first lease: no other class can grow.
+      final CompactImagePool.Block carved = CompactImagePool.leaseImage(oneUnit, null, 600L);
+      assertNotNull(carved, "a share of one slab unit carves the class of the first lease");
+      // 5,000 B and 5,100 B share the 5,120-byte class; 10,000 B takes the 10,240-byte class.
+      assertNull(CompactImagePool.leaseImage(oneUnit, null, 5_000L), "the account cannot grow a second class");
+      assertNull(CompactImagePool.leaseImage(oneUnit, null, 5_100L), "the same class is refused again");
+      assertNull(CompactImagePool.leaseImage(oneUnit, null, 10_000L));
+      carved.close();
+
+      final List<String> noted = warnings(log);
+      assertEquals(2, noted.size(), "one line per refused class, whatever the number of refusals: " + noted);
+      assertTrue(noted.get(0).contains("5120 B"), noted.get(0));
+      assertTrue(noted.get(0).contains(UNIT + " B"), "the share an operator would raise: " + noted.get(0));
+      assertTrue(noted.get(1).contains("10240 B"), noted.get(1));
     } finally {
       logger.setLevel(previous);
       logger.detachAppender(log);
       log.stop();
-      pool.shutdown();
+      oneUnit.shutdown();
+      disabled.shutdown();
       allocator.shutdown();
     }
+  }
+
+  private static List<String> warnings(final ListAppender<ILoggingEvent> log) {
+    return log.list.stream()
+                   .filter(event -> event.getLevel() == Level.WARN)
+                   .map(ILoggingEvent::getFormattedMessage)
+                   .toList();
   }
 
   @Test
