@@ -130,25 +130,35 @@ final class BufferManagerImplPressureTest {
   }
 
   /**
-   * A share below the pool's slab unit is reported once at startup, and the line may only send the
-   * operator to {@code sirix.hotHeapCache.maxBytes} when that property is the share in effect:
-   * {@code HeapCacheBudget} keeps the requested value even where its own ceiling is the smaller one,
-   * so a request the ceiling overrode is not a knob whose raising would change anything.
+   * A share below the pool's slab unit is reported once at startup with the three numbers that
+   * produced it: the share in effect, the value requested through
+   * {@code sirix.hotHeapCache.maxBytes}, and the heap-cache ceiling for HOT images. Either one can be
+   * the binding limit - {@code HeapCacheBudget} takes the smaller - so the line reports both instead
+   * of blaming one of them. The shares themselves come from the documented policy of
+   * {@link HeapCacheBudget}: an envelope of half the heap, an eighth of it for HOT images, which is
+   * 131,072 B for the 2 MiB heap here and below the 262,144 B slab unit however it is configured.
    */
   @Test
-  @DisplayName("MEM-301: the compact-share warning names the hot-image property only when it is in effect")
-  void theCompactShareWarningNamesOnlyTheKnobInEffect() {
-    // An eighth of a 2 MiB heap's envelope is 131,072 B, below the pool's 256 KiB slab unit.
-    final String derived = compactShareWarning(null);
-    assertTrue(derived.contains("131072 B"), derived);
-    assertFalse(derived.contains(BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY),
-        "a derived share must not send the operator to a property they never set: " + derived);
-    final String asked = compactShareWarning("131072");
-    assertTrue(asked.contains(BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY),
-        "a share the property asked for and got is the knob to raise: " + asked);
+  @DisplayName("MEM-301: the compact-share warning prints the share, the requested value and the ceiling")
+  void theCompactShareWarningPrintsTheShareTheRequestAndTheCeiling() {
+    final String unset = compactShareWarning(null);
+    assertTrue(unset.contains("131072 B"), "the share in effect and the ceiling behind it: " + unset);
+    assertTrue(unset.contains(BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY + "=not set"),
+        "an unset request is named as unset, not as a byte count: " + unset);
+    assertFalse(unset.contains("-1"), "the unset sentinel is never printed as a share: " + unset);
+
+    final String met = compactShareWarning("131072");
+    assertTrue(met.contains(BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY + "=131072"), met);
+    assertTrue(met.contains(HeapCacheBudget.MAX_BYTES_PROPERTY),
+        "a request the ceiling meets exactly rises only with the ceiling: " + met);
+
+    final String below = compactShareWarning("100000");
+    assertTrue(below.contains("100000 B"), "a request below the ceiling is the share in effect: " + below);
+    assertTrue(below.contains("131072 B"), "and the ceiling it stayed under is still reported: " + below);
+
     final String overridden = compactShareWarning("10000000");
-    assertFalse(overridden.contains(BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY),
-        "a request the heap-cache ceiling cut down is not the knob to raise: " + overridden);
+    assertTrue(overridden.contains("10000000 B"), "a request the ceiling cut down is still printed: " + overridden);
+    assertTrue(overridden.contains("131072 B"), "beside the ceiling that cut it down: " + overridden);
   }
 
   /** The one startup warning of a manager whose hot-image share cannot fund a slab. */

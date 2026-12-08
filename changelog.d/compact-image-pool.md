@@ -9,6 +9,6 @@ section: Fixed
   one compact image of the same size class and otherwise decodes into scratch memory that the
   fragment cache does not retain. A hot-image share below one 256 KiB unit funds no pool
   block, so native compact images are read through scratch without being retained and startup now
-  warns, naming the minimum and where the share came from; the caches that share that ceiling and
-  own no pool block keep their budgets
+  warns, naming the minimum, the requested value and the ceiling; the caches that share that ceiling
+  and own no pool block keep their budgets
   ([write-up](docs/postmortems/2026-11-compact-image-decode-arena.md#resolution-one-account-in-the-allocator-budget)).

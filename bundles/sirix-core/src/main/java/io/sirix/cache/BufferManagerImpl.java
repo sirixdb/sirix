@@ -1,6 +1,7 @@
 package io.sirix.cache;
 
 import io.sirix.cache.CompactImagePool.Relief;
+import io.sirix.cache.HeapCacheBudget.Limit;
 import io.sirix.cache.HeapCacheBudget.Pool;
 import io.sirix.index.hot.cache.HOTFragmentCache;
 import io.sirix.index.hot.cache.HOTLookupCache;
@@ -360,14 +361,18 @@ public final class BufferManagerImpl implements BufferManager {
     final long hotLeafBudget = maxRecordPageCacheWeight / 4;
     final long hotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
     if (CompactImagePool.effectiveShareBytes(hotHeapBudget) != hotHeapBudget) {
-      final long requested = heapBudget.metrics().pools().get(Pool.HOT_IMAGES).configuredBytes();
+      final Limit hotImages = heapBudget.metrics().pools().get(Pool.HOT_IMAGES);
       LOGGER.warn(
           "Native compact HOT-leaf images are read through scratch without being retained: the compact-image share "
-              + "of {} B, {}, is below the {} B slab unit the pool grows in, so it funds no block",
-          hotHeapBudget, requested == hotHeapBudget
-              ? "configured with " + HOT_HEAP_CACHE_BYTES_PROPERTY
-              : "the ceiling the heap-cache budget allows it",
-          CompactImagePool.slabUnitBytes());
+              + "of {} B is below the {} B slab unit the pool grows in, so it funds no block. That share is the "
+              + "smaller of {}={} and the {} B heap-cache ceiling for HOT images, an unset request being no limit, "
+              + "so retaining compact images needs both to permit one slab unit; the ceiling follows {} and the "
+              + "heap size",
+          hotHeapBudget, CompactImagePool.slabUnitBytes(), HOT_HEAP_CACHE_BYTES_PROPERTY,
+          hotImages.configuredBytes() < 0
+              ? "not set"
+              : hotImages.configuredBytes() + " B",
+          hotImages.ceilingBytes(), HeapCacheBudget.MAX_BYTES_PROPERTY);
     }
     final long hotFragmentBudget = hotLeafBudget <= 0
         ? hotLeafBudget
