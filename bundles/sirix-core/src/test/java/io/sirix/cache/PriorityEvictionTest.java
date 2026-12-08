@@ -255,6 +255,46 @@ final class PriorityEvictionTest {
   }
 
   @Test
+  @DisplayName("MEM-202: a carried remainder stays the same bytes when the caches shrink between calls")
+  void aCarriedRemainderHoldsWhileTheCachesChangeSize() {
+    openManager(Map.of());
+    final ShardedPageCache<CacheablePage> leaves = MemCacheSeam.hotLeaves(manager);
+    final ShardedPageCache<CacheablePage> fragments = MemCacheSeam.recordFragments(manager);
+    // Weight-only pages: 16 leaves beside 1,008 fragments, so the leaves' share of a batch is half an
+    // entry.
+    final List<PageReference> fragmentKeys = new ArrayList<>();
+    for (int i = 0; i < 16 + 1_008; i++) {
+      final long index = nextKey++;
+      final PageReference key = MemCachePageStub.keyOf(index);
+      if (i < 16) {
+        leaves.put(key, MemCachePageStub.weighing(index, FRAME));
+      } else {
+        fragments.put(key, MemCachePageStub.weighing(index, FRAME));
+        fragmentKeys.add(key);
+      }
+    }
+    final long leavesAtStart = held(leaves);
+    double leafShare = MemCacheSeam.BATCH_BYTES * (held(leaves) / (double) (held(leaves) + held(fragments)));
+
+    MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
+
+    assertWithinOneEntryOfShare("HOT leaves in the large pool", leavesAtStart - held(leaves), leafShare);
+    // The fragment cache shrinks to 48 entries by other means: the leaves now hold a quarter of the
+    // frames.
+    for (final PageReference key : fragmentKeys) {
+      if (held(fragments) > 48 * FRAME) {
+        fragments.remove(key);
+      }
+    }
+    assertEquals(48 * FRAME, held(fragments));
+    leafShare += MemCacheSeam.BATCH_BYTES * (held(leaves) / (double) (held(leaves) + held(fragments)));
+
+    MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
+
+    assertWithinOneEntryOfShare("HOT leaves over both calls", leavesAtStart - held(leaves), leafShare);
+  }
+
+  @Test
   @DisplayName("MEM-202: caches equally far behind give in the order fragments, native fragments, pages, leaves")
   void cachesEquallyFarBehindGiveInTheStatedOrder() {
     openManager(Map.of());
