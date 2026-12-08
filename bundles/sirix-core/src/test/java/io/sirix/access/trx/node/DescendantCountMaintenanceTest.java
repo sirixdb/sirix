@@ -11,6 +11,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSeam;
+import io.sirix.exception.SirixUsageException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -226,6 +227,28 @@ final class DescendantCountMaintenanceTest {
 
     assertCounts(11, 10, 5, 3, 3, "after +1 at q and +1 at t");
     assertModified(q, p, t, top, 0L);
+  }
+
+  @Test
+  @DisplayName("TXN-902: a refused application marks the transaction rollback-only, so nothing it changed commits")
+  void aRefusedApplicationMarksTheTransactionRollbackOnly() {
+    // The same two chains in the other order, the one the test above names: q's chain is stored
+    // before t's delta is refused, so the transaction is left holding counts that no longer match
+    // its records. Nothing wraps this application, as nothing wraps the close of a compound
+    // operation's bracket, so the refusal itself has to keep that state out of a revision.
+    counts.begin();
+    counts.add(storage, t, -3);
+    counts.add(storage, q, 1);
+
+    final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> counts.end(storage));
+
+    assertTrue(refusal.getMessage().contains("node " + t + " would become negative: 2 changed by -3"),
+        refusal.getMessage());
+    assertCounts(9, 8, 5, 3, 2, "after the refusal: the negative value is not stored, q's chain is");
+    final SirixUsageException refused =
+        assertThrows(SirixUsageException.class, writer::commit, "the commit after a refused count application");
+    assertTrue(refused.getMessage().contains("rollback-only"), refused.getMessage());
+    assertEquals(1, session.getMostRecentRevisionNumber(), "the refused transaction published nothing");
   }
 
   private void assertCounts(final long root, final long topCount, final long pCount, final long qCount,

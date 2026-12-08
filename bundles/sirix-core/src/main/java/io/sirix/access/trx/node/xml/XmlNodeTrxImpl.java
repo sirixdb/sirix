@@ -840,11 +840,9 @@ final class XmlNodeTrxImpl extends
       final NodeKind currentKind = getKind();
       if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE) {
         checkAccessAndCommit();
-        // Every auto-commit boundary must hold exact hashes and counts: a pass after the shredder
-        // cannot repair an intermediate revision that is already published. An auto-committing
-        // transaction therefore maintains both per insert, as the JSON import does.
-        // The same holds inside a bulk mode the caller switched on, which maintains per insert.
-        final boolean perInsert = isAutoCommitting() || nodeHashing.isAutoCommit();
+        // Maintained per insert where a revision can be published before the pass below would run,
+        // as the JSON import does and for the same reason (see maintainsPerInsert()).
+        final boolean perInsert = maintainsPerInsert();
         // Otherwise per-insert maintenance is off while the shredder runs, and the imported records
         // are counted in one pass below.
         final boolean countImported = countMaintenance.isEnabled() && !perInsert;

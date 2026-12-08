@@ -1378,3 +1378,52 @@ BUILD FAILED in 1m 57s
 [[mutant.evidence.sources]]
 path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/CliCommand.kt"
 sha256 = "2742cab05e7e6d7d81d197d4f05583543ad30d8bfd5546ffb458d3a159bfb199"
+
+# TXN-906 / TXN-308: revertTo discards the count state a failed operation may have left collected.
+# Both discards are redundant under an invariant of today's code and are kept on purpose as a guard
+# on a data-safety path (a maintainer's decision, 2026-12-08), which is why they are recorded here
+# and not removed as CONV-201's last sentence would otherwise ask.
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertTo"
+descriptor = "(I)Lio/sirix/api/NodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [133]
+description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
+kind = "equivalent"
+checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+justification = """Document counts. discard() empties what an open count bracket collected and closes the bracket. A
+bracket is open or non-empty only between an operation's begin and end, on the writer's thread.
+Every insert, copy, move, replacement and import ends its bracket in a finally block, so it is
+closed and empty when the operation returns or throws. Only the two removals leave it open when
+they fail half-way, and both then mark the transaction rollback-only in the same catch block.
+revertTo does not end the rollback-only state (TXN-308: a rollback-only writer refuses mutation and
+commit until a successful rollback), so after such a failure every further mutation and commit is
+refused until rollback(), and rollback() discards the count state itself; that discard is killed by
+AbstractNodeTrxImplTest.aHalfDoneRemovalIsDiscarded. On a transaction that is not rollback-only the
+bracket is closed and empty when revertTo runs, and discard() then sets a zero depth to zero and
+clears an empty list. So no stored count, result, error, allocation or record access differs for
+any call sequence the transaction admits. The call is kept deliberately: it is on a data-safety
+path, and it guards a later bracket site that fails without marking the transaction rollback-only.
+A comment at the call site says so."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertTo"
+descriptor = "(I)Lio/sirix/api/NodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [138]
+description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
+kind = "equivalent"
+checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+justification = """Path-summary counts, the second maintenance of the transaction; its bracket opens and closes with
+the document one in beginCountedOperation and endCountedOperation, and the path-summary writer's
+own brackets end in finally blocks. The argument is that of the document counts: every operation
+but a removal that failed half-way leaves the bracket closed and empty, both removals mark the
+transaction rollback-only when they fail, revertTo does not end the rollback-only state (TXN-308),
+and the rollback that has to follow discards this state itself, which
+AbstractNodeTrxImplTest.aHalfDoneRemovalIsDiscarded detects. On a transaction that is not
+rollback-only discard() sets a zero depth to zero and clears an empty list, so no stored count,
+result, error, allocation or record access differs for any call sequence the transaction admits.
+The call is kept deliberately as a guard on a data-safety path for a later bracket site that fails
+without marking the transaction rollback-only; a comment at the call site says so."""

@@ -215,11 +215,6 @@ final class JsonNodeTrxImpl extends
   }
 
   /**
-   * {@code true}, if transaction is auto-committing, {@code false} if not.
-   */
-  private final boolean isAutoCommitting;
-
-  /**
    * The revision number before bulk-inserting nodes.
    */
   private int beforeBulkInsertionRevisionNumber = -1;
@@ -309,7 +304,7 @@ final class JsonNodeTrxImpl extends
       @Nullable final PathSummaryWriter<JsonNodeReadOnlyTrx> pathSummaryWriter, final int maxNodeCount,
       @Nullable final TransactionExecutionLock transactionLock, final Duration afterCommitDelay,
       final JsonNodeHashing nodeHashing, final JsonNodeFactory nodeFactory, final AfterCommitState afterCommitState,
-      final RecordToRevisionsIndex nodeToRevisionsIndex, final boolean isAutoCommitting) {
+      final RecordToRevisionsIndex nodeToRevisionsIndex) {
     super(new JsonNodeTrxThreadFactory(), resourceSession.getResourceConfig().hashType, nodeReadTrx, nodeReadTrx,
         resourceSession, afterCommitState, nodeHashing, pathSummaryWriter, nodeFactory, nodeToRevisionsIndex,
         transactionLock, afterCommitDelay, maxNodeCount);
@@ -320,9 +315,6 @@ final class JsonNodeTrxImpl extends
     ingestArrayPositionsConfigured =
         storeChildCount && buildPathSummary && resourceSession.getResourceConfig().storeDiffs();
     refreshIngestArrayPositionCapture();
-
-    // Only auto commit by node modifications if it is more than 0.
-    this.isAutoCommitting = isAutoCommitting;
 
     useTextCompression = resourceSession.getResourceConfig().useTextCompression;
 
@@ -577,10 +569,9 @@ final class JsonNodeTrxImpl extends
         checkAccessAndCommit();
         final boolean storeDiffs = resourceSession.getResourceConfig().storeDiffs();
         recordBulkInsertionBaseRevision(storeDiffs);
-        // Every auto-commit boundary must have valid hashes/counts. A deferred final repair
-        // cannot repair already-published intermediate revisions, even when explicitly requested.
-        // The same holds inside a bulk mode the caller switched on, which maintains per insert.
-        final boolean perInsertHashAdaptation = isAutoCommitting || nodeHashing.isAutoCommit();
+        // Maintained per insert where a revision can be published before the deferred repair below
+        // would run, even when that repair was explicitly requested (see maintainsPerInsert()).
+        final boolean perInsertHashAdaptation = maintainsPerInsert();
         final long oldFrontier = getMaxNodeKey();
         final JsonHashingMutation bulkHashes = ((JsonNodeHashing) nodeHashing).mutation();
         final boolean repairHashes = !perInsertHashAdaptation && bulkHashes.begin();

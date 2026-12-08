@@ -295,8 +295,10 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   /**
-   * The refusal of a count below zero (TXN-902), which also marks the owning transaction
-   * rollback-only.
+   * The refusal of a count below zero (TXN-902), raised through the owning transaction's count
+   * maintenance so that every refusal, whichever walk carries the counts, marks that transaction
+   * rollback-only. The transaction binds its maintenance right after constructing this hashing and
+   * again after every reinstantiation, so a hash walk always has one.
    *
    * @param key the container whose count would become negative
    * @param count its stored count
@@ -304,11 +306,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * @return the failure to throw
    */
   public final IllegalStateException negativeCount(final long key, final long count, final long delta) {
-    final DescendantCountMaintenance counts = countMaintenance;
-    return counts != null
-        ? counts.refuseNegative(key, count, delta)
-        : new IllegalStateException(
-            "Descendant count of node " + key + " would become negative: " + count + " changed by " + delta);
+    return countMaintenance.refuseNegative(key, count, delta);
   }
 
   /**

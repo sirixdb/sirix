@@ -43,7 +43,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * The expectations come from the requirement and from the fixture, counted by hand: the base
- * document holds five records and the import adds three. Every container is additionally checked
+ * document holds five records, the ordinary insert after the rollback adds one and the import adds
+ * three. That single insert is what shows the rollback left no bulk mode behind: a second import
+ * switches the mode on itself, so it would pass either way. Every container is additionally checked
  * against {@link io.sirix.counts.CountOracle}, which walks child and sibling links and reads no
  * stored count. The counts-off case carries the same durability guarantee, so it runs too and is
  * checked through the oracle's record count alone.
@@ -64,6 +66,9 @@ final class XmlImportFailureRollbackTest {
   /** The same shape, well-formed: three more records. */
   private static final String COMPLETE = "<i><j>z</j></i>";
   private static final long IMPORTED_RECORDS = 3;
+
+  /** The single comment inserted between the rollback and the second import. */
+  private static final long INSERTED_RECORDS = 1;
 
   @TempDir
   Path temporary;
@@ -114,25 +119,37 @@ final class XmlImportFailureRollbackTest {
         assertEquals(BASE_RECORDS, model.recordsInRevision(writer), context + ": records after the rollback");
         assertCounts(model, settings, writer, BASE_RECORDS, context + ": after the rollback");
 
-        // The writer works again: the same import, well-formed this time.
+        // The writer works again, and not only for another import: the import's bulk mode, which
+        // turns per-insert hash and count maintenance off, is gone, so an ordinary insert maintains
+        // both per operation again (TXN-902). Only a single-record operation shows this, because an
+        // import switches that mode on and off itself.
+        assertTrue(cursor.moveTo(anchor));
+        ((XmlNodeTrx) writer).insertCommentAsFirstChild("n");
+        cursor.moveToDocumentRoot();
+        assertEquals(BASE_RECORDS + INSERTED_RECORDS, model.recordsInRevision(writer),
+            context + ": records after an ordinary insert");
+        assertCounts(model, settings, writer, BASE_RECORDS + INSERTED_RECORDS, context + ": after an ordinary insert");
+
+        // And for the same import, well-formed this time.
+        final long records = BASE_RECORDS + INSERTED_RECORDS + IMPORTED_RECORDS;
         assertTrue(cursor.moveTo(anchor));
         importAt(model, writer, position, COMPLETE);
         cursor.moveToDocumentRoot();
-        assertEquals(BASE_RECORDS + IMPORTED_RECORDS, model.recordsInRevision(writer),
-            context + ": records before the commit");
-        assertCounts(model, settings, writer, BASE_RECORDS + IMPORTED_RECORDS, context + ": before the commit");
+        assertEquals(records, model.recordsInRevision(writer), context + ": records before the commit");
+        assertCounts(model, settings, writer, records, context + ": before the commit");
         writer.commit();
         cursor.moveToDocumentRoot();
-        assertCounts(model, settings, writer, BASE_RECORDS + IMPORTED_RECORDS, context + ": after the commit");
+        assertCounts(model, settings, writer, records, context + ": after the commit");
       }
 
       assertEquals(committed + 1, session.getMostRecentRevisionNumber(),
           context + ": only the well-formed import added a revision");
       try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
         ((NodeCursor) reader).moveToDocumentRoot();
-        assertEquals(BASE_RECORDS + IMPORTED_RECORDS, model.recordsInRevision(reader),
+        assertEquals(BASE_RECORDS + INSERTED_RECORDS + IMPORTED_RECORDS, model.recordsInRevision(reader),
             context + ": records in the committed revision");
-        assertCounts(model, settings, reader, BASE_RECORDS + IMPORTED_RECORDS, context + ": committed revision");
+        assertCounts(model, settings, reader, BASE_RECORDS + INSERTED_RECORDS + IMPORTED_RECORDS,
+            context + ": committed revision");
       }
     }
 

@@ -1003,10 +1003,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   /**
-   * @return {@code true} if this transaction commits on its own, by modification count or by time
+   * Whether a subtree import must maintain hashes and counts per inserted record instead of in one
+   * pass after the shredder. Every auto-commit boundary must hold exact hashes and counts: a pass
+   * after the shredder cannot repair an intermediate revision that is already published. The same
+   * holds inside a bulk mode the caller switched on (see {@link #setBulkInsertion(boolean)}), which
+   * inserts record by record and runs no pass afterwards. Both import paths ask here, so the rule has
+   * one definition for JSON and XML (TXN-901, TXN-902).
+   *
+   * @return {@code true} if this transaction commits on its own, by modification count or by time, or
+   *         its hashing was switched into a caller-driven bulk mode
    */
-  protected final boolean isAutoCommitting() {
-    return isAutoCommitting;
+  protected final boolean maintainsPerInsert() {
+    return isAutoCommitting || nodeHashing.isAutoCommit();
   }
 
   /**
@@ -1244,6 +1252,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         ? System.nanoTime()
         : 0L;
     try {
+      // An import collects its count deltas in one bracket. Store what this epoch collected while its
+      // records are still in the intent log: left to the end of the import, the collected deltas grow
+      // with the import and every container is read back from storage to store its count (TXN-907).
+      applyCollectedCounts();
       if (afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH) {
         // The async-flush import mode streams its index maintenance per epoch (a projection bulk load
         // drains the records it has closed so far; incremental maintenance publishes its dirty set)
@@ -1574,6 +1586,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       resourceSession.setNodePageWriteTransaction(getId(), storageEngineWriter);
 
       nodeHashing = reInstantiateNodeHashing(storageEngineWriter);
+      // Deliberately redundant today (TXN-906): only the removals leave a count bracket open, they
+      // mark the transaction rollback-only, a revert keeps that marker and the rollback discards.
+      // The discard stays as a guard for a later bracket site that fails without marking.
       countMaintenance.discard();
       pathCountMaintenance.discard();
       nodeHashing.setCountMaintenance(countMaintenance);
