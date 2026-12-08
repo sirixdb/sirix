@@ -42,9 +42,10 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
   }
 
   /**
-   * Whether the compact half may retain anything: a zero allowance disables it. The buffer manager
-   * reads a hot-images share too small for one compact-image pool slab unit as zero, so such a share
-   * arrives here as a disabled half.
+   * Whether the compact half may retain anything: only a zero allowance disables it. A positive
+   * allowance below the compact-image pool's slab unit arrives here in full and retains: the pool
+   * clamps that share for its own slabs, not for the caches that share the ceiling and hold heap
+   * bytes.
    */
   public boolean compactEnabled() {
     return compactEnabled;

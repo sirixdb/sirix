@@ -129,6 +129,52 @@ final class BufferManagerImplPressureTest {
         "and closing it must leave the relief of the manager that owns one");
   }
 
+  /**
+   * A share below the pool's slab unit is reported once at startup, and the line may only send the
+   * operator to {@code sirix.hotHeapCache.maxBytes} when that property is the share in effect:
+   * {@code HeapCacheBudget} keeps the requested value even where its own ceiling is the smaller one,
+   * so a request the ceiling overrode is not a knob whose raising would change anything.
+   */
+  @Test
+  @DisplayName("MEM-301: the compact-share warning names the hot-image property only when it is in effect")
+  void theCompactShareWarningNamesOnlyTheKnobInEffect() {
+    // An eighth of a 2 MiB heap's envelope is 131,072 B, below the pool's 256 KiB slab unit.
+    final String derived = compactShareWarning(null);
+    assertTrue(derived.contains("131072 B"), derived);
+    assertFalse(derived.contains(BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY),
+        "a derived share must not send the operator to a property they never set: " + derived);
+    final String asked = compactShareWarning("131072");
+    assertTrue(asked.contains(BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY),
+        "a share the property asked for and got is the knob to raise: " + asked);
+    final String overridden = compactShareWarning("10000000");
+    assertFalse(overridden.contains(BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY),
+        "a request the heap-cache ceiling cut down is not the knob to raise: " + overridden);
+  }
+
+  /** The one startup warning of a manager whose hot-image share cannot fund a slab. */
+  private static String compactShareWarning(final String configured) {
+    final HeapCacheBudget tinyHeap = new HeapCacheBudget(2L << 20,
+        name -> BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY.equals(name)
+            ? configured
+            : null);
+    final Logger logger = (Logger) LoggerFactory.getLogger(BufferManagerImpl.class);
+    final ListAppender<ILoggingEvent> log = new ListAppender<>();
+    log.start();
+    logger.addAppender(log);
+    try (BufferManagerImpl manager = new BufferManagerImpl(1L << 20, 1L << 20, 1L << 20, 4, 4, 4, tinyHeap)) {
+      assertNotNull(manager.getHOTLeafFragmentCache());
+      final List<String> warnings = log.list.stream()
+                                            .filter(event -> event.getLevel() == Level.WARN)
+                                            .map(ILoggingEvent::getFormattedMessage)
+                                            .toList();
+      assertEquals(1, warnings.size(), "a share that funds no slab is reported exactly once: " + warnings);
+      return warnings.getFirst();
+    } finally {
+      logger.detachAppender(log);
+      log.stop();
+    }
+  }
+
   @Test
   @DisplayName("MEM-103: a slot shortfall evicts one record-page frame of its class and nothing else")
   void aSlotShortfallEvictsOneFrameOfItsClassFromTheFirstTier() {

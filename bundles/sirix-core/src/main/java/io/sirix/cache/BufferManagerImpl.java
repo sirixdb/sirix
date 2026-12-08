@@ -360,13 +360,13 @@ public final class BufferManagerImpl implements BufferManager {
     final long hotLeafBudget = maxRecordPageCacheWeight / 4;
     final long hotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
     if (CompactImagePool.effectiveShareBytes(hotHeapBudget) != hotHeapBudget) {
-      final long override = heapBudget.metrics().pools().get(Pool.HOT_IMAGES).configuredBytes();
+      final long requested = heapBudget.metrics().pools().get(Pool.HOT_IMAGES).configuredBytes();
       LOGGER.warn(
           "Native compact HOT-leaf images are read through scratch without being retained: the compact-image share "
               + "of {} B, {}, is below the {} B slab unit the pool grows in, so it funds no block",
-          hotHeapBudget, override < 0
-              ? "derived from the heap-cache budget"
-              : "configured with " + HOT_HEAP_CACHE_BYTES_PROPERTY,
+          hotHeapBudget, requested == hotHeapBudget
+              ? "configured with " + HOT_HEAP_CACHE_BYTES_PROPERTY
+              : "the ceiling the heap-cache budget allows it",
           CompactImagePool.slabUnitBytes());
     }
     final long hotFragmentBudget = hotLeafBudget <= 0

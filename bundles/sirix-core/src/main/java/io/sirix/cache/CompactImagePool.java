@@ -31,10 +31,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code slabBytes + fallbackImageBytes +
  * metadataBytes}; it never exceeds {@link #shareBytes()}, the owner's share (in the engine, the
  * heap-derived {@code HOT_IMAGES} ceiling), and a share too small for one slab unit is
- * {@link #effectiveShareBytes(long) read as zero}. This pool has no fallback images and no native
- * metadata of its own: an image it cannot place in a block is served from a scratch lease outside
- * the account, and block bookkeeping lives on the Java heap. A refused reservation makes the pool
- * refuse the lease; nothing is mapped and nothing is charged for it.
+ * {@link #effectiveShareBytes(long) read as zero by this pool}. This pool has no fallback images
+ * and no native metadata of its own: an image it cannot place in a block is served from a scratch
+ * lease outside the account, and block bookkeeping lives on the Java heap. A refused reservation
+ * makes the pool refuse the lease; nothing is mapped and nothing is charged for it.
  *
  * <h2>Slabs are not elastic</h2>
  *
@@ -213,9 +213,11 @@ public final class CompactImagePool {
   }
 
   /**
-   * The usable part of a configured share: every slab is a whole {@link #slabUnitBytes() slab unit},
-   * so a share that cannot fund one funds nothing and is read as zero, here and wherever an owner
-   * reads the share. It is never rounded up; the pool maps no byte its owner did not grant.
+   * The usable part of a configured share, for this pool alone: every slab is a whole
+   * {@link #slabUnitBytes() slab unit}, so a share that cannot fund one funds nothing and is read as
+   * zero. It is never rounded up; the pool maps no byte its owner did not grant. An owner that spends
+   * the same share on something other than slabs keeps it whole; the buffer manager's other
+   * heap-cache ceilings are sized from the configured share.
    */
   static long effectiveShareBytes(final long configuredBytes) {
     return configuredBytes < SLAB_UNIT_BYTES

@@ -137,11 +137,13 @@ final class HOTHeapCacheBudgetTest {
   }
 
   /**
-   * The pool's slab granularity is the pool's own business: a ceiling below one slab unit leaves it
-   * unable to carve a block, so a native compact decode is read through scratch and not retained, but
-   * every cache funded by the same ceiling that owns no pool block - resolved slots, verified
-   * payloads, heap-resident images - must keep the budget it had before the pool existed. Only a
-   * ceiling of zero, the documented way to switch retention off, disables the half.
+   * The pool's slab granularity is the pool's own business: every cache funded by the same ceiling
+   * that owns no pool block - resolved slots, verified payloads, heap-resident images - keeps the
+   * budget it had before the pool existed, whether or not the ceiling can fund a slab. Only a ceiling
+   * of zero, the documented way to switch retention off, disables the half. What the pool itself can
+   * carve out of a sub-slab share is pinned by {@code CompactImagePoolTest}, and that a compact
+   * decode it refuses is read through scratch and never retained by
+   * {@code CompactImageOwnershipTest}.
    */
   @Test
   void aCeilingBelowOneSlabUnitStillFundsTheCachesThatOwnNoPoolBlock() {
@@ -163,11 +165,11 @@ final class HOTHeapCacheBudgetTest {
     withCeiling(Long.toString(SLAB_UNIT), () -> {
       try (BufferManagerImpl manager = manager()) {
         assertEquals(SLAB_UNIT, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
-            "one whole slab unit is spendable, so the pool can carve a block for a compact image");
+            "a ceiling of exactly one slab unit is passed through whole as well");
         final PageReference key = new PageReference().setKey(12).setDatabaseId(1).setResourceId(3);
         final Cache<PageReference, HOTLeafPage> fragments = manager.getHOTLeafFragmentCache();
         fragments.put(key, sparseDeltaFragment(2));
-        assertNotNull(fragments.get(key), "a ceiling of one slab unit retains");
+        assertNotNull(fragments.get(key), "and retains a heap-resident image as the smaller one does");
         assertTrue(manager.getHeapHOTLeafFragmentCacheCurrentWeightBytes() > 0,
             "and charges the retained image to the compact half");
       }
