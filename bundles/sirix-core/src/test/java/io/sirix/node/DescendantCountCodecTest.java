@@ -16,6 +16,7 @@ import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,6 +79,43 @@ final class DescendantCountCodecTest {
       // Every byte around the empty field is a malformed count; none of them may be looked at.
       page.fill((byte) 0x80);
       assertEquals(0L, DescendantCountCodec.readField(page, 2, 2));
+    }
+  }
+
+  @Test
+  @DisplayName("FMT-501: a count of the field's width is written in place and its neighbours stay")
+  void aCountOfTheFieldsWidthIsWrittenInPlace() {
+    try (final Arena arena = Arena.ofConfined()) {
+      final MemorySegment page = arena.allocate(5);
+      page.fill((byte) 0x7F);
+      // 300 is the two bytes AC 02; the field is the two bytes at offsets 1 and 2.
+      assertTrue(DescendantCountCodec.writeInPlace(page, 1, 3, 300L));
+      assertArrayEquals(new byte[] {0x7F, (byte) 0xAC, 0x02, 0x7F, 0x7F}, page.toArray(ValueLayout.JAVA_BYTE));
+      assertEquals(300L, DescendantCountCodec.readField(page, 1, 3));
+    }
+  }
+
+  @ParameterizedTest(name = "a count of {1} byte(s) for a field of 2")
+  @CsvSource({"127, 1", "16384, 3"})
+  @DisplayName("FMT-501: a count of another width is not written in place and no byte changes")
+  void aCountOfAnotherWidthIsNotWrittenInPlace(final long count, final int width) {
+    assertEquals(width, DescendantCountCodec.width(count));
+    try (final Arena arena = Arena.ofConfined()) {
+      final MemorySegment page = arena.allocate(5);
+      page.fill((byte) 0x7F);
+      assertFalse(DescendantCountCodec.writeInPlace(page, 1, 3, count));
+      assertArrayEquals(new byte[] {0x7F, 0x7F, 0x7F, 0x7F, 0x7F}, page.toArray(ValueLayout.JAVA_BYTE));
+    }
+  }
+
+  @Test
+  @DisplayName("FMT-501: a record without a count field has nothing to write and no byte changes")
+  void anAbsentFieldHasNothingToWrite() {
+    try (final Arena arena = Arena.ofConfined()) {
+      final MemorySegment page = arena.allocate(4);
+      page.fill((byte) 0x7F);
+      assertTrue(DescendantCountCodec.writeInPlace(page, 2, 2, 300L));
+      assertArrayEquals(new byte[] {0x7F, 0x7F, 0x7F, 0x7F}, page.toArray(ValueLayout.JAVA_BYTE));
     }
   }
 

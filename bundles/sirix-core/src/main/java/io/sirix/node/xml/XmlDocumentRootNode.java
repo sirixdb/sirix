@@ -42,7 +42,7 @@ import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.immutable.xml.ImmutableXmlDocumentRootNode;
-import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.CountedFlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableXmlNode;
@@ -67,7 +67,7 @@ import org.jspecify.annotations.Nullable;
  * </p>
  */
 public final class XmlDocumentRootNode extends AbstractDocumentRootNode
-    implements StructNode, ImmutableXmlNode, FlyweightNode {
+    implements StructNode, ImmutableXmlNode, CountedFlyweightNode {
 
   // === STRUCTURAL FIELDS (immediate) ===
 
@@ -282,17 +282,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
         descendantCount, hash, storeDescendantCount);
   }
 
-  /**
-   * Refused: a counted record's image depends on the resource's {@code descendantCounts} setting
-   * (FMT-501), which this form does not carry. A page serializes through
-   * {@link #serializeToHeap(MemorySegment, long, boolean)} with its resource's setting.
-   */
-  @Override
-  public int serializeToHeap(final MemorySegment target, final long offset) {
-    throw new UnsupportedOperationException(
-        "A counted record's image needs the resource's descendantCounts setting: use the three-argument form");
-  }
-
   @Override
   protected int heapOffsetFieldCount() {
     return FIELD_COUNT;
@@ -483,20 +472,11 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     // TXN-902: a negative count is refused before the record or the page changes.
     DescendantCountCodec.requireStorable(descendantCount);
     if (page != null) {
-      final int fieldOff =
-          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT) & 0xFF;
-      final long absOff = dataRegionStart + fieldOff;
-      final int currentWidth = (int) (descendantCountFieldEnd() - absOff);
-      if (currentWidth == 0) {
-        // The resource stores no descendant counts (FMT-501): the record has no field to write.
-        return;
+      final long absOff = dataRegionStart
+          + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT) & 0xFF);
+      if (!DescendantCountCodec.writeInPlace(page, absOff, descendantCountFieldEnd(), descendantCount)) {
+        resizeDescendantCount(descendantCount);
       }
-      final int newWidth = DescendantCountCodec.width(descendantCount);
-      if (newWidth == currentWidth) {
-        DescendantCountCodec.write(page, absOff, descendantCount);
-        return;
-      }
-      resizeDescendantCount(descendantCount);
       return;
     }
     this.descendantCount = descendantCount;

@@ -28,7 +28,7 @@
 
 package io.sirix.node.json;
 
-import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.node.AbstractTrailingCountFlyweightNode;
 import io.sirix.node.DescendantCountCodec;
 import io.sirix.page.PageLayout;
 import io.sirix.utils.ToStringHelper;
@@ -48,7 +48,7 @@ import io.sirix.node.SirixDeweyID;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import io.sirix.node.immutable.json.ImmutableObjectNode;
-import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.CountedFlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableJsonNode;
@@ -68,8 +68,8 @@ import org.jspecify.annotations.Nullable;
  *
  * @author Johannes Lichtenberger
  */
-public final class ObjectNode extends AbstractFlyweightNode
-    implements StructNode, ImmutableJsonNode, FlyweightNode, DeltaVarIntCodec.FieldEncoder {
+public final class ObjectNode extends AbstractTrailingCountFlyweightNode
+    implements StructNode, ImmutableJsonNode, CountedFlyweightNode, DeltaVarIntCodec.FieldEncoder {
 
   // Node identity (mutable for singleton reuse)
   private long nodeKey;
@@ -413,17 +413,6 @@ public final class ObjectNode extends AbstractFlyweightNode
         storeDescendantCount);
   }
 
-  /**
-   * Refused: a counted record's image depends on the resource's {@code descendantCounts} setting
-   * (FMT-501), which this form does not carry. A page serializes through
-   * {@link #serializeToHeap(MemorySegment, long, boolean)} with its resource's setting.
-   */
-  @Override
-  public int serializeToHeap(final MemorySegment target, final long offset) {
-    throw new UnsupportedOperationException(
-        "A counted record's image needs the resource's descendantCounts setting: use the three-argument form");
-  }
-
   @Override
   protected int heapOffsetFieldCount() {
     return FIELD_COUNT;
@@ -758,20 +747,11 @@ public final class ObjectNode extends AbstractFlyweightNode
     // TXN-902: a negative count is refused before the record or the page changes.
     DescendantCountCodec.requireStorable(descendantCount);
     if (page != null) {
-      final int fieldOff =
-          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJECT_DESCENDANT_COUNT) & 0xFF;
-      final long absOff = dataRegionStart + fieldOff;
-      final int currentWidth = (int) (descendantCountFieldEnd() - absOff);
-      if (currentWidth == 0) {
-        // The resource stores no descendant counts (FMT-501): the record has no field to write.
-        return;
+      final long absOff = dataRegionStart
+          + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJECT_DESCENDANT_COUNT) & 0xFF);
+      if (!DescendantCountCodec.writeInPlace(page, absOff, descendantCountFieldEnd(), descendantCount)) {
+        resizeDescendantCount(descendantCount);
       }
-      final int newWidth = DescendantCountCodec.width(descendantCount);
-      if (newWidth == currentWidth) {
-        DescendantCountCodec.write(page, absOff, descendantCount);
-        return;
-      }
-      resizeDescendantCount(descendantCount);
       return;
     }
     this.descendantCount = descendantCount;
@@ -784,19 +764,6 @@ public final class ObjectNode extends AbstractFlyweightNode
     final long start = dataRegionStart
         + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJECT_DESCENDANT_COUNT) & 0xFF);
     return DescendantCountCodec.readField(page, start, descendantCountFieldEnd());
-  }
-
-  /**
-   * Length of the record while it is bound outside a slotted page, where no slot directory states it;
-   * zero while bound to a page.
-   */
-  private int detachedRecordLength;
-
-  @Override
-  public void bindDetached(final MemorySegment record, final int recordLength, final long nodeKey,
-      final int slotIndex) {
-    bind(record, 0L, nodeKey, slotIndex);
-    this.detachedRecordLength = recordLength;
   }
 
   /** One past the count field: it is the last field, so the end of the record. */

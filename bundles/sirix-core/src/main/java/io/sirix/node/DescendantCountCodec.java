@@ -37,6 +37,9 @@ public final class DescendantCountCodec {
    * @return {@code count}
    * @throws IllegalArgumentException if {@code count} is negative
    */
+  // Sonar S6416: refusing a count below zero is this method's contract (TXN-902). The flows the
+  // analyser reports start in decrementDescendantCount, which no code calls.
+  @SuppressWarnings("javabugs:S6416")
   public static long requireStorable(final long count) {
     if (count < 0) {
       throw new IllegalArgumentException("A descendant count must not be negative: " + count);
@@ -106,6 +109,33 @@ public final class DescendantCountCodec {
    */
   public static int write(final MemorySegment target, final long offset, final long count) {
     return DeltaVarIntCodec.writeVarLongToSegment(target, offset, count);
+  }
+
+  /**
+   * Writes the count into a bound record's field without moving the fields after it. The field
+   * occupies exactly the bytes from {@code offset} up to {@code end}, as the record's field table and
+   * length state them. This is the only decision of how a count reaches a bound record.
+   *
+   * @param target the page memory
+   * @param offset the absolute offset of the field
+   * @param end the absolute offset one past the field
+   * @param count a count already checked with {@link #requireStorable(long)}
+   * @return {@code true} when the field holds the count, which includes a field of no bytes: that is
+   *         a record of a resource without descendant counts and has nothing to write. {@code false}
+   *         when the count needs a field of another width, so the caller must widen or narrow the
+   *         field before the count can be stored.
+   */
+  public static boolean writeInPlace(final MemorySegment target, final long offset, final long end, final long count) {
+    final int currentWidth = (int) (end - offset);
+    if (currentWidth == 0) {
+      // The resource stores no descendant counts (FMT-501): the record has no field to write.
+      return true;
+    }
+    if (width(count) != currentWidth) {
+      return false;
+    }
+    write(target, offset, count);
+    return true;
   }
 
   /**

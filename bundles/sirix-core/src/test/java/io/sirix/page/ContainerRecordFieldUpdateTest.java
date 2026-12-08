@@ -212,7 +212,8 @@ final class ContainerRecordFieldUpdateTest {
     final long[] moved = initialValues(key, counts);
     moved[PARENT] += 1;
     assertNotEquals(snapshot, create(kind, key, moved), "another parent");
-    assertNotEquals(snapshot, "a string");
+    final Object notARecord = "a string";
+    assertNotEquals(snapshot, notARecord, "an object of another type");
 
     final String text = snapshot.toString();
     assertTrue(text.contains("nodeKey=" + key), text);

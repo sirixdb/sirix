@@ -642,12 +642,20 @@ class = "io.sirix.node.AbstractDocumentRootNode"
 tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.page.DetachedCountFieldOverflowTest"]
 
 [[association]]
+class = "io.sirix.node.AbstractTrailingCountFlyweightNode"
+tests = ["io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.page.ContainerRecordFieldUpdateTest"]
+
+[[association]]
 class = "io.sirix.node.DescendantCountCodec"
 tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.node.DescendantCountCodecTest"]
 
 [[association]]
 class = "io.sirix.node.NodeKind"
 tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.NumberTypeTagConformanceTest"]
+
+[[association]]
+class = "io.sirix.node.interfaces.CountedFlyweightNode"
+tests = ["io.sirix.node.CountedRecordFormsTest"]
 
 [[association]]
 class = "io.sirix.node.interfaces.FlyweightNode"

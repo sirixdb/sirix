@@ -27,7 +27,7 @@
  */
 package io.sirix.node.json;
 
-import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.node.AbstractTrailingCountFlyweightNode;
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
@@ -42,7 +42,7 @@ import io.sirix.node.DescendantCountCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
-import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.CountedFlyweightNode;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
@@ -92,8 +92,8 @@ import java.util.Objects;
  * HFT contract: primitive fields only, {@code final} where possible, zero-alloc bind/unbind,
  * offset-table lookups in O(1), no autoboxing in any hot accessor.
  */
-public final class ObjectNamedObjectNode extends AbstractFlyweightNode
-    implements StructNode, NameNode, ImmutableJsonNode, FlyweightNode {
+public final class ObjectNamedObjectNode extends AbstractTrailingCountFlyweightNode
+    implements StructNode, NameNode, ImmutableJsonNode, CountedFlyweightNode {
 
   private long nodeKey;
   private long parentKey;
@@ -361,17 +361,6 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode
     return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, parentKey, rightSiblingKey, leftSiblingKey,
         firstChildKey, lastChildKey, nameKey, pathNodeKey, previousRevision, lastModifiedRevision, hash, childCount,
         descendantCount, storeDescendantCount);
-  }
-
-  /**
-   * Refused: a counted record's image depends on the resource's {@code descendantCounts} setting
-   * (FMT-501), which this form does not carry. A page serializes through
-   * {@link #serializeToHeap(MemorySegment, long, boolean)} with its resource's setting.
-   */
-  @Override
-  public int serializeToHeap(final MemorySegment target, final long offset) {
-    throw new UnsupportedOperationException(
-        "A counted record's image needs the resource's descendantCounts setting: use the three-argument form");
   }
 
   @Override
@@ -798,21 +787,11 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode
     // TXN-902: a negative count is refused before the record or the page changes.
     DescendantCountCodec.requireStorable(descendantCount);
     if (page != null) {
-      final int fieldOff =
-          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT) & 0xFF;
-      final long absOff = dataRegionStart + fieldOff;
-      final int currentWidth = (int) (descendantCountFieldEnd() - absOff);
-      if (currentWidth == 0) {
-        // The resource stores no descendant counts (FMT-501): the record has no field to write.
-        return;
+      final long absOff = dataRegionStart
+          + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT) & 0xFF);
+      if (!DescendantCountCodec.writeInPlace(page, absOff, descendantCountFieldEnd(), descendantCount)) {
+        resizeDescendantCount(descendantCount);
       }
-      final int newWidth = DescendantCountCodec.width(descendantCount);
-      if (newWidth == currentWidth) {
-        DescendantCountCodec.write(page, absOff, descendantCount);
-        return;
-      }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT, FIELD_COUNT,
-          (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
       return;
     }
     this.descendantCount = descendantCount;
@@ -827,17 +806,9 @@ public final class ObjectNamedObjectNode extends AbstractFlyweightNode
     return DescendantCountCodec.readField(page, start, descendantCountFieldEnd());
   }
 
-  /**
-   * Length of the record while it is bound outside a slotted page, where no slot directory states it;
-   * zero while bound to a page.
-   */
-  private int detachedRecordLength;
-
-  @Override
-  public void bindDetached(final MemorySegment record, final int recordLength, final long nodeKey,
-      final int slotIndex) {
-    bind(record, 0L, nodeKey, slotIndex);
-    this.detachedRecordLength = recordLength;
+  private void resizeDescendantCount(final long descendantCount) {
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT, FIELD_COUNT,
+        (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
   }
 
   /** One past the count field: it is the last field, so the end of the record. */
