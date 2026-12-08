@@ -134,6 +134,8 @@ public final class CompactImagePool {
    * The engine's eviction source for a refused class: in a running engine, the HOT fragment cache's
    * compact half, registered by the buffer manager. {@code null} when nothing is registered.
    */
+  // Volatile publishes the registration; the registered half synchronizes its own eviction.
+  @SuppressWarnings("java:S3077")
   private static volatile @Nullable Relief engineRelief;
 
   /** Test seam; see {@link #setRefuseEngineLeasesForTesting(boolean)}. */
@@ -174,7 +176,8 @@ public final class CompactImagePool {
 
   private final Image[] lruTails = new Image[CLASS_COUNT];
 
-  // Written under cacheLock; volatile so the gauges can be read without it.
+  // Written under cacheLock, so the non-atomic updates java:S3078 reports cannot race; volatile only
+  // so the gauges read without the lock. Atomics would add a locked add per decode and buy nothing.
   private volatile long cachedImageBytes;
 
   private volatile int cachedImageCount;
@@ -536,6 +539,8 @@ public final class CompactImagePool {
     }
   }
 
+  // Gauge update; see the gauges' declaration.
+  @SuppressWarnings("java:S3078")
   private Image pooledImage(final long key, final long imageBytes) {
     final SizeClass sizeClass = classes[classIndexFor((int) imageBytes)];
     Block block = sizeClass.take();
@@ -563,6 +568,8 @@ public final class CompactImagePool {
   // Two paths allocate a handle: a miss served from a free block, in pooledImage above, and the
   // scratch fallback here. A warm hit, a release, and a miss that evicts and reuses the evicted
   // image's handle and block, allocate nothing (MEM-301).
+  // The lease's cleanup ownership passes to the image, which closes it when its last guard closes.
+  @SuppressWarnings("java:S2095")
   private Image scratchBackedImage(final long imageBytes) {
     final Image image = new Image(this);
     image.scratch = new ScratchLease(allocator).acquire(imageBytes, ScratchUse.PAGE);
@@ -637,6 +644,8 @@ public final class CompactImagePool {
     image.next = null;
   }
 
+  // Gauge updates; see the gauges' declaration.
+  @SuppressWarnings("java:S3078")
   private void insertIntoTable(final Image image) {
     table.put(image.key, image);
     image.cached = true;
@@ -644,6 +653,8 @@ public final class CompactImagePool {
     cachedImageBytes += image.bytes;
   }
 
+  // Gauge updates; see the gauges' declaration.
+  @SuppressWarnings("java:S3078")
   private void removeFromTable(final Image image) {
     table.remove(image.key);
     image.cached = false;

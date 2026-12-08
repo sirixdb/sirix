@@ -468,6 +468,8 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
    * The compact-image pool of this initialization (MEM-301): created on first use, its slabs reserved
    * from this budget, shut down with the allocator. Written under this monitor.
    */
+  // Volatile publishes the pool; its operations synchronize their own mutable state.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable CompactImagePool compactImages;
 
   /** Idle scratch buffers to keep per capacity; {@code 0} selects the configured default. */
