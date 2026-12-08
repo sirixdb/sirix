@@ -1121,8 +1121,13 @@ components:
         `nodeKey` → metadata = `{nodeKey}`; `nodeKeyAndChildCount` → metadata =
         `{nodeKey, childCount}` (childCount on structural nodes); any other
         value (canonically `true`) → full metadata `{nodeKey, hash?, type,
-        descendantCount?, childCount}`. `hash` is present only when the resource
-        stores hashes. `descendantCount` is present on the container nodes
+        descendantCount?, childCount}`. `hash` on a container node — an object,
+        an array, a fused named object or array, or the document root — is the
+        stored subtree hash, and is present only when the resource stores
+        hashes (`hashType` ≠ `NONE`); on a leaf value node it is computed from
+        the node's own content as the node is read, so it is present at any
+        hash kind, also on a resource created with `hashType=NONE`.
+        `descendantCount` is present on the container nodes
         (objects, arrays, the fused named objects and arrays
         `OBJECT_NAMED_OBJECT` and `OBJECT_NAMED_ARRAY`, and the document root)
         of a resource created with descendant counts
@@ -1353,7 +1358,14 @@ components:
           description: The node's unique, stable key.
         hash:
           type: string
-          description: Stable node hash (only when the resource stores hashes). Serialized as a string — it does not fit in a double.
+          description: |
+            The node's stable hash, serialized as a string — it does not fit
+            in a double. On a container node (an object, an array, a fused
+            named object or array, or the document root) this is the stored
+            subtree hash, and is present only when the resource stores hashes
+            (`hashType` ≠ `NONE`). On a leaf value node it is computed from the
+            node's own content as the node is read, so it is present at any
+            hash kind, also on a resource created with `hashType=NONE`.
         type:
           type: string
           description: |
