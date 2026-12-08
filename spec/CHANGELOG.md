@@ -138,6 +138,12 @@
   down; a refused lease evicts one compact image of its class, then decodes into an uncached scratch
   lease. Their *Verified by* entries name the spec-derived tests, which exist and pass, plus the
   pool's and the engine's own tests. A note records that slabs keep their size class in 1.0.
+- Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
+  relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
+  then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
+  remainder per cache and its own clock inside; what a guarded cache cannot give, the others give.
+  The MEM-203 comparison found the strict order emptying a small cache in use before a large cold
+  one gave an entry. Slot relief keeps its order. The requirement's title changes with the rule.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
@@ -222,7 +228,7 @@
   - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
     SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
 - Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-optional-caps) and
-  [MEM-202](MEM-memory-pool.md#mem-202--priority-eviction-up-to-the-shortfall) of step 2 as
+  [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) of step 2 as
   implemented, moving them from `proposed` to `partial` without changing requirement text: the
   frame-holding caches have no default cap and share the frame budget, `sirix.cache.recordPage` and
   `sirix.cache.recordPageFragment` are maximum caps when set, and a byte shortfall evicts by priority

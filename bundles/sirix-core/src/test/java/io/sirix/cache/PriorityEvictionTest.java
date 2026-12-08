@@ -4,6 +4,8 @@
 package io.sirix.cache;
 
 import io.sirix.access.Databases;
+import io.sirix.index.IndexType;
+import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,12 +26,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * MEM-202 — priority eviction up to the shortfall. The pressure listener receives the shortfall in
- * bytes and evicts unguarded entries in this order: combined record pages, then HOT leaves, then
- * fragments, the record-fragment and native HOT fragment caches in proportion to their current
- * weights; it never evicts from a later tier while an earlier tier holds an unguarded entry, stops
- * once the frames it freed cover the shortfall rounded up to one batch (2 MiB), and never evicts a
- * guarded entry. A cache under its cap is not shed by a quarter.
+ * MEM-202 — proportional eviction up to the shortfall. The pressure listener receives the shortfall
+ * in bytes and no frame cache has priority over another: record pages, HOT leaves, record fragments
+ * and native HOT fragments each give in proportion to the frame bytes they hold, within one entry
+ * of that share in one relief call and over a sequence of them. What a cache cannot give because
+ * the rest of it is guarded, the others give in the same proportion. Relief stops once the frames
+ * it freed cover the shortfall rounded up to one batch (2 MiB), and never evicts a guarded entry. A
+ * cache under its cap is not shed by a quarter. A slot shortfall keeps the order record pages, HOT
+ * leaves, fragments, restricted to the requesting class.
  *
  * <p>
  * The caches hold pages over real allocator frames of 64 KiB, so "freed" is measured twice: as
@@ -132,9 +137,19 @@ final class PriorityEvictionTest {
         "MEM-202: freed " + freed + " bytes must not exceed shortfall " + shortfall + " by more than one batch");
   }
 
+  /** The frame bytes {@code cache} holds; a stub page weighs exactly its frame. */
+  private static long held(final ShardedPageCache<CacheablePage> cache) {
+    return cache.getCurrentWeightBytes();
+  }
+
+  private static void assertWithinOneEntryOfShare(final String cache, final long evicted, final double share) {
+    assertTrue(Math.abs(evicted - share) <= FRAME,
+        "MEM-202: " + cache + " gave " + evicted + " bytes, its proportional share is " + share);
+  }
+
   @Test
-  @DisplayName("MEM-202: a shortfall of one frame evicts only combined record pages")
-  void aShortfallOfOneFrameEvictsOnlyCombinedRecordPages() {
+  @DisplayName("MEM-202: a shortfall of one frame takes one batch from every cache in proportion to what it holds")
+  void aShortfallOfOneFrameTakesItsShareFromEveryCache() {
     openManager(Map.of());
     final ShardedPageCache<CacheablePage> pages = MemCacheSeam.recordPages(manager);
     final ShardedPageCache<CacheablePage> leaves = MemCacheSeam.hotLeaves(manager);
@@ -144,24 +159,32 @@ final class PriorityEvictionTest {
     final List<Entry> leafEntries = fill(leaves, HOT_LEAVES);
     final List<Entry> fragmentEntries = fill(fragments, RECORD_FRAGMENTS);
     final List<Entry> nativeEntries = fill(nativeFragments, NATIVE_FRAGMENTS);
+    final double heldByAll = held(pages) + held(leaves) + held(fragments) + held(nativeFragments);
+    final double pageShare = held(pages) / heldByAll;
+    final double leafShare = held(leaves) / heldByAll;
+    final double fragmentShare = held(fragments) / heldByAll;
+    final double nativeShare = held(nativeFragments) / heldByAll;
     final long recycledBefore = FrameBudgetOracle.recycledBytes(allocator, FRAME_CLASS);
 
     MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
 
-    final long freed = evictedBytes(pageEntries, pages);
+    final long fromPages = evictedBytes(pageEntries, pages);
+    final long fromLeaves = evictedBytes(leafEntries, leaves);
+    final long fromFragments = evictedBytes(fragmentEntries, fragments);
+    final long fromNative = evictedBytes(nativeEntries, nativeFragments);
+    final long freed = fromPages + fromLeaves + fromFragments + fromNative;
     assertWithinShortfallAndOneBatch(freed, FRAME);
     assertEquals(freed, FrameBudgetOracle.recycledBytes(allocator, FRAME_CLASS) - recycledBefore,
         "MEM-202: freed frames enter their class's recycled set");
-    assertEquals(0L, evictedBytes(leafEntries, leaves), "MEM-202: HOT leaves hold while record pages can be evicted");
-    assertEquals(0L, evictedBytes(fragmentEntries, fragments),
-        "MEM-202: fragments hold while record pages can be evicted");
-    assertEquals(0L, evictedBytes(nativeEntries, nativeFragments),
-        "MEM-202: native HOT fragments hold while record pages can be evicted");
+    assertWithinOneEntryOfShare("record pages", fromPages, freed * pageShare);
+    assertWithinOneEntryOfShare("HOT leaves", fromLeaves, freed * leafShare);
+    assertWithinOneEntryOfShare("record fragments", fromFragments, freed * fragmentShare);
+    assertWithinOneEntryOfShare("native HOT fragments", fromNative, freed * nativeShare);
   }
 
   @Test
-  @DisplayName("MEM-202: a shortfall beyond the unguarded record pages continues with HOT leaves, not fragments")
-  void aLargerShortfallContinuesWithHotLeavesBeforeFragments() {
+  @DisplayName("MEM-202: what a guarded cache cannot give, the others give in proportion to what they hold")
+  void whatAGuardedCacheCannotGiveTheOthersGive() {
     openManager(Map.of());
     final ShardedPageCache<CacheablePage> pages = MemCacheSeam.recordPages(manager);
     final ShardedPageCache<CacheablePage> leaves = MemCacheSeam.hotLeaves(manager);
@@ -174,20 +197,140 @@ final class PriorityEvictionTest {
     final int unguardedPages = 16;
     guardFrom(pageEntries, unguardedPages);
     final long shortfall = 3 * MIB;
+    final double heldByAll = held(pages) + held(leaves) + held(fragments) + held(nativeFragments);
+    assertTrue(shortfall * (held(pages) / heldByAll) > unguardedPages * FRAME,
+        "the record pages' share must exceed what they can give, or nothing is handed on");
+    final double heldByOthers = held(leaves) + held(fragments) + held(nativeFragments);
+    final double leafShare = held(leaves) / heldByOthers;
+    final double fragmentShare = held(fragments) / heldByOthers;
+    final double nativeShare = held(nativeFragments) / heldByOthers;
 
     MemCacheSeam.firePressureBytes(shortfall, REQUESTING_CLASS);
 
     final long fromPages = evictedBytes(pageEntries, pages);
     final long fromLeaves = evictedBytes(leafEntries, leaves);
-    assertEquals(unguardedPages * FRAME, fromPages, "MEM-202: every unguarded record page goes before any HOT leaf");
-    assertTrue(fromLeaves > 0, "MEM-202: HOT leaves are evicted next");
-    assertWithinShortfallAndOneBatch(fromPages + fromLeaves, shortfall);
-    assertEquals(0L, evictedBytes(fragmentEntries, fragments),
-        "MEM-202: fragments hold while HOT leaves can be evicted");
-    assertEquals(0L, evictedBytes(nativeEntries, nativeFragments),
-        "MEM-202: native HOT fragments hold while HOT leaves can be evicted");
+    final long fromFragments = evictedBytes(fragmentEntries, fragments);
+    final long fromNative = evictedBytes(nativeEntries, nativeFragments);
+    assertEquals(unguardedPages * FRAME, fromPages, "MEM-202: the guarded cache gives every unguarded page");
     for (int i = unguardedPages; i < pageEntries.size(); i++) {
       assertTrue(cached(pages, pageEntries.get(i)), "MEM-202: a guarded record page is never evicted");
+    }
+    final long fromOthers = fromLeaves + fromFragments + fromNative;
+    assertWithinShortfallAndOneBatch(fromPages + fromOthers, shortfall);
+    assertWithinOneEntryOfShare("HOT leaves", fromLeaves, fromOthers * leafShare);
+    assertWithinOneEntryOfShare("record fragments", fromFragments, fromOthers * fragmentShare);
+    assertWithinOneEntryOfShare("native HOT fragments", fromNative, fromOthers * nativeShare);
+  }
+
+  @Test
+  @DisplayName("MEM-202: a small cache in use beside a large cold one loses only its share of repeated shortfalls")
+  void aSmallCacheInUseLosesOnlyItsShare() {
+    openManager(Map.of());
+    final ShardedPageCache<CacheablePage> leaves = MemCacheSeam.hotLeaves(manager);
+    final ShardedPageCache<CacheablePage> fragments = MemCacheSeam.recordFragments(manager);
+    final int smallCache = 16;
+    final List<Entry> leafEntries = fill(leaves, smallCache);
+    final List<Entry> fragmentEntries = fill(fragments, 304);
+    final int calls = 4;
+    assertTrue(calls * MemCacheSeam.BATCH_BYTES >= 8 * smallCache * FRAME,
+        "the shortfalls together must ask for several times what the small cache holds");
+    double leafShare = 0.0;
+    long freed = 0L;
+
+    for (int call = 0; call < calls; call++) {
+      // In use: every HOT leaf still cached is read between two shortfalls. Which entries a cache gives
+      // is its own clock's matter (MEM-108, ShardedPageCacheClockEvictionTest); this asserts how much.
+      for (final Entry entry : leafEntries) {
+        if (cached(leaves, entry)) {
+          leaves.get(entry.key());
+        }
+      }
+      final double share = (double) held(leaves) / (held(leaves) + held(fragments));
+
+      MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
+
+      final long freedSoFar = evictedBytes(leafEntries, leaves) + evictedBytes(fragmentEntries, fragments);
+      leafShare += (freedSoFar - freed) * share;
+      freed = freedSoFar;
+      assertWithinOneEntryOfShare("HOT leaves after call " + (call + 1), evictedBytes(leafEntries, leaves), leafShare);
+    }
+
+    assertWithinShortfallAndOneBatch(freed, (calls - 1) * MemCacheSeam.BATCH_BYTES + FRAME);
+    assertTrue(evictedBytes(leafEntries, leaves) < smallCache * FRAME / 2,
+        "MEM-202: the small cache keeps most of its entries; it gave " + evictedBytes(leafEntries, leaves));
+  }
+
+  @Test
+  @DisplayName("MEM-202: a cache whose share of one call is below one entry gives an entry every so many calls")
+  void aShareBelowOneEntryIsCarriedAcrossCalls() {
+    openManager(Map.of());
+    final ShardedPageCache<CacheablePage> pages = MemCacheSeam.recordPages(manager);
+    final ShardedPageCache<CacheablePage> fragments = MemCacheSeam.recordFragments(manager);
+    final List<Entry> pageEntries = fill(pages, 4);
+    final List<Entry> fragmentEntries = fill(fragments, 316);
+    final int calls = 5;
+    double pageShare = 0.0;
+    long freed = 0L;
+
+    for (int call = 0; call < calls; call++) {
+      final double share = (double) held(pages) / (held(pages) + held(fragments));
+      assertTrue(MemCacheSeam.BATCH_BYTES * share < FRAME,
+          "the record pages' share of one call must be below one entry");
+
+      MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
+
+      final long freedSoFar = evictedBytes(pageEntries, pages) + evictedBytes(fragmentEntries, fragments);
+      pageShare += (freedSoFar - freed) * share;
+      freed = freedSoFar;
+      assertWithinOneEntryOfShare("record pages after call " + (call + 1), evictedBytes(pageEntries, pages), pageShare);
+    }
+
+    assertTrue(pageShare >= FRAME, "over the sequence the record pages owe at least one entry: " + pageShare);
+    assertTrue(evictedBytes(pageEntries, pages) >= FRAME, "MEM-202: the carried remainder is paid");
+    assertTrue(evictedBytes(pageEntries, pages) < calls * FRAME, "MEM-202: not one entry per call");
+  }
+
+  @Test
+  @DisplayName("MEM-202: shares follow the frame bytes a cache holds, not the heap its HOT leaves also weigh")
+  void sharesFollowFrameBytesNotCacheWeight() {
+    openManager(Map.of());
+    final ShardedPageCache<CacheablePage> leaves = MemCacheSeam.hotLeaves(manager);
+    final ShardedPageCache<CacheablePage> fragments = MemCacheSeam.recordFragments(manager);
+    final int leafCount = 64;
+    final int sideReferences = 400;
+    try (Arena arena = Arena.ofConfined()) {
+      final List<HOTLeafPage> hotLeaves = new ArrayList<>(leafCount);
+      for (int i = 0; i < leafCount; i++) {
+        final HOTLeafPage leaf = new HOTLeafPage(nextKey, 1, IndexType.PROJECTION, arena.allocate(FRAME), null,
+            new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
+        for (int index = 0; index < sideReferences; index++) {
+          leaf.setPageReference(index, new PageReference().setKey(index + 1L));
+        }
+        leaves.put(MemCachePageStub.keyOf(nextKey++), leaf);
+        hotLeaves.add(leaf);
+      }
+      final List<Entry> fragmentEntries = fill(fragments, 192);
+      final long leafFrames = leafCount * FRAME;
+      assertTrue(held(leaves) >= leafFrames + leafFrames / 2,
+          "the leaves must weigh much more than their frames, or weight and frame bytes give the same share");
+      final double frameShare = (double) leafFrames / (leafFrames + held(fragments));
+      final double weightShare = (double) held(leaves) / (held(leaves) + held(fragments));
+
+      MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
+
+      long fromLeaves = 0L;
+      for (final HOTLeafPage leaf : hotLeaves) {
+        if (leaf.isClosed()) {
+          fromLeaves += FRAME;
+        }
+      }
+      final long freed = fromLeaves + evictedBytes(fragmentEntries, fragments);
+      assertWithinShortfallAndOneBatch(freed, FRAME);
+      assertTrue(freed * (weightShare - frameShare) > 2 * FRAME,
+          "the two shares must differ by more than the tolerance");
+      assertWithinOneEntryOfShare("HOT leaves", fromLeaves, freed * frameShare);
+      // The leaves' frames belong to the arena: nothing may reach them once it is closed.
+      leaves.clear();
     }
   }
 

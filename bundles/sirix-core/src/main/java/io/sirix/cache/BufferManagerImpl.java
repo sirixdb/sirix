@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
@@ -229,6 +230,16 @@ public final class BufferManagerImpl implements BufferManager {
   // why this cannot share hotLeafPageCache).
   private final HOTFragmentCache hotLeafFragmentCache;
 
+  /** The caches that hold allocator frames and share the frame budget (MEM-201). */
+  private static final int FRAME_CACHES = 4;
+  private final ShardedPageCache<?>[] frameCaches;
+  /**
+   * MEM-202: for every frame cache, the bytes it is behind (positive) or ahead of (negative) its
+   * share of all bytes that byte relief has evicted. Preallocated: relief allocates nothing
+   * (CONV-306).
+   */
+  private final AtomicLongArray reliefCarried = new AtomicLongArray(FRAME_CACHES);
+
   private final HOTMiniPageCache hotMiniPageCache;
   private final ProjectionBlobCache projectionBlobCache;
 
@@ -343,10 +354,11 @@ public final class BufferManagerImpl implements BufferManager {
   /**
    * A buffer manager whose frame-holding caches (record pages, record fragments, HOT leaves, native
    * HOT fragments) share the allocator's one frame budget (MEM-201): none has a cap of its own, the
-   * allocator bounds their joint frame use, and its pressure listener evicts by priority up to what a
-   * refused request is short of (MEM-202). {@link Databases#PROP_RECORD_PAGE_CACHE} and
-   * {@link Databases#PROP_RECORD_PAGE_FRAGMENT_CACHE}, read from {@code properties}, cap their cache
-   * when set; the HOT caps derive from the record-page cap when, and only when, it is set.
+   * allocator bounds their joint frame use, and its pressure listener evicts from each in proportion
+   * to the frame bytes it holds, up to what a refused request is short of (MEM-202).
+   * {@link Databases#PROP_RECORD_PAGE_CACHE} and {@link Databases#PROP_RECORD_PAGE_FRAGMENT_CACHE},
+   * read from {@code properties}, cap their cache when set; the HOT caps derive from the record-page
+   * cap when, and only when, it is set.
    *
    * @param maxPageCacheWeight estimated bytes for the count-based metadata cache
    * @param allocatorBudgetBytes the allocator budget; while no record-page cap is set, the heap-only
@@ -389,9 +401,18 @@ public final class BufferManagerImpl implements BufferManager {
 
   /**
    * Byte relief (MEM-202): evict unguarded entries until the freed bytes cover {@code shortfall}
-   * rounded up to whole batches, tier by tier: combined record pages, then HOT leaves, then the two
-   * fragment caches. A later tier is asked only for what every earlier tier could not give, so it
-   * keeps its entries while an earlier one still holds an unguarded entry.
+   * rounded up to whole batches. No frame cache has priority: each gives in proportion to the frame
+   * bytes it holds, and its own clock decides which entries.
+   *
+   * <p>
+   * {@link #reliefCarried} holds, for every cache, how far it is behind its share of all bytes relief
+   * has freed. Every round asks the cache furthest behind to give until it is level with the cache
+   * next behind, and then charges every cache still asked its share of what was freed. The balances
+   * therefore sum to zero and no cache drifts more than one entry from its share, across calls as
+   * well: a cache whose share of one call is below one entry gives an entry every so many calls. A
+   * cache that gives less than it was asked for has only guarded entries left; the others give the
+   * rest, and its balance is passed to them instead of staying its debt.
+   * </p>
    */
   private void relieveByteShortfall(final long shortfall) {
     final long batch = FrameSlotAllocator.TRANSFER_BATCH_BYTES;
@@ -400,32 +421,75 @@ public final class BufferManagerImpl implements BufferManager {
     long remaining = rounded < shortfall
         ? Long.MAX_VALUE
         : rounded;
-    // A tier asked for nothing, because the tiers before it covered the shortfall, evicts nothing.
-    remaining -= recordPageCache.evictBytesUnderPressure(remaining);
-    remaining -= hotLeafPageCache.evictBytesUnderPressure(remaining);
-    relieveFromFragments(remaining);
+    int asked = (1 << FRAME_CACHES) - 1;
+    while (remaining > 0 && asked != 0) {
+      int giver = -1;
+      double behind = Double.NEGATIVE_INFINITY;
+      double nextBehind = Double.NEGATIVE_INFINITY;
+      long heldByGiver = 0L;
+      long heldByNext = 0L;
+      for (int i = 0; i < FRAME_CACHES; i++) {
+        if ((asked & 1 << i) != 0) {
+          final long balance = reliefCarried.get(i);
+          if (balance > behind) {
+            nextBehind = behind;
+            heldByNext = heldByGiver;
+            behind = balance;
+            heldByGiver = frameCaches[i].getCurrentFrameBytes();
+            giver = i;
+          } else if (balance > nextBehind) {
+            nextBehind = balance;
+            heldByNext = frameCaches[i].getCurrentFrameBytes();
+          }
+        }
+      }
+      // An empty set of caches has nothing to share out: the maximum only keeps the division defined.
+      final double held = Math.max(heldFrameBytes(asked), 1L);
+      // Each byte the giver frees closes its lead over the cache next behind by the giver's own part
+      // of it not being charged to it, plus the part charged to that cache. An entry at least; the
+      // whole remainder when no other cache is asked. Floating point is exact to well below one entry.
+      final double level = (behind - nextBehind + 1) * (held / (held - heldByGiver + heldByNext));
+      final long ask = Math.min(remaining, Math.max((long) level, 1L));
+      final long freed = frameCaches[giver].evictBytesUnderPressure(ask);
+      remaining -= freed;
+      final int others = asked & ~(1 << giver);
+      reliefCarried.addAndGet(giver, -chargeShares(others, freed, held));
+      if (freed < ask) {
+        // The rest of the giver is guarded: it leaves the round, and its balance goes to the others.
+        asked = others;
+        reliefCarried.addAndGet(giver,
+            -chargeShares(others, reliefCarried.get(giver), Math.max(heldFrameBytes(others), 1L)));
+      }
+    }
+  }
+
+  /** The frame bytes held by the caches of {@code set}, a bit per index of {@link #frameCaches}. */
+  private long heldFrameBytes(final int set) {
+    long held = 0L;
+    for (int i = 0; i < FRAME_CACHES; i++) {
+      if ((set & 1 << i) != 0) {
+        held += frameCaches[i].getCurrentFrameBytes();
+      }
+    }
+    return held;
   }
 
   /**
-   * The fragments tier of {@link #relieveByteShortfall}: the record-fragment and native HOT fragment
-   * caches each give {@code bytes} in proportion to its current weight (MEM-202). What one of them
-   * cannot give, because the rest of it is guarded, the other gives. Nothing is evicted for
-   * {@code bytes} that are not positive.
+   * Add to the balance of every cache of {@code set} its share of {@code bytes}, in proportion to the
+   * frame bytes it holds out of {@code held}.
+   *
+   * @return the bytes charged, at most {@code bytes} in magnitude; the caller books the rest
    */
-  private void relieveFromFragments(final long bytes) {
-    final ShardedPageCache<HOTLeafPage> hotFragments = hotLeafFragmentCache.nativeImages();
-    final long recordWeight = recordPageFragmentCache.getCurrentWeightBytes();
-    final long tierWeight = recordWeight + hotFragments.getCurrentWeightBytes();
-    // Floating point keeps bytes * weight from overflowing; the share is exact to well below one entry.
-    // An empty tier has nothing to share out: the maximum only keeps the division defined.
-    final long recordShare = (long) ((double) bytes * recordWeight / Math.max(tierWeight, 1L));
-    final long recordFreed = recordPageFragmentCache.evictBytesUnderPressure(recordShare);
-    final long hotFreed = hotFragments.evictBytesUnderPressure(bytes - recordShare);
-    // A cache frees less than it was asked for only when the rest of it is guarded, so at most one
-    // of the two still has something to give.
-    final long remaining = bytes - recordFreed - hotFreed;
-    recordPageFragmentCache.evictBytesUnderPressure(remaining);
-    hotFragments.evictBytesUnderPressure(remaining);
+  private long chargeShares(final int set, final long bytes, final double held) {
+    long charged = 0L;
+    for (int i = 0; i < FRAME_CACHES; i++) {
+      if ((set & 1 << i) != 0) {
+        final long share = (long) (bytes * (frameCaches[i].getCurrentFrameBytes() / held));
+        reliefCarried.addAndGet(i, share);
+        charged += share;
+      }
+    }
+    return charged;
   }
 
   /**
@@ -560,15 +624,18 @@ public final class BufferManagerImpl implements BufferManager {
     hotLeafFragmentCache = new HOTFragmentCache(caps.hotCapped()
         ? hotFragmentBudget
         : 0L, hotHeapBudget);
+    frameCaches = new ShardedPageCache<?>[] {recordPageCache, hotLeafPageCache, recordPageFragmentCache,
+        hotLeafFragmentCache.nativeImages()};
 
     // PageCache uses Caffeine which internally uses long for weights
     pageCache = new PageCache(maxPageCacheWeight);
 
     // Register a pressure listener that evicts the frame caches on allocator exhaustion, on the
     // refused thread: waiting for the ClockSweeper cadence under hot-scan pressure otherwise surfaces
-    // as OutOfMemoryError in MemorySegmentAllocator.allocate. A byte shortfall evicts by priority up to
-    // the shortfall; the allocator then moves the freed frames' budget to the requesting class
-    // (MEM-103). A slot shortfall evicts one frame of the requesting class only. The heap-only caches
+    // as OutOfMemoryError in MemorySegmentAllocator.allocate. A byte shortfall evicts up to the
+    // shortfall, from every frame cache in proportion to what it holds; the allocator then moves the
+    // freed frames' budget to the requesting class (MEM-103). A slot shortfall evicts one frame of the
+    // requesting class only. The heap-only caches
     // hold no frame and are left alone.
     if (registerPressureListener) {
       FrameSlotAllocator.setPressureListener(this::relievePressure);

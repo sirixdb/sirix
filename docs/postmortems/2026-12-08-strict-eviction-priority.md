@@ -1,0 +1,39 @@
+# Bug: byte relief emptied the cache in use before the cold one
+
+- Fix / issue: found by the MEM-203 comparison of memory pool step 2 before it was merged; fixed on
+  the same branch by changing [MEM-202](../../spec/MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall).
+- Symptom: an SH1 load of 250,000 contracts slowed down in its last quarter. The large commits of
+  epochs 19 to 24 took 21% longer on the JVM (11.3 s to 13.6 s in sum) and 37% longer on the native
+  image, which CONV-302 judged a regression of the median commit time on the JVM (+5.2%). Earlier
+  epochs, apply times and every query benchmark were unchanged.
+- Trigger: a workload that fills the frame budget while a small cache is in use and a large one is
+  not. Without caps (MEM-201) the record-fragment cache grew with every fragment the load read; 130 s
+  into the load the caches held the whole frame limit: 4.9 GiB of record fragments, 0.4 GiB of HOT
+  leaves, 2 MiB of combined record pages. From then on every refused frame request was relieved by
+  2 MiB.
+- Root cause: MEM-202 gave byte relief a strict priority, combined record pages, then HOT leaves,
+  then fragments, and forbade evicting from a later tier while an earlier one held an unguarded
+  entry. The order ranked the caches by kind and not by use. The two early caches were small and
+  were what the writer was working on; the fragment cache held the cold bulk. Relief emptied the
+  HOT-leaf cache within seconds and kept it empty: 3.7 GiB of HOT leaves evicted in 48 s, nine times
+  what the cache held, against 2.5 GiB of fragments. Each commit then reloaded and merged its HOT
+  leaves from fragments again. The implementation followed the rule exactly; the rule was the defect.
+  Step 1's fixed shares had hidden it: its 3/16 cap made the fragment cache shed its own cold entries,
+  so the budget never filled.
+- Why tests missed it: the spec-derived tests asserted the order itself, so they could only confirm
+  it. No test, work budget or benchmark filled the frame budget with caches of unequal size and use:
+  the query legs of the comparison fit into the budget and never call relief. Only the load leg, added
+  to the comparison as an extra, reached the condition. The median over 75 commits also hid it on the
+  native image (-0.25%), where the same late commits were 37% slower; the per-epoch commit lines of
+  the loader showed it.
+- Regression test: `PriorityEvictionTest.aSmallCacheInUseLosesOnlyItsShare` (16 HOT leaves beside 304
+  record fragments, four shortfalls that ask for eight times what the small cache holds),
+  `aShareBelowOneEntryIsCarriedAcrossCalls`, `aShortfallOfOneFrameTakesItsShareFromEveryCache`,
+  `whatAGuardedCacheCannotGiveTheOthersGive` and `sharesFollowFrameBytesNotCacheWeight`;
+  `./gradlew :sirix-core:test --tests 'io.sirix.cache.PriorityEvictionTest'`. On the strict order all
+  five fail (the first with "HOT leaves after call 1 gave 1048576 bytes, its proportional share is
+  104857.6"); with proportional relief they pass. On the load itself, untimed: late commits 13.7 s
+  with the strict order, 11.6 s with proportional relief, 11.2 to 11.6 s on the merge base; HOT leaves
+  evicted 3.7 GiB against 0.2 GiB.
+- Lesson: [Lessons](../LESSONS.md) via [the fragment](../lessons.d/strict-eviction-priority.md):
+  judge an eviction rule on a workload that fills the budget.

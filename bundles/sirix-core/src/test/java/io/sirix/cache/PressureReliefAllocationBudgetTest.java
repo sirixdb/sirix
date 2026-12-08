@@ -15,6 +15,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * MEM-202: relieving a byte shortfall allocates nothing. Once the frame caches share one budget
@@ -102,18 +103,19 @@ final class PressureReliefAllocationBudgetTest {
   }
 
   @Test
-  @DisplayName("MEM-202: a byte shortfall relieved from the two fragment caches allocates nothing")
-  void reliefFromTheFragmentsTierAllocatesNothing() throws Exception {
+  @DisplayName("MEM-202: byte shortfalls relieved by two caches in turn allocate nothing")
+  void reliefSharedByTwoCachesAllocatesNothing() throws Exception {
     final ShardedPageCache<CacheablePage> fragments = MemCacheSeam.recordFragments(manager);
     final ShardedPageCache<CacheablePage> hotFragments = MemCacheSeam.nativeHotFragments(manager);
     final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
-        "byte relief from the fragment caches", REFUSALS, 2, new Workload() {
+        "byte relief shared by two frame caches", REFUSALS, 2, new Workload() {
           @Override
           public void prepare(final int operations) {
-            // Equal weights: each cache owes half a batch, which is one page of each.
+            // Equal holdings: a refusal's batch is one page, and the two caches give it in turn. Two
+            // reliefs take a page of each, so both clocks have started their revolution.
             fill(fragments, operations + 1);
             fill(hotFragments, operations + 1);
-            relieve(1, 0);
+            relieve(2, 0);
             assertEquals(operations * BATCH_BYTES, fragments.getCurrentWeightBytes());
             assertEquals(operations * BATCH_BYTES, hotFragments.getCurrentWeightBytes());
           }
@@ -125,8 +127,11 @@ final class PressureReliefAllocationBudgetTest {
 
           @Override
           public void verify(final int operations, final long result) {
-            assertEquals(0L, fragments.getCurrentWeightBytes(), "every refusal took a page of the record fragments");
-            assertEquals(0L, hotFragments.getCurrentWeightBytes(), "and a page of the native HOT fragments");
+            final long left = fragments.getCurrentWeightBytes();
+            final long hotLeft = hotFragments.getCurrentWeightBytes();
+            assertEquals(operations * BATCH_BYTES, left + hotLeft, "every refusal evicted its batch");
+            assertTrue(Math.abs(left - hotLeft) <= BATCH_BYTES,
+                "each cache gave its half, within one page: " + left + " and " + hotLeft + " bytes are left");
           }
         });
     assertEquals(4, windows.bytes().length);

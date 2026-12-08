@@ -16,7 +16,7 @@ enablement and forced-execution option; test-source presence alone establishes n
 
 How memory freed in one place becomes usable in another without a restart: page frames give their
 budget back on demand across size classes (step 1), the buffer-manager caches share one frame
-budget with priority eviction (step 2), and the compact-image pool is charged as a reservation of
+budget with proportional eviction (step 2), and the compact-image pool is charged as a reservation of
 that budget (step 3). The design follows Umbra (one pool, `MADV_DONTNEED` on eviction), vmcache
 (batched release, optimistic readers detect release by version) and CedarDB (one budget, per-part
 caps only as optional overrides), adapted so that same-class reuse keeps its current zero-syscall
@@ -227,25 +227,37 @@ their cache. The HOT leaf and native HOT fragment caps MUST be derived from `sir
 as today when, and only when, it is set. Heap-only caches (page, revision root, HOT mini pages, projection blobs, compact HOT
 images) keep their current bounds.
 
-### MEM-202 — Priority eviction up to the shortfall
+### MEM-202 — Proportional eviction up to the shortfall
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `FrameSlotAllocator.PressureListener`, [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) `relievePressure`, [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictBytesUnderPressure`, [HOTFragmentCache.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/cache/HOTFragmentCache.java)
-- **Verified by:** `PriorityEvictionTest`: with all three tiers populated and a byte shortfall of one frame, only combined record pages are evicted; with a byte shortfall larger than the unguarded record pages, HOT leaves are evicted next, then fragments, the two fragment caches each shedding in proportion to its weight (within one entry); freed frame bytes are ≥ the byte shortfall and ≤ byte shortfall + one batch. With class *c* exhausted and budget left (bounded-capacity fake), only class-*c* frames are eligible in that tier order; eviction stops once one slot of *c* is recycled and other classes retain their frames. A guarded entry is never evicted; a cache under its cap is not shed by 25%. `BufferManagerImplPressureTest`: byte relief leaves the heap-only caches alone, what one fragment cache cannot give the other gives, and a shortfall beyond every unguarded frame evicts them all. `ShardedPageCacheClockEvictionTest`: the clock hand continues where the previous relief stopped and wraps, a recently used page gets one second chance, and pages kept hot cannot starve the request (MEM-108). `ShardedPageCacheLoadReliefTest`: relief requested by a page load evicts from the cache that is loading and keeps the loaded page, and relief by another thread does not wait for a running load. `PressureReliefAllocationBudgetTest`: relief allocates nothing (CONV-306). *Existing:* all work-budget tests (`docs/VERIFICATION.md` *Work budgets* block).
+- **Verified by:** `PriorityEvictionTest`: with all four frame caches populated and a byte shortfall of one frame, each cache gives its share of one batch (within one entry); a cache with fewer unguarded frames than its share gives them all and the others give the rest in proportion to what they hold (within one entry); a small cache in use beside a large cold one loses only its share over a sequence of shortfalls several times its size; a cache whose share of one call is below one entry gives an entry every so many calls; freed frame bytes are ≥ the byte shortfall and ≤ byte shortfall + one batch. With class *c* exhausted and budget left (bounded-capacity fake), only class-*c* frames are eligible, in the order record pages, HOT leaves, fragments; eviction stops once one slot of *c* is recycled and other classes retain their frames. A guarded entry is never evicted; a cache under its cap is not shed by 25%. `BufferManagerImplPressureTest`: byte relief leaves the heap-only caches alone, what one fragment cache cannot give the other gives, and a shortfall beyond every unguarded frame evicts them all. `ShardedPageCacheFrameBytesTest`: the frame bytes a cache reports exclude the heap its HOT leaves retain and follow every put, replacement, removal and eviction. `ShardedPageCacheClockEvictionTest`: the clock hand continues where the previous relief stopped and wraps, a recently used page gets one second chance, and pages kept hot cannot starve the request (MEM-108). `ShardedPageCacheLoadReliefTest`: relief requested by a page load evicts from the cache that is loading and keeps the loaded page, and relief by another thread does not wait for a running load. `PressureReliefAllocationBudgetTest`: relief allocates nothing (CONV-306). *Existing:* all work-budget tests (`docs/VERIFICATION.md` *Work budgets* block).
 - **Evidence class:** doc-only
-- **Gap/note:** Replaced the blanket shed of a quarter of every cache. Byte relief no longer clears the heap-only caches: they hold no frame, and relief is routine once the frame caches share one budget. Because a load's own refused allocation is relieved on the loading thread, a cache loads a page under a per-key lock outside its map ([write-up](../docs/postmortems/cache-load-relief-reentrancy.md)).
+- **Gap/note:** Replaced the blanket shed of a quarter of every cache. Byte relief no longer clears the heap-only caches: they hold no frame, and relief is routine once the frame caches share one budget. Because a load's own refused allocation is relieved on the loading thread, a cache loads a page under a per-key lock outside its map ([write-up](../docs/postmortems/cache-load-relief-reentrancy.md)). Until 2026-12-08 byte relief had a strict priority (combined record pages, then HOT leaves, then fragments; decision Q3 A). The MEM-203 comparison showed it emptying the small HOT-leaf cache a load was using before a large cold fragment cache gave one entry ([write-up](../docs/postmortems/2026-12-08-strict-eviction-priority.md)); the maintainer replaced it with the proportional rule on that day. Advancing each clock by a scan budget instead of an eviction share, so that a cache in use gives less than its share, stays open as a refinement of the rule's first sentence; it would replace the "within one entry of its share" clause, which states the 1.0 form. Slot relief keeps its order: the comparison's loads saw no slot shortfall, so nothing was measured against it.
 
 The pressure listener MUST receive the shortfall kind, byte amount or slot count, and requesting
-class for frame requests, and MUST evict unguarded entries in this order:
-combined record pages, then HOT leaves, then fragments. In the fragments tier, the record-fragment
-and native HOT fragment caches MUST be evicted in proportion to their current weights. For a byte
-shortfall, all classes are eligible and eviction MUST stop once freed bytes cover the shortfall
-rounded up to one batch. For a slot shortfall, only frames of the requesting class are eligible
-and eviction MUST stop once one slot of that class is recycled; other classes MUST retain their
-frames. It MUST NOT evict from a later tier while an earlier tier holds an eligible unguarded
-entry. Within a tier, the cache's existing clock order applies. Freed
-frames enter their class's recycled set; MEM-103 moves their budget across classes. FMT-304 holds
-unchanged.
+class for frame requests, and MUST evict only unguarded entries.
+
+For a byte shortfall, all classes are eligible and no frame cache has priority over another: the
+clock of each frame cache (record pages, HOT leaves, record fragments, native HOT fragments) MUST
+advance in proportion to the frame bytes that cache holds. The frame bytes of a cache are the native
+memory its entries retain; heap that a HOT leaf retains counts towards a cap (MEM-201) and not here.
+In 1.0 the proportion holds for the bytes evicted: each cache's evicted frame bytes MUST stay within
+one entry of its proportional share of the bytes evicted, within one relief call and over a sequence
+of them. A remainder is carried per cache for that, so a cache whose share of one call is below one
+entry gives an entry every so many calls instead of one per call. What a cache cannot give because
+the rest of it is guarded MUST be given by the other caches in proportion to the frame bytes they
+hold, and MUST NOT remain a debt of that cache. Within a cache, its clock order with the
+second-chance reprieve applies (MEM-108). Eviction MUST stop once freed bytes cover the shortfall
+rounded up to one batch.
+
+For a slot shortfall, only frames of the requesting class are eligible and eviction MUST stop once
+one slot of that class is recycled; other classes MUST retain their frames. The caches are asked in
+the order combined record pages, HOT leaves, fragments, and a later one only when no earlier one
+holds an eligible unguarded entry.
+
+Freed frames enter their class's recycled set; MEM-103 moves their budget across classes. FMT-304
+holds unchanged.
 
 ### MEM-203 — Step-2 acceptance or fallback
 
@@ -253,7 +265,7 @@ unchanged.
 - **Code:** —
 - **Verified by:** CONV-302 comparison (JVM and native image) on SH1, JSONBench and ClickBench subsets.
 - **Evidence class:** doc-only
-- **Gap/note:** Decision Q3.
+- **Gap/note:** Decision Q3. A first comparison on 2026-12-08 (eight runs: SH1 queries and load, JSONBench and ClickBench subsets, JVM and native image) ended with one `regression`: the SH1 load on the JVM, median commit time +5.23% against a threshold of 3.44%. The query runs had no regression. Its cause was the strict eviction priority MEM-202 then had; the rule was changed and the comparison is repeated in full on the changed candidate. This requirement stays `proposed` until that comparison is recorded.
 
 Step 2 MUST land only with no `regression` verdict under CONV-302 (4% floor) on those suites. If it
 fails, 1.0 ships step 1 with today's fixed shares; no runtime toggle between the two is required.

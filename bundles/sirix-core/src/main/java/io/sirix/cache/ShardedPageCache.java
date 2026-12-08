@@ -88,6 +88,11 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private boolean clockIgnoresHotBits;
   private final long maxWeightBytes;
   private final AtomicLong currentWeightBytes = new AtomicLong(0L);
+  /**
+   * The part of {@link #currentWeightBytes} that is heap a HOT leaf retains and no frame (MEM-202).
+   * Kept as the difference so that a cache of pages without such heap pays no second counter update.
+   */
+  private final AtomicLong currentRetainedHeapBytes = new AtomicLong(0L);
 
   /**
    * Weight actually CHARGED per cached entry. Removal/eviction must subtract exactly what insertion
@@ -102,9 +107,12 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    */
   private static final class CacheCharge {
     final long weight;
+    /** The part of {@link #weight} that is retained heap and no native memory. */
+    final long retainedHeap;
 
-    CacheCharge(long weight) {
+    CacheCharge(long weight, long retainedHeap) {
       this.weight = weight;
+      this.retainedHeap = retainedHeap;
     }
   }
 
@@ -319,15 +327,12 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /** Publish an already-validated weight without re-reading mutable page state. */
-  private void chargeWeight(PageReference key, long weight) {
+  private void chargeWeight(PageReference key, long weight, long retainedHeap) {
     final CacheCharge charge = weight > 0
-        ? new CacheCharge(weight)
+        ? new CacheCharge(weight, retainedHeap)
         : null;
     final CacheCharge previous = replaceCharge(key, charge);
-    final long delta = weight - chargedWeight(previous);
-    if (delta != 0) {
-      adjustCurrentWeight(delta);
-    }
+    adjustCharged(chargedWeight(charge) - chargedWeight(previous), chargedHeap(charge) - chargedHeap(previous));
   }
 
   /** Install one pre-created charge token, returning the exact token it replaced. */
@@ -343,19 +348,35 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         : 0L;
   }
 
+  private static long chargedHeap(CacheCharge charge) {
+    return charge != null
+        ? charge.retainedHeap
+        : 0L;
+  }
+
+  /**
+   * Apply one change of a charge to the weight and, when the charge holds any, to its retained heap.
+   */
+  private void adjustCharged(long weightDelta, long heapDelta) {
+    if (weightDelta != 0) {
+      adjustCounter(currentWeightBytes, weightDelta);
+    }
+    if (heapDelta != 0) {
+      adjustCounter(currentRetainedHeapBytes, heapDelta);
+    }
+  }
+
   /** Stage an identity-addressable charge so a failed CHM publication can restore its predecessor. */
-  private void chargeGuardedCandidate(PageReference key, long weight, GuardedLoadState<?> state) {
+  private void chargeGuardedCandidate(PageReference key, long weight, long retainedHeap, GuardedLoadState<?> state) {
     state.appliedCharge = weight > 0
-        ? new CacheCharge(weight)
+        ? new CacheCharge(weight, retainedHeap)
         : null;
     state.previousCharge = insertedWeights.get(key);
     state.chargeAttempted = true;
     final CacheCharge actualPrevious = replaceCharge(key, state.appliedCharge);
     state.previousCharge = actualPrevious;
-    final long delta = weight - chargedWeight(actualPrevious);
-    if (delta != 0) {
-      adjustCurrentWeight(delta);
-    }
+    adjustCharged(chargedWeight(state.appliedCharge) - chargedWeight(actualPrevious),
+        chargedHeap(state.appliedCharge) - chargedHeap(actualPrevious));
     state.weightCounterAdjusted = true;
   }
 
@@ -378,10 +399,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       restored = true;
     }
     if (restored && state.weightCounterAdjusted) {
-      final long delta = chargedWeight(previous) - chargedWeight(applied);
-      if (delta != 0) {
-        adjustCurrentWeight(delta);
-      }
+      adjustCharged(chargedWeight(previous) - chargedWeight(applied), chargedHeap(previous) - chargedHeap(applied));
     }
   }
 
@@ -389,9 +407,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private void unchargeWeight(PageReference key, RetirementFailures failures) {
     try {
       final CacheCharge previous = insertedWeights.remove(key);
-      if (previous != null && previous.weight > 0) {
-        adjustCurrentWeight(-previous.weight);
-      }
+      adjustCharged(-chargedWeight(previous), -chargedHeap(previous));
     } catch (RuntimeException | Error accountingFailure) {
       failures.retain(accountingFailure);
     }
@@ -536,11 +552,11 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /** Apply an accounting delta without allowing the published byte count to wrap. */
-  private void adjustCurrentWeight(long delta) {
+  private static void adjustCounter(AtomicLong counter, long delta) {
     long current;
     long adjusted;
     do {
-      current = currentWeightBytes.get();
+      current = counter.get();
       if (delta > 0) {
         adjusted = saturatedAdd(current, delta);
       } else {
@@ -548,7 +564,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         // overflow a long. Clamp defensively if a racing lifecycle path already removed a charge.
         adjusted = Math.max(0L, current + delta);
       }
-    } while (!currentWeightBytes.compareAndSet(current, adjusted));
+    } while (!counter.compareAndSet(current, adjusted));
   }
 
   // ===== CACHE HIT/MISS INSTRUMENTATION =====
@@ -608,6 +624,15 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     return currentWeightBytes.get();
   }
 
+  /**
+   * The native memory the cached pages retain (MEM-202): the weight without the heap that HOT leaves
+   * retain. It is what this cache's share of a byte shortfall is computed from. The two counters are
+   * read one after the other, so the value is exact only while the cache is not changing.
+   */
+  public long getCurrentFrameBytes() {
+    return Math.max(0L, currentWeightBytes.get() - currentRetainedHeapBytes.get());
+  }
+
   /** Maximum weight (bytes) this cache will hold before eviction. */
   public long getMaxWeightBytes() {
     return maxWeightBytes;
@@ -624,24 +649,14 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /**
-   * Compute the weight (bytes) of a cached page.
-   *
-   * <p>
-   * HOT leaves add their allocation-free retained-heap estimate to the separately reported native
-   * frame. Re-putting a page samples its current estimate and replaces the recorded charge.
-   * </p>
+   * The heap a cached page retains besides its native memory: a HOT leaf's allocation-free estimate,
+   * otherwise none. A page weighs its native memory plus this; re-putting a page samples both again
+   * and replaces the recorded charge.
    */
-  long weightOf(CacheablePage page) {
-    if (page == null) {
-      return 0L;
-    }
-
-    final long nativeBytes = page.getActualMemorySize();
-    if (!(page instanceof HOTLeafPage hotLeafPage)) {
-      return nativeBytes;
-    }
-
-    return saturatedAdd(nativeBytes, hotLeafPage.estimatedCanonicalCacheRetainedHeapBytes());
+  private static long retainedHeapOf(CacheablePage page) {
+    return page instanceof HOTLeafPage hotLeafPage
+        ? hotLeafPage.estimatedCanonicalCacheRetainedHeapBytes()
+        : 0L;
   }
 
   private static long saturatedAdd(long left, long right) {
@@ -742,7 +757,8 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         if (newPage != null && !newPage.isClosed()) {
           // Validate and sample the candidate before mutating the old mapping. If HOT cache-shape
           // validation fails, ConcurrentHashMap keeps the existing value and its exact charge intact.
-          final long newWeight = weightOf(newPage);
+          final long newHeap = retainedHeapOf(newPage);
+          final long newWeight = saturatedAdd(newPage.getActualMemorySize(), newHeap);
           newPage.markAccessed();
           newPage.setLastCacheKey(k);
           if (DEBUG_MEMORY_LEAKS && newPage.getPageKey() == 0) {
@@ -752,7 +768,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           }
           // Replace the recorded charge before lifecycle mutation. After validation succeeds, the
           // remaining detach operations are fail-closed and cannot make compute retain a dead value.
-          chargeWeight(k, newWeight);
+          chargeWeight(k, newWeight, newHeap);
           if (existingValue != null) {
             clearSwizzleIfSame(k, existingValue, failures);
             retireDetachedPage(existingValue, failures);
@@ -878,9 +894,11 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           loadState.candidate = loaded;
           loadState.displaced = existingInCompute;
           long loadedWeight = 0L;
+          long loadedHeap = 0L;
           if (loaded != null && !loaded.isClosed()) {
             // Admission must fail before the existing mapping is retired or uncharged.
-            loadedWeight = weightOf(loaded);
+            loadedHeap = retainedHeapOf(loaded);
+            loadedWeight = saturatedAdd(loaded.getActualMemorySize(), loadedHeap);
             loaded.markAccessed();
             if (!loaded.acquireGuard()) {
               // Freshly loaded page closed before we could guard it (cannot normally happen —
@@ -904,7 +922,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           // CHM failure to restore the displaced mapping's charge without touching a racing successor.
           loadState.candidateGuarded = true;
           loaded.setLastCacheKey(k);
-          chargeGuardedCandidate(k, loadedWeight, loadState);
+          chargeGuardedCandidate(k, loadedWeight, loadedHeap, loadState);
           return loaded;
         });
       } catch (final RuntimeException | Error publicationFailure) {
@@ -1029,7 +1047,8 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
 
     // Validate before entering compute: a rejected candidate must not retire the existing winner.
-    final long valueWeight = weightOf(value);
+    final long valueHeap = retainedHeapOf(value);
+    final long valueWeight = saturatedAdd(value.getActualMemorySize(), valueHeap);
     value.markAccessed();
     final RetirementFailures failures = new RetirementFailures();
     lifecycleLock.readLock().lock();
@@ -1038,7 +1057,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         // Record ownership under the same per-key lock as detachment. Otherwise a concurrent
         // removal can forget the key after we record it but before this mapping is published.
         value.setLastCacheKey(k);
-        chargeWeight(k, valueWeight);
+        chargeWeight(k, valueWeight, valueHeap);
         if (existing != null && existing != value) {
           // Returning value transfers this key's cache ownership from existing to value. Any reader
           // that already guarded existing owns its deferred lifetime; without a guard there is no
@@ -1078,13 +1097,14 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
         // Compute the potentially-throwing HOT admission weight before publishing any mapping or
         // accounting mutation. An existing winner bypasses this because value is never admitted.
-        final long valueWeight = weightOf(value);
+        final long valueHeap = retainedHeapOf(value);
+        final long valueWeight = saturatedAdd(value.getActualMemorySize(), valueHeap);
         value.setLastCacheKey(k);
         if (DEBUG_MEMORY_LEAKS && value.getPageKey() == 0) {
           LOGGER.debug("[CACHE-ADD] Page 0 added to cache: {} rev={} instance={} guardCount={}", value.getIndexType(),
               value.getRevision(), System.identityHashCode(value), value.getGuardCount());
         }
-        chargeWeight(k, valueWeight);
+        chargeWeight(k, valueWeight, valueHeap);
         return value;
       });
     } finally {
@@ -1112,6 +1132,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       // only after every actual page owner has been retired.
       insertedWeights.clear();
       currentWeightBytes.set(0L);
+      currentRetainedHeapBytes.set(0L);
       shard.clockHand = 0;
       clockHand = null;
     } finally {

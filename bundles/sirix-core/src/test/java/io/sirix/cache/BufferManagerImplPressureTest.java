@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,10 +33,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * MEM-103, MEM-202 and MEM-402 for the pressure listener the buffer manager registers. A slot
  * shortfall of class <em>c</em> evicts one unguarded frame of <em>c</em>, in tier order (combined
  * record pages, HOT leaves, record fragments, native HOT fragments), and nothing else: frames of
- * other classes and the heap caches stay. A byte shortfall evicts frames in that order up to the
- * shortfall rounded up to a batch, and leaves the heap caches alone: they hold no frame. Each
- * relief is logged with the shortfall kind, its amount, the requesting class and the bytes each
- * frame tier freed.
+ * other classes and the heap caches stay. A byte shortfall evicts frames up to the shortfall
+ * rounded up to a batch, every frame cache giving in proportion to the frame bytes it holds, and
+ * leaves the heap caches alone: they hold no frame. Each relief is logged with the shortfall kind,
+ * its amount, the requesting class and the bytes each frame cache freed.
  *
  * <p>
  * The same registering constructor installs the compact-image relief of MEM-301, so the lifetime of
@@ -294,11 +295,15 @@ final class BufferManagerImplPressureTest {
     return pages;
   }
 
+  private static void assertWithinOneFrameOfShare(final String cache, final int closed, final double share) {
+    assertTrue(Math.abs(closed - share) <= 1.0, cache + " gave " + closed + " frames, its share is " + share);
+  }
+
   @ParameterizedTest
   @CsvSource({"1,32", "2097151,32", "2097152,32", "2097153,64"})
-  @DisplayName("MEM-202: relief stops at the shortfall rounded up to whole batches, across the tiers")
+  @DisplayName("MEM-202: relief stops at the shortfall rounded up to whole batches, whichever caches give")
   void byteReliefStopsAtTheShortfallRoundedUpToABatch(final long shortfall, final int framesOwed) {
-    // Eight record pages cannot cover a batch of 32 frames: the HOT leaves give the rest and no more.
+    // 104 frames of one size: a batch is 32 of them, and no eviction can overshoot it.
     final FramePageStub[] records = fill(recordPages, 1_000, 8);
     final FramePageStub[] leaves = fill(hotLeaves, 2_000, 80);
     final FramePageStub[] recordFragments = fill(fragments, 3_000, 8);
@@ -306,17 +311,19 @@ final class BufferManagerImplPressureTest {
 
     fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.BYTES, shortfall);
 
-    assertEquals(8, closed(records), "every unguarded record page goes first");
-    assertEquals(framesOwed - 8, closed(leaves), "the HOT leaves give what the record pages could not");
-    assertEquals(0, closed(recordFragments), "the fragments are asked for nothing");
-    assertEquals(0, closed(nativeFragments));
+    assertEquals(framesOwed, closed(records) + closed(leaves) + closed(recordFragments) + closed(nativeFragments),
+        "the frames freed cover the rounded shortfall and no more");
+    assertWithinOneFrameOfShare("record pages", closed(records), framesOwed * 8 / 104.0);
+    assertWithinOneFrameOfShare("HOT leaves", closed(leaves), framesOwed * 80 / 104.0);
+    assertWithinOneFrameOfShare("record fragments", closed(recordFragments), framesOwed * 8 / 104.0);
+    assertWithinOneFrameOfShare("native HOT fragments", closed(nativeFragments), framesOwed * 8 / 104.0);
   }
 
   @Test
-  @DisplayName("MEM-202: the fragment caches together give what the earlier tiers left, each its share by weight")
-  void theFragmentTierGivesExactlyWhatIsLeft() {
-    // Sixteen frames come from the two leading tiers; of the sixteen left, the record fragments
-    // hold three quarters of the tier's weight and owe twelve, the native HOT fragments four.
+  @DisplayName("MEM-202: a large cache gives most of a batch and a small one keeps most of its frames")
+  void everyCacheGivesItsShareOfABatch() {
+    // 80 frames; of a batch of 32 the record fragments hold three fifths and owe 19.2, the native HOT
+    // fragments a fifth and owe 6.4, the record pages and the HOT leaves a tenth each and owe 3.2.
     final FramePageStub[] records = fill(recordPages, 1_000, 8);
     final FramePageStub[] leaves = fill(hotLeaves, 2_000, 8);
     final FramePageStub[] recordFragments = fill(fragments, 3_000, 48);
@@ -324,10 +331,11 @@ final class BufferManagerImplPressureTest {
 
     fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.BYTES, 1L);
 
-    assertEquals(8, closed(records));
-    assertEquals(8, closed(leaves));
-    assertEquals(12, closed(recordFragments));
-    assertEquals(4, closed(nativeFragments));
+    assertEquals(32, closed(records) + closed(leaves) + closed(recordFragments) + closed(nativeFragments));
+    assertWithinOneFrameOfShare("record pages", closed(records), 3.2);
+    assertWithinOneFrameOfShare("HOT leaves", closed(leaves), 3.2);
+    assertWithinOneFrameOfShare("record fragments", closed(recordFragments), 19.2);
+    assertWithinOneFrameOfShare("native HOT fragments", closed(nativeFragments), 6.4);
   }
 
   @Test
@@ -362,19 +370,13 @@ final class BufferManagerImplPressureTest {
   @Test
   @DisplayName("MEM-402: the pressure log names the shortfall kind, amount, requesting class and bytes freed per tier")
   void theReliefIsLogged() {
-    // Twenty 64 KiB frames in the two leading tiers, four in each fragment cache: what a relief frees
-    // differs from tier to tier and from what each tier still holds.
-    long key = 1;
-    for (final ShardedPageCache<CacheablePage> tier : List.of(recordPages, hotLeaves)) {
-      for (int i = 0; i < 20; i++) {
-        FramePageStub.ofFrame(key++, SIXTY_FOUR_KIB).cachedIn(tier);
-      }
-    }
-    for (final ShardedPageCache<CacheablePage> tier : List.of(fragments, hotFragments)) {
-      for (int i = 0; i < 4; i++) {
-        FramePageStub.ofFrame(key++, SIXTY_FOUR_KIB).cachedIn(tier);
-      }
-    }
+    // A different number of 64 KiB frames in every cache: what a relief frees then differs from cache
+    // to cache and from what each cache still holds.
+    fill(recordPages, 1_000, 41);
+    fill(hotLeaves, 2_000, 24);
+    fill(fragments, 3_000, 16);
+    fill(hotFragments, 4_000, 8);
+    final long[] before = new long[4];
     final Logger logger = (Logger) LoggerFactory.getLogger(BufferManagerImpl.class);
     final Level previous = logger.getLevel();
     final ListAppender<ILoggingEvent> log = new ListAppender<>();
@@ -383,6 +385,10 @@ final class BufferManagerImplPressureTest {
     logger.setLevel(Level.DEBUG);
     try {
       fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.SLOTS, 1L);
+      before[0] = recordPages.getCurrentWeightBytes();
+      before[1] = fragments.getCurrentWeightBytes();
+      before[2] = hotLeaves.getCurrentWeightBytes();
+      before[3] = hotFragments.getCurrentWeightBytes();
       fire(SIXTY_FOUR, FrameSlotAllocator.ShortfallKind.BYTES, 3L * SIXTY_FOUR_KIB);
     } finally {
       logger.setLevel(previous);
@@ -396,9 +402,16 @@ final class BufferManagerImplPressureTest {
     assertEquals(2, relieved.size(), String.valueOf(relieved));
     assertEquals("Allocator pressure relieved: SLOTS shortfall of 1 for frame class 4; freed recordPage 65536 B, "
         + "fragment 0 B, hotLeaf 0 B, hotFragment 0 B", relieved.get(0));
-    assertEquals(
-        "Allocator pressure relieved: BYTES shortfall of 196608 for frame class 4; freed recordPage 1245184 B, "
-            + "fragment 0 B, hotLeaf 851968 B, hotFragment 0 B",
-        relieved.get(1), "one batch of 2 MiB: the 19 record pages left, then 13 HOT leaves, and no fragment");
+    final long fromRecordPages = before[0] - recordPages.getCurrentWeightBytes();
+    final long fromFragments = before[1] - fragments.getCurrentWeightBytes();
+    final long fromHotLeaves = before[2] - hotLeaves.getCurrentWeightBytes();
+    final long fromHotFragments = before[3] - hotFragments.getCurrentWeightBytes();
+    assertEquals(32 * SIXTY_FOUR_KIB, fromRecordPages + fromFragments + fromHotLeaves + fromHotFragments,
+        "one batch of 2 MiB");
+    assertEquals(4, Set.of(fromRecordPages, fromFragments, fromHotLeaves, fromHotFragments).size(),
+        "every cache must free a different amount, or a swapped figure in the log goes unnoticed");
+    assertEquals("Allocator pressure relieved: BYTES shortfall of 196608 for frame class 4; freed recordPage "
+        + fromRecordPages + " B, fragment " + fromFragments + " B, hotLeaf " + fromHotLeaves + " B, hotFragment "
+        + fromHotFragments + " B", relieved.get(1));
   }
 }
