@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.foreign.Arena;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -69,6 +70,45 @@ final class ShardedPageCacheFrameBytesTest {
           2 * LEAF_BYTES + plain.estimatedRetainedHeapBytes() + withSideReferences.estimatedRetainedHeapBytes(),
           cache.getCurrentWeightBytes());
       assertTrue(cache.getCurrentWeightBytes() > cache.getCurrentFrameBytes());
+
+      cache.clear();
+      cache.put(keyFor(3), hotLeaf(arena, 3, 0));
+      assertEquals(LEAF_BYTES, cache.getCurrentFrameBytes(), "nothing of the cleared leaves' heap is left");
+      cache.clear();
+    }
+  }
+
+  @Test
+  @DisplayName("MEM-202: a page counts its frame and its heap whichever way it entered the cache")
+  void aPageCountsHoweverItEntered() {
+    try (Arena arena = Arena.ofConfined()) {
+      final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(NO_CAP);
+      final HOTLeafPage put = hotLeaf(arena, 1, 2);
+      final HOTLeafPage putIfAbsent = hotLeaf(arena, 2, 4);
+      final HOTLeafPage computed = hotLeaf(arena, 3, 6);
+      final HOTLeafPage loaded = hotLeaf(arena, 4, 8);
+      long heap = 0L;
+
+      cache.put(keyFor(1), put);
+      heap += put.estimatedRetainedHeapBytes();
+      assertEquals(LEAF_BYTES, cache.getCurrentFrameBytes());
+      assertEquals(LEAF_BYTES + heap, cache.getCurrentWeightBytes());
+
+      cache.putIfAbsent(keyFor(2), putIfAbsent);
+      heap += putIfAbsent.estimatedRetainedHeapBytes();
+      assertEquals(2 * LEAF_BYTES, cache.getCurrentFrameBytes(), "a page put if absent");
+      assertEquals(2 * LEAF_BYTES + heap, cache.getCurrentWeightBytes());
+
+      assertSame(computed, cache.get(keyFor(3), (_, _) -> computed));
+      heap += computed.estimatedRetainedHeapBytes();
+      assertEquals(3 * LEAF_BYTES, cache.getCurrentFrameBytes(), "a page computed on a miss");
+      assertEquals(3 * LEAF_BYTES + heap, cache.getCurrentWeightBytes());
+
+      assertSame(loaded, cache.getOrLoadAndGuard(keyFor(4), _ -> loaded));
+      loaded.releaseGuard();
+      heap += loaded.estimatedRetainedHeapBytes();
+      assertEquals(4 * LEAF_BYTES, cache.getCurrentFrameBytes(), "a page loaded and guarded");
+      assertEquals(4 * LEAF_BYTES + heap, cache.getCurrentWeightBytes());
       cache.clear();
     }
   }
@@ -95,6 +135,13 @@ final class ShardedPageCacheFrameBytesTest {
       assertTrue(cache.getCurrentWeightBytes() > weightBefore, "the replacement weighs more");
       assertEquals(3 * LEAF_BYTES, cache.getCurrentFrameBytes(), "and holds the same frames");
 
+      // Another page takes the key of one whose heap differs.
+      final HOTLeafPage successor = hotLeaf(arena, 4, 9);
+      cache.put(keyFor(3), successor);
+      assertEquals(3 * LEAF_BYTES, cache.getCurrentFrameBytes(), "a successor holds the frames its predecessor held");
+      assertEquals(3 * LEAF_BYTES + first.estimatedRetainedHeapBytes() + second.estimatedRetainedHeapBytes()
+          + successor.estimatedRetainedHeapBytes(), cache.getCurrentWeightBytes());
+
       cache.remove(keyFor(2));
       second.close();
       assertEquals(2 * LEAF_BYTES, cache.getCurrentFrameBytes(), "a removal gives its frame back");
@@ -102,7 +149,7 @@ final class ShardedPageCacheFrameBytesTest {
       assertEquals(LEAF_BYTES, cache.evictBytesUnderPressure(1L), "one leaf is evicted");
       assertEquals(LEAF_BYTES, cache.getCurrentFrameBytes(), "an eviction gives its frame back");
       assertEquals(LEAF_BYTES + (first.isClosed()
-          ? third.estimatedRetainedHeapBytes()
+          ? successor.estimatedRetainedHeapBytes()
           : first.estimatedRetainedHeapBytes()), cache.getCurrentWeightBytes(),
           "weight and frame bytes stay consistent");
       cache.clear();

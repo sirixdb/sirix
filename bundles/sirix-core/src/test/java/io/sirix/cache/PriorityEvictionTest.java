@@ -223,6 +223,67 @@ final class PriorityEvictionTest {
   }
 
   @Test
+  @DisplayName("MEM-202: a cache guarded through several calls owes nothing once its guards are released")
+  void aGuardedCacheOwesNothingOnceItsGuardsAreReleased() {
+    openManager(Map.of());
+    final ShardedPageCache<CacheablePage> pages = MemCacheSeam.recordPages(manager);
+    final ShardedPageCache<CacheablePage> fragments = MemCacheSeam.recordFragments(manager);
+    final List<Entry> pageEntries = fill(pages, 64);
+    final List<Entry> fragmentEntries = fill(fragments, 320);
+    guardFrom(pageEntries, 0);
+    final int guardedCalls = 4;
+    for (int call = 0; call < guardedCalls; call++) {
+      MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
+    }
+    assertEquals(0L, evictedBytes(pageEntries, pages), "MEM-202: a guarded record page is never evicted");
+    final long fromFragmentsWhileGuarded = evictedBytes(fragmentEntries, fragments);
+    assertEquals(guardedCalls * MemCacheSeam.BATCH_BYTES, fromFragmentsWhileGuarded,
+        "MEM-202: the fragments give what the guarded cache cannot");
+    for (final Entry entry : pageEntries) {
+      entry.page().releaseGuard();
+    }
+    guarded.clear();
+    final double pageShare = held(pages) / (double) (held(pages) + held(fragments));
+
+    MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
+
+    final long fromPages = evictedBytes(pageEntries, pages);
+    final long fromFragments = evictedBytes(fragmentEntries, fragments) - fromFragmentsWhileGuarded;
+    assertEquals(MemCacheSeam.BATCH_BYTES, fromPages + fromFragments);
+    assertWithinOneEntryOfShare("record pages, after their guards were released", fromPages,
+        MemCacheSeam.BATCH_BYTES * pageShare);
+  }
+
+  @Test
+  @DisplayName("MEM-202: caches equally far behind give in the order fragments, native fragments, pages, leaves")
+  void cachesEquallyFarBehindGiveInTheStatedOrder() {
+    openManager(Map.of());
+    final List<ShardedPageCache<CacheablePage>> statedOrder = List.of(MemCacheSeam.recordFragments(manager),
+        MemCacheSeam.nativeHotFragments(manager), MemCacheSeam.recordPages(manager), MemCacheSeam.hotLeaves(manager));
+    // Entries of one batch each: a relief call evicts exactly one, so every call shows one decision.
+    final int entries = 8;
+    for (final ShardedPageCache<CacheablePage> cache : statedOrder) {
+      for (int i = 0; i < entries; i++) {
+        final long index = nextKey++;
+        cache.put(MemCachePageStub.keyOf(index), MemCachePageStub.weighing(index, MemCacheSeam.BATCH_BYTES));
+      }
+    }
+
+    // Before the first relief all four are level. Whoever gave is ahead afterwards, and the others
+    // stay level with each other: the next call shows the order among them.
+    for (int call = 0; call < statedOrder.size(); call++) {
+      MemCacheSeam.firePressureBytes(1L, REQUESTING_CLASS);
+
+      for (int cache = 0; cache < statedOrder.size(); cache++) {
+        assertEquals((cache <= call
+            ? entries - 1
+            : entries) * MemCacheSeam.BATCH_BYTES, held(statedOrder.get(cache)),
+            "MEM-202: after call " + (call + 1) + ", cache " + (cache + 1) + " of the stated order");
+      }
+    }
+  }
+
+  @Test
   @DisplayName("MEM-202: a small cache in use beside a large cold one loses only its share of repeated shortfalls")
   void aSmallCacheInUseLosesOnlyItsShare() {
     openManager(Map.of());

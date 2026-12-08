@@ -230,8 +230,11 @@ public final class BufferManagerImpl implements BufferManager {
   // why this cannot share hotLeafPageCache).
   private final HOTFragmentCache hotLeafFragmentCache;
 
-  /** The caches that hold allocator frames and share the frame budget (MEM-201). */
   private static final int FRAME_CACHES = 4;
+  /**
+   * The caches that hold allocator frames and share the frame budget (MEM-201), in the order in which
+   * caches equally far behind their share give (MEM-202): what is cheapest to read again first.
+   */
   private final ShardedPageCache<?>[] frameCaches;
   /**
    * MEM-202: for every frame cache, the bytes it is behind (positive) or ahead of (negative) its
@@ -406,12 +409,18 @@ public final class BufferManagerImpl implements BufferManager {
    *
    * <p>
    * {@link #reliefCarried} holds, for every cache, how far it is behind its share of all bytes relief
-   * has freed. Every round asks the cache furthest behind to give until it is level with the cache
-   * next behind, and then charges every cache still asked its share of what was freed. The balances
-   * therefore sum to zero and no cache drifts more than one entry from its share, across calls as
-   * well: a cache whose share of one call is below one entry gives an entry every so many calls. A
-   * cache that gives less than it was asked for has only guarded entries left; the others give the
-   * rest, and its balance is passed to them instead of staying its debt.
+   * has freed. Every round the cache furthest behind gives one entry, and every cache still asked is
+   * charged its share of the entry's bytes. The balances therefore sum to zero and no cache drifts
+   * more than one entry from its share, across calls as well: a cache whose share of one call is
+   * below one entry gives an entry every so many calls. Of caches equally far behind, the first in
+   * {@link #frameCaches} gives. A cache that gives nothing has only guarded entries left: it leaves
+   * the call, the others give instead, and only they are charged for it, so no debt builds up for the
+   * guarded cache.
+   * </p>
+   *
+   * <p>
+   * A round is a handful of counter reads and updates for every evicted entry, small beside the
+   * eviction itself, so relief asks for an entry at a time instead of computing a larger request.
    * </p>
    */
   private void relieveByteShortfall(final long shortfall) {
@@ -423,42 +432,29 @@ public final class BufferManagerImpl implements BufferManager {
         : rounded;
     int asked = (1 << FRAME_CACHES) - 1;
     while (remaining > 0 && asked != 0) {
-      int giver = -1;
-      double behind = Double.NEGATIVE_INFINITY;
-      double nextBehind = Double.NEGATIVE_INFINITY;
-      long heldByGiver = 0L;
-      long heldByNext = 0L;
-      for (int i = 0; i < FRAME_CACHES; i++) {
-        if ((asked & 1 << i) != 0) {
-          final long balance = reliefCarried.get(i);
-          if (balance > behind) {
-            nextBehind = behind;
-            heldByNext = heldByGiver;
-            behind = balance;
-            heldByGiver = frameCaches[i].getCurrentFrameBytes();
-            giver = i;
-          } else if (balance > nextBehind) {
-            nextBehind = balance;
-            heldByNext = frameCaches[i].getCurrentFrameBytes();
-          }
+      int giver = 0;
+      long behind = Long.MIN_VALUE;
+      for (int rest = asked; rest != 0; rest &= rest - 1) {
+        final int cache = Integer.numberOfTrailingZeros(rest);
+        final long balance = reliefCarried.get(cache);
+        if (balance > behind) {
+          behind = balance;
+          giver = cache;
         }
       }
+      final int others = asked & ~(1 << giver);
       // An empty set of caches has nothing to share out: the maximum only keeps the division defined.
       final double held = Math.max(heldFrameBytes(asked), 1L);
-      // Each byte the giver frees closes its lead over the cache next behind by the giver's own part
-      // of it not being charged to it, plus the part charged to that cache. An entry at least; the
-      // whole remainder when no other cache is asked. Floating point is exact to well below one entry.
-      final double level = (behind - nextBehind + 1) * (held / (held - heldByGiver + heldByNext));
-      final long ask = Math.min(remaining, Math.max((long) level, 1L));
-      final long freed = frameCaches[giver].evictBytesUnderPressure(ask);
-      remaining -= freed;
-      final int others = asked & ~(1 << giver);
-      reliefCarried.addAndGet(giver, -chargeShares(others, freed, held));
-      if (freed < ask) {
-        // The rest of the giver is guarded: it leaves the round, and its balance goes to the others.
+      // One byte asks for one entry.
+      final long freed = frameCaches[giver].evictBytesUnderPressure(1L);
+      if (freed > 0) {
+        remaining -= freed;
+        reliefCarried.addAndGet(giver, -chargeShares(others, freed, held));
+      } else {
+        // The rest of the giver is guarded: it leaves the round and is charged nothing for what the
+        // others give from here on. It was asked as soon as it was furthest behind, so what it still
+        // owes is below one entry, and the next call asks it first again.
         asked = others;
-        reliefCarried.addAndGet(giver,
-            -chargeShares(others, reliefCarried.get(giver), Math.max(heldFrameBytes(others), 1L)));
       }
     }
   }
@@ -466,10 +462,8 @@ public final class BufferManagerImpl implements BufferManager {
   /** The frame bytes held by the caches of {@code set}, a bit per index of {@link #frameCaches}. */
   private long heldFrameBytes(final int set) {
     long held = 0L;
-    for (int i = 0; i < FRAME_CACHES; i++) {
-      if ((set & 1 << i) != 0) {
-        held += frameCaches[i].getCurrentFrameBytes();
-      }
+    for (int rest = set; rest != 0; rest &= rest - 1) {
+      held += frameCaches[Integer.numberOfTrailingZeros(rest)].getCurrentFrameBytes();
     }
     return held;
   }
@@ -482,12 +476,13 @@ public final class BufferManagerImpl implements BufferManager {
    */
   private long chargeShares(final int set, final long bytes, final double held) {
     long charged = 0L;
-    for (int i = 0; i < FRAME_CACHES; i++) {
-      if ((set & 1 << i) != 0) {
-        final long share = (long) (bytes * (frameCaches[i].getCurrentFrameBytes() / held));
-        reliefCarried.addAndGet(i, share);
-        charged += share;
-      }
+    for (int rest = set; rest != 0; rest &= rest - 1) {
+      final int cache = Integer.numberOfTrailingZeros(rest);
+      // Floating point keeps bytes * held bytes from overflowing; a share is exact to well below one
+      // entry.
+      final long share = (long) (bytes * (frameCaches[cache].getCurrentFrameBytes() / held));
+      reliefCarried.addAndGet(cache, share);
+      charged += share;
     }
     return charged;
   }
@@ -624,8 +619,8 @@ public final class BufferManagerImpl implements BufferManager {
     hotLeafFragmentCache = new HOTFragmentCache(caps.hotCapped()
         ? hotFragmentBudget
         : 0L, hotHeapBudget);
-    frameCaches = new ShardedPageCache<?>[] {recordPageCache, hotLeafPageCache, recordPageFragmentCache,
-        hotLeafFragmentCache.nativeImages()};
+    frameCaches = new ShardedPageCache<?>[] {recordPageFragmentCache, hotLeafFragmentCache.nativeImages(),
+        recordPageCache, hotLeafPageCache};
 
     // PageCache uses Caffeine which internally uses long for weights
     pageCache = new PageCache(maxPageCacheWeight);

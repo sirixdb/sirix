@@ -296,7 +296,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 # MEM step 2: the cap and the byte relief of the caches are specified through the buffer manager.
 [[association]]
 class = "io.sirix.cache.ShardedPageCache"
-tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.ShardedPageCacheClockEvictionTest", "io.sirix.cache.ShardedPageCacheLoadReliefTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest"]
+tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.ShardedPageCacheClockEvictionTest", "io.sirix.cache.ShardedPageCacheLoadReliefTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.cache.ShardedPageCacheFrameBytesTest"]
 
 [[association]]
 class = "io.sirix.cache.CacheablePage"

@@ -142,6 +142,7 @@
   relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
   then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
   remainder per cache and its own clock inside; what a guarded cache cannot give, the others give.
+  Caches equally far behind their share give in a stated order, fragments first.
   The MEM-203 comparison found the strict order emptying a small cache in use before a large cold
   one gave an entry. Slot relief keeps its order. The requirement's title changes with the rule.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
