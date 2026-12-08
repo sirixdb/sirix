@@ -114,15 +114,14 @@ final class BufferManagerImplPressureTest {
     final CompactImagePool.Relief fixtureRelief = CompactImagePool.engineRelief();
     assertNotNull(fixtureRelief, "a registering manager with a spendable share installs its relief");
 
-    // A share below the pool's slab unit funds no block, so this manager's compact half owns none.
-    final HeapCacheBudget subUnitShare = new HeapCacheBudget(Runtime.getRuntime().maxMemory(),
+    // A share of zero is the documented way to switch compact retention off: no half to relieve.
+    final HeapCacheBudget noShare = new HeapCacheBudget(Runtime.getRuntime().maxMemory(),
         name -> BufferManagerImpl.HOT_HEAP_CACHE_BYTES_PROPERTY.equals(name)
-            ? "131072"
+            ? "0"
             : null);
-    try (BufferManagerImpl withoutCompactHalf =
-        new BufferManagerImpl(1L << 20, 1L << 20, 1L << 20, 4, 4, 4, subUnitShare)) {
+    try (BufferManagerImpl withoutCompactHalf = new BufferManagerImpl(1L << 20, 1L << 20, 1L << 20, 4, 4, 4, noShare)) {
       assertEquals(0L, withoutCompactHalf.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
-          "the share funds no block, so the compact half is disabled");
+          "a zero share leaves no compact half");
       assertSame(fixtureRelief, CompactImagePool.engineRelief(),
           "a half that can hold no compact image must not take over as the pool's relief");
     }

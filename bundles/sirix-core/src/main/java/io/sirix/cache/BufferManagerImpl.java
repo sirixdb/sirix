@@ -358,13 +358,16 @@ public final class BufferManagerImpl implements BufferManager {
     // is skipped entirely when the record-page cache is disabled (budget 0), where ShardedPageCache
     // reads a non-positive maximum as "unbounded" and a floor would create an uncapped cache.
     final long hotLeafBudget = maxRecordPageCacheWeight / 4;
-    final long configuredHotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
-    final long hotHeapBudget = CompactImagePool.effectiveShareBytes(configuredHotHeapBudget);
-    if (hotHeapBudget != configuredHotHeapBudget) {
+    final long hotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
+    if (CompactImagePool.effectiveShareBytes(hotHeapBudget) != hotHeapBudget) {
+      final long override = heapBudget.metrics().pools().get(Pool.HOT_IMAGES).configuredBytes();
       LOGGER.warn(
-          "Compact-image retention is off: {}={} B is below the {} B slab unit the compact-image pool "
-              + "grows in, so the share funds no block and is read as zero",
-          HOT_HEAP_CACHE_BYTES_PROPERTY, configuredHotHeapBudget, CompactImagePool.slabUnitBytes());
+          "Native compact HOT-leaf images are read through scratch without being retained: the compact-image share "
+              + "of {} B, {}, is below the {} B slab unit the pool grows in, so it funds no block",
+          hotHeapBudget, override < 0
+              ? "derived from the heap-cache budget"
+              : "configured with " + HOT_HEAP_CACHE_BYTES_PROPERTY,
+          CompactImagePool.slabUnitBytes());
     }
     final long hotFragmentBudget = hotLeafBudget <= 0
         ? hotLeafBudget

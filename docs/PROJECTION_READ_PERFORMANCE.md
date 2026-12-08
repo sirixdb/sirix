@@ -173,9 +173,10 @@ metadata; the mini cache retains heap bytes. Each is charged its packed bytes pl
 conservative fixed per-page heap estimate. Compact images and mini pages have disjoint shares
 of the shared heap envelope; `sirix.hotHeapCache.maxBytes` bounds compact images and also caps
 the mini share. Overrides accept non-negative decimal byte counts, are capped by their shares,
-and zero disables retention; so does any value below the pool's 256 KiB slab unit, which funds no
-block and is read as zero: the configuration read warns, and no compact half, sweeper or relief
-is installed.
+and zero disables retention: no compact half, sweeper or relief is installed. A positive value
+below the pool's 256 KiB slab unit still funds every cache that owns no pool block, the compact
+half included, but the pool can carve no block from it, so native compact images are read through
+scratch without being retained and the configuration read warns.
 Malformed values fail configuration. See
 [Derived query-cache memory](DERIVED_QUERY_CACHES.md) for the allocation table. The compact half spends no native fragment allowance; the mini reservation comes from the
 complete-leaf share described above. The compact-image pool reserves its slabs from the allocator

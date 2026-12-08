@@ -137,33 +137,33 @@ final class HOTHeapCacheBudgetTest {
   }
 
   /**
-   * A positive ceiling the pool cannot spend is worse than none: the half stays enabled, every decode
-   * misses it and holds a scratch lease instead, and a sweeper and the pool's relief answer for a
-   * cache that can never hold anything. Such a ceiling must therefore disable retention exactly as
-   * zero does, while the smallest spendable ceiling, one slab unit, still retains.
+   * The pool's slab granularity is the pool's own business: a ceiling below one slab unit leaves it
+   * unable to carve a block, so a native compact decode is read through scratch and not retained, but
+   * every cache funded by the same ceiling that owns no pool block - resolved slots, verified
+   * payloads, heap-resident images - must keep the budget it had before the pool existed. Only a
+   * ceiling of zero, the documented way to switch retention off, disables the half.
    */
   @Test
-  void aCeilingBelowOneSlabUnitDisablesRetentionLikeZeroAndOneUnitRetains() {
-    withCeiling(Long.toString(SLAB_UNIT - 1), () -> {
+  void aCeilingBelowOneSlabUnitStillFundsTheCachesThatOwnNoPoolBlock() {
+    withCeiling(Long.toString(SLAB_UNIT / 2), () -> {
       try (BufferManagerImpl manager = manager()) {
-        assertEquals(0, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
-            "a ceiling that funds no pool block must disable the compact half");
-        assertEquals(0, manager.getHOTMiniPageCacheMaxWeightBytes(), "and the share it caps along with it");
+        assertEquals(SLAB_UNIT / 2, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
+            "the compact half's ceiling is the configured share, whatever the pool can carve out of it");
+        assertEquals(SLAB_UNIT / 2, manager.getHOTMiniPageCacheMaxWeightBytes(),
+            "resolved slots hold heap bytes and no pool block, so the slab unit must not shrink them");
+        assertEquals(SLAB_UNIT / 4, manager.getProjectionBlobCache().getMaxWeightBytes(),
+            "nor the verified payloads whose share comes out of the mini-page budget");
         final PageReference key = new PageReference().setKey(11).setDatabaseId(1).setResourceId(3);
-        final HOTLeafPage image = sparseDeltaFragment(1);
         final Cache<PageReference, HOTLeafPage> fragments = manager.getHOTLeafFragmentCache();
-        final HOTLeafPage loaded = fragments.getOrLoadAndGuard(key, ignored -> image);
-        assertEquals(image, loaded, "the reader is still served, uncached");
-        assertNull(fragments.get(key), "nothing may be retained");
-        assertEquals(0, manager.getHeapHOTLeafFragmentCacheCurrentWeightBytes());
-        loaded.releaseGuard();
-        assertTrue(image.isClosed(), "the final reader releases the uncached image");
+        fragments.put(key, sparseDeltaFragment(1));
+        assertNotNull(fragments.get(key), "a heap-resident image is retained as it was before the pool");
+        assertTrue(manager.getHeapHOTLeafFragmentCacheCurrentWeightBytes() > 0);
       }
     });
     withCeiling(Long.toString(SLAB_UNIT), () -> {
       try (BufferManagerImpl manager = manager()) {
         assertEquals(SLAB_UNIT, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
-            "one whole slab unit is spendable, so the ceiling stands and the half stays enabled");
+            "one whole slab unit is spendable, so the pool can carve a block for a compact image");
         final PageReference key = new PageReference().setKey(12).setDatabaseId(1).setResourceId(3);
         final Cache<PageReference, HOTLeafPage> fragments = manager.getHOTLeafFragmentCache();
         fragments.put(key, sparseDeltaFragment(2));
