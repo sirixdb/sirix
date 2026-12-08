@@ -483,11 +483,12 @@ the positive control.
 - Shape (MEM-301): the compact-image pool is a reservation in the allocator's one budget. It maps
   slabs in 256 KiB units only after `FrameSlotAllocator` admitted the bytes against the content
   limit, never above the `HOT_IMAGES` share, and a refused reservation makes it refuse the lease. A
-  block is carved per size class (512 B to 256 KiB, eight classes per octave) and returned to a
-  lock-free per-class free list, so a warm lease and release allocate and reserve nothing. The
-  fragment cache keeps charging each image its exact bytes against its own heap-derived ceiling, as
-  every page does; the pool's slabs, class slack included, are the separate account in the
-  allocator budget, so no share is granted twice and nothing outside the budget is mapped.
+  block is carved per size class (512 B to 256 KiB: multiples of 512 B up to 4 KiB, then eight
+  classes per octave) and returned to a lock-free per-class free list, so a warm lease and release
+  allocate and reserve nothing. The fragment cache keeps charging each image its exact bytes against
+  its own heap-derived ceiling, as every page does; the pool's slabs, class slack included, are the
+  separate account in the allocator budget, so no share is granted twice and nothing outside the
+  budget is mapped.
 - Slabs are not elastic (MEM-302): they stay mapped and charged until the allocator shuts down, and
   frame relief never takes budget from them. There is no reclaimer: the defect of rounds 2 to 4 has
   no code to live in. Allocator shutdown refuses while an image still holds a block and otherwise

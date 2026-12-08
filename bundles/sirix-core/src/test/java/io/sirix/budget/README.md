@@ -310,6 +310,10 @@ maintains, so a budget quotes the same numbers an investigation would:
   `IngestArrayPositionProbe` reads the writer's transient ingest-ordinal map the same way, but it
   must be read **live**, inside the capture: commit releases that map, so a bound taken afterwards
   reads zero whatever the load allocated. Pair it with a second capture that must read non-zero.
+  `CompactImageReliefProbe` counts calls into the engine's compact-image relief and the compact-half
+  entries its eviction scan visits, through decorators of the real relief and the pool's own lease
+  entry; it builds its own allocator, pool and compact half, so it displaces no process state, and
+  its refused-class zero needs the carved-class capture beside it to be worth anything.
 - A counting decorator, where the path under budget already takes the thing it walks as a
   constructor argument, and adding an engine counter would put one on a cursor move. It counts only
   what the test itself hands in, so there is no global state and nothing to restore - but a decorator
