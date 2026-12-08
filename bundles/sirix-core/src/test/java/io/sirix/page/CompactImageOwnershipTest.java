@@ -224,6 +224,43 @@ final class CompactImageOwnershipTest {
     }
   }
 
+  /**
+   * A page the cache declines is the cache's to retire: a scratch lease is lent allocator memory, and
+   * {@code FrameSlotAllocator.shutdown()} refuses to shut down while any is still out. The oracle is
+   * the allocator's own lent-scratch gauge, read before the decode borrows and after the page is
+   * gone, not the cache's bookkeeping.
+   */
+  @Test
+  @DisplayName("a put the fragment cache declines retires the scratch image, leaving no lease lent")
+  void aDeclinedPutRetiresTheScratchImage() throws IOException {
+    final HOTFragmentCache cache = new HOTFragmentCache(1L << 20, 1L << 20);
+    final long lentBefore = FrameSlotAllocator.getInstance().scratchStats().lentBytes();
+    CompactImagePool.setRefuseEngineLeasesForTesting(true);
+
+    final PageReference unheldKey = new PageReference().setKey(21).setDatabaseId(0).setResourceId(0);
+    final HOTLeafPage unheld = decode(compactWire(new byte[] {31}, new byte[] {32}));
+    assertTrue(unheld.holdsScratchImage(), "the refused decode reads through a scratch lease");
+    assertTrue(FrameSlotAllocator.getInstance().scratchStats().lentBytes() > lentBefore,
+        "which is lent out of the allocator's scratch reserve while it lasts");
+    cache.put(unheldKey, unheld);
+    assertEquals(0L, cache.size(), "a put retains a scratch image no more than an adoption does");
+    assertNull(cache.get(unheldKey));
+    assertTrue(unheld.isClosed(), "the put that declined it retired it, and no reader held it");
+    assertEquals(lentBefore, FrameSlotAllocator.getInstance().scratchStats().lentBytes(),
+        "so the lease went back to the allocator");
+
+    final PageReference heldKey = new PageReference().setKey(22).setDatabaseId(0).setResourceId(0);
+    final HOTLeafPage held = decode(compactWire(new byte[] {33}, new byte[] {34}));
+    assertTrue(held.acquireGuard(), "a reader takes the image a put is about to decline");
+    cache.put(heldKey, held);
+    assertEquals(0L, cache.size(), "nor does it retain the one that reader holds");
+    assertFalse(held.isClosed(), "whose bytes must not be freed under it");
+    held.releaseGuard();
+    assertTrue(held.isClosed(), "its last release completes the deferred teardown");
+    assertEquals(lentBefore, FrameSlotAllocator.getInstance().scratchStats().lentBytes(),
+        "and that lease went back as well");
+  }
+
   @Test
   @DisplayName("a buffer manager makes its compact half the relief: a refused decode evicts one of its images")
   void aRefusedDecodeEvictsFromTheBufferManagersCompactHalf() throws IOException {

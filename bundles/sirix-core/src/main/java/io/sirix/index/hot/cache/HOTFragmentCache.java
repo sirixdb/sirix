@@ -120,6 +120,8 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
   public void put(final PageReference key, final HOTLeafPage value) {
     if (retainable(value)) {
       cacheFor(value).put(key, value);
+    } else {
+      value.retire();
     }
   }
 
