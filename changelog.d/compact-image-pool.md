@@ -12,3 +12,6 @@ section: Fixed
   warns, naming the minimum, the requested value and the ceiling; the caches that share that ceiling
   and own no pool block keep their budgets
   ([write-up](docs/postmortems/2026-11-compact-image-decode-arena.md#resolution-one-account-in-the-allocator-budget)).
+  The pool's ceiling comes from the heap envelope while its slabs spend the allocator budget, so fit
+  `sirix.allocator.maxSize` to the hot-image share; a sizing clamp is tracked as
+  [#1565](https://github.com/sirixdb/sirix/issues/1565).

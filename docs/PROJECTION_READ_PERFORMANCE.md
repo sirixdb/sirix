@@ -192,6 +192,16 @@ older point fragments contribute to `HOT_FRAGMENTS_WALKED`, and complete-leaf or
 contribute neither. A FULL-versioned resource still bypasses the merge and contributes nothing.
 Existing work-budget bounds are unchanged.
 
+Two budgets meet in this pool, and nothing relates them: its ceiling is the heap-derived
+`HOT_IMAGES` share (`sirix.hotHeapCache.maxBytes`, by default an eighth of the heap envelope, so a
+sixteenth of the heap), while the slabs it carves are charged to the allocator budget
+`sirix.allocator.maxSize` and stay mapped until the allocator shuts down
+([MEM-302](../spec/MEM-memory-pool.md#mem-302--pool-slabs-are-not-elastic-in-10)). Fit the arena to
+that share: with a share near or above `sirix.allocator.maxSize`, a read over many distinct compact
+fragments grows slabs until the frame budget is permanently smaller, after which frame allocations
+reach the pressure listener and evict live pages more often. Clamping the share by a fraction of the
+allocator budget is a follow-up, tracked as [#1565](https://github.com/sirixdb/sirix/issues/1565).
+
 Regression coverage: `HOTProjectionEntryReadTest`, `HOTMiniPageCacheTest`, `HOTHeapCacheBudgetTest`,
 `HOTCompactFragmentReadTest`, `HOTCompactFragmentBatchReadTest`,
 `ProjectionBlobHistoryReadTest`, `HOTLongSuffixSearchTest`,

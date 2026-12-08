@@ -311,6 +311,15 @@ These are retained payload-cache ceilings, not a process RSS guarantee. Operator
 native arena (which now also holds the derived slabs), runtime heap, other native/direct memory
 and OS/application reserve within the machine or container allowance.
 
+The compact-image share is the one ceiling taken from the heap envelope that is spent out of the
+allocator budget: `sirix.hotHeapCache.maxBytes` bounds how many pool blocks are held at once, while
+the slabs behind them are charged to `sirix.allocator.maxSize` and stay mapped until shutdown
+([MEM-302](../spec/MEM-memory-pool.md#mem-302--pool-slabs-are-not-elastic-in-10)). Fit the arena to
+that share: at a share near or above `sirix.allocator.maxSize` the pool's slabs come out of the
+frame budget for the life of the process, so the frame caches run permanently smaller and later
+frame allocations reach the pressure listener more often. Clamping the share by a fraction of the
+allocator budget is a follow-up, tracked as [#1565](https://github.com/sirixdb/sirix/issues/1565).
+
 ## Observability
 
 `DerivedCacheBudget.global().metrics()` exposes the configured target (`-1` for automatic), the
