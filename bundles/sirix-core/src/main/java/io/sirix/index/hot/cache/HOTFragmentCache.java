@@ -116,6 +116,11 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
         : nativeImages.get(key);
   }
 
+  /**
+   * Takes over ownership of {@code value}: a half retains it as that entry, or, when neither half may
+   * retain it, it is retired at once. A caller must therefore not read {@code value} after a put
+   * unless it holds a guard of its own, which defers the teardown to its last release.
+   */
   @Override
   public void put(final PageReference key, final HOTLeafPage value) {
     if (retainable(value)) {
@@ -133,6 +138,9 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
     return !page.holdsScratchImage() && (compactEnabled || cacheFor(page) != compactImages);
   }
 
+  /**
+   * Every entry through {@link #put(PageReference, HOTLeafPage)}, its ownership transfer included.
+   */
   @Override
   public void putAll(final Map<? extends PageReference, ? extends HOTLeafPage> map) {
     map.forEach(this::put);
