@@ -47,5 +47,6 @@
   takes 7 to 8 ms instead of 1 to 2 ms. The commit's own CPU time is equal, and a candidate whose
   commit was started 14 ms later had the baseline's commit times. The maintainer accepted that
   verdict as explained ([MEM-203](../../spec/MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback));
-  the collision is removed in a change of its own. Lesson:
+  the collision is removed in a change of its own
+  ([issue 1568](https://github.com/sirixdb/sirix/issues/1568)). Lesson:
   [the fragment](../lessons.d/judged-median-composition.md).
