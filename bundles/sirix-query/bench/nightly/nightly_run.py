@@ -12,17 +12,23 @@ processes, and appends the figures to the results ledger as a single-arm `head` 
     ns_per_op            wall-clock time per operation, same process as the CPU  informational on a
                          figure                                                  hosted runner
 
+The set's query legs (`queries`, nightly_queries.py) run whole JSONBench and ClickBench queries against
+stores loaded before the night (`--query-store KIT=DIR`) and record the same three metrics per query,
+each answer checked against its committed reference (CONV-305 Query legs).
+
 CONV-304 wants at least 10 accepted fresh processes per benchmark for a night to count. The driver
 therefore works process by process: every benchmark of the set once, then the allocation legs of the
-set, then the next process. A time budget that ends the run early leaves every series with the same
-number of processes, never one series complete and another empty.
+set, then the query legs, then the next process. A time budget that ends the run early leaves every
+series with the same number of processes, never one series complete and another empty.
 
     nightly_run.py --jar JAR --java JAVA --ledger FILE --night YYYY-MM-DD --out DIR
                    [--commit SHA] [--runner kind=hosted,provider=github,label=ubuntu-24.04,image=TEXT]
                    [--manifest FILE] [--processes 10] [--budget-seconds N]
+                   [--query-store jsonbench=DIR] [--query-store clickbench=DIR]
 
 Exit status: 0 every series has its processes, 4 at least one series is short of them (the rows that
-were measured are recorded all the same), 5 the night is already in the ledger, 2 invalid input.
+were measured are recorded all the same; a query whose answer was wrong is recorded as rejected, so its
+series is short too), 5 the night is already in the ledger, 2 invalid input.
 Standard library only.
 """
 
@@ -42,7 +48,9 @@ from typing import Any, Callable, Mapping, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 
 import bench_ledger  # noqa: E402
+import nightly_queries  # noqa: E402
 from bench_ledger import LedgerError  # noqa: E402
+from nightly_queries import QueryEntry, QueryError  # noqa: E402
 
 MANIFEST_SCHEMA = 1
 KIT = "jmh-nightly"
@@ -52,6 +60,8 @@ DEFAULT_MANIFEST = Path(__file__).resolve().with_name("benchmarks.json")
 CPU_PROFILER = "io.sirix.benchmark.CpuTimeProfiler"
 # The dashboard group of an entry (CONV-305); `storage-components` holds the component micro-benchmarks.
 GROUPS = ("point-reads", "range-reads", "index", "writes", "time-travel", "diff", "storage-components")
+# The dashboard group of a query leg: whole queries, never a JMH method.
+QUERY_GROUPS = ("queries",)
 
 # What the project's own Gradle `jmh` task gives its forked JVMs (bundles/sirix-benchmarks/build.gradle).
 COMMON_JVM_ARGS = (
@@ -117,10 +127,11 @@ class Manifest:
     allocation_heap: str
     timed_jvm_args: tuple[str, ...]
     entries: tuple[Entry, ...]
+    queries: tuple[QueryEntry, ...] = ()
 
     @property
     def names(self) -> list[str]:
-        return sorted({entry.benchmark for entry in self.entries})
+        return sorted({entry.benchmark for entry in self.entries} | {entry.benchmark for entry in self.queries})
 
 
 def _positive(document: Mapping[str, Any], name: str) -> int:
@@ -167,6 +178,20 @@ def parse_manifest(document: Any) -> Manifest:
             raise RunError(f"manifest: {raw['benchmark']} {dict(params)} is listed twice")
         seen.add(identity)
         entries.append(Entry(raw["benchmark"], identity[1], batch, group, allocation))
+    raw_queries = document.get("queries", [])
+    if not isinstance(raw_queries, list):
+        raise RunError("manifest: 'queries' must be a list of query legs")
+    queries: list[QueryEntry] = []
+    for raw in raw_queries:
+        try:
+            query = nightly_queries.parse_entry(raw, QUERY_GROUPS)
+        except QueryError as error:
+            raise RunError(str(error)) from error
+        if any(other.benchmark == query.benchmark and other.params == query.params for other in queries) or any(
+            entry.benchmark == query.benchmark for entry in entries
+        ):
+            raise RunError(f"manifest: {query.benchmark} {dict(query.params)} is listed twice")
+        queries.append(query)
     return Manifest(
         warmup_iterations=_positive(document, "warmup_iterations"),
         measurement_iterations=_positive(document, "measurement_iterations"),
@@ -176,6 +201,7 @@ def parse_manifest(document: Any) -> Manifest:
         allocation_heap=heap,
         timed_jvm_args=tuple(jvm_args),
         entries=tuple(entries),
+        queries=tuple(queries),
     )
 
 
@@ -270,6 +296,50 @@ def _series_counts(rows: Sequence[Mapping[str, Any]]) -> dict[tuple[str, tuple[t
     return counts
 
 
+def run_query_legs(
+    manifest: Manifest,
+    process: int,
+    *,
+    java: str,
+    jar: Path,
+    out: Path,
+    run_dir: Path,
+    stores: Mapping[str, Path],
+    references: Path,
+    execute: Execute,
+) -> list[str]:
+    """One process of every query leg of the set, timed leg then allocation leg; the failures, each named.
+
+    A leg whose store is missing, whose runner fails or whose probe is unreadable records nothing; a query
+    whose answer differs from its reference is recorded as rejected with the reason (CONV-305).
+    """
+    failures: list[str] = []
+    for index, entry in enumerate(manifest.queries, start=1):
+        for leg in nightly_queries.LEGS:
+            label = f"process {process} {entry.benchmark}{dict(entry.params)} {leg}"
+            store = stores.get(entry.kit)
+            if store is None or not store.is_dir():
+                failures.append(f"{label}: no {entry.kit} store (--query-store {entry.kit}=DIR)")
+                continue
+            base = out / "queries" / f"p{process:02d}-q{index:02d}-{leg}"
+            dump, probe = base / "answers", base.with_suffix(".probe.jsonl")
+            command = nightly_queries.command(entry, leg, java=java, jar=jar, store=store, dump=dump, probe=probe)
+            code = execute(command, base.with_suffix(".log"))
+            if code != 0:
+                failures.append(f"{label}: exit {code}")
+                continue
+            try:
+                tries = nightly_queries.read_probe(probe, entry)
+                wrong = nightly_queries.check_answers(entry, dump, references)
+                rows, missing = nightly_queries.rows(entry, leg, tries, wrong, process)
+                bench_ledger.record(run_dir, rows)
+            except (QueryError, LedgerError) as error:
+                failures.append(f"{label}: {error}")
+                continue
+            failures.extend(f"process {process} {reason}" for reason in (*missing, *wrong.values()))
+    return failures
+
+
 def run_night(
     manifest: Manifest,
     *,
@@ -283,6 +353,8 @@ def run_night(
     processes: int = bench_ledger.NIGHTLY_MIN_PROCESSES,
     budget_seconds: float | None = None,
     conditions: Path | None = None,
+    query_stores: Mapping[str, Path] | None = None,
+    references: Path = nightly_queries.REFERENCES,
     execute: Execute = execute_process,
     clock: Callable[[], float] = time.monotonic,
     log: Callable[[str], None] = print,
@@ -354,6 +426,19 @@ def run_night(
                 except (OSError, json.JSONDecodeError, LedgerError) as error:
                     failures.append(f"{label}: {error}")
                     log(f"FAILED {failures[-1]}")
+        for failure in run_query_legs(
+            manifest,
+            process,
+            java=java,
+            jar=jar,
+            out=out,
+            run_dir=run_dir,
+            stores=query_stores or {},
+            references=references,
+            execute=execute,
+        ):
+            failures.append(failure)
+            log(f"FAILED {failure}")
         completed = process
         longest = max(longest, clock() - process_started)
         log(f"process {process}/{processes} done in {clock() - process_started:.0f}s")
@@ -368,7 +453,7 @@ def run_night(
         for (benchmark, params, metric), count in counts.items()
         if count < bench_ledger.NIGHTLY_MIN_PROCESSES
     )
-    expected = sum(entry.series for entry in manifest.entries)
+    expected = sum(entry.series for entry in manifest.entries) + sum(query.series for query in manifest.queries)
     if len(counts) < expected:
         short.append(f"{expected - len(counts)} series have no accepted measurement at all")
     summary = Summary(night, commit, run["run"], processes, completed, failures, clock() - started, short, stopped)
@@ -385,6 +470,18 @@ def _git_head() -> str:
         raise RunError(f"--commit was not given and git cannot name HEAD: {error}") from error
 
 
+def _query_stores(values: Sequence[str]) -> dict[str, Path]:
+    stores: dict[str, Path] = {}
+    for value in values:
+        kit, separator, directory = value.partition("=")
+        if not separator or kit not in nightly_queries.KITS or not directory or kit in stores:
+            raise RunError(
+                f"--query-store expects KIT=DIR once per kit, KIT one of {', '.join(nightly_queries.KITS)}; got {value!r}"
+            )
+        stores[kit] = Path(directory)
+    return stores
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Record one night of the nightly benchmark tier.")
     parser.add_argument("--jar", required=True, type=Path, help="the :sirix-benchmarks JMH jar")
@@ -398,8 +495,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--processes", type=int, default=bench_ledger.NIGHTLY_MIN_PROCESSES)
     parser.add_argument("--budget-seconds", type=float)
     parser.add_argument("--conditions", type=Path)
+    parser.add_argument(
+        "--query-store", action="append", default=[], metavar="KIT=DIR", help="a loaded store of a query leg's kit"
+    )
     args = parser.parse_args(argv)
     try:
+        stores = _query_stores(args.query_store)
         summary = run_night(
             load_manifest(args.manifest),
             jar=args.jar,
@@ -412,6 +513,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             processes=args.processes,
             budget_seconds=args.budget_seconds,
             conditions=args.conditions,
+            query_stores=stores,
         )
     except NightRecorded as error:
         print(f"nightly_run.py: {error}", file=sys.stderr)

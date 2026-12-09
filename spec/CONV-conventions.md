@@ -506,7 +506,7 @@ benchmark protocol. It records tier `nightly` and its `night` in the ledger (CON
 A nightly run on a hosted runner (CONV-303 `runner`) cannot have the quiet machine those rules ask
 for, and records it: its judged figures are the *machine-independent* ones, which neither a neighbour
 nor the CPU model moves: the allocation per operation measured as CONV-302 defines it
-(`alloc_bytes_per_op`) and every engine work counter recorded per operation (a metric named
+(`alloc_bytes_per_op`; a query leg's, under the same JVM conditions, as CONV-305 defines it) and every engine work counter recorded per operation (a metric named
 `work_<counter>_per_op`). The process CPU time per operation (`cpu_ns_per_op`) and the wall-clock time
 are recorded beside them and are informational. One night is one run: a second run with accepted
 measurements for the same night is refused before it measures. A scheduled run's night is the UTC
@@ -616,12 +616,13 @@ credential for that it MUST say so and MUST NOT fail.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [benchmarks.json](../bundles/sirix-query/bench/nightly/benchmarks.json); [nightly_run.py](../bundles/sirix-query/bench/nightly/nightly_run.py) `parse_manifest`, `timed_command`, `allocation_command`, `run_night`; [JsonDocumentReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/JsonDocumentReadBenchmark.java); [HotIndexReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/HotIndexReadBenchmark.java).
-- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once, opts out of allocation only where it says and puts every entry in a group, the component micro-benchmarks in `storage-components`); [test_nightly_dashboard.py](../bundles/sirix-query/bench/nightly/test_nightly_dashboard.py) `test_every_entry_of_the_nightly_set_names_the_group_of_the_workload_that_claims_it`; the setup checks of `JsonDocumentReadBenchmark` and `HotIndexReadBenchmark`, which refuse a fixture of the wrong shape; `:sirix-benchmarks:verifyNightlyReadBenchmarks` (`NightlyReadBenchmarksSmoke`), which runs the read methods added on 2026-12-09 once each on small fixtures. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added.
+- **Code:** [benchmarks.json](../bundles/sirix-query/bench/nightly/benchmarks.json); [nightly_run.py](../bundles/sirix-query/bench/nightly/nightly_run.py) `parse_manifest`, `timed_command`, `allocation_command`, `run_query_legs`, `run_night`; [nightly_queries.py](../bundles/sirix-query/bench/nightly/nightly_queries.py) `parse_entry`, `command`, `read_probe`, `rows`, `check_answers`, `corpus`, `prepare` and the references in [references/](../bundles/sirix-query/bench/nightly/references/README.md); [QueryTryProbe.java](../bundles/sirix-query/src/main/java/io/sirix/query/bench/QueryTryProbe.java) and the `--probe` option of `JsonBenchRunMain` and `ClickBenchRunMain`; [JsonDocumentReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/JsonDocumentReadBenchmark.java); [HotIndexReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/HotIndexReadBenchmark.java).
+- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once, opts out of allocation only where it says and puts every entry in a group, the component micro-benchmarks in `storage-components`); [test_nightly_dashboard.py](../bundles/sirix-query/bench/nightly/test_nightly_dashboard.py) `test_every_entry_of_the_nightly_set_names_the_group_of_the_workload_that_claims_it`; the setup checks of `JsonDocumentReadBenchmark` and `HotIndexReadBenchmark`, which refuse a fixture of the wrong shape; `:sirix-benchmarks:verifyNightlyReadBenchmarks` (`NightlyReadBenchmarksSmoke`), which runs the read methods added on 2026-12-09 once each on small fixtures. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added. Query legs: [test_nightly_queries.py](../bundles/sirix-query/bench/nightly/test_nightly_queries.py) (`EntryTest`, `CommandTest`, `ProbeTest`, `RowsTest`, `AnswerTest` against the committed references with the kits' own differentials, `PrepareTest`); [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `QueryLegTest` (both legs in every process, a wrong answer recorded rejected, a failed leg, a missing store, the budget); [QueryTryProbeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/bench/QueryTryProbeTest.java); `JsonBenchRunMainProbeTest` and `ClickBenchRunMainProbeTest` (one probe line per try of each selected query on a small store, none for a failed try, no file without `--probe`). No automated test runs a query leg against a loaded store of the nightly's size; the legs were run against the stores the workflow loads when they were added.
 - **Evidence class:** code-only (the smoke run of each added entry is recorded in its pull request)
-- **Gap/note:** Extended on 2026-12-09 (stage 1c of the nightly redesign): the entries are grouped by workload, the child and following axis scans, the HOT index-read benchmark and the existing commit, time-travel, diff, point-read and typed-CAS benchmarks were added, and the recorder's budget was raised from 130 to 220 minutes for them. The insert-and-commit entries keep their allocation batch of 20: their allocation differs by about 10 % between fresh processes, and a batch of 200 did not narrow that (four processes each, 2026-12-09), so the spread is not the batch's. Adding them found that `VersionedDocWorkloadBenchmark.w4FieldHistoryAxis` left open every transaction its temporal axis handed it and failed at its fourteenth call; it now closes each, and `NightlyReadBenchmarksSmoke` runs it 16 times in one trial ([postmortem](../docs/postmortems/2026-12-09-field-history-benchmark-open-transactions.md)). Whether the component micro-benchmarks stay on the dashboard is open; until it is decided they keep running, marked by their group. Added on 2026-11-28 at the maintainer's request: the HOT point lookup, hot-key lookup and lower-bound seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit, the Chicago import and the document-read benchmark below. None of them has history: each forms new series per CPU class (CONV-303) and is `insufficient-history` until it has the recorded nights CONV-304 requires. The nightly HOT writer series runs about a second of shots per iteration, far below the 120 warm-up shots its gate needs to reach the put path's compiled plateau, so it is a trend figure of its own and not comparable with a gate figure. The per-node cursor cost work that the document-read benchmark measures (192 ns per move when it was specified) is follow-up work and is not specified here.
+- **Gap/note:** Extended on 2026-12-09 (stage 1d of the nightly redesign) with the query legs below, at the maintainer's request for point reads, range reads, query results of JSONBench and ClickBench and insert speed on the dashboard (2026-12-06). The JSONBench references were computed with DuckDB 1.5.2 from the pinned cleaned corpus, not with ClickHouse, whose 26.7 build the kit's own differential uses; the ClickBench references with the kit's `duckdb_reference.py` (DuckDB 1.5.2) from `ClickBenchGenerateMain`'s file of the same 1,000,000 rows and seed; SirixDB's answers equalled both when they were committed, and no LIMIT query of the set has a tie at its boundary. Measured on 2026-12-09 on four cores of a workstation, two to three fresh processes each, the last try's allocation repeated within 0.7 % for every query except ClickBench Q12 (top 10 search phrases, 0.03-6 %), Q23 (0.004-1.7 %) and Q15 (up to 1 %), whose parallel partial aggregates follow the scheduling of the query threads; with the default compiler and escape analysis on, JSONBench Q2 differed by a factor of two between processes, which is why the allocation leg measures as CONV-302 does. The night's length with the legs on a hosted runner is measured by a dispatched run before merge (its pull request). Extended on 2026-12-09 (stage 1c of the nightly redesign): the entries are grouped by workload, the child and following axis scans, the HOT index-read benchmark and the existing commit, time-travel, diff, point-read and typed-CAS benchmarks were added, and the recorder's budget was raised from 130 to 220 minutes for them. The insert-and-commit entries keep their allocation batch of 20: their allocation differs by about 10 % between fresh processes, and a batch of 200 did not narrow that (four processes each, 2026-12-09), so the spread is not the batch's. Adding them found that `VersionedDocWorkloadBenchmark.w4FieldHistoryAxis` left open every transaction its temporal axis handed it and failed at its fourteenth call; it now closes each, and `NightlyReadBenchmarksSmoke` runs it 16 times in one trial ([postmortem](../docs/postmortems/2026-12-09-field-history-benchmark-open-transactions.md)). Whether the component micro-benchmarks stay on the dashboard is open; until it is decided they keep running, marked by their group. Added on 2026-11-28 at the maintainer's request: the HOT point lookup, hot-key lookup and lower-bound seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit, the Chicago import and the document-read benchmark below. None of them has history: each forms new series per CPU class (CONV-303) and is `insufficient-history` until it has the recorded nights CONV-304 requires. The nightly HOT writer series runs about a second of shots per iteration, far below the 120 warm-up shots its gate needs to reach the put path's compiled plateau, so it is a trend figure of its own and not comparable with a gate figure. The per-node cursor cost work that the document-read benchmark measures (192 ns per move when it was specified) is follow-up work and is not specified here.
 
-**The set.** The curated set is the file `benchmarks.json`. An entry names one JMH method
+**The set.** The curated set is the file `benchmarks.json`: its JMH entries and its query legs (below).
+An entry names one JMH method
 (`Class.method`) and MUST pin every parameter of its state that declares more than one value, so
 that one entry is exactly one series per metric. An entry MUST name its `group`, the workload the
 dashboard shows it under, one of `point-reads`, `range-reads`, `index`, `writes`,
@@ -716,6 +717,55 @@ the reader a query uses for that index and its lookup cache.
   - `nameIndexPointGet`: one lookup of the next name of the stored names, shuffled once with a fixed
     seed, cycling, with the exact-name residual of a NAME lookup.
 - *Nightly entries.* One per method, in group `index`.
+
+**Query legs.** The set's `queries` list holds whole-query workloads, each one leg of one kit's runner
+(`kit` `jsonbench`, `JsonBenchRunMain`, or `clickbench`, `ClickBenchRunMain`) over one stored dataset.
+A leg names its `benchmark` (the name the ledger records for each of its queries, such as
+`JsonBench.query`), the dataset's identity as `params` (plain values; not `query` or `threads`), the
+`source` it is loaded from (a JSONBench corpus tier whose cleaned corpus has a pinned SHA-256, or
+ClickBench's `generate:ROWS:SEED`), the directory of its reference answers under `references/`, its
+`queries` (distinct indexes of the kit: 1-5 for JSONBench, 0-42 for ClickBench), `tries` (at least 2),
+the runner's query `threads` and the `heap` of a query process. Its group MUST be `queries`, which no
+JMH entry may name; no leg may share its benchmark name with a JMH entry or another leg of the same
+params. The recorder refuses a set that breaks any of these before it measures.
+
+- *Series.* One series per query and metric: the leg's benchmark with its params, `query` (`q1`… for
+  JSONBench, the zero-based two-digit `q00`… for ClickBench) and `threads`. One operation is one
+  execution of the query, its result serialised in full.
+- *Stores.* Before the night, `nightly_queries.py prepare` loads one store per kit into a fresh
+  directory with the kit's loader: JSONBench from the cleaned corpus of its tier, which is used from
+  the cache when its SHA-256 is the pinned one, otherwise fetched and cleaned with the kit's scripts and
+  refused when its checksum still differs; ClickBench from its generator. A store that cannot be
+  prepared is named, the other kits' stores are still loaded, and the night is recorded without the
+  legs of that kit.
+- *Legs.* In every process of the night, after the JMH entries, each query leg runs twice, each time
+  in a fresh JVM that runs every query of the leg `tries` times in a row and writes, through
+  `--probe`, one line per try, on disk when the try ends, with its wall-clock time, its process CPU time (the C library's
+  `CLOCK_PROCESS_CPUTIME_ID` in nanoseconds where it exists, the platform MXBean otherwise) and the
+  bytes all threads allocated on the heap, read before and after the try with the allocation
+  counter read inside the two clocks. The *timed leg* runs with the runtime's defaults and records
+  `cpu_ns_per_op` and `ns_per_op`, each the smallest of the later tries (all but the first), with the
+  count, minimum and maximum of those tries; both are informational on a hosted runner (CONV-304).
+  The *allocation leg* measures as CONV-302 asks of an allocation leg (escape analysis off, HotSpot
+  C2, a collector that never collects, so everything the process allocates MUST fit the leg's heap)
+  and records `alloc_bytes_per_op`, the bytes of the last try, when the pages and compiled methods the
+  query needs exist already; it is judged like every allocation figure. A query whose tries did not
+  all run records nothing for that leg, and a time of zero is below the clock's resolution and is not
+  recorded; an allocation of zero bytes is.
+- *Answers.* Each leg writes every query's answer of its last try, and each answer MUST be compared
+  with the committed reference by the kit's own differential (`compare-results.py`), which accepts
+  exactly the row orders SQL leaves free. A query whose answer is missing or differs has its rows of
+  that leg and process recorded with `accepted` false and the reason, so that its series is short of
+  its processes that night and the recorder ends with status 4. A reference that is missing refuses
+  the check.
+- *Failures.* A leg whose store is missing, whose runner exits with an error or whose probe is not
+  well-formed records nothing for that process and is named among the night's failures; the JMH
+  entries and the other legs are recorded all the same.
+- *Budget.* The legs are part of the process the Budget paragraph times.
+- *Nightly entries.* JSONBench Q1-Q5 on the 1M-event Bluesky tier (`tier` `1m`) and ClickBench Q0,
+  Q2, Q4, Q7, Q12, Q15, Q20, Q23, Q29 and Q36 on 1,000,000 synthetic rows (`dataset`
+  `synthetic-1m-seed42`, source `generate:1000000:42`), each with 5 tries, 4 query threads and a
+  4 GB heap, in group `queries`.
 
 ### CONV-306 — Exact-zero allocation budgets
 

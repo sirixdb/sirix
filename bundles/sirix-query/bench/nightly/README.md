@@ -11,6 +11,8 @@ and how to run them.
 |---|---|
 | `benchmarks.json` | The curated set: JMH benchmark methods, their dashboard group, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
 | `nightly_run.py` | Records one night: 10 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
+| `nightly_queries.py` | The query legs: loads their stores before the night (`prepare`), builds the kit runner's command, turns its per-try probe into ledger rows and checks every answer against `references/` |
+| `references/` | The reference answers of the query legs and how they were computed ([its README](references/README.md)) |
 | `nightly_analysis.py` | CONV-304 states and Apache Otava change points for every series, merged into `analysis.json` |
 | `nightly_dashboard.py` | The static dashboard, one card per workload of `dashboard.json`: inline SVG, no script, no request to another site, in the look of sirix.io (its header, footer, stylesheet and dark palette); a series is named by its short label, the full JMH name beside it ([CONV-304 Labels and Dashboard](../../../../spec/CONV-conventions.md#conv-304--nightly-trend-tier)) |
 | `dashboard.json` | The workload manifest: the groups of the page (point reads, range reads, the HOT indexes, queries, writes, time travel, diff, and the collapsed storage components) and, per workload, its title, the unit of one operation, its judged metrics and the JMH method whose series it claims |
@@ -46,6 +48,46 @@ single storage components (codecs, varints, page serialisation, reference merges
 dashboard is undecided. The group is not part of a series' identity. The read methods added for the
 groups run once each on small fixtures, without timing, with
 `./gradlew :sirix-benchmarks:verifyNightlyReadBenchmarks`.
+
+## Query legs
+
+The set's `queries` are whole benchmark queries, in the dashboard group `queries`: JSONBench Q1-Q5 on
+the 1M-event Bluesky corpus and ten ClickBench queries (Q0, Q2, Q4, Q7, Q12, Q15, Q20, Q23, Q29, Q36)
+on 1,000,000 synthetic rows ([CONV-305 Query legs](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)).
+Before the night the workflow loads one store per kit:
+
+```bash
+python3 bundles/sirix-query/bench/nightly/nightly_queries.py prepare \
+    --jar bundles/sirix-benchmarks/build/libs/*-jmh.jar --java "$JAVA_HOME/bin/java" \
+    --data ~/sirix-query-data --stores /tmp/stores
+```
+
+The cleaned JSONBench corpus (480 MB) is kept in the Actions cache under its SHA-256, which
+`nightly_queries.py` pins; a corpus with another checksum is refused, because the references were
+computed from that file. ClickBench's rows come from the loader's seeded generator. On four cores of a
+workstation the two loads took 61 s and 284 s.
+
+In every process, after the JMH entries, each leg runs the kit's runner (`JsonBenchRunMain`,
+`ClickBenchRunMain`) twice in a fresh JVM, every query five times, with `--probe`, which writes per try
+the wall-clock time, the process CPU time (`CLOCK_PROCESS_CPUTIME_ID`, in nanoseconds) and the bytes
+all threads allocated:
+
+| Leg | JVM | Records per query |
+|---|---|---|
+| timed | the runtime's defaults | `cpu_ns_per_op` and `ns_per_op`, the fastest of tries 2-5, informational |
+| alloc | as CONV-302's allocation leg: escape analysis off, C2, Epsilon (the process must fit its 4 GB heap) | `alloc_bytes_per_op`, the fifth try's bytes, judged |
+
+Each leg also writes every answer, and `compare-results.py` of the kit compares it with `references/`.
+A wrong or missing answer records that query's rows of the leg as rejected, so its series is short and
+the recorder exits 4; a missing store or a failed runner records nothing for the leg and is named.
+The last try's allocation repeated within 0.7 % between fresh processes for most queries; ClickBench
+Q12, Q15 and Q23, whose partial aggregates follow the scheduling of the four query threads, differed by
+up to 6 %, 1 % and 1.7 %.
+
+To run the legs by hand, pass the stores to the recorder:
+`nightly_run.py ... --query-store jsonbench=/tmp/stores/jsonbench --query-store clickbench=/tmp/stores/clickbench`.
+
+## Budget
 
 One process of the whole set must fit a tenth of the recorder's budget (the workflow passes
 13200 seconds, so 1320 seconds); the recorder stops a night whose first process does not. A change that

@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 
 import bench_ledger  # noqa: E402
+import nightly_queries  # noqa: E402
 import nightly_run  # noqa: E402
 from nightly_run import NightRecorded, RunError  # noqa: E402
 from test_bench_ledger import NOW, FakeRunner, condition_entry, fake_environment, make_root  # noqa: E402
@@ -167,6 +168,11 @@ class ManifestTest(unittest.TestCase):
         for entry in manifest.entries:
             by_group.setdefault(entry.group, set()).add(entry.benchmark.split(".")[0])
         self.assertEqual(set(nightly_run.GROUPS), set(by_group))
+        # The whole-query workloads are the query legs, one per kit, in their own group (CONV-305 Query legs).
+        self.assertEqual(
+            {("JsonBench.query", "jsonbench", "queries"), ("ClickBench.query", "clickbench", "queries")},
+            {(entry.benchmark, entry.kit, entry.group) for entry in manifest.queries},
+        )
         # The component micro-benchmarks whose place on the dashboard is undecided (CONV-305): all of
         # them, and nothing else, in the collapsible group.
         self.assertEqual(
@@ -596,6 +602,165 @@ class ProcessTest(unittest.TestCase):
             nightly_run._git_head()  # noqa: SLF001
 
 
+QUERY_LEG = {
+    "group": "queries", "benchmark": "ClickBench.query", "kit": "clickbench", "params": {"dataset": "synthetic-1m-seed42"},
+    "source": "generate:1000000:42", "reference": "clickbench-synthetic-1m", "queries": [0, 4], "tries": 3, "threads": 4,
+    "heap": "4g",
+}  # fmt: skip
+REFERENCE = nightly_queries.REFERENCES / "clickbench-synthetic-1m"
+
+
+class FakeNight(FakeJmh):
+    """FakeJmh for the JMH legs and a fake kit runner for the query legs: the runner writes its probe, one line
+    per try, and the reference answer of every query, unless told to answer one query wrongly or to fail."""
+
+    def __init__(self, wrong: set[tuple[int, str, int]] | None = None, fail_queries: set[tuple[int, str]] | None = None) -> None:
+        super().__init__()
+        self.query_calls: list[list[str]] = []
+        self.wrong = wrong or set()
+        self.fail_queries = fail_queries or set()
+
+    def __call__(self, command: Sequence[str], log: Path) -> int:
+        if "-jar" in command:
+            return super().__call__(command, log)
+        self.query_calls.append(list(command))
+        leg = "alloc" if "-XX:-DoEscapeAnalysis" in command else "timed"
+        process = sum(1 for call in self.query_calls if ("-XX:-DoEscapeAnalysis" in call) == (leg == "alloc"))
+        if (process, leg) in self.fail_queries:
+            return 1
+        dump, probe = Path(value_after(command, "--dump")), Path(value_after(command, "--probe"))
+        dump.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for query in (int(q) for q in value_after(command, "--queries").split(",")):
+            answer = (REFERENCE / f"q{query:02d}.jsonl").read_text(encoding="utf-8")
+            if (process, leg, query) in self.wrong:
+                answer = "[1]\n"
+            (dump / f"q{query:02d}.jsonl").write_text(answer, encoding="utf-8")
+            for attempt in range(1, int(value_after(command, "--tries")) + 1):
+                lines.append(json.dumps(
+                    {"query": query, "try": attempt, "wall_ns": 1000 * attempt, "cpu_ns": 4000 * attempt, "alloc_bytes": 100 * query + process}
+                ))  # fmt: skip
+        probe.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+        return 0
+
+
+class QueryLegTest(NightlyTestCase):
+    """The query legs inside a night (CONV-305 Query legs)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.manifest = nightly_run.parse_manifest({**MANIFEST, "queries": [QUERY_LEG]})
+        self.store = self.base / "stores" / "clickbench"
+        self.store.mkdir(parents=True)
+
+    def query_rows(self) -> list[dict[str, Any]]:
+        return [r for r in self.rows() if r["kind"] == "measurement" and r["benchmark"] == "ClickBench.query"]
+
+    def test_every_process_runs_the_timed_and_the_allocation_leg_after_the_jmh_entries(self) -> None:
+        night = FakeNight()
+        summary = self.record(jmh=night, query_stores={"clickbench": self.store})
+        self.assertTrue(summary.complete, summary.series_short)
+        self.assertEqual([], summary.failures)
+        self.assertEqual(2 * PROCESSES, len(night.query_calls))
+        legs = ["alloc" if "-XX:-DoEscapeAnalysis" in call else "timed" for call in night.query_calls]
+        self.assertEqual(["timed", "alloc"] * PROCESSES, legs)
+        self.assertEqual(str(self.store), night.query_calls[0][night.query_calls[0].index(nightly_queries.KITS["clickbench"][0]) + 1])
+        rows = self.query_rows()
+        # Two queries, three metrics, ten processes, all accepted.
+        self.assertEqual(2 * 3 * PROCESSES, len(rows))
+        self.assertTrue(all(row["accepted"] for row in rows))
+        alloc = sorted((r["params"]["query"], r["process"], r["value"]) for r in rows if r["metric"] == "alloc_bytes_per_op")
+        self.assertEqual(("q00", 1, 1), alloc[0])
+        self.assertEqual(("q04", 10, 410), alloc[-1])
+        self.assertEqual({"jmh-nightly"}, {r["kit"] for r in self.rows() if r["kind"] == "run"})
+        run = next(r for r in self.rows() if r["kind"] == "run")
+        self.assertIn("ClickBench.query", run["plan"]["benchmarks"])
+
+    def test_a_wrong_answer_is_recorded_rejected_and_leaves_its_series_short(self) -> None:
+        night = FakeNight(wrong={(3, "alloc", 4)})
+        summary = self.record(jmh=night, query_stores={"clickbench": self.store})
+        rejected = [r for r in self.query_rows() if not r["accepted"]]
+        self.assertEqual(1, len(rejected))
+        self.assertEqual(("q04", 3, "alloc_bytes_per_op"), (rejected[0]["params"]["query"], rejected[0]["process"], rejected[0]["metric"]))
+        self.assertIn("the answer differs from the reference", rejected[0]["reject_reason"])
+        self.assertFalse(summary.complete)
+        self.assertEqual(
+            ["ClickBench.query{'dataset': 'synthetic-1m-seed42', 'query': 'q04', 'threads': '4'} alloc_bytes_per_op: 9/10"],
+            summary.series_short,
+        )
+        self.assertEqual(1, len(summary.failures))
+        self.assertTrue(summary.failures[0].startswith("process 3 q04: the answer differs"), summary.failures)
+
+    def test_a_failed_leg_records_nothing_of_that_process_and_says_so(self) -> None:
+        summary = self.record(jmh=FakeNight(fail_queries={(2, "timed")}), query_stores={"clickbench": self.store})
+        self.assertEqual(["process 2 ClickBench.query{'dataset': 'synthetic-1m-seed42'} timed: exit 1"], summary.failures)
+        self.assertEqual(4, len(summary.series_short))
+        self.assertEqual(2 * 3 * PROCESSES - 4, len(self.query_rows()))
+
+    def test_a_missing_store_fails_its_legs_and_the_jmh_entries_are_recorded_all_the_same(self) -> None:
+        night = FakeNight()
+        summary = self.record(jmh=night)
+        self.assertEqual([], night.query_calls)
+        self.assertEqual(2 * PROCESSES, len(summary.failures))
+        self.assertIn("no clickbench store (--query-store clickbench=DIR)", summary.failures[0])
+        self.assertIn("6 series have no accepted measurement at all", summary.series_short)
+        self.assertTrue(any(r["benchmark"] == "AlphaBenchmark.encode" for r in self.rows() if r["kind"] == "measurement"))
+
+    def test_an_unreadable_probe_is_a_failure_and_not_a_crash(self) -> None:
+        class NoProbe(FakeNight):
+            def __call__(self, command: Sequence[str], log: Path) -> int:
+                code = super().__call__(command, log)
+                if "--probe" in command:
+                    Path(value_after(command, "--probe")).write_text("{\n", encoding="utf-8")
+                return code
+
+        summary = self.record(jmh=NoProbe(), query_stores={"clickbench": self.store})
+        self.assertEqual(2 * PROCESSES, len(summary.failures))
+        self.assertIn("not JSON", summary.failures[0])
+        self.assertEqual([], self.query_rows())
+
+    def test_the_query_legs_count_toward_the_process_the_budget_measures(self) -> None:
+        class Slow(FakeNight):
+            def __init__(self, case: QueryLegTest) -> None:
+                super().__init__()
+                self.case = case
+
+            def __call__(self, command: Sequence[str], log: Path) -> int:
+                if "-jar" not in command:
+                    self.case.clock_now += 100.0
+                return super().__call__(command, log)
+
+        summary = self.record(jmh=Slow(self), query_stores={"clickbench": self.store}, budget_seconds=1999.0)
+        # Two legs of 100 s make a process of 200 s; ten of them do not fit 1999 s.
+        self.assertTrue(summary.stopped_for_budget)
+        self.assertEqual(1, summary.processes_completed)
+
+    def test_a_query_leg_and_a_jmh_entry_cannot_share_a_name_and_a_leg_is_listed_once(self) -> None:
+        for queries in ([QUERY_LEG, QUERY_LEG], [{**QUERY_LEG, "benchmark": "AlphaBenchmark.encode"}]):
+            with self.subTest(len(queries)), self.assertRaises(RunError):
+                nightly_run.parse_manifest({**MANIFEST, "queries": queries})
+        broken_sets = (
+            {"queries": "all"}, {"queries": None}, {"queries": 5},
+            {"queries": [{**QUERY_LEG, "group": "writes"}]}, {"queries": [{**QUERY_LEG, "tries": 1}]},
+        )  # fmt: skip
+        for broken in broken_sets:
+            with self.subTest(broken), self.assertRaises(RunError):
+                nightly_run.parse_manifest({**MANIFEST, **broken})
+        self.assertEqual((), nightly_run.parse_manifest(MANIFEST).queries)
+        # One benchmark over two datasets, or two benchmarks over one dataset, are different series.
+        other_dataset = {**QUERY_LEG, "params": {"dataset": "synthetic-10k-seed7"}, "source": "generate:10000:7"}
+        other_name = {**QUERY_LEG, "benchmark": "ClickBench.again"}
+        for legs in ([QUERY_LEG, other_dataset], [QUERY_LEG, other_name]):
+            with self.subTest(legs[1]["benchmark"]):
+                self.assertEqual(2, len(nightly_run.parse_manifest({**MANIFEST, "queries": legs}).queries))
+
+    def test_the_store_of_a_kit_is_named_once_on_the_command_line(self) -> None:
+        self.assertEqual({"clickbench": Path("/s/c"), "jsonbench": Path("/s/j")}, nightly_run._query_stores(["clickbench=/s/c", "jsonbench=/s/j"]))
+        for bad in (["clickbench"], ["tpch=/s"], ["clickbench="], ["clickbench=/a", "clickbench=/b"]):
+            with self.subTest(bad), self.assertRaises(RunError):
+                nightly_run._query_stores(bad)
+
+
 class MainTest(unittest.TestCase):
 
     def summary(self, **changes: Any) -> nightly_run.Summary:
@@ -639,6 +804,11 @@ class MainTest(unittest.TestCase):
         self.assertEqual(COMMIT, kwargs["commit"])
         self.assertEqual(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), kwargs["night"])
         self.assertEqual((Path("j.jar"), "java", Path("l.jsonl"), Path("out")), (kwargs["jar"], kwargs["java"], kwargs["ledger"], kwargs["out"]))
+        self.assertEqual({}, kwargs["query_stores"])
+        _code, _text, kwargs = self.run_main(
+            self.summary(), "--commit", COMMIT, "--query-store", "jsonbench=/s/j", "--query-store", "clickbench=/s/c"
+        )
+        self.assertEqual({"jsonbench": Path("/s/j"), "clickbench": Path("/s/c")}, kwargs["query_stores"])
 
     def test_a_refused_run_is_exit_two_and_a_missing_argument_is_a_usage_error(self) -> None:
         with mock.patch.object(nightly_run, "load_manifest", side_effect=RunError("no manifest")), contextlib.redirect_stderr(

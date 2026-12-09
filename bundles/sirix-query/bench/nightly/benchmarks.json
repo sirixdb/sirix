@@ -46,5 +46,9 @@
     {"group": "storage-components", "benchmark": "PageSerializeBenchmark.deserialize", "params": {"slots": "1000"}, "batch": 500},
     {"group": "storage-components", "benchmark": "StringRegionDictionaryBenchmark.addValues", "params": {"lengths": "SHORT", "distinct": "1024"}, "batch": 1000},
     {"group": "storage-components", "benchmark": "BitmapReferencesPageBenchmark.randomLookup", "params": {"populationCount": "500", "populationPattern": "dense"}, "batch": 5000000}
+  ],
+  "queries": [
+    {"group": "queries", "benchmark": "JsonBench.query", "kit": "jsonbench", "params": {"tier": "1m"}, "source": "1m", "reference": "jsonbench-1m", "queries": [1, 2, 3, 4, 5], "tries": 5, "threads": 4, "heap": "4g"},
+    {"group": "queries", "benchmark": "ClickBench.query", "kit": "clickbench", "params": {"dataset": "synthetic-1m-seed42"}, "source": "generate:1000000:42", "reference": "clickbench-synthetic-1m", "queries": [0, 2, 4, 7, 12, 15, 20, 23, 29, 36], "tries": 5, "threads": 4, "heap": "4g"}
   ]
 }
