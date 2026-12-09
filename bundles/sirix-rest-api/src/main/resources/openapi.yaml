@@ -82,7 +82,10 @@ info:
     A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
     lists every response header declared in this schema in
     `Access-Control-Expose-Headers`, so a browser client can read the `ETag`
-    and the `Sirix-*` headers.
+    and the `Sirix-*` headers. The preflight of such a request lists every
+    request header declared here as a header parameter in
+    `Access-Control-Allow-Headers`, so that client can send the `If-Match` and
+    `If-None-Match` preconditions back.
   license:
     name: BSD 3-Clause
     url: https://github.com/sirixdb/sirix/blob/main/LICENSE

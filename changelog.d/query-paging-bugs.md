@@ -27,8 +27,11 @@ section: Fixed
   committed once per request. This tightens input the server used to accept: a client sending only
   the end bound must add `startResultSeqIndex`, or drop both
   ([REST-219](spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query)).
-- **Cross-origin web clients can read the documented response headers.** The CORS handler exposed
-  none, so a browser on another origin could not read `ETag` or `Sirix-Diff-Source`. Every response
-  header `openapi.yaml` declares is now listed in `Access-Control-Expose-Headers`
-  ([REST-220](spec/REST-api.md#rest-220--cross-origin-readable-response-headers),
+- **Cross-origin web clients can read the documented response headers, and send the documented
+  preconditions back.** The CORS handler exposed no response header, so a browser on another origin
+  could not read `ETag` or `Sirix-Diff-Source`, and its allowed request headers omitted `If-Match`
+  and `If-None-Match`, so that client could not make a conditional update or read either. Every
+  response header `openapi.yaml` declares is now listed in `Access-Control-Expose-Headers`, and
+  every request header it declares in the preflight's `Access-Control-Allow-Headers`
+  ([REST-220](spec/REST-api.md#rest-220--cross-origin-header-access),
   [write-up](docs/postmortems/cors-unexposed-response-headers.md)).

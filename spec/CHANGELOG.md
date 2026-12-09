@@ -39,9 +39,11 @@
   before the query is evaluated. In the body such a value used to become an internal error, or a
   silently truncated window for a fraction; in the query string it already failed with 400, but the
   message did not name the parameter. A body value is refused by its JSON type, not by quoting it.
-- Add [REST-220](REST-api.md#rest-220--cross-origin-readable-response-headers): responses to an
-  admitted cross-origin request expose every response header `openapi.yaml` declares, so a browser
-  client can read `ETag` and `Sirix-Diff-Source`.
+- Add [REST-220](REST-api.md#rest-220--cross-origin-header-access): an admitted cross-origin
+  request gets both halves of the schema's header contract — every response header `openapi.yaml`
+  declares is exposed, so a browser client can read `ETag` and `Sirix-Diff-Source`, and every
+  request header it declares is allowed by the preflight, so that client can send the `If-Match`
+  and `If-None-Match` preconditions back.
 
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):

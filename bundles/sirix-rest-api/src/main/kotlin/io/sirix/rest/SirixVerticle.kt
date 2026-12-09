@@ -253,6 +253,8 @@ class SirixVerticle : CoroutineVerticle() {
         allowedHeaders.add("X-PINGARUNER")
         allowedHeaders.add("Authorization")
         allowedHeaders.add("ETag")
+        allowedHeaders.add(HttpHeaders.IF_MATCH.toString())
+        allowedHeaders.add(HttpHeaders.IF_NONE_MATCH.toString())
 
         val allowedMethods = HashSet<HttpMethod>()
         allowedMethods.add(HttpMethod.GET)

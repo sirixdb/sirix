@@ -21,9 +21,9 @@ The schema covers:
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
   `startResultSeqIndex` / `endResultSeqIndex` pagination, read from the query
   string on every query route and from the JSON body on the `POST` ones;
-  `startResultSeqIndex` is what selects a window and `endResultSeqIndex` bounds
-  it, so the two are sent together or not at all; a
-  query that changes data or commits refuses a window with 400
+  `startResultSeqIndex` is what opens a window, alone running to the end of the
+  result sequence, and `endResultSeqIndex` bounds it, so the end bound requires
+  the start bound; a query that changes data or commits refuses a window with 400
   ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query));
   the JSON result wrapper `{"rest": […]}`.
 * Revision selection (`revision`, `revision-timestamp`,
@@ -49,8 +49,10 @@ The schema covers:
   and content negotiation (`application/json` default, `application/xml` via
   `Accept`).
 * Cross-origin access: every documented response header is listed in
-  `Access-Control-Expose-Headers`
-  ([REST-220](../spec/REST-api.md#rest-220--cross-origin-readable-response-headers)).
+  `Access-Control-Expose-Headers`, and every documented request header — the
+  `If-Match`/`If-None-Match` preconditions above — in the preflight's
+  `Access-Control-Allow-Headers`
+  ([REST-220](../spec/REST-api.md#rest-220--cross-origin-header-access)).
 * HTTP metric names on `/metrics` (`http_requests_total`,
   `http_request_duration_seconds*`, `http_active_requests`).
 
@@ -146,6 +148,7 @@ before retrying.
   used to be ignored, so a query answered with its whole result sequence (and an
   updating one committed once per request); it is now refused with 400 naming
   both parameters. This tightens accepted input under
-  [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution): clients
-  that page must send both bounds, and clients that want the whole sequence must
-  send neither.
+  [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution), and only
+  a client that sends the end bound alone is affected: sending both bounds, the
+  start bound alone (a window to the end of the sequence) or neither (the whole
+  sequence) all behave as before.
