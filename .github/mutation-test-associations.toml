@@ -736,7 +736,7 @@ tests = ["io.sirix.query.function.sdb.trx.DescendantCountFunctionConformanceTest
 
 [[association]]
 class = "io.sirix.query.json.OptionsFactory"
-tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.JsonStoreOptionsTest"]
+tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.JsonStoreOptionsTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
@@ -813,10 +813,6 @@ tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 
 [[association]]
 class = "io.sirix.query.json.CreationIndexes"
-tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
-
-[[association]]
-class = "io.sirix.query.json.OptionsFactory"
 tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 
 [[association]]
