@@ -9,10 +9,11 @@ section: Fixed
   ([REST-219](spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query),
   [write-up](docs/postmortems/paged-updating-query-recommits.md)).
 - **A result window in the JSON body is honoured on the resource-scoped query route too.** Only the
-  global route read `startResultSeqIndex`/`endResultSeqIndex` from the body, so on
-  `GET`/`POST /{database}/{resource}` a body window was silently discarded: the response carried the
-  whole result sequence, and a query that changes data was not refused. Such a request now gets the
-  window it asked for, or the `400` above.
+  global route read `startResultSeqIndex`/`endResultSeqIndex` from the body, so a body window sent to
+  `POST /{database}/{resource}` was silently discarded: the response carried the whole result
+  sequence, and a query that changes data was not refused. Such a request now gets the window it
+  asked for, or the `400` above. The body carries the window on the `POST` query routes only, the
+  only ones that read a request body; on a `GET` it is the query string that carries it, as before.
 - **A malformed result-window value answers `400` naming the parameter instead of `500`.** A
   `startResultSeqIndex`/`endResultSeqIndex` that is not an integer — a JSON string, a boolean or a
   fraction in the body, an empty or non-numeric query parameter — became an internal error or, for

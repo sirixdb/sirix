@@ -20,7 +20,8 @@ The schema covers:
   `commitTimestamp`.
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
   `startResultSeqIndex` / `endResultSeqIndex` pagination, read from the query
-  string or the JSON body; `startResultSeqIndex` is what selects a window, and a
+  string on every query route and from the JSON body on the `POST` ones;
+  `startResultSeqIndex` is what selects a window, and a
   query that changes data or commits refuses it with 400
   ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query));
   the JSON result wrapper `{"rest": […]}`.

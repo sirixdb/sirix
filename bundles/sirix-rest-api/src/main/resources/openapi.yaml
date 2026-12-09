@@ -756,6 +756,8 @@ paths:
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeId'
+        - $ref: '#/components/parameters/startResultSeqIndex'
+        - $ref: '#/components/parameters/endResultSeqIndex'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.

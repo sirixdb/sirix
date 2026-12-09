@@ -26,14 +26,16 @@
   or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once
   per page. A caller without the required role still receives 403 first. `endResultSeqIndex` alone
   selects no window and keeps being served as before. Both query routes now read the window from
-  the query string first and the JSON body as a fallback: the resource-scoped route used to ignore
-  a body window, so such a request got the whole result sequence and, when it mutated, committed
-  once per request. The experimental `plan`/`planStage` parameters are ignored on a windowed
-  request, which answers with the plain result envelope.
+  the query string first and, on the `POST` routes that read a request body, from the JSON body as a
+  fallback: the resource-scoped route used to ignore a body window, so such a request got the whole
+  result sequence and, when it mutated, committed once per request. The experimental
+  `plan`/`planStage` parameters are ignored on a windowed request, which answers with the plain
+  result envelope.
 - Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection): `startResultSeqIndex`
-  and `endResultSeqIndex` must be decimal 64-bit integers in the query string and in the JSON body
-  alike; a value of another type fails with 400 naming the parameter, before the query is
-  evaluated, rather than becoming an internal error or a silently truncated window.
+  and `endResultSeqIndex` must be decimal 64-bit integers in the query string and, where a request
+  body is read, in the JSON body alike; a value of another type fails with 400 naming the parameter,
+  before the query is evaluated, rather than becoming an internal error or a silently truncated
+  window.
 - Add [REST-220](REST-api.md#rest-220--cross-origin-readable-response-headers): responses to an
   admitted cross-origin request expose every response header `openapi.yaml` declares, so a browser
   client can read `ETag` and `Sirix-Diff-Source`.
