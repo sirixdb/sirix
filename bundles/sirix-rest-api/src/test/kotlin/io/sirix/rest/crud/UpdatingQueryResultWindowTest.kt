@@ -26,7 +26,7 @@ import java.net.URLEncoder
 import java.nio.file.Path
 
 /**
- * REST-219 over the HTTP routes (spec/REST-api.md#rest-219--no-result-window-on-an-updating-query):
+ * REST-219 over the HTTP routes (spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query):
  * a result window re-evaluates its query for every page, so a request that asks for one must not
  * mutate at all. Such a request is refused with 400 before the query is evaluated, on every query
  * route and output format, both for a query the compiler classifies as updating and for a query
@@ -48,7 +48,7 @@ class UpdatingQueryResultWindowTest {
      * Each request asks for a window on an updating query: through the global and the
      * resource-scoped routes, the JSON and XML output, and the query string and the JSON body. Two
      * pages are requested, as a client paging the result would. The resource-scoped route serves a
-     * JSON resource only as JSON, and reads the window from the query string only.
+     * JSON resource only as JSON.
      */
     @ParameterizedTest(name = "{0} {1} {2}")
     @CsvSource(
@@ -56,7 +56,8 @@ class UpdatingQueryResultWindowTest {
         "global,json,query",
         "global,xml,body",
         "global,xml,query",
-        "resource,json,query"
+        "resource,json,query",
+        "resource,json,body"
     )
     fun aResultWindowOnAnUpdatingQueryIsRefusedWithoutAnyEffect(route: String, output: String, carrier: String) =
         runBlocking {
@@ -151,16 +152,23 @@ class UpdatingQueryResultWindowTest {
         }
     }
 
-    /** Control: a read query still pages, and paging it leaves the resource as it was. */
-    @Test
-    fun aReadQueryStillPages() = runBlocking {
+    /**
+     * Control: a read query still pages — on both routes, with the window in the JSON body — and
+     * paging it leaves the resource as it was. The window selects items 1 and 2 of three, so the
+     * response must carry exactly the stored values 2 and 3: a route that discarded the window
+     * would serialize all three.
+     */
+    @ParameterizedTest
+    @CsvSource("global", "resource")
+    fun aReadQueryStillPages(route: String) = runBlocking {
         withResource { client, port ->
             val read = "jn:doc('$DB','$RESOURCE').items[]"
             val window = mapOf("startResultSeqIndex" to 1L, "endResultSeqIndex" to 2L)
-            val response = query(client, port, "global", "json", "body", read, window)
+            val response = query(client, port, route, "json", "body", read, window)
             assertEquals(200, response.statusCode(), response.bodyAsString())
             val items = response.bodyAsJsonObject().getJsonArray("rest")
-            // A stored item is wrapped with the revision it was read at.
+            // A stored item is wrapped as {"revisionNumber": …, "revisionTimestamp": …,
+            // "revision": <value>}, so "revision" holds the item's value, not a revision number.
             assertEquals(listOf(2, 3), (0 until items.size()).map { items.getJsonObject(it).getInteger("revision") })
             assertNothingMutated()
         }
@@ -276,10 +284,15 @@ class UpdatingQueryResultWindowTest {
                 .putHeader("accept", accept)
                 .putHeader("content-type", "application/json")
                 .sendBuffer(Buffer.buffer(body.encode())).coAwait()
-            // The resource-scoped query route reads the window from the query string only, and
-            // takes the query as a non-JSON body: application/json would select the update route.
-            "resource" -> {
-                check(carrier == "query") { "the resource-scoped route reads no window from its body" }
+            // The resource-scoped query route is the POST that neither the JSON nor the XML update
+            // route claims, so its body goes out as text/plain: application/json would select the
+            // update route. A GET on the same path carries the query and the window in the URL.
+            "resource" -> if (carrier == "body") {
+                client.post(port, HOST, "/$DB/$RESOURCE")
+                    .putHeader("accept", accept)
+                    .putHeader("content-type", "text/plain")
+                    .sendBuffer(Buffer.buffer(body.encode())).coAwait()
+            } else {
                 val separator = if (parameters.isEmpty()) '?' else '&'
                 val encoded = URLEncoder.encode(query, Charsets.UTF_8)
                 client.get(port, HOST, "/$DB/$RESOURCE$parameters${separator}query=$encoded")

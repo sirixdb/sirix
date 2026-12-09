@@ -19,8 +19,9 @@ The schema covers:
   including `hashType`, `descendantCounts`, `useDeweyIDs`, `commitMessage`,
   `commitTimestamp`.
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
-  `startResultSeqIndex` / `endResultSeqIndex` pagination, which a query that
-  would mutate refuses with 400
+  `startResultSeqIndex` / `endResultSeqIndex` pagination, read from the query
+  string or the JSON body; `startResultSeqIndex` is what selects a window, and a
+  query that changes data or commits refuses it with 400
   ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query));
   the JSON result wrapper `{"rest": […]}`.
 * Revision selection (`revision`, `revision-timestamp`,

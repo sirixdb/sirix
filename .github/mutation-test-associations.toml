@@ -473,7 +473,7 @@ tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadC
 
 [[association]]
 class = "io.sirix.rest.crud.GetHandler"
-tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest"]
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadSource"

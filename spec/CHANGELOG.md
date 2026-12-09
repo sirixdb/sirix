@@ -25,7 +25,10 @@
   the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`
   or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once
   per page. A caller without the required role still receives 403 first. `endResultSeqIndex` alone
-  selects no window and keeps being served as before.
+  selects no window and keeps being served as before. Both query routes now read the window from
+  the query string first and the JSON body as a fallback: the resource-scoped route used to ignore
+  a body window, so such a request got the whole result sequence and, when it mutated, committed
+  once per request.
 - Add [REST-220](REST-api.md#rest-220--cross-origin-readable-response-headers): responses to an
   admitted cross-origin request expose every response header `openapi.yaml` declares, so a browser
   client can read `ETag` and `Sirix-Diff-Source`.

@@ -36,7 +36,9 @@
   `aResultWindowOnAMutatingFunctionCallIsRefusedWithoutAnyEffect` does the same for `jn:store`,
   `jn:load`, `jn:replace-resource`, `sdb:commit`, `sdb:rollback` and the CAS, path and name index
   DDL. Each asserts the resource list, revision count, content and index catalogue are unchanged,
-  then 400 with a message naming both window parameters. With the production change reverted (the
+  then 400 with a message that names `startResultSeqIndex` and says the query changes data or
+  commits, and that names neither `endResultSeqIndex` — which alone is served — nor calls the query
+  updating, which is false for a mutating function call. With the production change reverted (the
   message constant kept so the test compiles), the updating cases failed with
   `revisions of paging/doc ==> expected: <1> but was: <2>`; with only the `isUpdating`-gated half
   of the fix, the function-call cases still failed the same way. The controls

@@ -8,6 +8,11 @@ section: Fixed
   `jn:replace-resource` or `sdb:commit`; send it without a window
   ([REST-219](spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query),
   [write-up](docs/postmortems/paged-updating-query-recommits.md)).
+- **A result window in the JSON body is honoured on the resource-scoped query route too.** Only the
+  global route read `startResultSeqIndex`/`endResultSeqIndex` from the body, so on
+  `GET`/`POST /{database}/{resource}` a body window was silently discarded: the response carried the
+  whole result sequence, and a query that changes data was not refused. Such a request now gets the
+  window it asked for, or the `400` above.
 - **Cross-origin web clients can read the documented response headers.** The CORS handler exposed
   none, so a browser on another origin could not read `ETag` or `Sirix-Diff-Source`. Every response
   header `openapi.yaml` declares is now listed in `Access-Control-Expose-Headers`
