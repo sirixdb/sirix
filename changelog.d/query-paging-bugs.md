@@ -14,11 +14,19 @@ section: Fixed
   sequence, and a query that changes data was not refused. Such a request now gets the window it
   asked for, or the `400` above. The body carries the window on the `POST` query routes only, the
   only ones that read a request body; on a `GET` it is the query string that carries it, as before.
-- **A malformed result-window value answers `400` naming the parameter instead of `500`.** A
-  `startResultSeqIndex`/`endResultSeqIndex` that is not an integer — a JSON string, a boolean or a
-  fraction in the body, an empty or non-numeric query parameter — became an internal error or, for
-  a fraction, a silently truncated window. Both carriers are now parsed strictly
+- **A malformed result-window value in the JSON body answers `400` instead of `500`.** A
+  `startResultSeqIndex`/`endResultSeqIndex` sent as a JSON string or boolean became an internal
+  error, and a fraction was truncated into a different window. The body is now parsed strictly, and
+  the `400` names the offending JSON type rather than echoing the value. In the query string such a
+  value already answered `400`; what is new there is that the message names the parameter instead of
+  reporting `For input string: …`
   ([REST-203](spec/REST-api.md#rest-203--serialization-revision-selection)).
+- **`endResultSeqIndex` without `startResultSeqIndex` is now refused with `400`** naming both
+  parameters, for any query. It was ignored, so the response carried the whole result sequence —
+  unbounded, which is what paging exists to avoid — and an updating query was evaluated and
+  committed once per request. This tightens input the server used to accept: a client sending only
+  the end bound must add `startResultSeqIndex`, or drop both
+  ([REST-219](spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query)).
 - **Cross-origin web clients can read the documented response headers.** The CORS handler exposed
   none, so a browser on another origin could not read `ETag` or `Sirix-Diff-Source`. Every response
   header `openapi.yaml` declares is now listed in `Access-Control-Expose-Headers`

@@ -21,8 +21,9 @@ The schema covers:
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
   `startResultSeqIndex` / `endResultSeqIndex` pagination, read from the query
   string on every query route and from the JSON body on the `POST` ones;
-  `startResultSeqIndex` is what selects a window, and a
-  query that changes data or commits refuses it with 400
+  `startResultSeqIndex` is what selects a window and `endResultSeqIndex` bounds
+  it, so the two are sent together or not at all; a
+  query that changes data or commits refuses a window with 400
   ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query));
   the JSON result wrapper `{"rest": […]}`.
 * Revision selection (`revision`, `revision-timestamp`,
@@ -141,3 +142,10 @@ before retrying.
   availability from the hash kind, so on an unhashed resource it reports lower
   bounds and no `descendantCount` — see the
   [count-source seam](DIFF_READ.md#sources-and-concurrency).
+* **`endResultSeqIndex` requires `startResultSeqIndex`.** The end bound alone
+  used to be ignored, so a query answered with its whole result sequence (and an
+  updating one committed once per request); it is now refused with 400 naming
+  both parameters. This tightens accepted input under
+  [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution): clients
+  that page must send both bounds, and clients that want the whole sequence must
+  send neither.

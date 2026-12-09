@@ -1164,7 +1164,7 @@ components:
     endResultSeqIndex:
       name: endResultSeqIndex
       in: query
-      description: 'Queries: 0-based inclusive index of the last result-sequence item to return. Honoured only together with `startResultSeqIndex`; on its own it is ignored and the whole result sequence is serialized.'
+      description: 'Queries: 0-based inclusive index of the last result-sequence item to return. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.'
       schema: { type: integer, format: int64, minimum: 0 }
     commitMessage:
       name: commitMessage
@@ -1301,7 +1301,7 @@ components:
         endResultSeqIndex:
           type: integer
           format: int64
-          description: 0-based inclusive index of the last result item. Honoured only together with `startResultSeqIndex`; on its own it is ignored and the whole result sequence is serialized.
+          description: 0-based inclusive index of the last result item. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.
         commitMessage:
           type: string
           description: Commit message, when the query is updating.

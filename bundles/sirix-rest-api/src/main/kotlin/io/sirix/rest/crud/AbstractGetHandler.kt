@@ -121,6 +121,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
     ): Buffer? {
         val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
         val endResultSeqIndex = resultWindowBound("endResultSeqIndex", routingContext, jsonBody)
+        requireResultWindowPair(startResultSeqIndex, endResultSeqIndex)
 
         // ordered = false: the default (ordered = true) runs every blocking task of this verticle
         // context strictly serially server-wide, so one slow query stalled ALL concurrent requests.

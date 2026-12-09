@@ -3,6 +3,8 @@ package io.sirix.rest.crud
 import io.sirix.api.NodeCursor
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.http.HttpHeaders
+import io.vertx.core.json.JsonArray
+import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 
@@ -21,14 +23,37 @@ fun requireLongParam(name: String, value: String): Long =
 
 /**
  * Parse-or-400 for a numeric field of a JSON request body, which the published schema declares an
- * integer: a string, boolean or fractional value, or one outside the 64-bit range, names the field
- * in a 400 (REST-203), with the same message [requireLongParam] gives for the query parameter of
- * that name.
+ * integer (REST-203). The refusal names the offending JSON type rather than the value: the value
+ * is as large as the request body, while its type is what the caller has to correct.
  */
 fun requireLongField(name: String, value: Any): Long = when (value) {
     is Int -> value.toLong()
     is Long -> value
-    else -> throw IllegalArgumentException("$name must be a long: '$value'")
+    else -> throw IllegalArgumentException("$name must be a JSON integer but was ${jsonTypeOf(value)}")
+}
+
+private fun jsonTypeOf(value: Any): String = when (value) {
+    is String -> "a string"
+    is Boolean -> "a boolean"
+    is JsonObject -> "an object"
+    is JsonArray -> "an array"
+    is Number -> "a number that is not a 64-bit integer"
+    else -> "of another type"
+}
+
+/**
+ * The result window's two bounds are one pair: `endResultSeqIndex` bounds the window
+ * `startResultSeqIndex` opens, so on its own it describes no window at all and would leave the
+ * response unbounded. The published schema requires them together, so a lone end bound is a 400
+ * naming both parameters (REST-219).
+ */
+fun requireResultWindowPair(startResultSeqIndex: Long?, endResultSeqIndex: Long?) {
+    if (startResultSeqIndex == null && endResultSeqIndex != null) {
+        throw IllegalArgumentException(
+            "endResultSeqIndex requires startResultSeqIndex: it bounds the window startResultSeqIndex " +
+                "opens, and selects none on its own. Send both, or neither."
+        )
+    }
 }
 
 /**

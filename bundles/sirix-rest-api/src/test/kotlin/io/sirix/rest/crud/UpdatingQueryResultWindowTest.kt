@@ -6,6 +6,7 @@ import io.sirix.api.json.JsonResourceSession
 import io.sirix.index.IndexType
 import io.sirix.service.json.serialize.JsonSerializer
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.ext.web.client.WebClient
@@ -39,6 +40,8 @@ import java.util.stream.Stream
  *
  * The window parameters themselves follow REST-203: each is a decimal 64-bit integer, in the query
  * string as in the JSON body, and a value that is not one is refused with 400 naming the parameter.
+ * They are also one pair — `endResultSeqIndex` without `startResultSeqIndex` describes no window,
+ * so it is refused rather than served as the whole result sequence.
  */
 @Tag("offline")
 @Timeout(180)
@@ -181,18 +184,33 @@ class UpdatingQueryResultWindowTest {
     }
 
     /**
-     * Control: `endResultSeqIndex` alone selects no window — the whole result is serialized — so an
-     * updating query carrying only it is served and commits exactly once, as it did before REST-219.
+     * `endResultSeqIndex` bounds the window `startResultSeqIndex` opens, so the published schema
+     * requires the two together: on its own it selects no window and the whole result sequence
+     * would be serialized — the unbounded response paging exists to avoid — while an updating query
+     * would be evaluated and committed once per request. Such a request is refused with 400 naming
+     * both parameters, for a read query as for an updating one, on both routes and both carriers.
      */
-    @Test
-    fun endResultSeqIndexAloneSelectsNoWindowAndStillCommitsOnce() = runBlocking {
-        withResource { client, port ->
-            val response =
-                query(client, port, "global", "json", "body", update, mapOf("endResultSeqIndex" to 0L))
-            assertEquals(200, response.statusCode(), response.bodyAsString())
-            assertPersisted("{\"items\":[1,2,3,4]}", revisions = 2)
+    @ParameterizedTest(name = "{0} {1} {2}")
+    @CsvSource(
+        "global,query,read",
+        "global,query,updating",
+        "global,body,read",
+        "global,body,updating",
+        "resource,query,read",
+        "resource,query,updating",
+        "resource,body,read",
+        "resource,body,updating"
+    )
+    fun endResultSeqIndexWithoutStartResultSeqIndexIsRefused(route: String, carrier: String, kind: String) =
+        runBlocking {
+            withResource { client, port ->
+                val sent = if (kind == "updating") update else "jn:doc('$DB','$RESOURCE').items[]"
+                val response =
+                    query(client, port, route, "json", carrier, sent, mapOf("endResultSeqIndex" to 1L))
+                assertWindowPairRefusal(response)
+                assertNothingMutated()
+            }
         }
-    }
 
     /** Control: without a window the same updating query commits once, on both routes. */
     @ParameterizedTest
@@ -234,17 +252,41 @@ class UpdatingQueryResultWindowTest {
         }
     }
 
-    /** The same contract for the JSON body, where the value carries a JSON type of its own. */
-    @ParameterizedTest(name = "{0} body {1}={2}")
+    /**
+     * The same contract for the JSON body, where the value carries a JSON type of its own. The
+     * refusal must name that type: the body value may be an arbitrary JSON tree, so quoting it
+     * would both mislabel the problem — `"0"` is a valid long, a string is not a JSON integer —
+     * and echo the request back into the response and the log.
+     */
+    @ParameterizedTest(name = "{0} body {1}={2} ({3})")
     @MethodSource("malformedWindowBodyValues")
-    fun aMalformedWindowValueInTheBodyIsRefusedNamingTheParameter(
+    fun aMalformedWindowValueInTheBodyIsRefusedNamingTheParameterAndItsType(
         route: String,
         parameter: String,
-        value: Any
+        value: Any,
+        jsonType: String
     ) = runBlocking {
         withResource { client, port ->
             val response = query(client, port, route, "json", "body", update, mapOf(parameter to value))
-            assertParameterRefusal(response, parameter)
+            assertParameterRefusal(response, parameter, jsonType)
+            assertNothingMutated()
+        }
+    }
+
+    /** A body value is unbounded, so the refusal names its type and carries none of its content. */
+    @Test
+    fun aMalformedWindowValueIsNotEchoedIntoTheRefusal() = runBlocking {
+        withResource { client, port ->
+            val marker = "echo-me-".repeat(64)
+            val value = JsonArray().add(marker).add(marker)
+            val response =
+                query(client, port, "global", "json", "body", update, mapOf("startResultSeqIndex" to value))
+            assertParameterRefusal(response, "startResultSeqIndex", "array")
+            val message = response.bodyAsJsonObject().getString("message")
+            assertFalse(
+                message.contains("echo-me-"),
+                "the refusal must not echo the request value, but was: $message"
+            )
             assertNothingMutated()
         }
     }
@@ -304,7 +346,8 @@ class UpdatingQueryResultWindowTest {
      * of the refused request nor calls the query updating (spec/REST-api.md REST-219). The same
      * message is produced for an updating query and for a mutating function call, so it has to be
      * true of both: a caller sending `jn:store` must not be told its query is updating, and no
-     * caller may be told `endResultSeqIndex` is refused while it alone is served.
+     * caller may be told `endResultSeqIndex` is the parameter at fault when the refusal is about
+     * the window `startResultSeqIndex` opened — an incomplete pair has its own message.
      */
     private fun assertWindowRefusal(response: HttpResponse<Buffer>) {
         assertEquals(400, response.statusCode(), response.bodyAsString())
@@ -332,19 +375,43 @@ class UpdatingQueryResultWindowTest {
      * cannot be turned down as a windowed mutating one — that is what a truncated fraction would
      * produce.
      */
-    private fun assertParameterRefusal(response: HttpResponse<Buffer>, parameter: String) {
+    private fun assertParameterRefusal(
+        response: HttpResponse<Buffer>,
+        parameter: String,
+        jsonType: String? = null
+    ) {
         assertEquals(400, response.statusCode(), response.bodyAsString())
         val error = response.bodyAsJsonObject()
         assertEquals(400, error.getInteger("statusCode"), response.bodyAsString())
         val message = error.getString("message")
-        assertTrue(
-            message != null && message.contains(parameter),
-            "the refusal must name \"$parameter\", but was: $message"
-        )
+        for (token in listOfNotNull(parameter, jsonType)) {
+            assertTrue(
+                message != null && message.contains(token),
+                "the refusal must say \"$token\", but was: $message"
+            )
+        }
         assertFalse(
             message != null && message.contains("changes data or commits"),
             "a malformed value selects no window, so this must not be the window refusal: $message"
         )
+    }
+
+    /**
+     * The incomplete-pair refusal is its own message: it names both parameters, because the caller
+     * has to add the one it left out, and it is not the REST-219 mutation refusal, which names
+     * `startResultSeqIndex` alone and is about a window that exists.
+     */
+    private fun assertWindowPairRefusal(response: HttpResponse<Buffer>) {
+        assertEquals(400, response.statusCode(), response.bodyAsString())
+        val error = response.bodyAsJsonObject()
+        assertEquals(400, error.getInteger("statusCode"), response.bodyAsString())
+        val message = error.getString("message")
+        for (token in listOf("startResultSeqIndex", "endResultSeqIndex")) {
+            assertTrue(
+                message != null && message.contains(token),
+                "the refusal must name \"$token\", but was: $message"
+            )
+        }
     }
 
     private fun windowOf(page: Int): Map<String, Long> =
@@ -440,15 +507,18 @@ class UpdatingQueryResultWindowTest {
         private const val DB = "paging"
         private const val RESOURCE = "doc"
 
-        /** A JSON string, a boolean and a fractional number: none of them is the declared integer. */
+        /**
+         * A JSON string, a boolean and a fractional number: none of them is the declared integer.
+         * The last column is the JSON type of the value sent, which the refusal must name.
+         */
         @JvmStatic
         fun malformedWindowBodyValues(): Stream<Arguments> = Stream.of(
-            Arguments.of("global", "startResultSeqIndex", "0"),
-            Arguments.of("global", "startResultSeqIndex", true),
-            Arguments.of("global", "startResultSeqIndex", 1.5),
-            Arguments.of("global", "endResultSeqIndex", ""),
-            Arguments.of("resource", "startResultSeqIndex", "1"),
-            Arguments.of("resource", "endResultSeqIndex", 2.5)
+            Arguments.of("global", "startResultSeqIndex", "0", "string"),
+            Arguments.of("global", "startResultSeqIndex", true, "boolean"),
+            Arguments.of("global", "startResultSeqIndex", 1.5, "number"),
+            Arguments.of("global", "endResultSeqIndex", "", "string"),
+            Arguments.of("resource", "startResultSeqIndex", "1", "string"),
+            Arguments.of("resource", "endResultSeqIndex", 2.5, "number")
         )
     }
 }

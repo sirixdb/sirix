@@ -24,8 +24,10 @@
   with `startResultSeqIndex` fails with 400 before any effect whenever it would mutate — whether
   the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`
   or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once
-  per page. A caller without the required role still receives 403 first. `endResultSeqIndex` alone
-  selects no window and keeps being served as before. Both query routes now read the window from
+  per page. A caller without the required role still receives 403 first. `endResultSeqIndex` without
+  `startResultSeqIndex` describes no window and is refused with 400 naming both parameters, for any
+  query: it used to be ignored, so the whole result sequence was serialized and an updating query
+  committed once per request. Both query routes now read the window from
   the query string first and, on the `POST` routes that read a request body, from the JSON body as a
   fallback: the resource-scoped route used to ignore a body window, so such a request got the whole
   result sequence and, when it mutated, committed once per request. The experimental
@@ -34,8 +36,9 @@
 - Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection): `startResultSeqIndex`
   and `endResultSeqIndex` must be decimal 64-bit integers in the query string and, where a request
   body is read, in the JSON body alike; a value of another type fails with 400 naming the parameter,
-  before the query is evaluated, rather than becoming an internal error or a silently truncated
-  window.
+  before the query is evaluated. In the body such a value used to become an internal error, or a
+  silently truncated window for a fraction; in the query string it already failed with 400, but the
+  message did not name the parameter. A body value is refused by its JSON type, not by quoting it.
 - Add [REST-220](REST-api.md#rest-220--cross-origin-readable-response-headers): responses to an
   admitted cross-origin request expose every response header `openapi.yaml` declares, so a browser
   client can read `ETag` and `Sirix-Diff-Source`.
