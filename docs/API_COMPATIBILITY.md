@@ -51,7 +51,8 @@ The schema covers:
 * Cross-origin access: every documented response header is listed in
   `Access-Control-Expose-Headers`, and every documented request header — the
   `If-Match`/`If-None-Match` preconditions above — in the preflight's
-  `Access-Control-Allow-Headers`
+  `Access-Control-Allow-Headers`, alongside the transport headers a request
+  needs anyway (`Authorization`, `Content-Type`, `Accept`)
   ([REST-220](../spec/REST-api.md#rest-220--cross-origin-header-access)).
 * HTTP metric names on `/metrics` (`http_requests_total`,
   `http_request_duration_seconds*`, `http_active_requests`).
@@ -149,6 +150,17 @@ before retrying.
   updating one committed once per request); it is now refused with 400 naming
   both parameters. This tightens accepted input under
   [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution), and only
-  a client that sends the end bound alone is affected: sending both bounds, the
-  start bound alone (a window to the end of the sequence) or neither (the whole
-  sequence) all behave as before.
+  a client that sends the end bound alone is affected: for a query that changes
+  nothing, sending both bounds, the start bound alone (a window to the end of
+  the sequence) or neither (the whole sequence) all behave as before. A query
+  that changes data refuses every window — see the next entry.
+* **A result window on a query that changes data or commits is refused.** Such
+  a query — updating, or calling a mutating function such as `jn:store`,
+  `jn:replace-resource`, `sdb:commit` or the index DDL — used to answer 200 for
+  each `startResultSeqIndex` window and apply its updates again per page, since
+  every page re-evaluates the query; a paging client therefore committed one
+  revision per page it fetched. It now fails with 400 naming
+  `startResultSeqIndex`, before any effect. This too tightens accepted input
+  under [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution):
+  send such a query without a window, and page only queries that read
+  ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query)).

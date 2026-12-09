@@ -389,7 +389,7 @@ A browser gives a script only the headers CORS admits, in each direction, so bot
 
 A response to a cross-origin request, one whose `Origin` the configured `cors.allowedOriginPattern` admits, MUST carry `Access-Control-Expose-Headers` naming every response header that the bundled `openapi.yaml` declares on any response, except the CORS-safelisted response headers (`Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified`, `Pragma`), which a browser exposes anyway. A request without `Origin` MUST NOT receive `Access-Control-Expose-Headers`.
 
-The preflight of a cross-origin request MUST carry `Access-Control-Allow-Headers` naming every request header that `openapi.yaml` declares as a header parameter (`in: header`), so a client can send the `If-Match` of REST-204 and the `If-None-Match` of REST-217 — the conditional requests the `ETag` it reads above exists for. It MUST NOT name a header the schema declares nowhere.
+The preflight of a cross-origin request MUST carry `Access-Control-Allow-Headers` naming every request header that `openapi.yaml` declares as a header parameter (`in: header`), so a client can send the `If-Match` of REST-204 and the `If-None-Match` of REST-217 — the conditional requests the `ETag` it reads above exists for. That list is a superset of those parameters, not an exact match: the headers a request needs as transport rather than as a documented parameter — the `Authorization` bearer token of REST-201, `Content-Type`, `Accept` and the browser's own `Origin` — MUST stay allowed, so the list MUST NOT be pruned to the declared parameters.
 
 A change that declares a new header in `openapi.yaml` MUST add it to the matching list in the same change.
 

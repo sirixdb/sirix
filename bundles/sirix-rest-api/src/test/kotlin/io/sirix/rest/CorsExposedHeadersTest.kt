@@ -8,7 +8,6 @@ import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -26,7 +25,9 @@ import java.util.Locale
  * and the ones named in `Access-Control-Expose-Headers`, and lets it send only the request headers
  * the preflight's `Access-Control-Allow-Headers` admits. Every header the served `openapi.yaml`
  * declares must therefore be covered on its own side; the schema the server publishes is the
- * oracle, so a header documented later without being configured fails here.
+ * oracle, so a header documented later without being configured fails here. The allowed request
+ * headers are a superset of the schema's header parameters, since a request also carries headers
+ * the schema never declares as parameters.
  */
 @Tag("offline")
 @Timeout(120)
@@ -98,14 +99,27 @@ class CorsExposedHeadersTest {
         }
     }
 
-    /** Control: a header the schema declares nowhere is not admitted, so the check above has teeth. */
+    /**
+     * The allow-list is a superset of the schema's header parameters: the headers a request needs as
+     * transport stay sendable. Pruning the list to the declared parameters would stop a cross-origin
+     * client from sending its bearer token or the media type of a body. The preflight below asks for
+     * neither, so the answer is also shown to be the configured list rather than an echo.
+     */
     @Test
-    fun anUndeclaredRequestHeaderIsNotAllowed() = runBlocking {
+    fun theTransportRequestHeadersStayAllowed() = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
-            val undeclared = "x-sirix-undeclared-header"
-            val allowed = allowedRequestHeaders(preflight(client, port, undeclared))
-            assertTrue("if-match" in allowed, "the preflight must have answered with the allowed list: $allowed")
-            assertFalse(undeclared in allowed, "Access-Control-Allow-Headers must not name \"$undeclared\"")
+            val schema = client.get(port, HOST, "/openapi.yaml").send().coAwait()
+            assertEquals(200, schema.statusCode())
+            val transport = transportRequestHeaders(schema.bodyAsString())
+            assertEquals(
+                setOf("authorization", "content-type"), transport,
+                "the schema declares a bearer scheme and request bodies, so both are needed"
+            )
+
+            val allowed = allowedRequestHeaders(preflight(client, port, "if-match"))
+            for (header in transport) {
+                assertTrue(header in allowed, "Access-Control-Allow-Headers must name \"$header\", was: $allowed")
+            }
         }
     }
 
@@ -137,6 +151,31 @@ class CorsExposedHeadersTest {
 
     private fun names(header: String?): Set<String> =
         header?.split(',')?.map { it.trim().lowercase(Locale.ROOT) }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+
+    /**
+     * Request headers the schema requires without declaring them as parameters: `Authorization` for
+     * its bearer security scheme, `Content-Type` for the bodies its operations accept.
+     */
+    private fun transportRequestHeaders(yaml: String): Set<String> {
+        val names = HashSet<String>()
+        collectTransportHeaders(Yaml().load<Any>(yaml), names)
+        return names
+    }
+
+    private fun collectTransportHeaders(node: Any?, names: MutableSet<String>) {
+        when (node) {
+            is Map<*, *> -> {
+                if (node["type"] == "http" && node["scheme"] == "bearer") {
+                    names.add("authorization")
+                }
+                if (node.containsKey("requestBody")) {
+                    names.add("content-type")
+                }
+                node.values.forEach { collectTransportHeaders(it, names) }
+            }
+            is List<*> -> node.forEach { collectTransportHeaders(it, names) }
+        }
+    }
 
     /** Names of the request headers the schema declares as `in: header` parameters. */
     private fun documentedRequestHeaders(yaml: String): Set<String> {

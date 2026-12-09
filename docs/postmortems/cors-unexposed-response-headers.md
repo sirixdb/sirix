@@ -25,8 +25,11 @@
   (`./gradlew :sirix-rest-api:offlineTest --tests io.sirix.rest.CorsExposedHeadersTest`). Before the
   fix both failed with `a cross-origin response must carry Access-Control-Expose-Headers ==>
   expected: not <null>`; after it they pass. `everyDocumentedRequestHeaderIsAllowed` does the same
-  walk for the schema's `in: header` parameters and preflights each one, and
-  `anUndeclaredRequestHeaderIsNotAllowed` keeps that check honest by requiring a header the schema
-  declares nowhere to stay out of `Access-Control-Allow-Headers`.
+  walk for the schema's `in: header` parameters and preflights each one; before the fix it failed
+  with `Access-Control-Allow-Headers must name "if-none-match"`. The allow-list is a superset of
+  those parameters, so `theTransportRequestHeadersStayAllowed` pins the rest of it that the API
+  depends on — the bearer token of the schema's `securitySchemes` and the media type of its request
+  bodies — and, by asking for neither in its preflight, also shows the answer is the configured list
+  rather than an echo of the request.
 - Lesson: derive both CORS header checks from the published schema, so documenting a header without
   admitting it in its direction fails a test ([Lessons](../LESSONS.md)).

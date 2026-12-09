@@ -85,7 +85,8 @@ info:
     and the `Sirix-*` headers. The preflight of such a request lists every
     request header declared here as a header parameter in
     `Access-Control-Allow-Headers`, so that client can send the `If-Match` and
-    `If-None-Match` preconditions back.
+    `If-None-Match` preconditions back, together with the transport headers a
+    request needs anyway (`Authorization`, `Content-Type`, `Accept`).
   license:
     name: BSD 3-Clause
     url: https://github.com/sirixdb/sirix/blob/main/LICENSE
