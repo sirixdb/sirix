@@ -27,12 +27,13 @@ import static org.junit.jupiter.api.Assertions.fail;
 /**
  * MEM-202 — proportional eviction up to the shortfall. The pressure listener receives the shortfall
  * in bytes and no frame cache has priority over another: record pages, HOT leaves, record fragments
- * and native HOT fragments each give in proportion to the frame bytes they hold, within one entry
- * of that share in one relief call and over a sequence of them. What a cache cannot give because
- * the rest of it is guarded, the others give in the same proportion. Relief stops once the frames
- * it freed cover the shortfall rounded up to one batch (2 MiB), and never evicts a guarded entry. A
- * cache under its cap is not shed by a quarter. A slot shortfall keeps the order record pages, HOT
- * leaves, fragments, restricted to the requesting class.
+ * and native HOT fragments each give in proportion to the frame bytes they hold, within two entries
+ * of that share in one relief call and over a sequence of them, and within one entry of it where
+ * only two caches hold frames. What a cache cannot give because the rest of it is guarded, the
+ * others give in the same proportion. Relief stops once the frames it freed cover the shortfall
+ * rounded up to one batch (2 MiB), and never evicts a guarded entry. A cache under its cap is not
+ * shed by a quarter. A slot shortfall keeps the order record pages, HOT leaves, fragments,
+ * restricted to the requesting class.
  *
  * <p>
  * The caches hold pages over real allocator frames of 64 KiB, so "freed" is measured twice: as
@@ -143,6 +144,11 @@ final class PriorityEvictionTest {
 
   private static void assertWithinOneEntryOfShare(final String cache, final long evicted, final double share) {
     assertTrue(Math.abs(evicted - share) <= FRAME,
+        "MEM-202: " + cache + " gave " + evicted + " bytes, its proportional share is " + share);
+  }
+
+  private static void assertWithinTwoEntriesOfShare(final String cache, final long evicted, final double share) {
+    assertTrue(Math.abs(evicted - share) <= 2 * FRAME,
         "MEM-202: " + cache + " gave " + evicted + " bytes, its proportional share is " + share);
   }
 
@@ -388,6 +394,54 @@ final class PriorityEvictionTest {
     assertTrue(pageShare >= FRAME, "over the sequence the record pages owe at least one entry: " + pageShare);
     assertTrue(evictedBytes(pageEntries, pages) >= FRAME, "MEM-202: the carried remainder is paid");
     assertTrue(evictedBytes(pageEntries, pages) < calls * FRAME, "MEM-202: not one entry per call");
+  }
+
+  @Test
+  @DisplayName("MEM-202: one dominant cache beside three small ones stays within two entries of its share")
+  void aDominantCacheBesideSmallOnesStaysWithinTwoEntriesOfItsShare() {
+    openManager(Map.of());
+    final ShardedPageCache<CacheablePage> fragments = MemCacheSeam.recordFragments(manager);
+    final ShardedPageCache<CacheablePage> nativeFragments = MemCacheSeam.nativeHotFragments(manager);
+    final ShardedPageCache<CacheablePage> pages = MemCacheSeam.recordPages(manager);
+    final ShardedPageCache<CacheablePage> leaves = MemCacheSeam.hotLeaves(manager);
+    final int small = 6;
+    final List<List<Entry>> entries =
+        List.of(fill(fragments, 340), fill(nativeFragments, small), fill(pages, small), fill(leaves, small));
+    final List<ShardedPageCache<CacheablePage>> caches = List.of(fragments, nativeFragments, pages, leaves);
+    final int calls = 8;
+    final double[] owed = new double[caches.size()];
+    final long[] evicted = new long[caches.size()];
+    long freed = 0L;
+    double furthest = 0.0;
+
+    for (int call = 0; call < calls; call++) {
+      double heldByAll = 0.0;
+      for (final ShardedPageCache<CacheablePage> cache : caches) {
+        heldByAll += held(cache);
+      }
+      final double[] share = new double[caches.size()];
+      for (int cache = 0; cache < caches.size(); cache++) {
+        share[cache] = held(caches.get(cache)) / heldByAll;
+      }
+
+      MemCacheSeam.firePressureBytes(FRAME, REQUESTING_CLASS);
+
+      long freedSoFar = 0L;
+      for (int cache = 0; cache < caches.size(); cache++) {
+        evicted[cache] = evictedBytes(entries.get(cache), caches.get(cache));
+        freedSoFar += evicted[cache];
+      }
+      for (int cache = 0; cache < caches.size(); cache++) {
+        owed[cache] += (freedSoFar - freed) * share[cache];
+        assertWithinTwoEntriesOfShare("cache " + (cache + 1) + " of the stated order after call " + (call + 1),
+            evicted[cache], owed[cache]);
+        furthest = Math.max(furthest, Math.abs(evicted[cache] - owed[cache]));
+      }
+      freed = freedSoFar;
+    }
+
+    assertTrue(furthest > FRAME, "this configuration has to drive a cache more than one entry from its share, "
+        + "or it no longer exercises the bound: the furthest was " + furthest + " bytes");
   }
 
   @Test

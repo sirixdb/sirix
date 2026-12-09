@@ -458,11 +458,11 @@ public final class BufferManagerImpl implements BufferManager {
    * {@link #reliefCarried} holds, for every cache, how far it is behind its share of all bytes relief
    * has freed. Every round the cache furthest behind gives one entry, and every cache still asked is
    * charged its share of the entry's bytes. The balances therefore sum to zero and no cache drifts
-   * more than one entry from its share, across calls as well: a cache whose share of one call is
-   * below one entry gives an entry every so many calls. Of caches equally far behind, the first in
-   * {@link #frameCaches} gives. A cache that gives nothing has only guarded entries left: it leaves
-   * the call, the others give instead, and only they are charged for it, so no debt builds up for the
-   * guarded cache.
+   * more than two entries from its share, across calls as well, and no more than one where only two
+   * caches hold frames: a cache whose share of one call is below one entry gives an entry every so
+   * many calls. Of caches equally far behind, the first in {@link #frameCaches} gives. A cache that
+   * gives nothing has only guarded entries left: it leaves the call, the others give instead, and
+   * only they are charged for it, so no debt builds up for the guarded cache.
    * </p>
    *
    * <p>

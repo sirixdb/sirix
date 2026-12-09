@@ -146,7 +146,7 @@ final class ShardedPageCacheFrameClassEvictionTest {
     assertTrue(cache.evictOneFrameOfClass(SIXTY_FOUR));
 
     assertEquals(0L, cache.size());
-    assertEquals(countedBefore + 1L, ShardedPageCache.getCacheEvictions(),
+    assertTrue(ShardedPageCache.getCacheEvictions() - countedBefore >= 1L,
         "a slot the allocator recycled came from an entry the cache dropped, and that is an eviction");
   }
 

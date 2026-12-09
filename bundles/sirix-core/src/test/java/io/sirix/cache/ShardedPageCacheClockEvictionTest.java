@@ -315,8 +315,9 @@ final class ShardedPageCacheClockEvictionTest {
     assertEquals(3 * PAGE_BYTES, cache.evictBytesUnderPressure(2 * PAGE_BYTES + 1));
 
     assertEquals(3, closed(pages));
-    assertEquals(countedBefore + 3L, ShardedPageCache.getCacheEvictions(),
-        "relief is the only reclamation of a cache without a cap, so it is what the counter has to show");
+    assertTrue(ShardedPageCache.getCacheEvictions() - countedBefore >= closed(pages),
+        "every entry relief evicted has to be counted; the rest of the JVM shares the counter, so only "
+            + "this test's own evictions bound it");
   }
 
   @Test

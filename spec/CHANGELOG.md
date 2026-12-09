@@ -68,6 +68,12 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Amend [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): a cache's
+  evicted frame bytes stay within **two** entries of its proportional share, not one, and within one
+  entry only where two caches hold frames. The proportional rule itself is unchanged; the one-entry
+  bound did not hold for one dominant cache beside several small comparable ones, because the cache
+  furthest behind gives and a small cache's whole entry credits the dominant one almost all of it on
+  top of a positive balance.
 
 - Change [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
   [MEM-401](MEM-memory-pool.md#mem-401--configuration-surface): the frame caches have no cap at all.

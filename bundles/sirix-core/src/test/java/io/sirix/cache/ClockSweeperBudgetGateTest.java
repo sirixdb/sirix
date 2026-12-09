@@ -126,14 +126,17 @@ class ClockSweeperBudgetGateTest {
     final ShardedPageCache.Shard<FakePage> shard = cache.getShard(probe);
     final ClockSweeper sweeper = globalSweeperFor(cache, probe);
 
-    fillUnguardedAndCold(cache, shard);
+    final int before = fillUnguardedAndCold(cache, shard);
     final long countedBefore = ShardedPageCache.getCacheEvictions();
 
     sweeper.sweep();
 
     assertTrue(sweeper.getPagesEvicted() > 0, "a cache at its cap must reclaim");
-    assertEquals(sweeper.getPagesEvicted(), ShardedPageCache.getCacheEvictions() - countedBefore,
-        "the cache counts the pages a sweep evicted, each of them once");
+    assertEquals((long) (before - shard.map.size()), sweeper.getPagesEvicted(),
+        "the sweep counts the entries it took out of this cache, each of them once");
+    assertTrue(ShardedPageCache.getCacheEvictions() - countedBefore >= sweeper.getPagesEvicted(),
+        "the cache counts what the sweep evicted; the rest of the JVM shares the counter, so only this "
+            + "sweep's pages bound it");
   }
 
   @Test
