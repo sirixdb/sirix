@@ -11,18 +11,26 @@ import io.sirix.cache.BufferManagerImpl;
 import io.sirix.cache.PageCache;
 import io.sirix.cache.ShardedPageCache;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Field;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Runs alone: global allocator and cache policy deliberately cannot be resized between tests. */
 final class ConfigurationStartupTest {
+  /** An odd allowance: no frame cache may take a rounded share of it for a cap. */
+  private static final long ALLOWANCE = (64L << 20) + 7;
+
   @TempDir
   Path directory;
 
@@ -38,12 +46,38 @@ final class ConfigurationStartupTest {
     manager.set(null, null);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {Databases.PROP_RECORD_PAGE_CACHE, Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE})
+  @DisplayName("MEM-201: a removed frame-cache cap fails startup until it is unset")
+  void aRemovedFrameCacheCapFailsStartupUntilItIsUnset(final String property) {
+    // The same allowance as the other startup observation: the first initialization wins.
+    Allocators.getInstance().init(ALLOWANCE);
+    final String previous = System.getProperty(property);
+    System.setProperty(property, "1073741824");
+    try {
+      final IllegalArgumentException refusal =
+          assertThrows(IllegalArgumentException.class, Databases::getGlobalBufferManager);
+
+      assertTrue(refusal.getMessage().contains(property), refusal.getMessage());
+      assertTrue(refusal.getMessage().contains("sirix.allocator.maxSize"), refusal.getMessage());
+      assertNull(Databases.peekGlobalBufferManager(), "a refused startup must leave no buffer manager behind");
+    } finally {
+      if (previous == null) {
+        System.clearProperty(property);
+      } else {
+        System.setProperty(property, previous);
+      }
+    }
+    final BufferManagerImpl started = (BufferManagerImpl) Databases.getGlobalBufferManager();
+    assertEquals(0L, started.getRecordPageCacheMaxWeightBytes(), "without the property the cache has no cap");
+    assertEquals(0L, started.getRecordPageFragmentCacheMaxWeightBytes());
+  }
+
   @Test
   void persistedRequestsCannotResizeTheProcessAndLogsDescribeEffectiveCaps() {
     assertEquals(128L << 20, DatabaseConfiguration.defaultSegmentAllocationSize(),
         "the launcher cap must also be the pre-database cache startup request");
-    // An odd allowance: no frame cache may take a rounded share of it for a cap.
-    final long allowance = (64L << 20) + 7;
+    final long allowance = ALLOWANCE;
     Allocators.getInstance().init(allowance);
     final Logger logger = (Logger) LoggerFactory.getLogger(Databases.class);
     final Logger cacheLogger = (Logger) LoggerFactory.getLogger(BufferManagerImpl.class);

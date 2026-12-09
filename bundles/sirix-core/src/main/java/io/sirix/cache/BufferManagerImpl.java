@@ -1,5 +1,6 @@
 package io.sirix.cache;
 
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.cache.CompactImagePool.Relief;
 import io.sirix.cache.HeapCacheBudget.Limit;
@@ -285,8 +286,9 @@ public final class BufferManagerImpl implements BufferManager {
   public static final int PATH_SUMMARY_CACHE_ENTRIES = 20;
 
   /**
-   * The caps of the frame-holding caches (MEM-201). A non-positive cap is no cap: the cache then
-   * shares the allocator's frame budget and shrinks only when the pressure listener asks.
+   * The caps a test seam or the verification manager gives the frame-holding caches. The buffer
+   * manager of a database has none (MEM-201): {@link #none(long)}. A non-positive cap is no cap: the
+   * cache then shares the allocator's frame budget and shrinks only when the pressure listener asks.
    *
    * @param recordPages the cap of the record-page cache
    * @param recordFragments the cap of the record-fragment cache
@@ -302,33 +304,53 @@ public final class BufferManagerImpl implements BufferManager {
       return new FrameCacheCaps(recordPages, recordFragments, recordPages, true);
     }
 
-    /**
-     * The optional caps of MEM-201: {@link Databases#PROP_RECORD_PAGE_CACHE} and
-     * {@link Databases#PROP_RECORD_PAGE_FRAGMENT_CACHE} cap their cache when set, and the HOT caps
-     * derive from the record-page cap when, and only when, it is set.
-     */
-    static FrameCacheCaps optional(final HeapCacheBudget.PropertyLookup properties, final long recordPageSizingBytes) {
-      final long recordPages = cap(properties, Databases.PROP_RECORD_PAGE_CACHE);
-      final long recordFragments = cap(properties, Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE);
-      return recordPages > 0
-          ? new FrameCacheCaps(recordPages, recordFragments, recordPages, true)
-          : new FrameCacheCaps(0L, recordFragments, recordPageSizingBytes, false);
+    /** No frame cache has a cap; the heap-only HOT caches are sized from {@code hotSizingBytes}. */
+    static FrameCacheCaps none(final long hotSizingBytes) {
+      return new FrameCacheCaps(0L, 0L, hotSizingBytes, false);
     }
 
-    private static long cap(final HeapCacheBudget.PropertyLookup properties, final String property) {
-      final String value = properties.valueOf(property);
-      return value == null
-          ? 0L
-          : ConfigurationProperties.parsePositiveBytes(property, value);
+    /**
+     * The caps of {@link #withTestCaps}: each of the two weights caps its cache when positive, and the
+     * HOT caps derive from the record-page weight when, and only when, it is positive.
+     */
+    static FrameCacheCaps testSeam(final long recordPages, final long recordFragments,
+        final long uncappedHotSizingBytes) {
+      // A cache without a cap reports a maximum of 0, whatever non-positive weight asked for none.
+      final long fragments = Math.max(0L, recordFragments);
+      return recordPages > 0
+          ? new FrameCacheCaps(recordPages, fragments, recordPages, true)
+          : new FrameCacheCaps(0L, fragments, uncappedHotSizingBytes, false);
+    }
+  }
+
+  /**
+   * Refuses the cap properties of earlier versions (MEM-201). A cap that is set and ignored would let
+   * an operator believe a cache is bounded.
+   *
+   * @throws IllegalArgumentException if {@link Databases#PROP_RECORD_PAGE_CACHE} or
+   *         {@link Databases#PROP_RECORD_PAGE_FRAGMENT_CACHE} is set
+   */
+  private static void refuseRemovedCaps(final HeapCacheBudget.PropertyLookup properties) {
+    refuseRemovedCap(properties, Databases.PROP_RECORD_PAGE_CACHE);
+    refuseRemovedCap(properties, Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE);
+  }
+
+  private static void refuseRemovedCap(final HeapCacheBudget.PropertyLookup properties, final String property) {
+    if (properties.valueOf(property) != null) {
+      throw new IllegalArgumentException(property + " is removed: the frame caches share one budget and none has a cap"
+          + " of its own. Remove the property; " + DatabaseConfiguration.SEGMENT_ALLOCATION_SIZE_PROPERTY
+          + " sizes the budget.");
     }
   }
 
   /**
    * Create a BufferManagerImpl with specified cache sizes.
    * <p>
-   * Record cache sizes are in bytes and are caps: each frame-holding cache evicts on its own above
-   * its weight. Metadata uses a legacy estimate of 1,000 bytes per entry; the explicit entry-count
-   * property takes precedence (see {@link PageCache}).
+   * A test seam (MEM-201): record cache sizes are in bytes and are caps, so that a test can force
+   * eviction in a process whose allocator budget is fixed. Each frame-holding cache evicts on its own
+   * above its weight. No configuration reaches this constructor. Metadata uses a legacy estimate of
+   * 1,000 bytes per entry; the explicit entry-count property takes precedence (see
+   * {@link PageCache}).
    *
    * @param maxPageCacheWeight estimated bytes for the count-based metadata cache (1,000 bytes per
    *        entry)
@@ -356,27 +378,53 @@ public final class BufferManagerImpl implements BufferManager {
 
   /**
    * A buffer manager whose frame-holding caches (record pages, record fragments, HOT leaves, native
-   * HOT fragments) share the allocator's one frame budget (MEM-201): none has a cap of its own, the
-   * allocator bounds their joint frame use, and its pressure listener evicts from each in proportion
-   * to the frame bytes it holds, up to what a refused request is short of (MEM-202).
-   * {@link Databases#PROP_RECORD_PAGE_CACHE} and {@link Databases#PROP_RECORD_PAGE_FRAGMENT_CACHE},
-   * read from {@code properties}, cap their cache when set; the HOT caps derive from the record-page
-   * cap when, and only when, it is set.
+   * HOT fragments) share the allocator's one frame budget (MEM-201): none has a cap, the allocator
+   * bounds their joint frame use, and its pressure listener evicts from each in proportion to the
+   * frame bytes it holds, up to what a refused request is short of (MEM-202).
    *
    * @param maxPageCacheWeight estimated bytes for the count-based metadata cache
-   * @param allocatorBudgetBytes the allocator budget; while no record-page cap is set, the heap-only
-   *        HOT caches (mini pages, projection blobs, lookups) are sized from half of it, the
-   *        record-page share they were sized from before the frame caches lost their caps
+   * @param allocatorBudgetBytes the allocator budget; the heap-only HOT caches (mini pages,
+   *        projection blobs, lookups) are sized from half of it, the record-page share they were
+   *        sized from before the frame caches lost their caps
    * @param maxRevisionRootPageCache maximum number of revision root pages to cache
-   * @param properties looks the optional caps up; answers {@code null} for a cap that is not set
+   * @param properties answers for the removed cap properties, which are refused when set
    * @param heapBudget the retained-heap ceilings of the heap-only caches
-   * @throws IllegalArgumentException for a cap that is set but is not a positive byte count
+   * @throws IllegalArgumentException if {@link Databases#PROP_RECORD_PAGE_CACHE} or
+   *         {@link Databases#PROP_RECORD_PAGE_FRAGMENT_CACHE} is set
    */
   public BufferManagerImpl(final long maxPageCacheWeight, final long allocatorBudgetBytes,
       final int maxRevisionRootPageCache, final HeapCacheBudget.PropertyLookup properties,
       final HeapCacheBudget heapBudget) {
-    this(maxPageCacheWeight, FrameCacheCaps.optional(properties, allocatorBudgetBytes / 2), maxRevisionRootPageCache,
-        NAMES_CACHE_ENTRIES, PATH_SUMMARY_CACHE_ENTRIES, heapBudget, true);
+    this(maxPageCacheWeight, uncapped(properties, allocatorBudgetBytes), maxRevisionRootPageCache, NAMES_CACHE_ENTRIES,
+        PATH_SUMMARY_CACHE_ENTRIES, heapBudget, true);
+  }
+
+  private static FrameCacheCaps uncapped(final HeapCacheBudget.PropertyLookup properties,
+      final long allocatorBudgetBytes) {
+    refuseRemovedCaps(properties);
+    return FrameCacheCaps.none(allocatorBudgetBytes / 2);
+  }
+
+  /**
+   * A test seam (MEM-201): the shared-budget manager with a cap on the record-page cache, on the
+   * record-fragment cache or on both, so that a test can force eviction in a process whose allocator
+   * budget is fixed. A positive record-page weight also caps the HOT caches, at a quarter of it. No
+   * configuration reaches this factory.
+   *
+   * @param maxPageCacheWeight estimated bytes for the count-based metadata cache
+   * @param allocatorBudgetBytes the allocator budget, which sizes the heap-only HOT caches while the
+   *        record-page cache has no cap
+   * @param maxRevisionRootPageCache maximum number of revision root pages to cache
+   * @param recordPageCacheBytes the cap of the record-page cache; non-positive for none
+   * @param recordPageFragmentCacheBytes the cap of the record-fragment cache; non-positive for none
+   * @param heapBudget the retained-heap ceilings of the heap-only caches
+   */
+  public static BufferManagerImpl withTestCaps(final long maxPageCacheWeight, final long allocatorBudgetBytes,
+      final int maxRevisionRootPageCache, final long recordPageCacheBytes, final long recordPageFragmentCacheBytes,
+      final HeapCacheBudget heapBudget) {
+    return new BufferManagerImpl(maxPageCacheWeight,
+        FrameCacheCaps.testSeam(recordPageCacheBytes, recordPageFragmentCacheBytes, allocatorBudgetBytes / 2),
+        maxRevisionRootPageCache, NAMES_CACHE_ENTRIES, PATH_SUMMARY_CACHE_ENTRIES, heapBudget, true);
   }
 
   /**
@@ -534,6 +582,10 @@ public final class BufferManagerImpl implements BufferManager {
         before[3] - after[3]);
   }
 
+  /**
+   * The private buffer manager of one verification pass. It is not the allocator's pressure listener,
+   * so the pool cannot ask it for frames: its frame caches keep a fixed cap each (MEM-201).
+   */
   public static BufferManagerImpl forVerification() {
     return new BufferManagerImpl(1 << 20, FrameCacheCaps.explicit(1 << 20, 1 << 20), 16, 16, 16,
         HeapCacheBudget.global(), false);
@@ -573,8 +625,9 @@ public final class BufferManagerImpl implements BufferManager {
     // is skipped entirely when the record-page cache is disabled (budget 0), where ShardedPageCache
     // reads a non-positive maximum as "unbounded" and a floor would create an uncapped cache.
     //
-    // Without a record-page cap the two frame-holding HOT caches have no cap either (MEM-201): the
-    // arithmetic below then only sizes the heap-only caches, from the share they had before.
+    // The two frame-holding HOT caches of a database's manager have no cap (MEM-201): the arithmetic
+    // below then only sizes the heap-only caches, from the share they had before. It caps the two
+    // only for a test seam's record-page weight and for the verification manager.
     final long hotLeafBudget = caps.hotSizingBytes() / 4;
     final long hotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
     if (CompactImagePool.effectiveShareBytes(hotHeapBudget) != hotHeapBudget) {

@@ -1365,8 +1365,8 @@ that other entry points silently ignore it (`kit/README.md:245-256`).
 
 | Cache | Key → value | Default capacity | Eviction | Property |
 |---|---|---|---|---|
-| record page | `PageReference` → `KeyValueLeafPage` | budget / 2 (bytes) | global `ClockSweeper` second chance above 80 % (100 ms cycle, 10 % scan), guarded pages skipped; inline eviction above 110 % | `sirix.cache.recordPage` |
-| record page fragment | fragment offset → `KeyValueLeafPage` | budget × 3/16 | same | `sirix.cache.recordPageFragment` |
+| record page | `PageReference` → `KeyValueLeafPage` | no cap: shares the frame budget | global `ClockSweeper` second chance above 80 % (100 ms cycle, 10 % scan), guarded pages skipped; inline eviction above 110 % | — |
+| record page fragment | fragment offset → `KeyValueLeafPage` | no cap: shares the frame budget | same | — |
 | HOT complete leaves, raw fragments, resolved-slot mini pages and verified sorted payloads | committed page/slot identity → retained view or copied payload | [Residency and budgets](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads) | guarded clock caches; byte-bounded sets for private payloads and immutable validated descriptors | see owner |
 | page (metadata pages) | `PageReference` → `Page` | [Entry cap and legacy estimate](operations.md#4-cache-budgets) | Caffeine size | see owner |
 | revision root | (db, resource, revision) → `RevisionRootPage` | 20 000 entries | Caffeine | `sirix.cache.revisionRoot.max.entries` |
@@ -1956,8 +1956,7 @@ Allocator startup sizing and metadata entry caps, including the legacy byte esti
 |---|---|---|---|
 | `sirix.allocator` | unset | accepted unset or as `frame`; any other value (the removed `pool`, `windowspool`) fails at first use | `cache/Allocators.java:44-50` |
 | `sirix.offheap.bytes` (benchmark mains only) | 24 GiB (JSONBench/ClickBench runners and loaders) | arena size initialized before opening the database | `query/bench/jsonbench/JsonBenchRunMain.java:96-97` |
-| `sirix.cache.recordPage` | budget / 2 | record page cache bytes | `core/access/Databases.java:504`, `:565` |
-| `sirix.cache.recordPageFragment` | budget × 3/16 | fragment cache bytes | `:510`, `:567` |
+| `sirix.cache.recordPage`, `sirix.cache.recordPageFragment` | — | removed: the frame caches share the allocator's frame budget without a cap of their own, and startup fails when one is set ([MEM-201](../spec/MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps)) | `core/cache/BufferManagerImpl.java` `refuseRemovedCaps` |
 | `sirix.cache.revisionRoot.max.entries` | 20 000 | revision root cache | `core/access/Databases.java:524`, `:533` |
 | `sirix.clockSweeper.highWaterPercent` | 80 | fill level at which sweeping starts | `cache/ClockSweeper.java:62` |
 | `sirix.projection.cacheBytes` | 8 GiB | projection handle cache weight | `proj/ProjectionIndexCatalog.java:139-140` |

@@ -138,6 +138,16 @@
   down; a refused lease evicts one compact image of its class, then decodes into an uncached scratch
   lease. Their *Verified by* entries name the spec-derived tests, which exist and pass, plus the
   pool's and the engine's own tests. A note records that slabs keep their size class in 1.0.
+- Change [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-401](MEM-memory-pool.md#mem-401--configuration-surface): the frame caches have no cap at all.
+  `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, optional caps in the first step-2
+  text, are removed and refused when set; only proportional relief (MEM-202) decides which cache
+  gives frames back. The limits that remain are named in MEM-201: heap-only caches, the verification
+  buffer manager and test seams. The requirement's title changes with the rule.
+- Record [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback): the second
+  comparison has one `regression` verdict, the JVM load's median commit time, which the maintainer
+  accepted on 2026-12-09 as explained by a sync collision with the derived-index maintainer. Status
+  moves from proposed to partial. No requirement text changes.
 - Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
   relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
   then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
@@ -229,6 +239,7 @@
   - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
     SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
 - Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-optional-caps) and
+- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
   [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) of step 2 as
   implemented, moving them from `proposed` to `partial` without changing requirement text: the
   frame-holding caches have no default cap and share the frame budget, `sirix.cache.recordPage` and

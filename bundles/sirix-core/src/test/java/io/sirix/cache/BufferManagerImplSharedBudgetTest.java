@@ -3,7 +3,6 @@
  */
 package io.sirix.cache;
 
-import io.sirix.access.Databases;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -21,10 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * MEM-201 for the buffer manager whose frame caches share the allocator's frame budget: what the
- * optional caps do to every cache, and what stays as it was. The heap-only caches hold no frame and
- * keep the bounds they had while the record-page cache took a fixed share; a record-page cap sizes
- * the HOT caches exactly as an explicit record-page weight does.
+ * MEM-201 for the buffer manager whose frame caches share the allocator's frame budget: no frame
+ * cache has a cap, the removed cap properties are refused, and the limits that remain are the ones
+ * the requirement names. The heap-only caches hold no frame and keep the bounds they had while the
+ * record-page cache took a fixed share; the test seam caps a cache exactly as an explicit weight
+ * does; the verification manager keeps its fixed caps.
  */
 @ResourceLock("FrameSlotAllocator.pressureListener")
 final class BufferManagerImplSharedBudgetTest {
@@ -53,9 +53,14 @@ final class BufferManagerImplSharedBudgetTest {
     return new BufferManagerImpl(PAGE_CACHE_BYTES, recordPageBytes, fragmentBytes, 4, 4, 4, heap);
   }
 
+  /** The test seam for an allocator budget of which {@code recordPageShare} is half. */
+  private BufferManagerImpl seam(final long recordPageShare, final long recordPageCap, final long fragmentCap) {
+    return BufferManagerImpl.withTestCaps(PAGE_CACHE_BYTES, 2 * recordPageShare, 4, recordPageCap, fragmentCap, heap);
+  }
+
   @ParameterizedTest
   @ValueSource(longs = {0L, 64L << 10, 8L << 20, (64L << 20) + 7, 1L << 30, 256L << 30})
-  @DisplayName("MEM-201: without caps the frame caches have none, and the heap-only caches keep their bounds")
+  @DisplayName("MEM-201: the frame caches have no cap, and the heap-only caches keep their bounds")
   void theHeapOnlyCachesKeepTheirBounds(final long recordPageShare) {
     try (BufferManagerImpl before = explicit(recordPageShare, 1L << 20)) {
       final long miniPages = before.getHOTMiniPageCacheMaxWeightBytes();
@@ -93,17 +98,17 @@ final class BufferManagerImplSharedBudgetTest {
 
   @ParameterizedTest
   @ValueSource(longs = {64L << 10, 8L << 20, (64L << 20) + 7, 1L << 30, 256L << 30})
-  @DisplayName("MEM-201: a record-page cap sizes every HOT cache as an explicit record-page weight does")
-  void aRecordPageCapSizesTheHotCachesAsToday(final long cap) {
-    try (BufferManagerImpl today = explicit(cap, 1L << 20)) {
-      final long hotLeaves = today.getHOTLeafPageCacheMaxWeightBytes();
-      final long hotFragments = today.getNativeHOTLeafFragmentCacheMaxWeightBytes();
-      final long miniPages = today.getHOTMiniPageCacheMaxWeightBytes();
-      final long blobs = today.getProjectionBlobCache().getMaxWeightBytes();
-      // The sizing share is not the cap: a cap that is set replaces it.
-      try (BufferManagerImpl manager = shared(3L << 20, Map.of(Databases.PROP_RECORD_PAGE_CACHE, Long.toString(cap)))) {
+  @DisplayName("MEM-201: the test seam's record-page weight sizes every HOT cache as an explicit weight does")
+  void theTestSeamSizesTheHotCachesAsAnExplicitWeightDoes(final long cap) {
+    try (BufferManagerImpl explicit = explicit(cap, 1L << 20)) {
+      final long hotLeaves = explicit.getHOTLeafPageCacheMaxWeightBytes();
+      final long hotFragments = explicit.getNativeHOTLeafFragmentCacheMaxWeightBytes();
+      final long miniPages = explicit.getHOTMiniPageCacheMaxWeightBytes();
+      final long blobs = explicit.getProjectionBlobCache().getMaxWeightBytes();
+      // The sizing share is not the cap: a record-page weight replaces it.
+      try (BufferManagerImpl manager = seam(3L << 20, cap, 0L)) {
         assertEquals(cap, manager.getRecordPageCacheMaxWeightBytes());
-        assertEquals(0L, manager.getRecordPageFragmentCacheMaxWeightBytes(), "the other cap is not set");
+        assertEquals(0L, manager.getRecordPageFragmentCacheMaxWeightBytes(), "the other weight is not set");
         assertEquals(hotLeaves, manager.getHOTLeafPageCacheMaxWeightBytes());
         assertEquals(hotFragments, manager.getNativeHOTLeafFragmentCacheMaxWeightBytes());
         assertEquals(miniPages, manager.getHOTMiniPageCacheMaxWeightBytes());
@@ -113,11 +118,11 @@ final class BufferManagerImplSharedBudgetTest {
   }
 
   @Test
-  @DisplayName("MEM-201: a fragment cap caps the record fragments and nothing else")
-  void aFragmentCapCapsOnlyTheRecordFragments() {
+  @DisplayName("MEM-201: the test seam's fragment weight caps the record fragments and nothing else")
+  void theTestSeamFragmentWeightCapsOnlyTheRecordFragments() {
     try (BufferManagerImpl uncapped = shared(32L << 20, Map.of());
-        BufferManagerImpl manager = shared(32L << 20, Map.of(Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE, "5M"))) {
-      assertEquals(5L << 20, manager.getRecordPageFragmentCacheMaxWeightBytes(), "a cap takes a byte unit");
+        BufferManagerImpl manager = seam(32L << 20, 0L, 5L << 20)) {
+      assertEquals(5L << 20, manager.getRecordPageFragmentCacheMaxWeightBytes());
       assertEquals(0L, manager.getRecordPageCacheMaxWeightBytes());
       assertEquals(0L, manager.getHOTLeafPageCacheMaxWeightBytes());
       assertEquals(0L, manager.getNativeHOTLeafFragmentCacheMaxWeightBytes());
@@ -126,11 +131,27 @@ final class BufferManagerImplSharedBudgetTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"sirix.cache.recordPage,0", "sirix.cache.recordPage,-1", "sirix.cache.recordPage,many",
-      "sirix.cache.recordPage,''", "sirix.cache.recordPageFragment,0", "sirix.cache.recordPageFragment,-4M",
-      "sirix.cache.recordPageFragment,9999999999G"})
-  @DisplayName("MEM-201: a cap that is set but is not a positive byte count fails configuration")
-  void aMalformedCapFailsConfiguration(final String property, final String value) {
+  @ValueSource(longs = {0L, -1L, Long.MIN_VALUE})
+  @DisplayName("MEM-201: a test seam without a positive weight is the manager of a database")
+  void aTestSeamWithoutWeightsIsTheManagerOfADatabase(final long noWeight) {
+    try (BufferManagerImpl database = shared(32L << 20, Map.of());
+        BufferManagerImpl manager = seam(32L << 20, noWeight, noWeight)) {
+      assertEquals(0L, manager.getRecordPageCacheMaxWeightBytes());
+      assertEquals(0L, manager.getRecordPageFragmentCacheMaxWeightBytes());
+      assertEquals(0L, manager.getHOTLeafPageCacheMaxWeightBytes());
+      assertEquals(0L, manager.getNativeHOTLeafFragmentCacheMaxWeightBytes());
+      assertEquals(database.getHOTMiniPageCacheMaxWeightBytes(), manager.getHOTMiniPageCacheMaxWeightBytes());
+      assertEquals(database.getProjectionBlobCache().getMaxWeightBytes(),
+          manager.getProjectionBlobCache().getMaxWeightBytes());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"sirix.cache.recordPage,8388608", "sirix.cache.recordPage,512M", "sirix.cache.recordPage,0",
+      "sirix.cache.recordPage,''", "sirix.cache.recordPageFragment,4194304", "sirix.cache.recordPageFragment,-4M",
+      "sirix.cache.recordPageFragment,many"})
+  @DisplayName("MEM-201: a removed cap that is set fails configuration before a pressure listener is registered")
+  void aRemovedCapFailsConfiguration(final String property, final String value) {
     final IllegalArgumentException failure =
         assertThrows(IllegalArgumentException.class, () -> shared(32L << 20, Map.of(property, value)).close());
 
@@ -140,14 +161,16 @@ final class BufferManagerImplSharedBudgetTest {
   }
 
   @Test
-  @DisplayName("MEM-201: the manager asks for its two caps by their documented names")
-  void theCapsAreReadByTheirDocumentedNames() {
-    assertEquals("sirix.cache.recordPage", Databases.PROP_RECORD_PAGE_CACHE);
-    assertEquals("sirix.cache.recordPageFragment", Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE);
-    try (BufferManagerImpl manager =
-        shared(32L << 20, Map.of("sirix.cache.recordPage", "6291456", "sirix.cache.recordPageFragment", "2097152"))) {
-      assertEquals(6L << 20, manager.getRecordPageCacheMaxWeightBytes());
-      assertEquals(2L << 20, manager.getRecordPageFragmentCacheMaxWeightBytes());
+  @DisplayName("MEM-201: the verification manager keeps a cap on each frame cache and is no pressure listener")
+  void theVerificationManagerKeepsItsCaps() {
+    try (BufferManagerImpl verification = BufferManagerImpl.forVerification()) {
+      assertEquals(1L << 20, verification.getRecordPageCacheMaxWeightBytes());
+      assertEquals(1L << 20, verification.getRecordPageFragmentCacheMaxWeightBytes());
+      assertTrue(verification.getHOTLeafPageCacheMaxWeightBytes() > 0, "the pool cannot ask it for HOT leaves");
+      assertTrue(verification.getNativeHOTLeafFragmentCacheMaxWeightBytes() > 0,
+          "the pool cannot ask it for HOT fragments");
+      assertSame(previousListener, FrameSlotAllocator.pressureListener(),
+          "the verification manager must not replace the database's pressure listener");
     }
   }
 }

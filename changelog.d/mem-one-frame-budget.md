@@ -8,9 +8,8 @@ section: Changed
   proportion to the memory it holds and by its own clock, so no cache is emptied while another holds
   the unused bulk, and only what the request is short of, rounded up to 2 MiB, instead of a quarter
   of every cache.
-  `sirix.cache.recordPage` and `sirix.cache.recordPageFragment` are now optional maximum caps,
-  unset by default; a set `sirix.cache.recordPage` also caps the HOT caches at a quarter of it, as
-  before. A cap is enforced on every put and load: a cache no longer drifts up to 10% over it. The
-  `sirix_*_cache_max_bytes` gauges report `0` for a cache without a cap, and so does the startup
-  log's line of frame cache caps
+  No frame cache can be capped on its own any more: `sirix.allocator.maxSize` sizes the one budget.
+  **`sirix.cache.recordPage` and `sirix.cache.recordPageFragment` are removed, and startup fails
+  when one of them is set**; remove them from launch scripts. The `sirix_*_cache_max_bytes` gauges
+  of these caches report `0`, and so does the startup log's line of frame cache caps
   ([MEM step 2](spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)).

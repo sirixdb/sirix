@@ -813,16 +813,14 @@ public final class Databases {
   }
 
   /**
-   * System property capping the record page cache, in bytes. Not set by default: the cache then
-   * shares the allocator's frame budget with the other frame caches. When set it also sizes the HOT
-   * caches, at a quarter of it. Example: -Dsirix.cache.recordPage=1073741824 (for a 1GB cap)
+   * Removed system property (MEM-201): it capped the record page cache. The frame caches share the
+   * allocator's frame budget and none has a cap; initialization fails when this property is set.
    */
   public static final String PROP_RECORD_PAGE_CACHE = "sirix.cache.recordPage";
 
   /**
-   * System property capping the record page fragment cache, in bytes. Not set by default: the cache
-   * then shares the allocator's frame budget with the other frame caches. Example:
-   * -Dsirix.cache.recordPageFragment=536870912 (for a 512MB cap)
+   * Removed system property (MEM-201): it capped the record page fragment cache. Initialization fails
+   * when this property is set.
    */
   public static final String PROP_RECORD_PAGE_FRAGMENT_CACHE = "sirix.cache.recordPageFragment";
 
@@ -854,12 +852,10 @@ public final class Databases {
    * Initialize the global BufferManager. Called when the first database is opened.
    * <p>
    * The record-page, record-fragment and HOT caches share the allocator's frame budget and have no
-   * cap of their own (MEM-201). System properties change that:
+   * cap of their own (MEM-201); {@code sirix.cache.recordPage} and
+   * {@code sirix.cache.recordPageFragment}, their caps in earlier versions, are refused when set.
+   * System properties size the other caches:
    * <ul>
-   * <li>{@code -Dsirix.cache.recordPage=<bytes>} - cap of the record page cache; the HOT caches are
-   * then capped at a quarter of it (default: no cap)</li>
-   * <li>{@code -Dsirix.cache.recordPageFragment=<bytes>} - cap of the record page fragment cache
-   * (default: no cap)</li>
    * <li>{@code -Dsirix.cache.page.max.entries=<entries>} - Metadata entry cap (default: 50,000).
    * Legacy {@code sirix.cache.page} estimates one entry per 1,000 bytes.</li>
    * <li>{@code -Dsirix.cache.revisionRoot.max.entries=<entries>} - Revision-root page cache capacity
@@ -890,9 +886,8 @@ public final class Databases {
       logger.info("  - NamesCache size: {} (fixed)", maxNamesCacheSize);
       logger.info("  - PathSummaryCache size: {} (fixed)", maxPathSummaryCacheSize);
 
-      // The manager logs the caps of its frame caches itself.
-      GLOBAL_BUFFER_MANAGER =
-          newSharedBudgetBufferManager(budgetBytes, maxPageCacheBytes, maxRevisionRootPageCache, System::getProperty);
+      GLOBAL_BUFFER_MANAGER = new BufferManagerImpl(maxPageCacheBytes, budgetBytes, maxRevisionRootPageCache,
+          System::getProperty, HeapCacheBudget.global());
 
       // Initialize global epoch tracker (large slot count for all databases/resources)
       GLOBAL_EPOCH_TRACKER = new RevisionEpochTracker(RevisionEpochTracker.defaultSlotCount());
@@ -906,32 +901,6 @@ public final class Databases {
 
       logger.info("GLOBAL ClockSweeper threads started (PostgreSQL bgwriter pattern)");
     }
-  }
-
-  /**
-   * The buffer manager whose frame caches share the allocator's frame budget (MEM-201), with the
-   * optional caps {@code caps} answers for. The heap-only HOT caches keep the bounds they had while
-   * the record-page cache took half the allocator budget.
-   */
-  private static BufferManagerImpl newSharedBudgetBufferManager(final long allocatorBudgetBytes,
-      final long pageCacheBytes, final int maxRevisionRootPageCache, final HeapCacheBudget.PropertyLookup caps) {
-    return new BufferManagerImpl(pageCacheBytes, allocatorBudgetBytes, maxRevisionRootPageCache, caps,
-        HeapCacheBudget.global());
-  }
-
-  /** A cap lookup for explicit weights: a non-positive weight leaves its cache without a cap. */
-  private static HeapCacheBudget.PropertyLookup explicitCaps(final long recordPageCacheBytes,
-      final long recordPageFragmentCacheBytes) {
-    return property -> {
-      final long bytes = PROP_RECORD_PAGE_CACHE.equals(property)
-          ? recordPageCacheBytes
-          : PROP_RECORD_PAGE_FRAGMENT_CACHE.equals(property)
-              ? recordPageFragmentCacheBytes
-              : 0L;
-      return bytes > 0
-          ? Long.toString(bytes)
-          : null;
-    };
   }
 
   /**
@@ -981,10 +950,10 @@ public final class Databases {
    * <p>
    * Must be called BEFORE opening any database, or after all databases are closed.
    *
-   * @param recordPageCacheBytes cap in bytes of the record page cache; non-positive for no cap, as by
-   *        default
-   * @param recordPageFragmentCacheBytes cap in bytes of the record page fragment cache; non-positive
-   *        for no cap, as by default
+   * @param recordPageCacheBytes cap in bytes of the record page cache, which no configuration can set
+   *        (MEM-201); non-positive for no cap, as in a database's buffer manager
+   * @param recordPageFragmentCacheBytes cap in bytes of the record page fragment cache, which no
+   *        configuration can set; non-positive for no cap
    */
   public static synchronized void reinitializeBufferManagerForTesting(long recordPageCacheBytes,
       long recordPageFragmentCacheBytes) {
@@ -1001,10 +970,10 @@ public final class Databases {
    * <p>
    * Must be called BEFORE opening any database, or after all databases are closed.
    *
-   * @param recordPageCacheBytes cap in bytes of the record page cache; non-positive for no cap, as by
-   *        default
-   * @param recordPageFragmentCacheBytes cap in bytes of the record page fragment cache; non-positive
-   *        for no cap, as by default
+   * @param recordPageCacheBytes cap in bytes of the record page cache, which no configuration can set
+   *        (MEM-201); non-positive for no cap, as in a database's buffer manager
+   * @param recordPageFragmentCacheBytes cap in bytes of the record page fragment cache, which no
+   *        configuration can set; non-positive for no cap
    * @param pageCacheBytes legacy metadata estimate (1,000 bytes per entry), subject to entry-count
    *        override
    */
@@ -1034,8 +1003,8 @@ public final class Databases {
         recordPageFragmentCacheBytes / (1024 * 1024));
     logger.info("  - PageCache legacy estimate: {} bytes; effective entry cap logged by PageCache", pageCacheBytes);
 
-    GLOBAL_BUFFER_MANAGER = newSharedBudgetBufferManager(Allocators.getInstance().getMaxBufferSize(), pageCacheBytes,
-        maxRevisionRootPageCache, explicitCaps(recordPageCacheBytes, recordPageFragmentCacheBytes));
+    GLOBAL_BUFFER_MANAGER = BufferManagerImpl.withTestCaps(pageCacheBytes, Allocators.getInstance().getMaxBufferSize(),
+        maxRevisionRootPageCache, recordPageCacheBytes, recordPageFragmentCacheBytes, HeapCacheBudget.global());
 
     // Initialize global epoch tracker
     if (GLOBAL_EPOCH_TRACKER == null) {

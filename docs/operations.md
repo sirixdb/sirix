@@ -128,8 +128,8 @@ metadata caches have fixed entry counts. Startup system properties change both.
 
 | Cache | Default | Property | Purpose |
 |---|---|---|---|
-| `RecordPageCache` | no cap: shares the frame budget | `sirix.cache.recordPage` | Most-recent record-page versions — primary data cache |
-| `RecordPageFragmentCache` | no cap: shares the frame budget | `sirix.cache.recordPageFragment` | Older revision fragments needed to reconstruct historical records |
+| `RecordPageCache` | no cap: shares the frame budget | — | Most-recent record-page versions — primary data cache |
+| `RecordPageFragmentCache` | no cap: shares the frame budget | — | Older revision fragments needed to reconstruct historical records |
 | `PageCache` | 50,000 entries | `sirix.cache.page.max.entries` | Metadata pages, not records; count cap rather than a heap byte limit |
 | `RevisionRootPageCache` | 20,000 entries | `sirix.cache.revisionRoot.max.entries` | Revision root pointers |
 | `HOTLookupCache` | [Budget-derived and heap-share bounded](HOT_INDEX_SPECIFICATION.md#61-behaviour) | `sirix.hotLookupCache.maxEntries` | Memoized committed-revision point lookups (`0` disables) |
@@ -140,12 +140,12 @@ The record-page cache, the record-fragment cache and the HOT leaf caches (comple
 native half of the leaf-fragment cache) hold allocator frames and have no cap of their own. Together
 they may fill the frame budget, which is the allocator allowance less the execution floor and the
 oversized headroom (13 GiB of the default 16 GiB), in whatever proportion the workload reads. When
-the allocator refuses a request, the caches evict unguarded pages in a fixed order: combined record
-pages first, then HOT leaves, then the fragments of both kinds in proportion to what each holds.
-They evict only what the request is short of, rounded up to 2 MiB, so a cache is never emptied by a
-quarter because another one grew. `sirix.cache.recordPage` and `sirix.cache.recordPageFragment` are
-optional maximum caps: set one to keep its cache below a size whatever the others need. Setting
-`sirix.cache.recordPage` also caps the HOT caches, at a quarter of it. The
+the allocator refuses a request, the caches evict unguarded pages, each in proportion to the frame
+memory it holds and by its own clock. They evict only what the request is short of, rounded up to
+2 MiB, so a cache is never emptied by a quarter because another one grew. No frame cache can be
+capped on its own: `sirix.allocator.maxSize` sizes the one budget. `sirix.cache.recordPage` and
+`sirix.cache.recordPageFragment`, which sized these caches in earlier versions, are removed, and
+startup fails when one of them is set. The
 [memory-pool specification](../spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)
 owns these rules.
 
@@ -185,11 +185,10 @@ takes precedence over the constructor estimate. The default remains 50,000 entri
 explicit entry count fails rather than silently restoring the default. Estimates that would exceed
 2,147,483,647 entries also fail; use the explicit entry cap instead.
 
-To cap a record cache, set a byte count; metadata takes entry counts:
+The frame caches take their size from the allocator allowance; metadata takes entry counts:
 
 ```
--Dsirix.cache.recordPage=8589934592   # 8 GB
--Dsirix.cache.recordPageFragment=3221225472   # 3 GB
+-Dsirix.allocator.maxSize=16G
 -Dsirix.cache.page.max.entries=50000
 ```
 
@@ -497,7 +496,7 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 | `unsupported format version` on resource open | check the [format baseline](../spec/FMT-disk-format.md#fmt-401--10-format-baseline) for the version named in the error. |
 | `OutOfMemoryError: Direct buffer memory` | raise `-XX:MaxDirectMemorySize` (§ 3). |
 | `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR cap the record-page cache (§ 4). |
-| Page cache hit rate < 50 % | compare the working set with the frame budget (§ 4); raise `sirix.allocator.maxSize`, and raise or remove a `sirix.cache.recordPage` cap if one is set. |
+| Page cache hit rate < 50 % | compare the working set with the frame budget (§ 4); raise `sirix.allocator.maxSize`. |
 | Long GC pauses | confirm ZGC is engaged (`-Xlog:gc*=info`); avoid G1 on heaps > 8 GB. |
 | Slow LZ77 decompression | confirm `libsirix_lz77.so` extracted (look for `SirixLZ77NativeDecoder loaded` at INFO). |
 | `No read-write transaction available` (5s timeout) | another writer is open on this resource session — close it first (§ 10.1). |

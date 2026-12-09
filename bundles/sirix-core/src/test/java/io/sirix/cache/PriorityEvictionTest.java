@@ -3,7 +3,6 @@
  */
 package io.sirix.cache;
 
-import io.sirix.access.Databases;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
@@ -501,9 +500,9 @@ final class PriorityEvictionTest {
   }
 
   @Test
-  @DisplayName("MEM-202: a cache under its cap is not shed by a quarter of what it holds")
-  void aCacheUnderItsCapIsNotShedByAQuarter() {
-    openManager(Map.of(Databases.PROP_RECORD_PAGE_CACHE, Long.toString(FrameBudgetOracle.frameCommitLimit(allocator))));
+  @DisplayName("MEM-202: a cache is not shed by a quarter of what it holds")
+  void aCacheIsNotShedByAQuarter() {
+    openManager(Map.of());
     final ShardedPageCache<CacheablePage> pages = MemCacheSeam.recordPages(manager);
     final List<Entry> entries = fill(pages, 320);
     final long held = pages.getCurrentWeightBytes();

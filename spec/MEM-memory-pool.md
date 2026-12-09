@@ -7,7 +7,8 @@ conformance. Step 1 (MEM-101 to MEM-109, MEM-401, MEM-402) is implemented and `p
 acceptance tests in [the cache test package](../bundles/sirix-core/src/test/java/io/sirix/cache) are
 enabled and pass, and the status stays below `enforced` until the trace tooling of CONV-104 records a
 default-lane result. Step 2's MEM-201 and MEM-202 are implemented and `partial` on the same terms;
-MEM-203, the step's acceptance, stays `proposed` until its CONV-302 comparison is recorded. Step 3
+MEM-203, the step's acceptance, is recorded with one verdict that the maintainer accepted on
+2026-12-09; its note says which and why. Step 3
 (MEM-301, MEM-302) is implemented and `partial` on the same terms.
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their step
 enablement and forced-execution option; test-source presence alone establishes no conformance.
@@ -18,9 +19,10 @@ How memory freed in one place becomes usable in another without a restart: page 
 budget back on demand across size classes (step 1), the buffer-manager caches share one frame
 budget with proportional eviction (step 2), and the compact-image pool is charged as a reservation of
 that budget (step 3). The design follows Umbra (one pool, `MADV_DONTNEED` on eviction), vmcache
-(batched release, optimistic readers detect release by version) and CedarDB (one budget, per-part
-caps only as optional overrides), adapted so that same-class reuse keeps its current zero-syscall
-path. Decisions Q1–Q5 of 2026-11-25 are binding here.
+(batched release, optimistic readers detect release by version), LeanStore (one replacement policy
+over the whole pool) and CedarDB (one budget), adapted so that same-class reuse keeps its current
+zero-syscall path. Decisions Q1–Q5 of 2026-11-25 are binding here, except that the optional per-cache
+caps of Q3 are gone since the maintainer's direction of 2026-12-09 (MEM-201).
 
 **Terms.** *B*: the effective allocator budget (`sirix.allocator.maxSize` / persisted
 `maxSegmentAllocationSize`, clamped by `MemorySegmentAllocator.clampToPhysicalHeadroom`).
@@ -211,21 +213,36 @@ admitted bytes, preserving MEM-101.
 
 ## Requirements — step 2: one frame budget in the buffer manager
 
-### MEM-201 — One frame budget, optional caps
+### MEM-201 — One frame budget, no per-cache caps
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) shared-budget constructors and `FrameCacheCaps`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`; [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictIfOverBudget`
-- **Verified by:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): with no cap properties set, the record-page cache alone can hold frames up to *L_f*, then the HOT leaf cache alone; MEM-109 verifies every class's address-space capacity for that promise. With `sirix.cache.recordPage` set, the record-page cache never holds more than that cap. `MemoryConfigurationTest`: the caps apply only when set. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds, a record-page cap sizes the HOT caches as an explicit record-page weight does, and a cap that is not a positive byte count fails configuration. `ShardedPageCacheClockEvictionTest`: a cap is a maximum after every put, also when a concurrent put finds an eviction running. The existing cache-budget tests that encoded the 1/2, 3/16 and 1/8 shares are updated to the cap semantics, not deleted: `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest`, `CacheSizeMetricsIntegrationTest`.
+- **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) shared-budget constructors, `refuseRemovedCaps` and `FrameCacheCaps`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`; [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictIfOverBudget`
+- **Verified by:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): each of the four frame caches alone can hold frames up to *L_f* and reports no maximum; MEM-109 verifies every class's address-space capacity for that promise; `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set to any value, fail initialization with a message that names the property and `sirix.allocator.maxSize`. `MemoryConfigurationTest`: the two properties are no configuration any more. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds; the test seam caps a cache as an explicit weight does, and the verification manager keeps its caps. `ShardedPageCacheClockEvictionTest`: where a cap remains it is a maximum after every put, also when a concurrent put finds an eviction running. `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest` and `CacheSizeMetricsIntegrationTest` cover the test seam's caps and the gauges of a cache without one.
 - **Evidence class:** doc-only
-- **Gap/note:** Until step 2: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16. The heap-only HOT caches are still sized from that former record-page share, half of *B*, while no record-page cap is set. A cache without a cap reports a maximum of 0, also through its `_max_bytes` gauge.
+- **Gap/note:** Until step 2: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16. Between the first step-2 candidate and 2026-12-09 the two properties were optional caps; the maintainer removed them, following LeanStore and Umbra, which run one replacement policy over the whole pool. The heap-only HOT caches are still sized from the former record-page share, half of *B*. A cache without a cap reports a maximum of 0, also through its `_max_bytes` gauge.
 
 The frame-holding caches (record pages, record fragments, HOT leaves, the native half of the HOT
-fragment cache) MUST have no default weight cap; their joint frame use MUST be bounded only by *L_f*,
-and every size class MUST have address-space capacity for *L_f* as required by MEM-109.
-`sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set, MUST act as maximum caps for
-their cache. The HOT leaf and native HOT fragment caps MUST be derived from `sirix.cache.recordPage`
-as today when, and only when, it is set. Heap-only caches (page, revision root, HOT mini pages, projection blobs, compact HOT
-images) keep their current bounds.
+fragment cache) MUST have no weight cap, default or configured. Their joint frame use MUST be bounded
+only by *L_f*, each of them alone MUST be able to hold frames up to *L_f*, and only MEM-202 decides
+which of them gives frames back. Every size class MUST have address-space capacity for *L_f* as
+required by MEM-109. `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, the caps of
+earlier versions, MUST fail initialization explicitly as removed when set, with a message that names
+the property and `sirix.allocator.maxSize`: a cap that is set and silently ignored would let an
+operator believe a cache is bounded.
+
+Three limits remain. None is a cap an operator can put on a frame cache:
+
+- **Heap-only caches** (page, revision root, names, path summary, HOT mini pages, projection blobs,
+  compact HOT images, HOT lookups, verdicts, dictionary records) hold no allocator frame, so no frame
+  relief can shrink them. They keep their bounds: entry counts and the `HeapCacheBudget` pools. The
+  heap-only HOT caches stay sized from a quarter of *B*/2.
+- **The verification buffer manager** of a backup check (`BufferManagerImpl.forVerification`) is
+  private to one check and is not the allocator's pressure listener, so the pool cannot ask it for
+  frames. Its frame caches keep a fixed cap of 1 MiB each.
+- **Test seams.** The allocator budget of a process is fixed by its first initialization, so a test
+  that needs eviction in a shared process cannot shrink the pool. The explicit-weight constructor of
+  `BufferManagerImpl` and `Databases.reinitializeBufferManagerForTesting` MAY cap a frame cache for
+  that; they are test seams and MUST NOT be reachable from configuration.
 
 ### MEM-202 — Proportional eviction up to the shortfall
 
@@ -241,7 +258,8 @@ class for frame requests, and MUST evict only unguarded entries.
 For a byte shortfall, all classes are eligible and no frame cache has priority over another: the
 clock of each frame cache (record pages, HOT leaves, record fragments, native HOT fragments) MUST
 advance in proportion to the frame bytes that cache holds. The frame bytes of a cache are the native
-memory its entries retain; heap that a HOT leaf retains counts towards a cap (MEM-201) and not here.
+memory its entries retain; heap that a HOT leaf retains is part of its cache weight, which only the
+caps that MEM-201 leaves look at, and does not count here.
 In 1.0 the proportion holds for the bytes evicted: each cache's evicted frame bytes MUST stay within
 one entry of its proportional share of the bytes evicted, within one relief call and over a sequence
 of them. A remainder is carried per cache for that, so a cache whose share of one call is below one
@@ -264,11 +282,11 @@ holds unchanged.
 
 ### MEM-203 — Step-2 acceptance or fallback
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** —
 - **Verified by:** CONV-302 comparison (JVM and native image) on SH1, JSONBench and ClickBench subsets.
 - **Evidence class:** doc-only
-- **Gap/note:** Decision Q3. A first comparison on 2026-12-08 (eight runs: SH1 queries and load, JSONBench and ClickBench subsets, JVM and native image) ended with one `regression`: the SH1 load on the JVM, median commit time +5.23% against a threshold of 3.44%. The query runs had no regression. Its cause was the strict eviction priority MEM-202 then had; the rule was changed and the comparison is repeated in full on the changed candidate. This requirement stays `proposed` until that comparison is recorded.
+- **Gap/note:** Decision Q3. Two comparisons were run, eight runs each: SH1 queries and load, JSONBench and ClickBench subsets, JVM and native image. The first, on 2026-12-08, ended with one `regression`: the SH1 load on the JVM, median commit time +5.23% against a threshold of 3.44%. Part of it was the strict eviction priority MEM-202 then had, which made the large late commits of the load up to 37% slower; the rule was changed. The second, on 2026-12-09 on the changed candidate, no longer shows that growth (load time +0.28% on the JVM and +0.19% on the native image, both `unchanged`) and again ended with one `regression`, on the same figure: +6.46% against a threshold of 3.69%. Its other seven runs had none; JSONBench on the native image was not judged in either comparison, all its thresholds being above the floor. **2026-12-09, maintainer's decision: this verdict is accepted as explained, and step 2 lands.** The cause: with the frame caches sharing one budget, the apply of a small publication is about 13 ms faster, so its commit starts earlier, and its data-file sync then runs into the sync of the background derived-index maintainer in about 80% of those commits instead of 30 to 50%. A sync that collides takes 7 to 8 ms instead of 1 to 2 ms. The commit's own CPU time is unchanged, apply plus commit of such a publication is 5 ms shorter, and a candidate whose commit was started 14 ms later had the baseline's commit times. The collision is removed in a change of its own. The caps that MEM-201 removed afterwards were unset in the measured candidate, so its defaults are the measured ones.
 
 Step 2 MUST land only with no `regression` verdict under CONV-302 (4% floor) on those suites. If it
 fails, 1.0 ships step 1 with today's fixed shares; no runtime toggle between the two is required.
@@ -307,14 +325,15 @@ Mapped pool slabs MUST stay reserved until shutdown; MEM-103 MUST NOT take budge
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) `SEGMENT_ALLOCATION_SIZE_PROPERTY`; `Databases`
-- **Verified by:** `MemoryConfigurationTest`: no new public property exists; the caps of MEM-201 apply only when set; the reserves keep their values for budgets of 256 MiB, 16 GiB and 64 GiB.
+- **Verified by:** `MemoryConfigurationTest`: no new public property exists; the removed caps of MEM-201 are refused when set; the reserves keep their values for budgets of 256 MiB, 16 GiB and 64 GiB.
 - **Evidence class:** doc-only
 - **Gap/note:** Decision Q4.
 
 The one budget setting stays `sirix.allocator.maxSize` / `maxSegmentAllocationSize` (CONF-103; the
 first initialization wins). The execution floor (*B*/8), oversized headroom (*B*/16, at most 1 GiB),
-scratch reserve and slab-recycle bound MUST keep their current values and properties. The only
-optional caps are those of MEM-201. There MUST be no property that restores permanent frames; a
+scratch reserve and slab-recycle bound MUST keep their current values and properties. The frame
+caches have no cap property (MEM-201): `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`
+are removed and refused when set. There MUST be no property that restores permanent frames; a
 faulty step is reverted instead. The worst-case switch of MEM-104 MUST be a test seam, not a
 configuration property.
 
@@ -359,3 +378,7 @@ lease (MEM-301); compact share stays the heap-derived `HOT_IMAGES` ceiling, rese
 capacity per class and class-specific slot relief (MEM-103, 108, 109, 201, 202). One open question
 remains: whether item (1) of MEM-106's Verified by mapping keeps its exact footprint bound or
 takes the same allowance as item (5); see that requirement's Gap/note.
+
+On 2026-12-09 the maintainer removed the optional caps of that review ("HOT caps derived only from a
+set `sirix.cache.recordPage`"): the frame caches have no cap at all, as LeanStore and Umbra run one
+replacement policy over the whole pool (MEM-201, MEM-401).
