@@ -637,6 +637,13 @@ public final class PostgresBulkBench {
         ? args[4]
         : null;
 
+    // Size the process allocator before the store opens the database. A database persists the
+    // allowance it was created with, and opening one initializes the allocator from that persisted
+    // request, so a launcher's -Dsirix.allocator.maxSize would never be read here. The first
+    // initialization wins: this one takes the launcher's allowance, the figure a memory regime of
+    // docs/bench/run-postgres-bulk.sh sets.
+    Databases.getGlobalBufferManager();
+
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(location).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = chainFor(store)) {

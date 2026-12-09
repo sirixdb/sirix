@@ -305,6 +305,21 @@ final class ShardedPageCacheClockEvictionTest {
   }
 
   @Test
+  @DisplayName("MEM-202: byte relief counts every entry it evicts, in a cache with no cap")
+  void byteReliefCountsEveryEvictedEntry() {
+    final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(NO_CAP);
+    final ClockPage[] pages = fill(cache, 16);
+    cool(pages);
+    final long countedBefore = ShardedPageCache.getCacheEvictions();
+
+    assertEquals(3 * PAGE_BYTES, cache.evictBytesUnderPressure(2 * PAGE_BYTES + 1));
+
+    assertEquals(3, closed(pages));
+    assertEquals(countedBefore + 3L, ShardedPageCache.getCacheEvictions(),
+        "relief is the only reclamation of a cache without a cap, so it is what the counter has to show");
+  }
+
+  @Test
   @DisplayName("MEM-201: a cap is a maximum after every put, and a put evicts no more than its excess")
   void aCapIsAMaximum() {
     final long cap = 64 * PAGE_BYTES;

@@ -55,6 +55,10 @@ PGUSER_OS="${PGUSER_OS:-postgres}"
 # of their own, so the allowance is the one setting, and it bounds every off-heap byte of that JVM
 # and not only the caches: 13/16 of it is the single frame budget they share.
 #
+# The allowance below holds although the store was created with the default one: a database
+# persists the allowance it was created with, so the query command sizes the process allocator from
+# this property before it opens the store, and the first initialization wins.
+#
 # The regime A figures in COMPARISON_POSTGRES_BULK.md were measured with the per-cache caps that are
 # now removed (record pages 1 GB, fragments 384 MB) and are not re-measured.
 #

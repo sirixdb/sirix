@@ -12,6 +12,10 @@ section: Changed
   clock-sweeper thread, which had nothing left to defend, so a database starts four fewer of them and
   `sirix.clockSweeper.highWaterPercent` reaches only the caches that keep a cap.
   No frame cache can be capped on its own any more: `sirix.allocator.maxSize` sizes the one budget.
+  That property is the allowance of a database the process creates, and is persisted with it, and the
+  allowance of a process that initializes the allocator before opening a database; a process whose
+  first allocator use is opening an existing database keeps that database's persisted allowance, and
+  setting the property does not change it.
   **`sirix.cache.recordPage` and `sirix.cache.recordPageFragment` are removed, and startup fails
   when one of them is set**; remove them from launch scripts. The `sirix_*_cache_max_bytes` gauges
   of these caches report `0`, and so does the startup log's line of frame cache caps

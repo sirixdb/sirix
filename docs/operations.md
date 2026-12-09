@@ -146,7 +146,8 @@ memory it holds and by its own clock. They evict only what the request is short 
 reclamation: a cache without a cap has nothing for a background sweep to defend, so it gets no
 clock-sweeper thread, and `sirix.clockSweeper.highWaterPercent` reaches only the caches that keep
 one — the compact HOT images and the resolved-slot mini pages, both bounded by retained heap. No
-frame cache can be capped on its own: `sirix.allocator.maxSize` sizes the one budget.
+frame cache can be capped on its own: `sirix.allocator.maxSize` sizes the one budget, where that
+property applies (below).
 `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, which sized these caches in earlier
 versions, are removed, and startup fails when one of them is set. The
 [memory-pool specification](../spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)
@@ -172,6 +173,13 @@ overflowing caps fail with the property name and value. The first allocator init
 its allowance (subject to physical headroom); later persisted database requests cannot resize it,
 and a mismatching request is logged with the effective allowance. Cache properties are read at
 manager construction, so set them before any database or global cache access.
+
+Where the property applies: it is the allowance of a database the process creates, and it is
+persisted with that database; and it is the allowance of a process that initializes the allocator
+before opening a database. A process whose first allocator use is opening an existing database gets
+that database's persisted allowance, and setting the property does not change it. To read an
+existing store under a different allowance, size the allocator before the store is opened — any
+global cache access does it, `Databases.getGlobalBufferManager()` among them.
 
 Recycled page frames can fund allocations in other size classes when the allocator would
 otherwise refuse a reservation. Same-class reuse stays resident without an OS round trip. The

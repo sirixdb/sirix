@@ -444,7 +444,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   /**
    * Remove the cache's ownership and recorded charge after an eviction selected {@code page} under
-   * {@code reference}'s map-compute lock.
+   * {@code reference}'s map-compute lock, and count the eviction.
    *
    * <p>
    * A guard can arrive after the caller's guard-count check. {@link CacheablePage#retire()} then
@@ -469,6 +469,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         unchargeWeight(reference, failures);
       }
     }
+    CACHE_EVICTIONS.increment();
   }
 
   /**
@@ -631,7 +632,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   Throwable onEvicted(PageReference ref, CacheablePage page) {
     final RetirementFailures failures = new RetirementFailures();
     retireAndUnchargeEvictedPage(ref, page, failures);
-    CACHE_EVICTIONS.increment();
     return failures.first;
   }
 

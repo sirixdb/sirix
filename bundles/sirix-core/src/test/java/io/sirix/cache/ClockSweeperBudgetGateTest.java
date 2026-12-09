@@ -119,6 +119,24 @@ class ClockSweeperBudgetGateTest {
   }
 
   @Test
+  @DisplayName("MEM-201: a sweep of a capped cache counts each page it evicts once")
+  void aSweepCountsEachEvictedPageOnce() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(PAGE_COUNT * PAGE_BYTES);
+    final PageReference probe = keyFor(0);
+    final ShardedPageCache.Shard<FakePage> shard = cache.getShard(probe);
+    final ClockSweeper sweeper = globalSweeperFor(cache, probe);
+
+    fillUnguardedAndCold(cache, shard);
+    final long countedBefore = ShardedPageCache.getCacheEvictions();
+
+    sweeper.sweep();
+
+    assertTrue(sweeper.getPagesEvicted() > 0, "a cache at its cap must reclaim");
+    assertEquals(sweeper.getPagesEvicted(), ShardedPageCache.getCacheEvictions() - countedBefore,
+        "the cache counts the pages a sweep evicted, each of them once");
+  }
+
+  @Test
   @DisplayName("guarded pages survive a sweep even under pressure")
   void guardedPagesAreNeverEvicted() {
     final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(PAGE_COUNT * PAGE_BYTES);
