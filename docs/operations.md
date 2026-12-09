@@ -153,6 +153,17 @@ versions, are removed, and startup fails when one of them is set. The
 [memory-pool specification](../spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)
 owns these rules.
 
+A cached complete HOT leaf keeps Java heap beside its 64 KiB frame, and that heap is not part of the
+frame budget. `HOTLeafPage` estimates it as 4 KiB for the leaf itself, 128 bytes more while it keeps
+a packed body, a little more for its prefix and partial-key arrays, and 144 bytes per side
+reference: about 6.4 % of the frame for a leaf without side references, and about 13.5 % for one
+with 32 of them. It grows with the number of leaves the cache holds, and proportional relief neither
+counts nor frees it — only evicting the leaf does. At the default allowance the 13 GiB frame budget
+admits about 212,992 leaves of that size, so an index-heavy workload that fills it with complete
+leaves retains roughly 0.8 GiB of heap, and about 1.8 GiB if those leaves average 32 side references
+each. Size `-Xmx` for that: the leaf cache has no bound of its own, and the allocator allowance is
+the only setting over it, where that property applies (below).
+
 The budget is not the caches' alone. Transient buffers (reads, serialization, commits, imports) and the
 working memory of grouped scans (their group tables) are borrowed from the same allocator and counted by the
 same budget; the `sirix_allocator_scratch_*` metrics report them. The compact-image pool behind native
@@ -504,7 +515,7 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 | `IllegalAccessError` on startup | mandatory JVM flags (§ 2). |
 | `unsupported format version` on resource open | check the [format baseline](../spec/FMT-disk-format.md#fmt-401--10-format-baseline) for the version named in the error. |
 | `OutOfMemoryError: Direct buffer memory` | raise `-XX:MaxDirectMemorySize` (§ 3). |
-| `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR lower the retained heap-cache envelope ([derived caches](DERIVED_QUERY_CACHES.md)); the frame caches hold off-heap frames and cannot be capped (§ 4). |
+| `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR lower the retained heap-cache envelope ([derived caches](DERIVED_QUERY_CACHES.md)); on index-heavy workloads also the heap that cached complete HOT leaves keep beside their frames, which grows with the frame budget and has `sirix.allocator.maxSize` as its only lever (§ 4). |
 | Page cache hit rate < 50 % | compare the working set with the frame budget (§ 4); raise `sirix.allocator.maxSize`. |
 | Long GC pauses | confirm ZGC is engaged (`-Xlog:gc*=info`); avoid G1 on heaps > 8 GB. |
 | Slow LZ77 decompression | confirm `libsirix_lz77.so` extracted (look for `SirixLZ77NativeDecoder loaded` at INFO). |

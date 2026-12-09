@@ -68,6 +68,12 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Record in [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) what bounds the
+  heap a cached complete HOT leaf retains beside its frame: only the frame budget, through the
+  leaves it admits, and relief neither counts nor frees it except by evicting the leaf. No behaviour
+  changes; the Gap/note carries it as an open point of 2026-12-09.
+
 - Amend [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): a cache's
   evicted frame bytes stay within **two** entries of its proportional share, not one, and within one
   entry only where two caches hold frames. The proportional rule itself is unchanged; the one-entry

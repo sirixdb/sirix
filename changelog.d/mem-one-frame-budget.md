@@ -11,6 +11,9 @@ section: Changed
   That relief is now their only reclamation: a cache without a cap no longer gets a background
   clock-sweeper thread, which had nothing left to defend, so a database starts four fewer of them and
   `sirix.clockSweeper.highWaterPercent` reaches only the caches that keep a cap.
+  A cached complete HOT leaf keeps about 4 KiB of Java heap beside its 64 KiB frame, and 144 bytes
+  more per side reference; with no cap of its own that heap grows with the leaves the frame budget
+  admits — roughly 0.8 GiB at the default allowance — so size `-Xmx` for an index-heavy workload.
   No frame cache can be capped on its own any more: `sirix.allocator.maxSize` sizes the one budget.
   That property is the allowance of a database the process creates, and is persisted with it, and the
   allowance of a process that initializes the allocator before opening a database; a process whose

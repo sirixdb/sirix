@@ -219,7 +219,7 @@ admitted bytes, preserving MEM-101.
 - **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) shared-budget constructors, `refuseRemovedCaps` and `FrameCacheCaps`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`; [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictIfOverBudget`
 - **Verified by:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): each of the four frame caches alone can hold frames up to *L_f* and reports no maximum; MEM-109 verifies every class's address-space capacity for that promise; `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set to any value, fail initialization with a message that names the property and `sirix.allocator.maxSize`. `MemoryConfigurationTest`: the two properties are no configuration any more. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds; the test seam caps a cache as an explicit weight does; the verification manager keeps its caps and is no pressure listener; and a manager whose sweepers are started gets one for each capped cache and none for an uncapped one. `ShardedPageCacheClockEvictionTest`: where a cap remains it is a maximum after every put, also when a concurrent put finds an eviction running. `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest` and `CacheSizeMetricsIntegrationTest` cover the test seam's caps and the gauges of a cache without one.
 - **Evidence class:** doc-only
-- **Gap/note:** Until step 2: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16. Between the first step-2 candidate and 2026-12-09 the two properties were optional caps; the maintainer removed them, following LeanStore and Umbra, which run one replacement policy over the whole pool. The heap-only HOT caches are still sized from the former record-page share, half of *B*. A cache without a cap reports a maximum of 0, also through its `_max_bytes` gauge.
+- **Gap/note:** Until step 2: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16. Between the first step-2 candidate and 2026-12-09 the two properties were optional caps; the maintainer removed them, following LeanStore and Umbra, which run one replacement policy over the whole pool. The heap-only HOT caches are still sized from the former record-page share, half of *B*. A cache without a cap reports a maximum of 0, also through its `_max_bytes` gauge. Open since 2026-12-09: removing the HOT cap left the heap that cached complete leaves retain with no bound of its own. `HOTLeafPage.estimatedRetainedHeapBytes` charges 4 KiB per leaf, 128 B more for a packed body and 144 B per side reference, so the 212,992 leaves a 13 GiB frame budget admits retain roughly 0.8 GiB of heap, and about 1.8 GiB at 32 side references each. Whether that heap gets a bound of its own, heap-derived as the heap-only caches have, is undecided; today the allocator allowance is the only setting over it.
 
 The frame-holding caches (record pages, record fragments, HOT leaves, the native half of the HOT
 fragment cache) MUST have no weight cap, default or configured. Their joint frame use MUST be bounded
@@ -237,6 +237,11 @@ them. Of the manager `Databases` starts sweepers for, every cache that keeps a c
 sweeper. The verification buffer manager and a manager built through the explicit-weight constructor
 are started with none: for them a cap MUST hold where the cache itself enforces it, after every put
 and every load.
+
+The heap a cached complete HOT leaf retains beside its frame has no bound of its own in a database's
+buffer manager: it is bounded only by *L_f*, through the number of leaves the frame budget admits,
+and the relief of MEM-202 neither counts nor frees it except by evicting the leaf. The same holds
+for the native half of the HOT fragment cache as far as its entries retain heap.
 
 Three limits remain. None is a cap an operator can put on a frame cache:
 
@@ -267,7 +272,9 @@ For a byte shortfall, all classes are eligible and no frame cache has priority o
 clock of each frame cache (record pages, HOT leaves, record fragments, native HOT fragments) MUST
 advance in proportion to the frame bytes that cache holds. The frame bytes of a cache are the native
 memory its entries retain; heap that a HOT leaf retains is part of its cache weight, which only the
-caps that MEM-201 leaves look at, and does not count here.
+caps that MEM-201 leaves look at, and does not count here. A database's buffer manager keeps none of
+those caps on a frame cache, so that heap is bounded only by the frame budget, through the leaves it
+admits (MEM-201).
 In 1.0 the proportion holds for the bytes evicted: each cache's evicted frame bytes MUST stay within
 two entries of its proportional share of the bytes evicted, within one relief call and over a
 sequence of them; where only two caches hold frames, within one entry of it. A remainder is carried
