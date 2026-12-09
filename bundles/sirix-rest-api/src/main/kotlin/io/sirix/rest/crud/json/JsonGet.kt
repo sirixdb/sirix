@@ -9,6 +9,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.sirix.query.SirixCompileChain
 import io.sirix.query.function.sdb.explain.QueryPlanSerializer
@@ -42,7 +43,8 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         queryCtx: SirixQueryContext,
         endResultSeqIndex: Long?,
         manager: JsonResourceSession?,
-        revisionNumber: IntArray?
+        revisionNumber: IntArray?,
+        snapshot: QuerySnapshot?
     ): Buffer {
         val stringBuilder = (out as OutputWrapper.StringBuilderWrapper).sb
 
@@ -57,20 +59,25 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
         var permissionCheckingQuery: PermissionCheckingQuery? = null
 
-        createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
+        createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore, snapshot)
             .use { sirixCompileChain ->
             if (startResultSeqIndex == null) {
                 val serializer = JsonDBSerializer(stringBuilder, false)
-                permissionCheckingQuery = PermissionCheckingQuery(
+                val unpagedQuery = PermissionCheckingQuery(
                     sirixCompileChain,
                     query,
                     keycloak,
                     routingContext.get("user")!!,
                     authz
                 )
-                permissionCheckingQuery.prettyPrint().serialize(queryCtx, serializer)
+                permissionCheckingQuery = unpagedQuery
+                // A snapshot pins an evaluation to old revisions: an updating query is refused (REST-404).
+                if (snapshot != null) {
+                    unpagedQuery.inResultWindow()
+                }
+                unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
             } else {
-                QuerySerializer.serializePaginated(
+                val more = QuerySerializer.serializePaginated(
                     sirixCompileChain,
                     query,
                     queryCtx,
@@ -81,6 +88,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     routingContext.get("user")!!,
                     JsonDBSerializer(stringBuilder, true)
                 ) { serializer, startItem -> serializer.serialize(startItem) }
+                routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
             }
         }
 
@@ -148,7 +156,8 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         manager: JsonResourceSession?,
         revisionNumber: IntArray?,
         xmlDBStore: XmlSessionDBStore,
-        jsonDBStore: JsonSessionDBStore
+        jsonDBStore: JsonSessionDBStore,
+        snapshot: QuerySnapshot?
     ): SirixCompileChain {
         if (manager != null && revisionNumber != null && revisionNumber.isNotEmpty()) {
             try {
@@ -163,11 +172,14 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                 val resourceName = routingContext.pathParam("resource")
                 if (databaseName != null && resourceName != null) {
                     val revision = revisionNumber[0]
-                    // jn:doc always opens the MOST RECENT revision — when the request pins
-                    // an older one, only pure context-item queries may be served.
-                    val latest = revision == manager.mostRecentRevisionNumber
+                    // jn:doc opens the MOST RECENT revision, or the one a snapshot pins
+                    // (REST-403) — when the context is another one, only pure context-item
+                    // queries may be served.
+                    val docRevision =
+                        snapshot?.revisionFor(databaseName, resourceName, manager) ?: manager.mostRecentRevisionNumber
+                    val contextIsDocRevision = revision == docRevision
                     if (revision >= 1 && VectorizedServingGate.targetsOnlyResource(
-                            query, databaseName, resourceName, requireContextItemOnly = !latest
+                            query, databaseName, resourceName, requireContextItemOnly = !contextIsDocRevision
                         )
                     ) {
                         return SirixCompileChain.createWithNodeAndJsonStore(

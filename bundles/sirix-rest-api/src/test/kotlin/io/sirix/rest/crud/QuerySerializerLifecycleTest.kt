@@ -69,8 +69,8 @@ class QuerySerializerLifecycleTest {
     }
 
     @ParameterizedTest
-    @CsvSource("0,0", "2,3", "4,4")
-    fun boundedWindowSkipsThePrefixAndIncludesItsEnd(start: Int, end: Int) {
+    @CsvSource("0,0,true", "2,3,true", "4,4,false")
+    fun boundedWindowSkipsThePrefixAndIncludesItsEnd(start: Int, end: Int, more: Boolean) {
         val iterator = Mockito.mock(Iter::class.java)
         val next = AtomicInteger()
         Mockito.`when`(iterator.next()).thenAnswer {
@@ -78,9 +78,12 @@ class QuerySerializerLifecycleTest {
             if (index < 5) Int32(index) else null
         }
         val items = ArrayList<Item?>()
-        paginate(iterator, Mockito.mock(Serializer::class.java), start.toLong(), end.toLong()) { _, item -> items.add(item) }
+        val continues =
+            paginate(iterator, Mockito.mock(Serializer::class.java), start.toLong(), end.toLong()) { _, item -> items.add(item) }
+        assertEquals(more, continues)
         assertEquals((start..end).map { Int32(it) }, items)
-        assertEquals(end + 1, next.get())
+        // REST-401: the window and at most one item after it, for the continuation signal.
+        assertEquals(end + 2, next.get())
         Mockito.verify(iterator).close()
     }
 
@@ -181,7 +184,7 @@ class QuerySerializerLifecycleTest {
         start: Long,
         end: Long?,
         serialize: (Serializer, Item?) -> Unit
-    ) {
+    ): Boolean {
         val sequence = Mockito.mock(Sequence::class.java)
         Mockito.`when`(sequence.iterate()).thenReturn(iterator)
         val body = Mockito.mock(Expr::class.java)
@@ -190,7 +193,7 @@ class QuerySerializerLifecycleTest {
         Mockito.`when`(module.body).thenReturn(body)
         val chain = Mockito.mock(SirixCompileChain::class.java)
         Mockito.`when`(chain.compile("test")).thenReturn(module)
-        QuerySerializer.serializePaginated(chain, "test", Mockito.mock(SirixQueryContext::class.java), start, end,
+        return QuerySerializer.serializePaginated(chain, "test", Mockito.mock(SirixQueryContext::class.java), start, end,
             Mockito.mock(OAuth2Auth::class.java), Mockito.mock(AuthorizationProvider::class.java),
             User.fromName("reader"), serializer, serialize)
     }

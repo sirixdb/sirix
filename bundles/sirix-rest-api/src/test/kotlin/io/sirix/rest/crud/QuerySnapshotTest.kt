@@ -1,0 +1,222 @@
+package io.sirix.rest.crud
+
+import io.sirix.access.ResourceConfiguration
+import io.sirix.api.ResourceSession
+import io.sirix.exception.SirixRevisionPrunedException
+import io.vertx.core.MultiMap
+import io.vertx.core.json.JsonObject
+import io.vertx.ext.web.RoutingContext
+import io.vertx.ext.web.handler.HttpException
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.mockito.Mockito
+import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.util.Base64
+
+/**
+ * REST-402 / REST-403 (spec/REST-api.md): the snapshot token and the revision an implicit selection
+ * reads under it, against a session whose head and history are stated by the test.
+ */
+@Tag("offline")
+class QuerySnapshotTest {
+
+    private val began: Instant = Instant.parse("2026-12-09T16:30:45.123456Z")
+
+    // REST-403: resolution ----------------------------------------------------------------------
+
+    /** Without a token an implicit selection reads the head and the token records it. */
+    @Test
+    fun aNewSnapshotReadsTheHeadAndRecordsIt() {
+        val snapshot = QuerySnapshot.begin(began)
+        assertEquals(7, snapshot.revisionFor("db", "res", session(head = 7, incarnation = 42L, atInstant = 3)))
+        assertTrue(snapshot.records("db", "res"))
+        assertTrue(snapshot.recordsDatabase("db"))
+        assertFalse(snapshot.records("db", "other"))
+        assertFalse(snapshot.recordsDatabase("other"))
+        // The recorded revision holds after the head moved.
+        val continued = QuerySnapshot.decode(snapshot.encode())
+        assertEquals(7, continued.revisionFor("db", "res", session(head = 9, incarnation = 42L, atInstant = 9)))
+    }
+
+    /** A continued snapshot reads an unrecorded resource at the snapshot instant, then keeps that revision. */
+    @Test
+    fun aContinuedSnapshotReadsAnUnrecordedResourceAtItsInstant() {
+        val continued = QuerySnapshot.decode(QuerySnapshot.begin(began).encode())
+        val other = session(head = 5, incarnation = 1L, atInstant = 2)
+        assertEquals(2, continued.revisionFor("db", "other", other))
+        Mockito.verify(other).getRevisionNumber(began, 5)
+        assertTrue(continued.records("db", "other"))
+        val later = QuerySnapshot.decode(continued.encode())
+        assertEquals(2, later.revisionFor("db", "other", session(head = 8, incarnation = 1L, atInstant = 6)))
+    }
+
+    @Test
+    fun aReplacedResourceIsGone() {
+        val token = QuerySnapshot.begin(began).also { it.revisionFor("db", "res", session(3, 42L, 3)) }.encode()
+        val failure = assertThrows(HttpException::class.java) {
+            QuerySnapshot.decode(token).revisionFor("db", "res", session(head = 3, incarnation = 43L, atInstant = 3))
+        }
+        assertEquals(410, failure.statusCode)
+    }
+
+    @Test
+    fun aRecordedRevisionBeyondTheHeadIsRefused() {
+        val token = QuerySnapshot.begin(began).also { it.revisionFor("db", "res", session(4, 42L, 4)) }.encode()
+        val snapshot = QuerySnapshot.decode(token)
+        assertEquals(4, snapshot.revisionFor("db", "res", session(head = 4, incarnation = 42L, atInstant = 4)))
+        val failure = assertThrows(HttpException::class.java) {
+            snapshot.revisionFor("db", "res", session(head = 3, incarnation = 42L, atInstant = 3))
+        }
+        assertEquals(400, failure.statusCode)
+    }
+
+    @Test
+    fun aPrunedPinnedRevisionIsGone() {
+        val pruned = SirixRevisionPrunedException(2, began)
+        val failure = assertThrows(HttpException::class.java) {
+            QuerySnapshot.openPinned<Unit> { throw IllegalStateException("wrapped", pruned) }
+        }
+        assertEquals(410, failure.statusCode)
+        assertSame(pruned, failure.cause?.cause)
+        val other = IllegalStateException("other")
+        assertSame(other, assertThrows(IllegalStateException::class.java) { QuerySnapshot.openPinned<Unit> { throw other } })
+        assertEquals(5, QuerySnapshot.openPinned { 5 })
+    }
+
+    // REST-402: the token ------------------------------------------------------------------------
+
+    /** The token is a function of its content: no new pin, the identical token. */
+    @Test
+    fun aTokenWithoutNewPinsIsReturnedUnchanged() {
+        val first = QuerySnapshot.begin(began)
+        first.revisionFor("b", "y", session(2, 7L, 2))
+        first.revisionFor("a", "x", session(1, -1L, 1))
+        first.revisionFor("b", "x", session(3, 0L, 3))
+        val token = first.encode()
+        val continued = QuerySnapshot.decode(token)
+        assertEquals(token, continued.encode())
+        assertEquals(began, continued.instant)
+        assertEquals(1, continued.revisionFor("a", "x", session(5, -1L, 5)))
+        assertEquals(token, continued.encode())
+        continued.revisionFor("c", "z", session(5, 9L, 4))
+        assertNotEquals(token, continued.encode())
+    }
+
+    @Test
+    fun theSnapshotInstantHasMicrosecondPrecision() {
+        val snapshot = QuerySnapshot.begin(Instant.parse("2026-12-09T16:30:45.123456789Z"))
+        assertEquals(began, snapshot.instant)
+        assertEquals(began, QuerySnapshot.decode(snapshot.encode()).instant)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "not a token",
+            "",
+            "[1]",
+            "{}",
+            """{"v":2,"t":"2026-12-09T16:30:45.123456Z","r":{}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{},"x":0}""",
+            """{"v":1,"t":"yesterday","r":{}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.1234567Z","r":{}}""",
+            """{"v":1,"t":1,"r":{}}""",
+            """{"v":1,"r":{},"x":0}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","x":{}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":[]}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":1}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":1}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":-1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1.5,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":4294967296,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"2a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"000000000000002A"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"00000000000000g0"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"000000000000002a","x":0}}}}"""
+        ]
+    )
+    fun aTokenThisServerDidNotIssueIsRefused(content: String) {
+        val token = if (content == "not a token") content else encode(content)
+        val failure = assertThrows(HttpException::class.java) { QuerySnapshot.decode(token) }
+        assertEquals(400, failure.statusCode)
+        assertEquals("Malformed snapshot token", failure.payload)
+    }
+
+    @Test
+    fun aWellFormedTokenIsAccepted() {
+        val snapshot = QuerySnapshot.decode(
+            encode("""{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":0,"i":"ffffffffffffffff"}}}}""")
+        )
+        assertEquals(0, snapshot.revisionFor("db", "res", session(head = 0, incarnation = -1L, atInstant = 0)))
+    }
+
+    // REST-402: the request ----------------------------------------------------------------------
+
+    @Test
+    fun theRequestTokenComesFromTheQueryStringFirstThenTheBody() {
+        val queryToken = QuerySnapshot.begin(began).encode()
+        val bodyToken = QuerySnapshot.begin(began.plusSeconds(1)).encode()
+        assertEquals(
+            began,
+            QuerySnapshot.fromRequest(request(queryToken), JsonObject().put("snapshot", bodyToken), false)?.instant
+        )
+        assertEquals(
+            began.plusSeconds(1),
+            QuerySnapshot.fromRequest(request(null), JsonObject().put("snapshot", bodyToken), false)?.instant
+        )
+    }
+
+    @Test
+    fun aPagedRequestWithoutATokenBeginsASnapshotAndAnUnpagedOneHasNone() {
+        assertNull(QuerySnapshot.fromRequest(request(null), null, false))
+        assertNull(QuerySnapshot.fromRequest(request(null), JsonObject().putNull("snapshot"), false))
+        val before = Instant.now().minusSeconds(1)
+        val begun = QuerySnapshot.fromRequest(request(null), JsonObject(), true)
+        assertTrue(begun != null && begun.instant.isAfter(before) && !begun.instant.isAfter(Instant.now()))
+        // A new snapshot reads heads, not the instant.
+        assertEquals(6, begun!!.revisionFor("db", "res", session(head = 6, incarnation = 1L, atInstant = 0)))
+    }
+
+    @Test
+    fun aBodyTokenThatIsNotAStringIsRefused() {
+        val failure = assertThrows(HttpException::class.java) {
+            QuerySnapshot.fromRequest(request(null), JsonObject().put("snapshot", 5), true)
+        }
+        assertEquals(400, failure.statusCode)
+    }
+
+    // Helpers -----------------------------------------------------------------------------------
+
+    private fun encode(json: String): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(StandardCharsets.UTF_8))
+
+    private fun session(head: Int, incarnation: Long, atInstant: Int): ResourceSession<*, *> {
+        val configuration = Mockito.mock(ResourceConfiguration::class.java)
+        Mockito.`when`(configuration.incarnationId).thenReturn(incarnation)
+        val session = Mockito.mock(ResourceSession::class.java)
+        Mockito.`when`(session.mostRecentRevisionNumber).thenReturn(head)
+        Mockito.`when`(session.resourceConfig).thenReturn(configuration)
+        Mockito.`when`(session.getRevisionNumber(Mockito.any(Instant::class.java), Mockito.eq(head))).thenReturn(atInstant)
+        return session
+    }
+
+    private fun request(token: String?): RoutingContext {
+        val context = Mockito.mock(RoutingContext::class.java)
+        Mockito.`when`(context.queryParam("snapshot")).thenReturn(if (token == null) emptyList() else listOf(token))
+        Mockito.`when`(context.queryParams()).thenReturn(MultiMap.caseInsensitiveMultiMap())
+        return context
+    }
+}

@@ -1,0 +1,210 @@
+package io.sirix.rest.crud
+
+import io.sirix.access.ResourceConfiguration
+import io.sirix.api.ResourceSession
+import io.sirix.exception.SirixRevisionPrunedException
+import io.vertx.core.json.DecodeException
+import io.vertx.core.json.JsonObject
+import io.vertx.ext.web.RoutingContext
+import io.vertx.ext.web.handler.HttpException
+import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoUnit
+import java.util.Base64
+import java.util.TreeMap
+
+/**
+ * The revisions one paged query reads (REST-402, REST-403): a stateless, revision-pinned snapshot.
+ *
+ * Revisions are immutable, so a snapshot needs no server-held cursor: it is plain data that names
+ * the instant the first page began and, for every resource whose revision a request selected
+ * implicitly, the revision it selected and the resource's incarnation id. The client sends the
+ * token back with the next window and every implicit selection resolves to the recorded revision
+ * again, whatever was committed in between. A resource first selected on a later page resolves to
+ * the revision valid at the snapshot instant.
+ *
+ * One instance serves one request; resolution is synchronized because a query may open documents
+ * from more than one thread.
+ */
+class QuerySnapshot private constructor(
+    /** The instant the snapshot's first request began, at microsecond precision. */
+    val instant: Instant,
+    /** `true` when the request continues a snapshot received as a token. */
+    private val continued: Boolean,
+    /** database -> resource -> pin; sorted so the encoding is a function of the content. */
+    private val pins: TreeMap<String, TreeMap<String, Pin>>
+) {
+
+    private class Pin(val revision: Int, val incarnationId: Long)
+
+    /**
+     * The revision an implicit selection of [resource] in [database] reads (REST-403), recorded for
+     * the response token.
+     *
+     * @throws HttpException 410 if the recorded resource was replaced (another incarnation id), 400
+     *   if the recorded revision does not exist
+     */
+    @Synchronized
+    fun revisionFor(database: String, resource: String, session: ResourceSession<*, *>): Int {
+        val mostRecent = session.mostRecentRevisionNumber
+        val incarnationId = session.resourceConfig.incarnationId
+        val pin = pins[database]?.get(resource)
+        if (pin != null) {
+            if (pin.incarnationId != incarnationId) {
+                throw HttpException(410, "Snapshot is gone: resource '$database/$resource' was replaced since the snapshot")
+            }
+            if (pin.revision > mostRecent) {
+                throw HttpException(
+                    400,
+                    "Snapshot names revision ${pin.revision} of '$database/$resource', which does not exist"
+                )
+            }
+            return pin.revision
+        }
+        val revision = if (continued) session.getRevisionNumber(instant, mostRecent) else mostRecent
+        pins.getOrPut(database) { TreeMap() }[resource] = Pin(revision, incarnationId)
+        return revision
+    }
+
+    /** Whether the snapshot records [resource] of [database]. */
+    @Synchronized
+    fun records(database: String, resource: String): Boolean = pins[database]?.containsKey(resource) == true
+
+    /** Whether the snapshot records any resource of [database]. */
+    @Synchronized
+    fun recordsDatabase(database: String): Boolean = pins.containsKey(database)
+
+    /** The opaque token naming this snapshot (REST-402): unpadded base64url of a sorted JSON object. */
+    @Synchronized
+    fun encode(): String {
+        val databases = JsonObject()
+        for ((database, resources) in pins) {
+            val encodedResources = JsonObject()
+            for ((resource, pin) in resources) {
+                encodedResources.put(
+                    resource,
+                    JsonObject()
+                        .put(REVISION_FIELD, pin.revision)
+                        .put(INCARNATION_FIELD, ResourceConfiguration.formatIncarnationId(pin.incarnationId))
+                )
+            }
+            databases.put(database, encodedResources)
+        }
+        val json = JsonObject()
+            .put(VERSION_FIELD, VERSION)
+            .put(INSTANT_FIELD, instant.toString())
+            .put(RESOURCES_FIELD, databases)
+            .encode()
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    companion object {
+        /** Request parameter (query string or JSON body field) carrying a token. */
+        const val PARAMETER = "snapshot"
+
+        /** Response header carrying the token. */
+        const val SNAPSHOT_HEADER = "Sirix-Snapshot"
+
+        /** Response header telling whether the result sequence continues after the window (REST-401). */
+        const val MORE_HEADER = "Sirix-Result-More"
+
+        private const val VERSION = 1
+        private const val VERSION_FIELD = "v"
+        private const val INSTANT_FIELD = "t"
+        private const val RESOURCES_FIELD = "r"
+        private const val REVISION_FIELD = "n"
+        private const val INCARNATION_FIELD = "i"
+        private const val INCARNATION_ID_LENGTH = 16
+
+        /** A new snapshot whose first request began at [now]. */
+        fun begin(now: Instant): QuerySnapshot = QuerySnapshot(now.truncatedTo(ChronoUnit.MICROS), false, TreeMap())
+
+        /**
+         * Decodes a token this server issued.
+         *
+         * @throws HttpException 400 if [token] is not such a token
+         */
+        fun decode(token: String): QuerySnapshot {
+            try {
+                val json = JsonObject(String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8))
+                if (json.getValue(VERSION_FIELD) != VERSION || json.size() != 3) {
+                    throw malformed()
+                }
+                val instant = Instant.parse(json.getString(INSTANT_FIELD) ?: throw malformed())
+                if (instant != instant.truncatedTo(ChronoUnit.MICROS)) {
+                    throw malformed()
+                }
+                val pins = TreeMap<String, TreeMap<String, Pin>>()
+                val databases = json.getJsonObject(RESOURCES_FIELD) ?: throw malformed()
+                for (database in databases.fieldNames()) {
+                    val resources = databases.getJsonObject(database) ?: throw malformed()
+                    if (resources.isEmpty) {
+                        throw malformed()
+                    }
+                    val decoded = TreeMap<String, Pin>()
+                    for (resource in resources.fieldNames()) {
+                        decoded[resource] = decodePin(resources.getJsonObject(resource) ?: throw malformed())
+                    }
+                    pins[database] = decoded
+                }
+                return QuerySnapshot(instant, true, pins)
+            } catch (e: IllegalArgumentException) {
+                // Base64 alphabet violations.
+                throw malformed()
+            } catch (e: DecodeException) {
+                throw malformed()
+            } catch (e: ClassCastException) {
+                // A field of the wrong JSON type.
+                throw malformed()
+            } catch (e: DateTimeParseException) {
+                throw malformed()
+            }
+        }
+
+        private fun decodePin(pin: JsonObject): Pin {
+            val revision = pin.getValue(REVISION_FIELD)
+            val incarnationId = pin.getString(INCARNATION_FIELD)
+            if (pin.size() != 2 || revision !is Int || revision < 0 || incarnationId == null ||
+                incarnationId.length != INCARNATION_ID_LENGTH || incarnationId.any { it !in '0'..'9' && it !in 'a'..'f' }
+            ) {
+                throw malformed()
+            }
+            return Pin(revision, incarnationId.toULong(16).toLong())
+        }
+
+        private fun malformed() = HttpException(400, "Malformed snapshot token")
+
+        /**
+         * The snapshot of a query request: the one its `snapshot` parameter names (query string
+         * first, then JSON body), a new one when the request is [paged], and `null` otherwise.
+         *
+         * @throws HttpException 400 if the token is malformed
+         */
+        fun fromRequest(ctx: RoutingContext, jsonBody: JsonObject?, paged: Boolean): QuerySnapshot? {
+            val token = ctx.queryParam(PARAMETER).firstOrNull() ?: jsonBody?.getValue(PARAMETER)?.let {
+                it as? String ?: throw malformed()
+            }
+            return when {
+                token != null -> decode(token)
+                paged -> begin(Instant.now())
+                else -> null
+            }
+        }
+
+        /**
+         * Runs [open], which opens a revision a snapshot pinned, and answers 410 if retention pruned
+         * that revision (REST-403).
+         */
+        inline fun <T> openPinned(open: () -> T): T {
+            try {
+                return open()
+            } catch (e: RuntimeException) {
+                if (generateSequence<Throwable>(e) { it.cause }.any { it is SirixRevisionPrunedException }) {
+                    throw HttpException(410, "Snapshot is gone: a revision it pins was pruned", e)
+                }
+                throw e
+            }
+        }
+    }
+}

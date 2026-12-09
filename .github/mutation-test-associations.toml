@@ -474,7 +474,7 @@ tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadC
 
 [[association]]
 class = "io.sirix.rest.crud.GetHandler"
-tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadSource"
@@ -482,24 +482,24 @@ tests = ["io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadHi
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonGet"
-tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 # REST-219: a result window never mutates, on every query route and format.
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlGet"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.PermissionCheckingQuery"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.QuerySerializer"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractGetHandler"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.HandlerPreconditionsKt"
@@ -774,11 +774,11 @@ tests = ["io.sirix.access.HashKindApiConformanceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonSessionDBStore"
-tests = ["io.sirix.rest.crud.json.JsonSessionDBStoreAuthTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+tests = ["io.sirix.rest.crud.json.JsonSessionDBStoreAuthTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCursor"
@@ -833,3 +833,16 @@ tests = ["io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.c
 [[association]]
 class = "io.sirix.page.StoreFeatures"
 tests = ["io.sirix.page.ReservedEncryptionIdsConformanceTest"]
+
+# REST-401..404: revision-pinned query paging is observable only through the query routes.
+[[association]]
+class = "io.sirix.rest.crud.QuerySnapshot"
+tests = ["io.sirix.rest.crud.QueryRevisionPagingTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.json.SnapshotPinnedJsonDBCollection"
+tests = ["io.sirix.rest.crud.QueryRevisionPagingTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.xml.SnapshotPinnedXmlDBCollection"
+tests = ["io.sirix.rest.crud.QueryRevisionPagingTest"]

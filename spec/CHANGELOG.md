@@ -97,6 +97,14 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Add [REST-401](REST-api.md#rest-401--query-result-window-and-continuation-signal) to
+  [REST-404](REST-api.md#rest-404--no-snapshot-on-a-mutating-query): revision-pinned paging of
+  query results. A paged query answers `Sirix-Result-More` and a `Sirix-Snapshot` token; sent back
+  as `snapshot`, the token pins every implicit revision selection to the revision an earlier page
+  read, or for a resource no earlier page read to the revision valid at the snapshot instant, with
+  no server-held state. A replaced, removed or pruned pin answers 410. REST-404 extends REST-219's
+  refusal of mutating queries to `snapshot`, and both headers join REST-220's exposed list. No
+  window cap is set; that is a new default and waits for the maintainer.
 
 - Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
   detached page be marked orphaned before the lock serializing the cache's detachments is released,

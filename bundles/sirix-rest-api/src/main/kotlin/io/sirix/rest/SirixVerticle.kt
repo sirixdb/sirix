@@ -31,6 +31,7 @@ import io.vertx.kotlin.ext.auth.oauth2.oAuth2OptionsOf
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import io.sirix.access.DatabasesInternals
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requireNoNameIndexes
 import io.sirix.rest.crud.CreateMultipleResources
@@ -66,7 +67,12 @@ class SirixVerticle : CoroutineVerticle() {
          * origin. Every response header `openapi.yaml` declares must be listed here: a new one is
          * added in the same change that documents it.
          */
-        private val EXPOSED_RESPONSE_HEADERS: Set<String> = setOf(HttpHeaders.ETAG.toString(), "Sirix-Diff-Source")
+        private val EXPOSED_RESPONSE_HEADERS: Set<String> = setOf(
+            HttpHeaders.ETAG.toString(),
+            "Sirix-Diff-Source",
+            QuerySnapshot.MORE_HEADER,
+            QuerySnapshot.SNAPSHOT_HEADER
+        )
     }
 
     /** User home directory. */

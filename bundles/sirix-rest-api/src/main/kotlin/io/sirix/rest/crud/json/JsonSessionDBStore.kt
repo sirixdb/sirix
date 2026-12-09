@@ -7,6 +7,8 @@ import io.brackit.query.jdm.json.Object
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.web.RoutingContext
+import io.vertx.ext.web.handler.HttpException
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
 import io.sirix.query.function.ImportInput
@@ -21,14 +23,17 @@ import java.nio.file.Path
 /**
  * The request-scoped JSON store a REST query runs against. [resultWindow] marks a request served as
  * a window of the result sequence, which is evaluated once per page and therefore must not mutate:
- * the authorizer this store hands to [MutationAuthorization] refuses every mutation (REST-219).
+ * the authorizer this store hands to [MutationAuthorization] refuses every mutation (REST-219). * The caller sets it for a request under a [snapshot] too, which reads the database as of an
+ * earlier instant and must not mutate either (REST-404).
  */
 class JsonSessionDBStore(
     private val ctx: RoutingContext,
     private val dbStore: JsonDBStore,
     private val user: User,
     private val authz: AuthorizationProvider,
-    private val resultWindow: Boolean
+    private val resultWindow: Boolean,
+    /** The snapshot implicit revision selections resolve through (REST-403); `null` without one. */
+    private val snapshot: QuerySnapshot? = null
 ) : JsonDBStore by dbStore, MutationAuthorizer by SessionMutationAuthorizer(user, authz, resultWindow),
     ContentOnlyStore {
 
@@ -48,8 +53,15 @@ class JsonSessionDBStore(
         // The undecorated store answers null for a database that does not exist. Decorating null
         // threw NullPointerException from the decorator's own initialiser, so absence must pass
         // through: a caller asking whether a target exists is entitled to the answer "it does not".
-        val collection = dbStore.lookup(name) ?: return null
-        return wrap(collection)
+        val collection = dbStore.lookup(name)
+        if (collection == null) {
+            if (snapshot != null && snapshot.recordsDatabase(name)) {
+                throw HttpException(410, "Snapshot is gone: database '$name' no longer exists")
+            }
+            return null
+        }
+        val checked = wrap(collection)
+        return if (snapshot == null) checked else SnapshotPinnedJsonDBCollection(checked, snapshot)
     }
 
     override fun create(name: String): JsonDBCollection {

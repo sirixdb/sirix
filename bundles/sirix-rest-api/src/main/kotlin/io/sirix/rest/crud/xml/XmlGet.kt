@@ -9,6 +9,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.query.SirixCompileChain
@@ -119,7 +120,8 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         queryCtx: SirixQueryContext,
         endResultSeqIndex: Long?,
         manager: XmlResourceSession?,
-        revisionNumber: IntArray?
+        revisionNumber: IntArray?,
+        snapshot: QuerySnapshot?
     ): Buffer {
         val byteArrayOutputStream = (out as OutputWrapper.ByteArrayOutputStreamWrapper).baos
         // UTF-8 explicitly: the bytes go on the wire as-is now, and a bare PrintStream encodes
@@ -127,13 +129,16 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         PrintStream(byteArrayOutputStream, false, StandardCharsets.UTF_8).use { printStream ->
             SirixCompileChain.createWithNodeAndJsonStore(xmlDBStore, jsonDBStore).use { sirixCompileChain ->
                 if (startResultSeqIndex == null) {
-                    PermissionCheckingQuery(
+                    val unpagedQuery = PermissionCheckingQuery(
                         sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
-                    ).prettyPrint().serialize(
-                        queryCtx, XmlDBSerializer(printStream, true, true)
                     )
+                    // A snapshot pins an evaluation to old revisions: an updating query is refused (REST-404).
+                    if (snapshot != null) {
+                        unpagedQuery.inResultWindow()
+                    }
+                    unpagedQuery.prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
                 } else {
-                    QuerySerializer.serializePaginated(
+                    val more = QuerySerializer.serializePaginated(
                         sirixCompileChain,
                         query,
                         queryCtx,
@@ -144,6 +149,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                         routingContext.get("user")!!,
                         XmlDBSerializer(printStream, true, true),
                     ) { serializer, startItem -> serializer.serialize(startItem) }
+                    routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
                 }
             }
         }

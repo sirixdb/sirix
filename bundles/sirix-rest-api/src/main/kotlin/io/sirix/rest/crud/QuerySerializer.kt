@@ -22,7 +22,7 @@ class QuerySerializer {
             user: User,
             serializer: Serializer,
             serialize: (Serializer, Item?) -> Unit
-        ) {
+        ): Boolean {
             // Validate the window up front: these values come straight from query params. A
             // negative start, or an end before the start, is a client error — not something to
             // silently normalize.
@@ -40,44 +40,49 @@ class QuerySerializer {
                     PermissionCheckingQuery(sirixCompileChain, query, keycloak, user, authz)
                         .inResultWindow().execute(queryCtx)
 
-                if (sequence == null) return
+                if (sequence == null) return false
                 if (sequence is Item) {
                     if (startResultSeqIndex == 0L) {
                         serialize(serializer, sequence)
                     }
-                    return
+                    return false
                 }
-                sequence.iterate().use { itemIterator ->
+                return sequence.iterate().use { itemIterator ->
                     serializeWindow(itemIterator, startResultSeqIndex, endResultSeqIndex, serializer, serialize)
                 }
             }
         }
 
+        /**
+         * Serializes the window and answers whether the sequence has an item after it (REST-401):
+         * at most one item beyond the window is evaluated, and it is not serialized.
+         */
         private fun serializeWindow(
             itemIterator: Iter,
             startResultSeqIndex: Long,
             endResultSeqIndex: Long?,
             serializer: Serializer,
             serialize: (Serializer, Item?) -> Unit
-        ) {
+        ): Boolean {
             // Stop skipping at exhaustion even for a very large requested start index.
             var skipped = 0L
             while (skipped < startResultSeqIndex && itemIterator.next() != null) {
                 skipped++
             }
-            if (skipped < startResultSeqIndex) return
+            if (skipped < startResultSeqIndex) return false
 
             if (endResultSeqIndex == null) {
                 while (true) {
                     val item = itemIterator.next() ?: break
                     serialize(serializer, item)
                 }
-            } else {
-                for (i in startResultSeqIndex..endResultSeqIndex) {
-                    val item = itemIterator.next() ?: break
-                    serialize(serializer, item)
-                }
+                return false
             }
+            for (i in startResultSeqIndex..endResultSeqIndex) {
+                val item = itemIterator.next() ?: return false
+                serialize(serializer, item)
+            }
+            return itemIterator.next() != null
         }
     }
 }
