@@ -3,11 +3,14 @@ package io.sirix.benchmark;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Axis;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.axis.ChildAxis;
 import io.sirix.axis.DescendantAxis;
+import io.sirix.axis.FollowingAxis;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Fixed;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -46,6 +49,10 @@ import java.util.concurrent.TimeUnit;
  * {@code moveToFirstChild}, {@code moveToRightSibling} and {@code moveToParent} only.</li>
  * <li>{@link #descendantScan}: the full document scan, one node of a {@link DescendantAxis} from
  * the document root, restarted at the end of the document.</li>
+ * <li>{@link #childAxisScan}: a range read over the top-level array, one record of a
+ * {@link ChildAxis} started at the array, restarted after the last record.</li>
+ * <li>{@link #followingAxisScan}: a range read from mid-document, one node of a
+ * {@link FollowingAxis} started at the middle record, restarted at the end of the document.</li>
  * </ul>
  *
  * <p>
@@ -99,10 +106,23 @@ public class JsonDocumentReadBenchmark {
 
   private DescendantAxis scan;
 
+  /** Node key of the top-level array, where {@link #childAxisScan} starts. */
+  private long arrayKey;
+
+  private ChildAxis children;
+
+  /**
+   * Node key of the object of record {@code records / 2}, where {@link #followingAxisScan} starts.
+   */
+  private long middleRecordKey;
+
+  private FollowingAxis following;
+
   @Setup(Level.Trial)
   public void setUp() throws Exception {
-    if (records < 1) {
-      throw new IllegalArgumentException("records must be at least 1, got " + records);
+    if (records < 2) {
+      // The following axis of the middle record must return at least one node.
+      throw new IllegalArgumentException("records must be at least 2, got " + records);
     }
     BenchLogging.silenceRootLogger();
 
@@ -141,8 +161,48 @@ public class JsonDocumentReadBenchmark {
     shuffledKeys = keys;
 
     rtx.moveToDocumentRoot();
+    if (!rtx.moveToFirstChild() || !rtx.isArray()) {
+      throw new IllegalStateException("the document root's child is not the top-level array");
+    }
+    arrayKey = rtx.getNodeKey();
+    children = new ChildAxis(rtx);
+    final long[] recordKeys = new long[records];
+    final int childCount = drain(children, recordKeys);
+    if (childCount != records) {
+      throw new IllegalStateException(
+          "the child axis of the array returns " + childCount + " records, expected " + records);
+    }
+    middleRecordKey = recordKeys[records / 2];
+    rtx.moveTo(middleRecordKey);
+    following = new FollowingAxis(rtx);
+    final long expectedFollowing = (long) NODES_PER_RECORD * (records - 1 - records / 2);
+    final int followingCount = drain(following, new long[0]);
+    if (followingCount != expectedFollowing) {
+      throw new IllegalStateException("the following axis of the middle record returns " + followingCount
+          + " nodes, expected " + expectedFollowing);
+    }
+    children.reset(arrayKey);
+    following.reset(middleRecordKey);
+
+    rtx.moveToDocumentRoot();
     scan = new DescendantAxis(rtx);
     climbed = false;
+  }
+
+  /**
+   * Count the nodes an axis returns, storing their keys while {@code keys} has room; a count past the
+   * array's length is still counted, so the caller sees the true size.
+   */
+  private static int drain(final Axis axis, final long[] keys) {
+    int count = 0;
+    while (axis.hasNext()) {
+      final long key = axis.nextLong();
+      if (count < keys.length) {
+        keys[count] = key;
+      }
+      count++;
+    }
+    return count;
   }
 
   @TearDown(Level.Trial)
@@ -200,6 +260,34 @@ public class JsonDocumentReadBenchmark {
     if (!axis.hasNext()) {
       // reset reuses the axis's sibling stack: no allocation per scan.
       axis.reset(DOCUMENT_ROOT_KEY);
+    }
+    return axis.nextLong();
+  }
+
+  /**
+   * One record of the top-level array, in document order; the child axis restarts at the array after
+   * the last record. Its cursor is the trial's read-only transaction, which no other method of the
+   * fork moves.
+   */
+  @Benchmark
+  public long childAxisScan() {
+    final ChildAxis axis = children;
+    if (!axis.hasNext()) {
+      axis.reset(arrayKey);
+    }
+    return axis.nextLong();
+  }
+
+  /**
+   * One node after the middle record in document order; the following axis restarts at the middle
+   * record when the document ends. {@code reset} clears the axis's sibling stack and keeps its
+   * storage.
+   */
+  @Benchmark
+  public long followingAxisScan() {
+    final FollowingAxis axis = following;
+    if (!axis.hasNext()) {
+      axis.reset(middleRecordKey);
     }
     return axis.nextLong();
   }

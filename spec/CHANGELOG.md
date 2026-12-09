@@ -2,6 +2,17 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
+  and [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) for the workload benchmark set of
+  the nightly redesign (stage 1c). Every entry of the set names its dashboard group (point reads,
+  range reads, index reads, writes, time travel, diff, storage components); the recorder refuses an
+  entry without one. The document-read benchmark gains a child axis scan over the top-level array and
+  a following axis scan from the middle record, and needs at least two records; the new HOT
+  index-read benchmark measures a CAS range scan of 1,000 keys, a PATH index scan and a NAME index
+  point lookup on `movies.json`. A night needs 10 accepted processes instead of 20, and one process
+  of the set fits a tenth of the recorder's budget instead of a twentieth; nights recorded with 20
+  stay recorded. Needs the maintainer's confirmation before merge.
+
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
   on a hosted runner the machine-independent metrics, allocation per operation and the engine's work
