@@ -5997,7 +5997,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // decodes through the table bytes, so they must be resolved first — see the reader's
       // combine site for the failure this prevents. The dictionary load happens HERE, in plain
       // transaction context, because resolveFsstSymbolTables itself may run inside the record-
-      // page cache's compute, where walking the NAME trie would re-enter the cache.
+      // page cache's page load, under that key's load lock, where walking the NAME trie would take
+      // a second load lock of the same cache.
       storageEngineReader.ensureFsstSymbolTablesLoaded();
       storageEngineReader.resolveFsstSymbolTables(result.pages());
       if (ownedFragments && versioningType != VersioningType.FULL) {

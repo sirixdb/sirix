@@ -838,8 +838,14 @@ public final class BufferManagerImpl implements BufferManager {
    * Only a cache with a cap gets one (MEM-201): a sweep reclaims below a cap, so a cache without one
    * has nothing for a sweeper to defend and is reclaimed by the proportional relief of a refused
    * allocation alone (MEM-202). In a database's buffer manager that leaves the heap-only
-   * compact-image and mini-page caches with a sweeper; the explicit-weight constructor, the test
-   * seams and the verification manager keep theirs wherever they cap a frame cache.
+   * compact-image and mini-page caches with a sweeper, and a cap the test seam of
+   * {@code Databases.reinitializeBufferManagerForTesting} sets keeps one too.
+   * </p>
+   *
+   * <p>
+   * Nothing calls this on the verification manager ({@link #forVerification()}) or on a manager built
+   * through the explicit-weight constructor: those run without a sweeper and hold their caps where
+   * the cache itself enforces them, on every put and every load.
    * </p>
    *
    * @param globalEpochTracker the global epoch tracker for MVCC-aware eviction

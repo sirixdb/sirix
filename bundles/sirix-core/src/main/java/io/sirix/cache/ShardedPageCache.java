@@ -928,8 +928,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
             page.releaseGuard();
           } catch (final RuntimeException | Error guardReleaseFailure) {
             failures.retain(guardReleaseFailure);
-          } finally {
-            loadState.candidateGuarded = false;
           }
         }
         failures.throwIfPresent();

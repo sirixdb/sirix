@@ -76,7 +76,10 @@
   gives frames back. The limits that remain are named in MEM-201: heap-only caches, the verification
   buffer manager and test seams. A cache without a cap also gets no background clock sweeper, which
   has nothing to defend there; `sirix.clockSweeper.highWaterPercent` reaches only the caches that
-  keep a cap. The requirement's title changes with the rule.
+  keep a cap, and of those only the ones of the manager whose sweepers `Databases` starts. The
+  verification manager and the explicit-weight constructor run without a sweeper and hold their caps
+  where the cache enforces them, on every put and load. The requirement's title changes with the
+  rule.
 - Record [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback): the second
   comparison has one `regression` verdict, the JVM load's median commit time, which the maintainer
   accepted on 2026-12-09 as explained by a sync collision with the derived-index maintainer. Status
