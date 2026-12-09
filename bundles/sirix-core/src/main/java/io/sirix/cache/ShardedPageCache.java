@@ -1396,19 +1396,18 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       return; // The thread holding the lock evicts down to the cap.
     }
 
-    final Throwable failure;
     try {
       evictInClockOrder(Long.MAX_VALUE, maxWeightBytes, severe);
-      failure = clockFailures.take();
 
       // If we still exceed budget and diagnostics enabled, log a small sample of guarded pages.
       if (DEBUG_MEMORY_LEAKS && currentWeightBytes.get() > maxWeightBytes && LOGGER.isWarnEnabled()) {
         logGuardedPagesSample();
       }
     } finally {
+      final Throwable failure = clockFailures.take();
       evictionLock.unlock();
+      logEvictionRetirementFailure("evictIfOverBudget", failure);
     }
-    logEvictionRetirementFailure("evictIfOverBudget", failure);
   }
 
   /**
@@ -1427,15 +1426,14 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       return 0L;
     }
     final long freed;
-    final Throwable failure;
     evictionLock.lock();
     try {
       freed = evictInClockOrder(bytes, Long.MIN_VALUE, false);
-      failure = clockFailures.take();
     } finally {
+      final Throwable failure = clockFailures.take();
       evictionLock.unlock();
+      logEvictionRetirementFailure("evictBytesUnderPressure", failure);
     }
-    logEvictionRetirementFailure("evictBytesUnderPressure", failure);
     return freed;
   }
 

@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -353,6 +354,37 @@ final class ShardedPageCacheClockEvictionTest {
     assertEquals(1L, cache.size(), "the page that could not be retired is gone from the cache all the same");
     assertFalse(added.isClosed());
     added.releaseGuard();
+  }
+
+  @Test
+  @DisplayName("MEM-202: an eviction whose walk throws reports its own retirement failure, and the next one none")
+  void anEvictionThatThrowsDoesNotChargeTheNextOne() {
+    final long frameBytes = 64L * 1024L;
+
+    // The clock visits the keys in the map's order; the failing retirement has to come first.
+    final ShardedPageCache<CacheablePage> clockOrder = new ShardedPageCache<>(NO_CAP);
+    FramePageStub.ofFrame(1, frameBytes).cachedIn(clockOrder);
+    FramePageStub.ofFrame(2, frameBytes).cachedIn(clockOrder);
+    final long firstVisited = clockOrder.asMap().keySet().iterator().next().getKey();
+
+    final ShardedPageCache<CacheablePage> cache = new ShardedPageCache<>(NO_CAP);
+    FramePageStub.failingOnClose(firstVisited, frameBytes).cachedIn(cache);
+    final long unreadableKey = firstVisited == 1L
+        ? 2L
+        : 1L;
+    final FramePageStub unreadable =
+        FramePageStub.ofFrame(unreadableKey, frameBytes).failingOnNextClockVisit().cachedIn(cache);
+    final long failuresBefore = ShardedPageCache.evictionRetirementFailureCount();
+
+    assertThrows(IllegalStateException.class, () -> cache.evictBytesUnderPressure(2 * frameBytes),
+        "the walk ends at the page whose state it cannot read");
+    assertEquals(failuresBefore + 1L, ShardedPageCache.evictionRetirementFailureCount(),
+        "the eviction whose walk threw reports the retirement failure its own walk retained");
+
+    assertEquals(frameBytes, cache.evictBytesUnderPressure(frameBytes), "the next eviction frees its request");
+    assertTrue(unreadable.isClosed());
+    assertEquals(failuresBefore + 1L, ShardedPageCache.evictionRetirementFailureCount(),
+        "the next eviction is not charged the failure of the one that threw");
   }
 
   @Test

@@ -17,6 +17,7 @@ final class FramePageStub implements CacheablePage {
   private final long frameBytes;
   private final boolean failOnClose;
   private boolean refusesGuards;
+  private boolean failsOnNextClockVisit;
   private boolean hot;
   private int guards;
   private boolean closed;
@@ -50,6 +51,15 @@ final class FramePageStub implements CacheablePage {
     return this;
   }
 
+  /**
+   * A page whose state the clock cannot read: the next visit of the clock throws out of the walk, a
+   * later one reads it normally.
+   */
+  synchronized FramePageStub failingOnNextClockVisit() {
+    failsOnNextClockVisit = true;
+    return this;
+  }
+
   synchronized FramePageStub hot() {
     hot = true;
     return this;
@@ -77,6 +87,10 @@ final class FramePageStub implements CacheablePage {
 
   @Override
   public synchronized boolean isHot() {
+    if (failsOnNextClockVisit) {
+      failsOnNextClockVisit = false;
+      throw new IllegalStateException("injected clock-visit failure of page " + pageKey);
+    }
     return hot;
   }
 

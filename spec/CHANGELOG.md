@@ -80,10 +80,13 @@
   verification manager and the explicit-weight constructor run without a sweeper and hold their caps
   where the cache enforces them, on every put and load. The requirement's title changes with the
   rule.
-- Record [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback): the second
-  comparison has one `regression` verdict, the JVM load's median commit time, which the maintainer
-  accepted on 2026-12-09 as explained by a sync collision with the derived-index maintainer. Status
-  moves from proposed to partial. No requirement text changes.
+- Amend [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback) (maintainer decision
+  of 2026-12-09): step 2 may also land with every `regression` verdict explained by a recorded cause
+  and accepted by the maintainer in the requirement's note, which records an accepted verdict with
+  its cause, its evidence and the change that removes the cause. The second comparison has one such
+  verdict, the JVM load's median commit time, accepted that day as explained by a sync collision
+  with the derived-index maintainer and removed by a change of its own. Status moves from proposed
+  to partial. CONV-302's outcome rule is unchanged.
 - Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
   relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
   then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
