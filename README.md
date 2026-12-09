@@ -533,7 +533,8 @@ which is not implemented yet. Hashes cost maintenance on every commit and storag
 container record. [Descendant counts](docs/ERASURE_PREPARATION.md#descendant-counts) do not depend
 on them: a resource stores the number of records below every container by default, and
 `descendantCounts(false)`, the `descendantCounts` store option, `?descendantCounts=false` or
-`--descendant-counts false` creates one without. Node hashes also leave a trace: an ancestor's hash depends on its
+`--descendant-counts false` creates one without — refused together with `ROLLING`, whose hashes
+require counts. Node hashes also leave a trace: an ancestor's hash depends on its
 descendants' values, so a deleted value stays confirmable from the revisions in which it existed —
 see [erasure preparation](docs/ERASURE_PREPARATION.md). These hashes do not provide cryptographic
 tamper evidence; see the [storage integrity limits](docs/DISK_FORMAT.md#3-integrity). See the
