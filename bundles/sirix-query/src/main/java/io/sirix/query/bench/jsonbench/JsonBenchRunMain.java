@@ -16,6 +16,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.Allocators;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.page.ChunkedBodyConfig;
+import io.sirix.query.bench.QueryTryProbe;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -47,7 +48,7 @@ import java.util.Set;
  *   JsonBenchRunMain &lt;dbDir&gt; [--tries N] [--queries 1,3-5] [--variant N]
  *                    [--dump DIR] [--json FILE] [--threads N] [--load-time SECONDS]
  *                    [--reuse-executor] [--build-projection] [--query-file F] [--comment TEXT]
- *                    [--allow-missing-projection]
+ *                    [--allow-missing-projection] [--probe FILE]
  * </pre>
  *
  * <h2>What is measured</h2> Each query runs {@code --tries} times (try 1 is the cold run, the best
@@ -64,6 +65,11 @@ import java.util.Set;
  * {@code --dump DIR} writes each query's result to {@code DIR/qN.jsonl}, one JSON array per result
  * row, for the differential against ClickHouse
  * ({@code bundles/sirix-query/bench/jsonbench/compare-results.py}).
+ *
+ * <p>
+ * {@code --probe FILE} writes one JSON line per try with its wall-clock time, process CPU time and
+ * the bytes all threads allocated ({@link QueryTryProbe}), the figures the nightly benchmark tier
+ * records per query.
  */
 public final class JsonBenchRunMain {
 
@@ -79,7 +85,7 @@ public final class JsonBenchRunMain {
   /** The harness's command line, after parsing and validation. */
   private record Options(Path dbDir, int tries, int variant, int threads, double loadTime, boolean reuseExecutor,
       Path dumpDir, Path jsonOut, String comment, String adHoc, Set<Integer> selected, boolean buildProjection,
-      boolean allowMissingProjection) {
+      boolean allowMissingProjection, Path probeFile) {
   }
 
   public static void main(final String[] args) throws Exception {
@@ -87,7 +93,7 @@ public final class JsonBenchRunMain {
       System.err.println("Usage: JsonBenchRunMain <dbDir> [--tries N] [--queries 1,3-5] "
           + "[--variant N] [--dump DIR] [--json FILE] [--threads N] [--query-file F] "
           + "[--load-time SECONDS] [--reuse-executor] [--build-projection] [--comment TEXT] "
-          + "[--allow-missing-projection]");
+          + "[--allow-missing-projection] [--probe FILE]");
       System.exit(2);
       return;
     }
@@ -196,6 +202,7 @@ public final class JsonBenchRunMain {
     Set<Integer> selected = null;
     boolean buildProjection = false;
     boolean allowMissingProjection = false;
+    Path probeFile = null;
 
     for (int i = 1; i < args.length; i++) {
       switch (args[i]) {
@@ -214,11 +221,12 @@ public final class JsonBenchRunMain {
         case "--reuse-executor" -> reuseExecutor = true;
         case "--build-projection" -> buildProjection = true;
         case "--allow-missing-projection" -> allowMissingProjection = true;
+        case "--probe" -> probeFile = Path.of(requireValue(args, ++i, "--probe"));
         default -> throw new IllegalArgumentException("unknown option: " + args[i]);
       }
     }
     return validate(new Options(dbDir, tries, variant, threads, loadTime, reuseExecutor, dumpDir, jsonOut, comment,
-        adHoc, selected, buildProjection, allowMissingProjection));
+        adHoc, selected, buildProjection, allowMissingProjection, probeFile));
   }
 
   private static Options validate(final Options options) throws IOException {
@@ -272,6 +280,16 @@ public final class JsonBenchRunMain {
   private static void runSuite(final Options options, final SirixCompileChain chain, final SirixQueryContext ctx,
       final JsonResourceSession session, final int revision, final boolean fastPaths,
       final Map<Integer, double[]> timings) throws IOException {
+    try (QueryTryProbe probe = options.probeFile() == null
+        ? null
+        : QueryTryProbe.open(options.probeFile())) {
+      runSuite(options, chain, ctx, session, revision, fastPaths, timings, probe);
+    }
+  }
+
+  private static void runSuite(final Options options, final SirixCompileChain chain, final SirixQueryContext ctx,
+      final JsonResourceSession session, final int revision, final boolean fastPaths,
+      final Map<Integer, double[]> timings, final QueryTryProbe probe) throws IOException {
     final long groupsBefore = SirixVectorizedExecutor.groupAggServedCount();
     final long sortedGroupsBefore = SirixVectorizedExecutor.groupSortedServedCount();
     long expectedGroups = 0;
@@ -294,13 +312,20 @@ public final class JsonBenchRunMain {
           SequentialPipelineStrategy.setVectorizedExecutor(perTry);
         }
         try {
+          if (probe != null) {
+            probe.begin();
+          }
           final long t0 = System.nanoTime();
           if (t == 0) {
+            // Outside the catch below: a missing projection ends the process, it is not a failed try.
             verifyProjectionHeader(session, revision, options.allowMissingProjection());
           }
           try {
             final String serialized = execute(chain, ctx, text);
             tries[t] = (System.nanoTime() - t0) / 1e9;
+            if (probe != null) {
+              probe.end(query.index(), t + 1);
+            }
             expectedGroups++;
             if (sortedRoute) {
               expectedSortedGroups++;
@@ -313,6 +338,9 @@ public final class JsonBenchRunMain {
               rows = dump(options.dumpDir(), query.index(), serialized);
             }
           } catch (final Exception e) {
+            if (probe != null) {
+              probe.abandon();
+            }
             note = e.getClass().getSimpleName() + ": " + firstLine(e.getMessage());
             break;
           }

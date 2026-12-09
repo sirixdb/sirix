@@ -11,6 +11,7 @@ import sys
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
@@ -598,17 +599,28 @@ class ManifestTest(unittest.TestCase):
 
     def test_every_entry_of_the_nightly_set_is_claimed_by_exactly_one_workload(self) -> None:
         manifest = self.shipped()
-        for entry in json.loads(BENCHMARKS.read_text(encoding="utf-8"))["benchmarks"]:
+        for entry in self.shipped_series():
             series = {"benchmark": entry["benchmark"], "params": entry["params"]}
             owners = [w["id"] for w in manifest["workloads"] if nightly_dashboard.claims(w, series)]
             self.assertEqual(1, len(owners), (entry, owners))
+
+    @staticmethod
+    def shipped_series() -> list[dict[str, Any]]:
+        """The JMH entries of the set and every query series of its query legs, each with its group."""
+        document = json.loads(BENCHMARKS.read_text(encoding="utf-8"))
+        queries = [
+            {"benchmark": leg["benchmark"], "group": leg["group"], "params": {**leg["params"], "query": f"q{index}"}}
+            for leg in document["queries"]
+            for index in leg["queries"]
+        ]
+        return [*document["benchmarks"], *queries]
 
     def test_every_entry_of_the_nightly_set_names_the_group_of_the_workload_that_claims_it(self) -> None:
         # benchmarks.json names each entry's dashboard group (CONV-305); this page draws the entry under the
         # group of the workload that claims it. The two must not drift apart.
         manifest = self.shipped()
         group_ids = {group["id"] for group in manifest["groups"]}
-        for entry in json.loads(BENCHMARKS.read_text(encoding="utf-8"))["benchmarks"]:
+        for entry in self.shipped_series():
             self.assertIn(entry["group"], group_ids, entry)
             series = {"benchmark": entry["benchmark"], "params": entry["params"]}
             owner = next(w for w in manifest["workloads"] if nightly_dashboard.claims(w, series))

@@ -3,6 +3,17 @@
 ## 1.0.0 (unreleased)
 
 - Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
+  with query legs (stage 1d of the nightly redesign) and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) so that a query leg's allocation is a
+  judged machine-independent figure. The set gains whole JSONBench and ClickBench queries, one series
+  per query: in every process a timed leg records the CPU and wall-clock time of the fastest later try
+  (informational) and an allocation leg, measured under CONV-302's JVM conditions, records the bytes
+  all threads allocated in the last try (judged). Every answer is compared with a committed reference
+  by the kit's differential, and a wrong answer records the query's rows as rejected. The stores are
+  loaded before the night, the JSONBench corpus only when its pinned checksum matches. Requested by the
+  maintainer on 2026-12-06 (query results of ClickBench and JSONBench on the dashboard).
+
+- Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
   and [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) for the workload benchmark set of
   the nightly redesign (stage 1c). Every entry of the set names its dashboard group (point reads,
   range reads, index reads, writes, time travel, diff, storage components); the recorder refuses an

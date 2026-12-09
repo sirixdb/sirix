@@ -20,6 +20,7 @@ import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.cache.Allocators;
 import io.sirix.query.SirixCompileChain;
+import io.sirix.query.bench.QueryTryProbe;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.jn.SirixArraySize;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -61,7 +62,7 @@ import javax.management.ObjectName;
  *   ClickBenchRunMain &lt;dbDir&gt; [--tries N] [--queries 0,3,7-12] [--variant N]
  *                     [--dump DIR] [--json FILE] [--threads N] [--load-time SECONDS]
  *                     [--reuse-executor] [--require-vectorized-serving]
- *                     [--require-generic-serving] [--comment TEXT]
+ *                     [--require-generic-serving] [--comment TEXT] [--probe FILE]
  * </pre>
  *
  * <h2>What is measured</h2> Each query runs {@code --tries} times (ClickBench uses 3: try 1 is the
@@ -76,6 +77,11 @@ import javax.management.ObjectName;
  * {@code --dump DIR} writes each query's result to {@code DIR/qNN.jsonl}, one JSON array per result
  * row, for the differential check against DuckDB
  * ({@code bundles/sirix-query/bench/clickbench/compare-results.py}).
+ *
+ * <p>
+ * {@code --probe FILE} writes one JSON line per try with its wall-clock time, process CPU time and
+ * the bytes all threads allocated ({@link QueryTryProbe}), the figures the nightly benchmark tier
+ * records per query.
  */
 public final class ClickBenchRunMain {
 
@@ -160,7 +166,7 @@ public final class ClickBenchRunMain {
   /** The harness's command line, after parsing and validation. */
   private record Options(Path dbDir, int tries, int variant, int threads, double loadTime, boolean reuseExecutor,
       Path dumpDir, Path jsonOut, String comment, String adHoc, Set<Integer> selected, boolean buildProjection,
-      ServingProof servingProof, Set<Integer> histogramAfter) {
+      ServingProof servingProof, Set<Integer> histogramAfter, Path probeFile) {
   }
 
   public static void main(final String[] args) throws Exception {
@@ -168,7 +174,8 @@ public final class ClickBenchRunMain {
       System.err.println("Usage: ClickBenchRunMain <dbDir> [--tries N] [--queries 0,3,7-12] "
           + "[--variant N] [--dump DIR] [--json FILE] [--threads N] [--query-file F] "
           + "[--load-time SECONDS] [--reuse-executor] [--build-projection] "
-          + "[--require-vectorized-serving|--require-generic-serving] [--comment TEXT] " + "[--histogram-after 31,35]");
+          + "[--require-vectorized-serving|--require-generic-serving] [--comment TEXT] " + "[--histogram-after 31,35] "
+          + "[--probe FILE]");
       System.exit(2);
       return;
     }
@@ -273,6 +280,7 @@ public final class ClickBenchRunMain {
     boolean buildProjection = false;
     ServingProof servingProof = ServingProof.NONE;
     Set<Integer> histogramAfter = Set.of();
+    Path probeFile = null;
 
     for (int i = 1; i < args.length; i++) {
       switch (args[i]) {
@@ -297,11 +305,12 @@ public final class ClickBenchRunMain {
           servingProof = selectServingProof(servingProof, ServingProof.REQUIRE_VECTORIZED, args[i]);
         case "--require-generic-serving" ->
           servingProof = selectServingProof(servingProof, ServingProof.REQUIRE_GENERIC, args[i]);
+        case "--probe" -> probeFile = Path.of(requireValue(args, ++i, "--probe"));
         default -> throw new IllegalArgumentException("unknown option: " + args[i]);
       }
     }
     return validate(new Options(dbDir, tries, variant, threads, loadTime, reuseExecutor, dumpDir, jsonOut, comment,
-        adHoc, selected, buildProjection, servingProof, histogramAfter));
+        adHoc, selected, buildProjection, servingProof, histogramAfter, probeFile));
   }
 
   static double[][] initializeTimings(final int tries) {
@@ -433,6 +442,16 @@ public final class ClickBenchRunMain {
   private static void runSuite(final Options options, final SirixCompileChain chain, final SirixQueryContext ctx,
       final JsonResourceSession session, final int revision, final boolean fastPaths, final double[][] timings)
       throws IOException {
+    try (QueryTryProbe probe = options.probeFile() == null
+        ? null
+        : QueryTryProbe.open(options.probeFile())) {
+      runSuite(options, chain, ctx, session, revision, fastPaths, timings, probe);
+    }
+  }
+
+  private static void runSuite(final Options options, final SirixCompileChain chain, final SirixQueryContext ctx,
+      final JsonResourceSession session, final int revision, final boolean fastPaths, final double[][] timings,
+      final QueryTryProbe probe) throws IOException {
     final List<String> proofFailures = new ArrayList<>();
     final int tries = options.tries();
     System.out.printf("%-4s | %10s | %10s | %10s | %s%n", "q", "try1(s)", "hot(s)", "rows", "note");
@@ -457,9 +476,15 @@ public final class ClickBenchRunMain {
           final long cpu0 = processCpuNanos();
           final long gcCount0 = gcCount();
           final long gcMillis0 = gcMillis();
+          if (probe != null) {
+            probe.begin();
+          }
           final long t0 = System.nanoTime();
           final String serialized = execute(chain, ctx, text);
           final double wall = (System.nanoTime() - t0) / 1e9;
+          if (probe != null) {
+            probe.end(query.index(), t + 1);
+          }
           timings[query.index()][t] = wall;
           printTryResources(query.index(), t, wall, processCpuNanos() - cpu0, gcCount() - gcCount0,
               gcMillis() - gcMillis0);
@@ -473,6 +498,9 @@ public final class ClickBenchRunMain {
             rows = dump(options.dumpDir(), query.index(), serialized);
           }
         } catch (final Exception e) {
+          if (probe != null) {
+            probe.abandon();
+          }
           if (Boolean.getBoolean("clickbench.printStackTraces")) {
             e.printStackTrace(System.err);
           }

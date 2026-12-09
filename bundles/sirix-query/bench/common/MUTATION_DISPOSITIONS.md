@@ -302,3 +302,33 @@ follow-up is open:
   layout and the command's error output. Each is to be answered by a behaviour test derived from the
   CONV-304 Dashboard paragraph, by removing code with no observable effect, or by an equivalence
   reason recorded here.
+
+## Query legs of the nightly set (CONV-305 Query legs, 2026-12-09)
+
+The AST driver and operators of *How the run was made*, over the whole of the new `nightly_queries.py`
+(oracle: `test_nightly_queries`, `test_nightly_run`, `test_nightly_scripts`) and the changed lines of
+`nightly_run.py` (oracle: `test_nightly_run`, `test_nightly_scripts`). The first round left 28 and 4
+survivors; the behaviour they exposed got tests derived from the paragraph (the executor every step
+runs through, `threads` 1, a one-nanosecond reading, a second source for one kit, a corpus directory
+the cache did not restore, `prepare` without its paths, a `queries` value that is not a list, one
+benchmark over two datasets). The second round:
+
+| Module | Mutants | Killed | Equivalent |
+|---|---:|---:|---:|
+| `nightly_queries.py` | 211 | 200 | 11 |
+| `nightly_run.py` (changed lines) | 34 | 33 | 1 |
+
+- `nightly_queries.py:292-293` (3): the `spec is None or spec.loader is None` guard of `_load_tool`.
+  `importlib.util.spec_from_file_location` returns a spec with a loader for every path ending in
+  `.py`, and the two paths are constants of the module that name committed files; the guard cannot fire.
+- `nightly_queries.py:106`: `frozen=True` of `QueryEntry`. No code assigns to an entry, so making it
+  mutable changes nothing observable.
+- `nightly_queries.py:166` (2), `:221`, `:222`: the wording of messages (the index range a refusal
+  quotes, an OS error's text, the line number of a malformed probe line). The refusals themselves are
+  asserted.
+- `nightly_queries.py:321`: `verbose` of the JSONBench differential only stops it from cutting its
+  list of differences after three; the leg reports the first difference, so the answer is the same.
+- `nightly_queries.py:351` (2): the block size `sha256` reads the corpus in; any size gives the same
+  digest.
+- `nightly_run.py:317`: whether the output directories of the legs count from 0 or 1; they only need
+  to be distinct.
