@@ -190,7 +190,14 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
     if (revision == -1) {
       final XmlResourceSession session = database.beginResourceSession(resName);
-      return createXmlDBNode(implicitRevision(resName, session), session);
+      final int resolved;
+      try {
+        resolved = implicitRevision(resName, session);
+      } catch (final RuntimeException e) {
+        closeResourceSession(session);
+        throw e;
+      }
+      return createXmlDBNode(resolved, session);
     }
     final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
     if (cached != null) {
@@ -249,13 +256,12 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
   }
 
+  /**
+   * QRY-801: the revision a selection that names none reads. The caller releases the session on
+   * failure.
+   */
   private int implicitRevision(final String resourceName, final XmlResourceSession session) {
-    try {
-      return implicitRevisions.revision(getName(), resourceName, session);
-    } catch (final RuntimeException e) {
-      closeResourceSession(session);
-      throw e;
-    }
+    return implicitRevisions.revision(getName(), resourceName, session);
   }
 
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {

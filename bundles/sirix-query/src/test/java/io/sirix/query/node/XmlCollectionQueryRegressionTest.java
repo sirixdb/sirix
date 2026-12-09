@@ -216,6 +216,30 @@ class XmlCollectionQueryRegressionTest {
     }
   }
 
+  /**
+   * QRY-801: a resolver that refuses (a REST snapshot whose pin is gone) releases the session it was
+   * asked about.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"document", "documents"})
+  void aRefusingResolverReleasesTheResourceSession(final String selection) {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final Database<XmlResourceSession> database =
+          store.create("collection", new DocumentParser("<value>seed</value>")).getDatabase();
+      final XmlResourceSession session = database.beginResourceSession("resource1");
+      final IllegalStateException refusal = new IllegalStateException("pin is gone");
+      final XmlDBCollection collection = new XmlDBCollectionImpl("collection", database,
+          BasicXmlDBStore.newBuilder().resourceOptions(), (name, resource, resourceSession) -> {
+            throw refusal;
+          });
+      final RuntimeException thrown = assertThrows(RuntimeException.class, selection.equals("document")
+          ? () -> collection.getDocument("resource1")
+          : collection::getDocuments);
+      assertSame(refusal, thrown);
+      assertTrue(session.isClosed(), "the refused selection releases its resource session");
+    }
+  }
+
   /** Borrowed timestamp lookups retain a reader only when they return a document. */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})

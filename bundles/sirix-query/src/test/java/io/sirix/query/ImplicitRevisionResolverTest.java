@@ -3,6 +3,7 @@ package io.sirix.query;
 import io.brackit.query.Query;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.JsonTestHelper;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.node.BasicXmlDBStore;
@@ -112,8 +113,59 @@ public final class ImplicitRevisionResolverTest {
           return PINNED;
         }).build()) {
       assertEquals("3", run(store, "sum(for $r in jn:doc('db','ages')[] return $r.age)"));
+      // The functions ask for the resource of the item they start from.
+      assertEquals("2", run(store, "sdb:most-recent-revision(jn:doc('db','ages', 1))"));
     }
     assertTrue(!asked.isEmpty() && asked.stream().allMatch("db/ages@4"::equals), asked.toString());
+  }
+
+  /**
+   * Without a record history the temporal functions walk the revisions instead of reading the
+   * record's revision list; the walk too treats the resolved revision as the most recent one, and
+   * includes it.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      sdb:revision(jn:last-existing(jn:doc('db','ages', 1)[0]))  | 2 | 2
+      sdb:revision(jn:last-existing(jn:doc('db','ages', 1)[0]))  | 4 | 3
+      count(jn:first-existing(jn:doc('db','ages', 3)[2]))        | 2 | 0
+      sdb:revision(jn:first-existing(jn:doc('db','ages', 3)[2])) | 3 | 3
+      sdb:is-deleted(jn:doc('db','ages', 1)[0])                  | 3 | false
+      sdb:is-deleted(jn:doc('db','ages', 1)[0])                  | 4 | true
+      """)
+  public void withoutRecordHistoryTheTemporalFunctionsStopAtTheResolvedRevision(final String query, final int resolved,
+      final String expected) throws Exception {
+    createHistory(false);
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> resolved)
+                                                        .build()) {
+      assertEquals(expected, run(store, query));
+    }
+  }
+
+  /**
+   * A chain bound to a session builds an executor at that session's most recent revision; under a
+   * resolver that answers an older one, that executor must not serve a {@code jn:doc} without a
+   * revision.
+   */
+  @Test
+  public void aSessionBoundExecutorServesOnlyTheResolvedRevision() throws Exception {
+    createHistory();
+    try (
+        final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                       .location(directory)
+                                                       .implicitRevisions((database, resource, session) -> PINNED)
+                                                       .build();
+        final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store, session);
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final PrintWriter writer = new PrintWriter(out, false, StandardCharsets.UTF_8)) {
+      new Query(chain, "sum(for $r in jn:doc('db','ages')[] return $r.age)").serialize(ctx, writer);
+      writer.flush();
+      assertEquals("3", out.toString(StandardCharsets.UTF_8).trim());
+    }
   }
 
   /** The projection route reads the projection of the resolved revision, not the head's. */
@@ -181,7 +233,12 @@ public final class ImplicitRevisionResolverTest {
   }
 
   private void createHistory() throws Exception {
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+    createHistory(true);
+  }
+
+  private void createHistory(final boolean recordHistory) throws Exception {
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).storeNodeHistory(recordHistory).build()) {
       run(store, "jn:store('db','ages','[{\"age\":1},{\"age\":2}]')");
       run(store, "jn:store('db','people','{\"users\":[{\"age\":1,\"name\":\"a\"},{\"age\":2,\"name\":\"b\"}]}')");
       run(store, "let $doc := jn:doc('db','ages') let $i := jn:create-projection-index($doc, '/[]', ('/[]/age'), "

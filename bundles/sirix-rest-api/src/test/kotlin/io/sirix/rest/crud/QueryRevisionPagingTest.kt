@@ -286,6 +286,20 @@ class QueryRevisionPagingTest {
         }
     }
 
+    /** QRY-801 on the XML store: under a token, the most recent revision of an XML node is the pinned one. */
+    @Test
+    fun anXmlNodeUnderASnapshotAnswersThePinnedRevisionAsMostRecent() = runBlocking {
+        serve { client, port ->
+            createXmlItems(client, port)
+            val token = xmlQuery(client, port, page("xn:doc('xdb','xres')//i", 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            deleteFirstXmlItem(client, port)
+
+            val query = "<i>{sdb:most-recent-revision(xn:doc('xdb','xres'))}</i>"
+            assertEquals(listOf(1), xmlItemsOf(xmlQuery(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))))
+            assertEquals(listOf(2), xmlItemsOf(xmlQuery(client, port, JsonObject().put("query", query))))
+        }
+    }
+
     /**
      * The fast executor serves a resource-scoped query only when `jn:doc` would read the context
      * revision; under a snapshot `jn:doc` reads the pinned revision, so a context at another revision
