@@ -2,6 +2,15 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) with a Dashboard paragraph: the
+  page is organised by the workloads of the manifest `dashboard.json` (group, title, unit, judged
+  metrics); a workload without a recorded night is shown as pending, never as an empty chart; a series
+  no workload claims is still shown; a hosted runner's CPU time of one benchmark is one chart with a
+  colour per CPU class and no line across classes; a chart's value range spans at least 10 % of its
+  midpoint; and the page may load the stylesheet and images of the site that serves it. Requested by
+  the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
+  queries that looks like sirix.io).
+
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
   on a hosted runner the machine-independent metrics, allocation per operation and the engine's work

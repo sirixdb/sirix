@@ -283,3 +283,22 @@ GitHub's documented JSON content type and API version). 75 remain:
 - **Untouched lines matched by text, 9.** `nightly_window.main`'s `check` duration and its error print
   (5), `nightly_analysis.analyse`'s unit default, re-wrapped onto its own line without change (3), and
   `render`'s current-level line (1); none is new behaviour.
+
+## Workload dashboard (CONV-304 Dashboard, 2026-12-09)
+
+mutmut 3.8.1 over the whole of the rewritten `nightly_dashboard.py`, `test_nightly_dashboard.py` as the
+oracle: 1914 mutants, 1471 killed, 443 survived. The change shipped the same day by the maintainer's
+decision, before the survivors were worked through, so this record is **incomplete** and its
+follow-up is open:
+
+- **Markup and wording, 277**: string constants of the page (the sirix.io header and footer links, the
+  CSS, captions and prose). The tests assert the page's structure, its claims and every request it
+  makes, not its wording; these are dispositioned as display text, as before.
+- **Behaviour, 166, open**: among them the error messages of `parse_manifest` (the refusal itself is
+  asserted), the latest state counted by `_summary` and the card pill, the colour order of a CPU class
+  seen in several benchmarks and of more classes than the palette has, the workload title in the
+  changes table, the value range of negative levels in `value_bounds`, the order of a work counter in
+  a card, the label prefixes of a workload that claims several parameter sets, `write_site`'s JSON
+  layout and the command's error output. Each is to be answered by a behaviour test derived from the
+  CONV-304 Dashboard paragraph, by removing code with no observable effect, or by an equivalence
+  reason recorded here.
