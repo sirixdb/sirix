@@ -22,6 +22,7 @@
 package io.sirix.node.json;
 
 import io.sirix.node.AbstractDocumentRootNode;
+import io.sirix.node.DescendantCountCodec;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -33,7 +34,7 @@ import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.immutable.json.ImmutableJsonDocumentRootNode;
-import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.CountedFlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableJsonNode;
@@ -58,7 +59,7 @@ import org.jspecify.annotations.Nullable;
  * </p>
  */
 public final class JsonDocumentRootNode extends AbstractDocumentRootNode
-    implements StructNode, ImmutableJsonNode, FlyweightNode {
+    implements StructNode, ImmutableJsonNode, CountedFlyweightNode {
 
   // === STRUCTURAL FIELDS (immediate) ===
 
@@ -186,7 +187,7 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
     this.firstChildKey = readDeltaField(NodeFieldLayout.JDOCROOT_FIRST_CHILD_KEY, nk);
     this.lastChildKey = readDeltaField(NodeFieldLayout.JDOCROOT_LAST_CHILD_KEY, nk);
     this.childCount = readSignedLongField(NodeFieldLayout.JDOCROOT_CHILD_COUNT);
-    this.descendantCount = readSignedLongField(NodeFieldLayout.JDOCROOT_DESCENDANT_COUNT);
+    this.descendantCount = readDescendantCountField();
     this.hash = readLongField(NodeFieldLayout.JDOCROOT_HASH);
     this.ownerPage = null;
     this.page = null;
@@ -250,21 +251,24 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
    * @param childCount the child count
    * @param descendantCount the descendant count
    * @param hash the hash value
+   * @param storeDescendantCount whether the resource stores descendant counts; without them the field
+   *        is absent (FMT-501)
    * @return the total number of bytes written
    */
   public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
       final long nodeKey, final long firstChildKey, final long lastChildKey, final long childCount,
-      final long descendantCount, final long hash) {
+      final long descendantCount, final long hash, final boolean storeDescendantCount) {
     return writeDocumentRootRecord(target, offset, heapOffsets, nodeKey, firstChildKey, lastChildKey, childCount,
-        descendantCount, hash, NodeKind.JSON_DOCUMENT);
+        descendantCount, hash, NodeKind.JSON_DOCUMENT, storeDescendantCount);
   }
 
   /**
    * Serialize this node from Java fields. Delegates to static writeNewRecord.
    */
-  public int serializeToHeap(final MemorySegment target, final long offset) {
+  @Override
+  public int serializeToHeap(final MemorySegment target, final long offset, final boolean storeDescendantCount) {
     return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, firstChildKey, lastChildKey, childCount,
-        descendantCount, hash);
+        descendantCount, hash, storeDescendantCount);
   }
 
   @Override
@@ -447,32 +451,44 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
   @Override
   public long getDescendantCount() {
     if (page != null) {
-      return readSignedLongField(NodeFieldLayout.JDOCROOT_DESCENDANT_COUNT);
+      return readDescendantCountField();
     }
     return descendantCount;
   }
 
   @Override
   public void setDescendantCount(long descendantCount) {
+    // TXN-902: a negative count is refused before the record or the page changes.
+    DescendantCountCodec.requireStorable(descendantCount);
     if (page != null) {
-      final int fieldOff =
-          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.JDOCROOT_DESCENDANT_COUNT) & 0xFF;
-      final long absOff = dataRegionStart + fieldOff;
-      final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
-      final int newWidth = DeltaVarIntCodec.computeSignedLongEncodedWidth(descendantCount);
-      if (newWidth == currentWidth) {
-        DeltaVarIntCodec.writeSignedLongToSegment(page, absOff, descendantCount);
-        return;
+      final long absOff = dataRegionStart
+          + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.JDOCROOT_DESCENDANT_COUNT) & 0xFF);
+      if (!DescendantCountCodec.writeInPlace(page, absOff, descendantCountFieldEnd(), descendantCount)) {
+        resizeDescendantCount(descendantCount);
       }
-      resizeDescendantCount(descendantCount);
       return;
     }
     this.descendantCount = descendantCount;
   }
 
+  /**
+   * The bound record's count; zero when the resource stores none and the field is absent (FMT-501).
+   */
+  private long readDescendantCountField() {
+    final long start = dataRegionStart
+        + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.JDOCROOT_DESCENDANT_COUNT) & 0xFF);
+    return DescendantCountCodec.readField(page, start, descendantCountFieldEnd());
+  }
+
+  /** One past the count field: the start of the field after it. */
+  private long descendantCountFieldEnd() {
+    return dataRegionStart
+        + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.JDOCROOT_PREV_REVISION) & 0xFF);
+  }
+
   private void resizeDescendantCount(final long descendantCount) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.JDOCROOT_DESCENDANT_COUNT, FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedLongToSegment(target, off, descendantCount));
+        (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
   }
 
   @Override
@@ -613,7 +629,9 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
     this.childCount = firstChildKey == Fixed.NULL_NODE_KEY.getStandardProperty()
         ? 0L
         : 1L;
-    this.descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
+    this.descendantCount = config.hasDescendantCounts()
+        ? DescendantCountCodec.decode(source)
+        : 0L;
     this.hash = 0L;
     this.hashFunction = hashFunction;
     this.deweyIDBytes = deweyId;
@@ -632,8 +650,7 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
       final JsonDocumentRootNode snapshot =
           new JsonDocumentRootNode(nk, readDeltaField(NodeFieldLayout.JDOCROOT_FIRST_CHILD_KEY, nk),
               readDeltaField(NodeFieldLayout.JDOCROOT_LAST_CHILD_KEY, nk),
-              readSignedLongField(NodeFieldLayout.JDOCROOT_CHILD_COUNT),
-              readSignedLongField(NodeFieldLayout.JDOCROOT_DESCENDANT_COUNT), hashFunction);
+              readSignedLongField(NodeFieldLayout.JDOCROOT_CHILD_COUNT), readDescendantCountField(), hashFunction);
       snapshot.hash = readLongField(NodeFieldLayout.JDOCROOT_HASH);
       if (deweyIDBytes != null) {
         snapshot.deweyIDBytes = deweyIDBytes.clone();

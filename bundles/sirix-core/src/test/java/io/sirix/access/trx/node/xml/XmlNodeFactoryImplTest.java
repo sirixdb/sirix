@@ -35,6 +35,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -57,6 +58,8 @@ public final class XmlNodeFactoryImplTest {
     when(storageEngineWriter.getActualRevisionRootPage()).thenReturn(revisionRootPage);
     when(revisionRootPage.getMaxNodeKeyInDocumentIndex()).thenAnswer(invocation -> nodeCounter++);
     when(storageEngineWriter.getRevisionNumber()).thenReturn(1);
+    // The factory reads the resource's descendantCounts setting from the writer's session.
+    doReturn(resourceSession).when(storageEngineWriter).getResourceSession();
     when(storageEngineWriter.createRecord(any(DataRecord.class), any(IndexType.class), anyInt())).thenAnswer(
         invocation -> invocation.getArgument(0));
     when(storageEngineWriter.createNameKey(anyString(), any(NodeKind.class))).thenAnswer(

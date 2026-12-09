@@ -64,10 +64,14 @@ scoped reads compare their endpoints without scanning unrelated document pages.
 
 Count availability is decided once per request by
 `DiffReadSerializer.countsAvailable`, then shared by candidate sizing, both endpoint
-sizes, display exactness and descendant metadata. At this staged baseline counts
-are available on ROLLING resources; NONE resources report explicit lower bounds.
-CONF-110 step 2 must switch that one predicate to the independent persisted count
-option. Hash fields and the envelope's `hashed` flag continue to describe hashing.
+sizes, display exactness and descendant metadata. That predicate still reads the hash
+kind: counts are used on ROLLING resources, and a NONE resource reports explicit lower
+bounds even when it stores counts. The independent persisted counts exist since
+descendant-count step 2 (CONF-110), so switching this one predicate to
+`ResourceConfiguration.hasDescendantCounts()` is the outstanding integration, with the
+cases that need it still gated
+([REST-304](../spec/REST-api.md#rest-304--diff-metadata-change-type-counts-and-sizes)).
+Hash fields and the envelope's `hashed` flag continue to describe hashing.
 
 ## Hot-path allocation audit
 
@@ -102,10 +106,10 @@ is allocation-free.
 ## Verification
 
 This delivery exposes all three sources for the currently persisted hash/count
-configurations. The independent descendant-count option (CONF-110), its
-remaining count-reuse conformance cases and measured REST-311
-acceptance remain follow-up gates; do not treat the partial evidence as a
-timed or full conformance verdict.
+configurations. Reading sizes from the independent descendant-count option
+(CONF-110, persisted since descendant-count step 2), its remaining count-reuse
+conformance cases and measured REST-311 acceptance remain follow-up gates; do not
+treat the partial evidence as a timed or full conformance verdict.
 
 The [REST chapter's pending work](../spec/REST-api.md#deferred-endpoint-conformance-work)
 records the approved staged delivery and the gates required before GUI visibility

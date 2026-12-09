@@ -6,7 +6,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Path;
 
@@ -25,9 +25,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class HistogramCollectorTest {
 
   @ParameterizedTest
-  @EnumSource(value = HashType.class, names = {"NONE", "ROLLING"})
-  void deletedSubtreeDoesNotHideSurvivingSample(final HashType hashType, @TempDir final Path directory) {
-    final String databaseName = "sampling-history-" + hashType;
+  @CsvSource({"NONE,false", "NONE,true", "ROLLING,true"})
+  void deletedSubtreeDoesNotHideSurvivingSample(final HashType hashType, final boolean counts,
+      @TempDir final Path directory) {
+    final String databaseName = "sampling-history-" + hashType + "-" + counts;
     final String resourceName = "resource";
     final StringBuilder json = new StringBuilder(200_040).append("{\"discard\":[");
     for (int index = 0; index < 100_000; index++) {
@@ -39,8 +40,12 @@ final class HistogramCollectorTest {
     json.append("],\"price\":[7]}");
 
     final int deletedRevision;
-    try (final var store =
-        BasicJsonDBStore.newBuilder().location(directory).hashType(hashType).buildPathSummary(true).build()) {
+    try (final var store = BasicJsonDBStore.newBuilder()
+                                           .location(directory)
+                                           .hashType(hashType)
+                                           .descendantCounts(counts)
+                                           .buildPathSummary(true)
+                                           .build()) {
       final var collection = store.create(databaseName, resourceName, json.toString());
       try (final var session = collection.getDatabase().beginResourceSession(resourceName);
           final var writer = session.beginNodeTrx()) {
@@ -60,14 +65,18 @@ final class HistogramCollectorTest {
           final var reader = session.beginNodeReadOnlyTrx()) {
         assertEquals(hashType, session.getResourceConfig().hashType);
         assertTrue(reader.getMaxNodeKey() > 100_000);
-        assertEquals(hashType == HashType.NONE
-            ? 0
-            : 3, reader.getDescendantCount());
+        assertEquals(counts, session.getResourceConfig().hasDescendantCounts());
+        if (counts) {
+          assertEquals(3, reader.getDescendantCount());
+        }
       }
       final var collector = new HistogramCollector(store);
       assertSurvivingSample(collector.collect(databaseName, resourceName, "price", 10_000));
       assertTrue(collector.collectAndRegister(databaseName, resourceName, "price"));
       assertSurvivingSample(catalog.get(databaseName, resourceName, "price"));
+      // A field without numeric values yields no histogram: the convenience form reports that too.
+      assertFalse(collector.collectAndRegister(databaseName, resourceName, "missing"));
+      assertNull(catalog.get(databaseName, resourceName, "missing"));
       for (final int revision : new int[] {StatisticsCatalog.LATEST_REVISION, deletedRevision}) {
         assertSurvivingSample(collector.collect(databaseName, resourceName, "price", 10_000, 64, revision));
         assertTrue(collector.collectAndRegister(databaseName, resourceName, "price", revision));
