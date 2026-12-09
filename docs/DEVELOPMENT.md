@@ -278,7 +278,7 @@ The per-change gate runs under these rules:
 
 The nightly tier is the third tier of the protocol, and a scheduled workflow
 ([nightly-bench.yml](../.github/workflows/nightly-bench.yml)) runs it every evening on a GitHub-hosted
-runner. It builds `main`, runs a curated set of JMH benchmarks in 20 fresh processes, and records three
+runner. It builds `main`, runs a curated set of JMH benchmarks in 10 fresh processes, and records three
 figures per benchmark in the results ledger as a single-arm run of tier `nightly`:
 
 - **Allocation per operation** is judged. It does not depend on the CPU model, so its nights are

@@ -9,8 +9,8 @@ and how to run them.
 
 | File | What it does |
 |---|---|
-| `benchmarks.json` | The curated set: JMH benchmark methods, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
-| `nightly_run.py` | Records one night: 20 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
+| `benchmarks.json` | The curated set: JMH benchmark methods, their dashboard group, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
+| `nightly_run.py` | Records one night: 10 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
 | `nightly_analysis.py` | CONV-304 states and Apache Otava change points for every series, merged into `analysis.json` |
 | `nightly_dashboard.py` | The static dashboard, one card per workload of `dashboard.json`: inline SVG, no script, no request to another site, in the look of sirix.io (its header, footer, stylesheet and dark palette); a series is named by its short label, the full JMH name beside it ([CONV-304 Labels and Dashboard](../../../../spec/CONV-conventions.md#conv-304--nightly-trend-tier)) |
 | `dashboard.json` | The workload manifest: the groups of the page (point reads, range reads, the HOT indexes, queries, writes, time travel, diff, and the collapsed storage components) and, per workload, its title, the unit of one operation, its judged metrics and the JMH method whose series it claims |
@@ -25,7 +25,7 @@ and how to run them.
 ## What is measured
 
 `:sirix-benchmarks` is built into its JMH jar, and each entry of `benchmarks.json` runs in its own JVM,
-`-f 1`, once per process, 20 processes per night (CONV-304):
+`-f 1`, once per process, 10 processes per night (CONV-304):
 
 | Metric | From | On a hosted runner |
 |---|---|---|
@@ -40,13 +40,20 @@ much as wall-clock time. So allocation is judged as one series over the pool, an
 per class, informational; the wall-clock series is kept in `analysis.json` for the dedicated machine of
 stage 2. An engine work counter recorded as `work_<counter>_per_op` would be judged like allocation.
 
-One process of the whole set must fit a twentieth of the recorder's budget (the workflow passes
-7800 seconds, so 390 seconds); the recorder stops a night whose first process does not. A change that
+Every entry names the workload group the dashboard shows it under: `point-reads`, `range-reads`,
+`index`, `writes`, `time-travel`, `diff`, or `storage-components` for the micro-benchmarks of
+single storage components (codecs, varints, page serialisation, reference merges), whose place on the
+dashboard is undecided. The group is not part of a series' identity. The read methods added for the
+groups run once each on small fixtures, without timing, with
+`./gradlew :sirix-benchmarks:verifyNightlyReadBenchmarks`.
+
+One process of the whole set must fit a tenth of the recorder's budget (the workflow passes
+13200 seconds, so 1320 seconds); the recorder stops a night whose first process does not. A change that
 adds entries states its estimate (CONV-305). In the allocation leg nothing is collected, so a process's
 whole allocation, setup included, must fit `allocation_heap`.
 
 The recorder works one process at a time across the whole set, so a time budget that ends a night early
-leaves every series with the same number of processes. A night with fewer than 20 processes is not a
+leaves every series with the same number of processes. A night with fewer than 10 processes is not a
 recorded night of that series (CONV-304) and the job fails.
 
 ## The page

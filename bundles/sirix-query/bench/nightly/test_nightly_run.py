@@ -27,6 +27,7 @@ from nightly_run import NightRecorded, RunError  # noqa: E402
 from test_bench_ledger import NOW, FakeRunner, condition_entry, fake_environment, make_root  # noqa: E402
 
 COMMIT = "c" * 40
+PROCESSES = 10  # CONV-304: the accepted fresh processes a night needs (20 until 2026-12-09)
 RUNNER = "kind=hosted,provider=github,label=ubuntu-24.04,image=ubuntu24/20251119.1.0"
 MANIFEST = {
     "schema": 1,
@@ -38,8 +39,8 @@ MANIFEST = {
     "allocation_heap": "3g",
     "timed_jvm_args": ["-Xms1g", "-Xmx2g", "-XX:+UseSerialGC"],
     "benchmarks": [
-        {"benchmark": "AlphaBenchmark.encode", "params": {"shape": "WIDE"}, "batch": 1000},
-        {"benchmark": "BetaBenchmark.lookup", "params": {}, "batch": 50000},
+        {"group": "storage-components", "benchmark": "AlphaBenchmark.encode", "params": {"shape": "WIDE"}, "batch": 1000},
+        {"group": "index", "benchmark": "BetaBenchmark.lookup", "params": {}, "batch": 50000},
     ],
 }
 
@@ -145,13 +146,50 @@ class ManifestTest(unittest.TestCase):
         self.assertGreaterEqual(len(manifest.entries), 10)
         self.assertEqual(len(manifest.entries), len({(e.benchmark, e.params) for e in manifest.entries}))
 
+    def test_an_entry_keeps_its_group_and_the_group_is_not_part_of_its_series(self) -> None:
+        manifest = nightly_run.parse_manifest(MANIFEST)
+        self.assertEqual(["storage-components", "index"], [entry.group for entry in manifest.entries])
+        moved = copy.deepcopy(MANIFEST)
+        moved["benchmarks"][0]["group"] = "writes"
+        alpha = nightly_run.parse_manifest(moved).entries[0]
+        self.assertEqual("writes", alpha.group)
+        # The commands, and so the series the ledger records, are those of the entry in its old group.
+        output = Path("/o/a.json")
+        for command in (nightly_run.timed_command, nightly_run.allocation_command):
+            self.assertEqual(
+                command(manifest, manifest.entries[0], "java", Path("/j.jar"), output),
+                command(manifest, alpha, "java", Path("/j.jar"), output),
+            )
+
+    def test_the_shipped_manifest_groups_every_workload_and_keeps_the_components_apart(self) -> None:
+        manifest = nightly_run.load_manifest(nightly_run.DEFAULT_MANIFEST)
+        by_group: dict[str, set[str]] = {}
+        for entry in manifest.entries:
+            by_group.setdefault(entry.group, set()).add(entry.benchmark.split(".")[0])
+        self.assertEqual(set(nightly_run.GROUPS), set(by_group))
+        # The component micro-benchmarks whose place on the dashboard is undecided (CONV-305): all of
+        # them, and nothing else, in the collapsible group.
+        self.assertEqual(
+            {
+                "PageCodecEncodeBenchmark",
+                "SegmentVarIntDecodeBenchmark",
+                "PageSerializeBenchmark",
+                "NodeReferencesMergeBenchmark",
+                "HotIndirectPageLookupBenchmark",
+                "BitmapReferencesPageBenchmark",
+                "StringRegionDictionaryBenchmark",
+            },
+            by_group["storage-components"],
+        )
+        self.assertEqual(13, sum(1 for entry in manifest.entries if entry.group == "storage-components"))
+
     def test_every_field_is_checked_before_anything_reaches_a_command_line(self) -> None:
         def broken(**changes: Any) -> dict[str, Any]:
             document = copy.deepcopy(MANIFEST)
             document.update(changes)
             return document
 
-        entry = {"benchmark": "AlphaBenchmark.encode", "params": {}, "batch": 10}
+        entry = {"group": "writes", "benchmark": "AlphaBenchmark.encode", "params": {}, "batch": 10}
         cases = {
             "schema": broken(schema=2),
             "heap": broken(allocation_heap="3 g; rm"),
@@ -165,6 +203,9 @@ class ManifestTest(unittest.TestCase):
             "param name": broken(benchmarks=[{**entry, "params": {"sha pe": "A"}}]),
             "batch": broken(benchmarks=[{**entry, "batch": 0}]),
             "duplicate": broken(benchmarks=[entry, dict(entry)]),
+            "no group": broken(benchmarks=[{key: value for key, value in entry.items() if key != "group"}]),
+            "unknown group": broken(benchmarks=[{**entry, "group": "queries"}]),
+            "group is a name": broken(benchmarks=[{**entry, "group": ["writes"]}]),
             "not an object": [],
         }
         for label, document in cases.items():
@@ -221,10 +262,13 @@ class CommandTest(unittest.TestCase):
 
 class RunNightTest(NightlyTestCase):
 
-    def test_a_night_records_twenty_processes_of_cpu_wall_and_allocation_for_every_entry(self) -> None:
+    def test_a_night_needs_ten_processes(self) -> None:
+        self.assertEqual(PROCESSES, bench_ledger.NIGHTLY_MIN_PROCESSES)
+
+    def test_a_night_records_ten_processes_of_cpu_wall_and_allocation_for_every_entry(self) -> None:
         summary = self.record()
         self.assertTrue(summary.complete)
-        self.assertEqual(20, summary.processes_completed)
+        self.assertEqual(PROCESSES, summary.processes_completed)
         rows = self.rows()
         runs = [row for row in rows if row["kind"] == "run"]
         self.assertEqual(1, len(runs))
@@ -242,7 +286,7 @@ class RunNightTest(NightlyTestCase):
                 counts[(row["benchmark"], row["metric"])] = counts.get((row["benchmark"], row["metric"]), 0) + 1
         self.assertEqual(
             {
-                (benchmark, metric): 20
+                (benchmark, metric): PROCESSES
                 for benchmark in ("AlphaBenchmark.encode", "BetaBenchmark.lookup")
                 for metric in ("cpu_ns_per_op", "ns_per_op", "alloc_bytes_per_op")
             },
@@ -260,13 +304,13 @@ class RunNightTest(NightlyTestCase):
         self.assertAlmostEqual(990.0 * 1.003, values[("AlphaBenchmark.encode", "cpu_ns_per_op", 3)])
         # The importer divides the batch's bytes by the batch: (64 * batch + 5000) / batch.
         self.assertAlmostEqual(64.0 + 5000 / 1000, values[("AlphaBenchmark.encode", "alloc_bytes_per_op", 1)])
-        self.assertAlmostEqual(64.0 + 5000 / 50000, values[("BetaBenchmark.lookup", "alloc_bytes_per_op", 20)])
+        self.assertAlmostEqual(64.0 + 5000 / 50000, values[("BetaBenchmark.lookup", "alloc_bytes_per_op", PROCESSES)])
 
     def test_processes_are_measured_one_at_a_time_across_the_whole_set(self) -> None:
         self.record()
         names = [re.sub(r"\\\.", ".", call[call.index("-jar") + 2]) for call in self.jmh.calls]
-        # Per process: Alpha timed, Alpha alloc, Beta timed, Beta alloc; never twenty Alphas in a row.
-        self.assertEqual(4 * 20, len(names))
+        # Per process: Alpha timed, Alpha alloc, Beta timed, Beta alloc; never ten Alphas in a row.
+        self.assertEqual(4 * PROCESSES, len(names))
         for start in range(0, len(names), 4):
             self.assertEqual(
                 ["Alpha"] * 2 + ["Beta"] * 2,
@@ -280,7 +324,7 @@ class RunNightTest(NightlyTestCase):
         self.assertIn("process 3 BetaBenchmark.lookup", summary.failures[0])
         joined = " ".join(summary.series_short)
         self.assertIn("BetaBenchmark.lookup", joined)
-        self.assertIn("19/20", joined)
+        self.assertIn(f"{PROCESSES - 1}/{PROCESSES}", joined)
         self.assertNotIn("AlphaBenchmark", joined)
         run_rows = [row for row in self.rows() if row["kind"] == "run"]
         self.assertEqual(1, len(run_rows))  # the rows that exist were appended, as CONV-303 asks of an aborted run
@@ -291,10 +335,10 @@ class RunNightTest(NightlyTestCase):
             return fake(command, log)
 
         fake = FakeJmh()
-        summary = self.record(execute=slow, budget_seconds=400.0)
+        summary = self.record(execute=slow, budget_seconds=200.0)
         self.assertTrue(summary.stopped_for_budget)
         self.assertFalse(summary.complete)
-        self.assertLess(summary.processes_completed, 20)
+        self.assertLess(summary.processes_completed, PROCESSES)
         counts = {
             (row["benchmark"], row["metric"]): 0 for row in self.rows() if row["kind"] == "measurement"
         }
@@ -346,7 +390,7 @@ class RunNightTest(NightlyTestCase):
             {"night": "2026-2-3"},
             {"commit": "abc"},
             {"commit": "C" * 40},
-            {"processes": 19},
+            {"processes": PROCESSES - 1},
         ):
             jmh = FakeJmh()
             with self.subTest(options), self.assertRaises(RunError):
@@ -357,7 +401,7 @@ class RunNightTest(NightlyTestCase):
         self.record()
         summary = json.loads((self.base / "out-2026-11-27" / "summary.json").read_text(encoding="utf-8"))
         self.assertTrue(summary["complete"])
-        self.assertEqual(20, summary["processes_completed"])
+        self.assertEqual(PROCESSES, summary["processes_completed"])
         self.assertEqual([], summary["failures"])
 
 
@@ -406,20 +450,20 @@ class BudgetTest(NightlyTestCase):
 
         return self.record(execute=timed, budget_seconds=budget)
 
-    def test_a_night_that_fits_the_budget_exactly_runs_all_twenty_processes(self) -> None:
-        summary = self.run_with(lambda _process: 10.0, budget=800.0)  # 40 s a process, 20 processes
-        self.assertEqual(20, summary.processes_completed)
+    def test_a_night_that_fits_the_budget_exactly_runs_all_ten_processes(self) -> None:
+        summary = self.run_with(lambda _process: 10.0, budget=400.0)  # 40 s a process, 10 processes
+        self.assertEqual(PROCESSES, summary.processes_completed)
         self.assertFalse(summary.stopped_for_budget)
         self.assertTrue(summary.complete)
 
     def test_a_night_one_second_over_the_budget_is_dropped_after_its_first_process(self) -> None:
-        summary = self.run_with(lambda _process: 10.0, budget=799.0)
+        summary = self.run_with(lambda _process: 10.0, budget=399.0)
         self.assertEqual(1, summary.processes_completed)
         self.assertTrue(summary.stopped_for_budget)
         self.assertFalse(summary.complete)
 
     def test_a_night_that_slows_down_stops_before_the_process_that_would_cross_the_budget(self) -> None:
-        # The first process takes 40 s and passes the projection (800 s); every later one takes 120 s.
+        # The first process takes 40 s and passes the projection (400 s); every later one takes 120 s.
         slower = lambda process: 10.0 if process == 1 else 30.0  # noqa: E731
         on_the_line = self.run_with(slower, budget=1000.0)  # process 9 ends at 1000 s exactly: it may start
         self.assertEqual((9, True), (on_the_line.processes_completed, on_the_line.stopped_for_budget))
@@ -435,7 +479,7 @@ class BudgetTest(NightlyTestCase):
                 key = (row["benchmark"], row["metric"])
                 per_series[key] = per_series.get(key, 0) + 1
         self.assertEqual({summary.processes_completed}, set(per_series.values()))
-        self.assertTrue(all("9/20" in item for item in summary.series_short))
+        self.assertTrue(all(f"9/{PROCESSES}" in item for item in summary.series_short))
 
     def test_without_a_budget_the_night_always_runs_to_the_end(self) -> None:
         def slow(command: Sequence[str], log: Path) -> int:
@@ -444,7 +488,7 @@ class BudgetTest(NightlyTestCase):
 
         fake = FakeJmh()
         summary = self.record(execute=slow)
-        self.assertEqual((20, False), (summary.processes_completed, summary.stopped_for_budget))
+        self.assertEqual((PROCESSES, False), (summary.processes_completed, summary.stopped_for_budget))
 
 
 class AllocationOptOutTest(NightlyTestCase):
@@ -459,7 +503,7 @@ class AllocationOptOutTest(NightlyTestCase):
     def test_the_entry_is_measured_for_time_only(self) -> None:
         summary = self.record()
         self.assertTrue(summary.complete)
-        self.assertEqual(3 * 20, len(self.jmh.calls))  # Alpha: timed + alloc, Beta: timed
+        self.assertEqual(3 * PROCESSES, len(self.jmh.calls))  # Alpha: timed + alloc, Beta: timed
         metrics = {(r["benchmark"], r["metric"]) for r in self.rows() if r["kind"] == "measurement"}
         self.assertNotIn(("BetaBenchmark.lookup", "alloc_bytes_per_op"), metrics)
         self.assertIn(("BetaBenchmark.lookup", "cpu_ns_per_op"), metrics)

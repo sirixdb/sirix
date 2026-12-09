@@ -20,9 +20,9 @@
     {"id": "R4", "group": "range-reads", "title": "Following axis from mid-document", "benchmark": "JsonDocumentReadBenchmark.followingAxisScan", "params": {"records": "10000"}, "unit": "node", "judged": ["alloc_bytes_per_op"]},
 
     {"id": "I1", "group": "index", "title": "CAS index point lookup", "benchmark": "HotInMemoryReadBenchmark.pointGet", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
-    {"id": "I2", "group": "index", "title": "CAS index range scan, 1,000 keys", "benchmark": "HotInMemoryReadBenchmark.rangeScan", "params": {}, "unit": "scan", "judged": ["alloc_bytes_per_op"]},
-    {"id": "I3", "group": "index", "title": "PATH index scan of one path", "benchmark": "HotInMemoryReadBenchmark.pathIndexScan", "params": {}, "unit": "scan", "judged": ["alloc_bytes_per_op"]},
-    {"id": "I4", "group": "index", "title": "NAME index point lookup", "benchmark": "HotInMemoryReadBenchmark.nameIndexPointGet", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I2", "group": "index", "title": "CAS index range scan, 1,000 keys", "benchmark": "HotIndexReadBenchmark.casRangeScan", "params": {}, "unit": "scan", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I3", "group": "index", "title": "PATH index scan of one path", "benchmark": "HotIndexReadBenchmark.pathIndexScan", "params": {}, "unit": "scan", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I4", "group": "index", "title": "NAME index point lookup", "benchmark": "HotIndexReadBenchmark.nameIndexPointGet", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
     {"id": "I5", "group": "index", "title": "Typed CAS equality lookup", "benchmark": "CASDecimalEqualityBenchmark.equalityLookup", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
     {"id": "I6", "group": "index", "title": "CAS index point lookup, recently read keys", "benchmark": "HotInMemoryReadBenchmark.pointGetHotKeys", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
     {"id": "I7", "group": "index", "title": "CAS index lower-bound seek", "benchmark": "HotInMemoryReadBenchmark.lowerBoundSeek", "params": {}, "unit": "seek", "judged": ["alloc_bytes_per_op"]},

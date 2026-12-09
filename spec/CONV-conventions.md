@@ -497,10 +497,10 @@ machines.
 - **Code:** [bench_trend.py](../bundles/sirix-query/bench/common/bench_trend.py) `nightly_series`, `series_conditions`, `is_machine_independent`, `is_pooled`, `state_of`, `is_informational`, `report`; the nightly recorder and publisher in [bench/nightly](../bundles/sirix-query/bench/nightly/README.md): `nightly_run.py` `run_night`, `nightly_analysis.py` `analyse`, `actionable`, `series_labels`, `nightly_window.py` `verdict`, `scheduled_night`, `publish_context`, `nightly_publish.py` `merge_pending`, `dispatch_site`, `download-pending.sh`, `nightly_issues.py` `open_issues`, `nightly_dashboard.py` `is_shown`, `parse_manifest`, `assign`, `value_bounds`, `class_chart_svg` and its manifest `dashboard.json`; the workflows [nightly-bench.yml](../.github/workflows/nightly-bench.yml) and [nightly-publish.yml](../.github/workflows/nightly-publish.yml); [DEVELOPMENT.md](../docs/DEVELOPMENT.md#the-nightly-tier).
 - **Verified by:** [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py) `QuartileTest`, `StateTest`, `SeriesTest`, `ReportTest`, `ZeroLevelTest`, `HostedRunnerTest`, `PooledSeriesTest` (on the recorded ledger of 2026-12-06); in [bench/nightly](../bundles/sirix-query/bench/nightly): `test_nightly_run.py`, `test_nightly_analysis.py` (`CpuClassTest`, `ChangeTest`, `LabelTest`), `test_nightly_window.py` (`NightTest`; `WorkflowScheduleTest`, the publication path against the window on every day of three years with every start delay up to 20 hours), `test_nightly_publish.py` (`PendingNightTest` on the recorded artifacts of the two deferred nights, `SiteDispatchTest`), `test_nightly_issues.py`, `test_nightly_dashboard.py` (including `DashboardLabelTest` for label and anchor compatibility, `ManifestTest` and `WorkloadTest` for the workload page and the shipped manifest).
 - **Evidence class:** code+test (local execution on constructed histories, historical mutation results and pending remeasurement recorded in [MUTATION_DISPOSITIONS.md](../bundles/sirix-query/bench/common/MUTATION_DISPOSITIONS.md); the `Benchmark protocol tooling` CI job arrives with the same change and has not reported for this baseline)
-- **Gap/note:** A scheduled workflow now runs the nightly on GitHub-hosted runners (stage 1): CPU time and allocation per operation of a curated JMH set, judged here; wall-clock time recorded as information. No night had been recorded when this text was written, so the constants below have not met real nightly data; they are to be re-examined, in a change of their own, once the first window of nights exists. Wall-clock time on a dedicated benchmark machine (stage 2) is not scheduled by this requirement: it will be a second runner kind and its own conditions. Apache Otava runs beside the rule and is advisory; adopting it as the judge needs a decision recorded here and is not made. The workflow has not yet run on `main`, so the CPU-time noise of a hosted runner against the 2% bound is unmeasured. Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class (CONV-303), not by its kernel or image. Decided by the maintainer on 2026-11-28: each CPU class of the hosted pool is a series of its own (CONV-303 automatic class baseline); the dashboard draws the classes separately and never joins them. Decided by the maintainer on 2026-12-06, superseding the 2026-11-28 decision for allocation: the first nights (2026-11-28 to 2026-12-06) drew three CPU classes in six published nights, so no per-class series could reach its window for weeks, and on one CPU model (AMD EPYC 7763, three nights) the night-to-night spread of CPU time was 0.5-20 % (median 2.5 %, 12 of 24 series above 2 %) and about that of wall-clock time; allocation was identical on all three classes (spread at most 2 % for 18 of 22 series over all six nights). On a hosted runner the machine-independent metrics are therefore judged, pooled over the CPU classes, and CPU time is informational per class; hosted wall-clock time is no longer drawn. GitHub starts the scheduled run 5 to 20 hours late (observed 2026-11-28 to 2026-12-06), so the schedule cannot keep a run out of the window; the Window paragraph keeps the guard in code and requires that a deferred night is not lost. Two nights, 2026-11-30 and 2026-12-01, were deferred and are recovered from their artifacts by the same mechanism while those artifacts last (until 2026-12-30). The engine's work counters are named here as machine-independent but no nightly records one yet.
+- **Gap/note:** A scheduled workflow now runs the nightly on GitHub-hosted runners (stage 1): CPU time and allocation per operation of a curated JMH set, judged here; wall-clock time recorded as information. No night had been recorded when this text was written, so the constants below have not met real nightly data; they are to be re-examined, in a change of their own, once the first window of nights exists. Wall-clock time on a dedicated benchmark machine (stage 2) is not scheduled by this requirement: it will be a second runner kind and its own conditions. Apache Otava runs beside the rule and is advisory; adopting it as the judge needs a decision recorded here and is not made. The workflow has not yet run on `main`, so the CPU-time noise of a hosted runner against the 2% bound is unmeasured. Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class (CONV-303), not by its kernel or image. Decided by the maintainer on 2026-11-28: each CPU class of the hosted pool is a series of its own (CONV-303 automatic class baseline); the dashboard draws the classes separately and never joins them. Decided by the maintainer on 2026-12-06, superseding the 2026-11-28 decision for allocation: the first nights (2026-11-28 to 2026-12-06) drew three CPU classes in six published nights, so no per-class series could reach its window for weeks, and on one CPU model (AMD EPYC 7763, three nights) the night-to-night spread of CPU time was 0.5-20 % (median 2.5 %, 12 of 24 series above 2 %) and about that of wall-clock time; allocation was identical on all three classes (spread at most 2 % for 18 of 22 series over all six nights). On a hosted runner the machine-independent metrics are therefore judged, pooled over the CPU classes, and CPU time is informational per class; hosted wall-clock time is no longer drawn. GitHub starts the scheduled run 5 to 20 hours late (observed 2026-11-28 to 2026-12-06), so the schedule cannot keep a run out of the window; the Window paragraph keeps the guard in code and requires that a deferred night is not lost. Two nights, 2026-11-30 and 2026-12-01, were deferred and are recovered from their artifacts by the same mechanism while those artifacts last (until 2026-12-30). The engine's work counters are named here as machine-independent but no nightly records one yet. Changed on 2026-12-09 with the stage-1c benchmark set (CONV-305): a night needs 10 accepted processes, not 20. The 20 were chosen for a CPU-time judgement that a hosted runner cannot support; the judged allocation figure is exact (its process-to-process spread was 0.0-0.3 % for the settled series of the first nights), so the second ten bought nothing for it, and halving them pays for the added entries within the same budget. The change needs the maintainer's confirmation before it is merged.
 
 **Run.** A nightly run measures one arm, `head`: the default branch's build at that night's commit,
-with at least 20 accepted fresh processes for every benchmark, under the machine rules of the
+with at least 10 accepted fresh processes for every benchmark, under the machine rules of the
 benchmark protocol. It records tier `nightly` and its `night` in the ledger (CONV-303).
 
 A nightly run on a hosted runner (CONV-303 `runner`) cannot have the quiet machine those rules ask
@@ -520,8 +520,8 @@ hosted run the conditions id in this key is the runner pool's, `pooled-<provider
 every run of other characters one hyphen, as CONV-303 names a class), so the series holds the nights of
 every CPU class of that pool; the run's own conditions id stays in the ledger and is shown per night.
 A night's level *L* in a series is the median
-of that night's accepted values. A night with fewer than 20 of them is not a recorded night of that
-series, and two runs with accepted measurements for one night and series MUST make the analysis
+of that night's accepted values. A night with fewer than 10 of them is not a recorded night of that
+series (a night recorded with more, such as the 20 the tier asked for until 2026-12-09, is recorded), and two runs with accepted measurements for one night and series MUST make the analysis
 fail, naming both.
 
 **Drift.** For night *t* with at least 14 earlier recorded nights, the window is the 14 most recent
@@ -616,14 +616,22 @@ credential for that it MUST say so and MUST NOT fail.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [benchmarks.json](../bundles/sirix-query/bench/nightly/benchmarks.json); [nightly_run.py](../bundles/sirix-query/bench/nightly/nightly_run.py) `parse_manifest`, `timed_command`, `allocation_command`, `run_night`; [JsonDocumentReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/JsonDocumentReadBenchmark.java).
-- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once and opts out of allocation only where it says); the setup checks of `JsonDocumentReadBenchmark`, which refuse a fixture of the wrong size and a node key that does not resolve. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added.
+- **Code:** [benchmarks.json](../bundles/sirix-query/bench/nightly/benchmarks.json); [nightly_run.py](../bundles/sirix-query/bench/nightly/nightly_run.py) `parse_manifest`, `timed_command`, `allocation_command`, `run_night`; [JsonDocumentReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/JsonDocumentReadBenchmark.java); [HotIndexReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/HotIndexReadBenchmark.java).
+- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once, opts out of allocation only where it says and puts every entry in a group, the component micro-benchmarks in `storage-components`); [test_nightly_dashboard.py](../bundles/sirix-query/bench/nightly/test_nightly_dashboard.py) `test_every_entry_of_the_nightly_set_names_the_group_of_the_workload_that_claims_it`; the setup checks of `JsonDocumentReadBenchmark` and `HotIndexReadBenchmark`, which refuse a fixture of the wrong shape; `:sirix-benchmarks:verifyNightlyReadBenchmarks` (`NightlyReadBenchmarksSmoke`), which runs the read methods added on 2026-12-09 once each on small fixtures. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added.
 - **Evidence class:** code-only (the smoke run of each added entry is recorded in its pull request)
-- **Gap/note:** Added on 2026-11-28 at the maintainer's request: the HOT point lookup, hot-key lookup and lower-bound seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit, the Chicago import and the document-read benchmark below. None of them has history: each forms new series per CPU class (CONV-303) and is `insufficient-history` until it has the recorded nights CONV-304 requires. The nightly HOT writer series runs about a second of shots per iteration, far below the 120 warm-up shots its gate needs to reach the put path's compiled plateau, so it is a trend figure of its own and not comparable with a gate figure. The per-node cursor cost work that the document-read benchmark measures (192 ns per move when it was specified) is follow-up work and is not specified here.
+- **Gap/note:** Extended on 2026-12-09 (stage 1c of the nightly redesign): the entries are grouped by workload, the child and following axis scans, the HOT index-read benchmark and the existing commit, time-travel, diff, point-read and typed-CAS benchmarks were added, and the recorder's budget was raised from 130 to 220 minutes for them. The insert-and-commit entries keep their allocation batch of 20: their allocation differs by about 10 % between fresh processes, and a batch of 200 did not narrow that (four processes each, 2026-12-09), so the spread is not the batch's. Adding them found that `VersionedDocWorkloadBenchmark.w4FieldHistoryAxis` left open every transaction its temporal axis handed it and failed at its fourteenth call; it now closes each, and `NightlyReadBenchmarksSmoke` runs it 16 times in one trial ([postmortem](../docs/postmortems/2026-12-09-field-history-benchmark-open-transactions.md)). Whether the component micro-benchmarks stay on the dashboard is open; until it is decided they keep running, marked by their group. Added on 2026-11-28 at the maintainer's request: the HOT point lookup, hot-key lookup and lower-bound seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit, the Chicago import and the document-read benchmark below. None of them has history: each forms new series per CPU class (CONV-303) and is `insufficient-history` until it has the recorded nights CONV-304 requires. The nightly HOT writer series runs about a second of shots per iteration, far below the 120 warm-up shots its gate needs to reach the put path's compiled plateau, so it is a trend figure of its own and not comparable with a gate figure. The per-node cursor cost work that the document-read benchmark measures (192 ns per move when it was specified) is follow-up work and is not specified here.
 
 **The set.** The curated set is the file `benchmarks.json`. An entry names one JMH method
 (`Class.method`) and MUST pin every parameter of its state that declares more than one value, so
-that one entry is exactly one series per metric. The recorder runs every entry in two modes, and an
+that one entry is exactly one series per metric. An entry MUST name its `group`, the workload the
+dashboard shows it under, one of `point-reads`, `range-reads`, `index`, `writes`,
+`time-travel`, `diff` and `storage-components`; the recorder refuses a set with an entry without one
+or with another value. Each is a group of the dashboard manifest (`dashboard.json`, CONV-304), and an
+entry's group MUST be the group of the workload that claims its series there. `storage-components` holds the micro-benchmarks of single storage components
+(codecs, variable-length integers, page serialisation, reference merges, bitmap and HOT inner-page
+lookups, the string dictionary), whose allocation is judged like any other series. The group is
+presentation only: it is not part of a series' identity, and moving an entry to another group
+continues its series. The recorder runs every entry in two modes, and an
 entry's operation MUST mean the same work in both: average time with iterations of
 `iteration_seconds` (the CPU and wall-clock legs) and single-shot batches of `batch` calls (the
 allocation leg, CONV-302). A call MUST therefore leave the state valid for the next call of the same
@@ -633,7 +641,7 @@ figure of an entry with an invocation-level fixture includes that fixture's work
 figure does not; the entry's comment MUST say so. A fixture MUST be generated in setup or read from a
 file of the repository, named by a plain parameter value or a default the benchmark resolves itself.
 
-**Budget.** One process of the whole set, every timed and allocation leg, MUST fit a twentieth of the
+**Budget.** One process of the whole set, every timed and allocation leg, MUST fit a tenth of the
 recorder's time budget (`--budget-seconds` of the workflow): the recorder stops a night whose first
 process would not. A change that adds entries MUST state the estimated length of one process with
 them and the measured length before them. In the allocation leg nothing is collected, so everything
@@ -659,8 +667,10 @@ from I/O.
   resource with the default resource configuration and read through one read-only transaction on
   that revision, opened once per trial.
 - *Setup.* Setup MUST refuse to measure, with an exception that names the cause, when `records` is
-  below 1, when a full descendant scan does not count 2 + 11 · `records` nodes, or when a node key
-  the scan collected does not resolve with `moveTo`. That scan and one `moveTo` of every key leave
+  below 2, when a full descendant scan does not count 2 + 11 · `records` nodes, when a node key
+  the scan collected does not resolve with `moveTo`, when the document root's child is not the
+  array, when a child axis of the array does not return `records` nodes, or when a following axis of
+  the object of record ⌊`records`/2⌋ does not return 11 · (`records` − 1 − ⌊`records`/2⌋) nodes. That scan and one `moveTo` of every key leave
   every page of the revision resident before the first iteration.
 - *Operations.* Each method's operation is one cursor move; none allocates by design.
   - `moveToNodeKey`: one `moveTo` of the next node key from all keys of the document except the
@@ -671,7 +681,41 @@ from I/O.
     otherwise to the parent. On reaching the document root by moving up it starts again from there.
   - `descendantScan`: one node returned by a descendant axis started at the document root, which does
     not return the root; at the end of the document the same axis is reset to the document root.
+  - `childAxisScan`: one node returned by a child axis started at the array, so one record object in
+    document order; after the last record the same axis is reset to the array.
+  - `followingAxisScan`: one node returned by a following axis started at the object of record
+    ⌊`records`/2⌋, so one node of the records after it in document order; at the end of the document
+    the same axis is reset to that object.
 - *Nightly entry.* `records` = 10 000, an allocation batch of 100 000 operations.
+
+**The HOT index-read benchmark.** `HotIndexReadBenchmark` measures what reading a HOT secondary
+index costs when every page is resident: a range scan, a path scan and a point lookup, each through
+the reader a query uses for that index and its lookup cache.
+
+- *Fixture.* The repository's `bundles/sirix-core/src/test/resources/json/movies.json` (the system
+  property `sirix.bench.corpus` names another file), stored as revision 1 of a resource with the
+  default resource configuration. Revision 2 adds the one index the measured method reads: for
+  `casRangeScan` a CAS index of string values on the path `/[]/title`, for `pathIndexScan` a PATH
+  index on `/[]/title`, for `nameIndexPointGet` a NAME index of every name. It is read through one
+  read-only transaction on revision 2, opened once per trial. `scanKeys` (parameter, default 1 000)
+  is the number of keys one range scan reads.
+- *Setup.* Setup MUST refuse to measure, with an exception that names the cause, when `scanKeys` is
+  below 1 or the corpus is not a file; for `casRangeScan`, when the index holds fewer than `scanKeys`
+  keys, or when a scan from its lowest key or from the highest key that leaves `scanKeys` keys does
+  not return `scanKeys` keys in strictly ascending order, starting at that key, each with a non-empty
+  posting; for `pathIndexScan`, when the index does not hold exactly one key or its posting is empty
+  or names a node whose path node key is not that key; for `nameIndexPointGet`, when the index is
+  empty or a stored name's lookup returns no posting. These reads leave every key the method uses
+  resident before the first iteration.
+- *Operations.*
+  - `casRangeScan`: one range scan: an inclusive lower-bound seek for the next start key, from the
+    stored keys that leave at least `scanKeys` keys from themselves up, in an order shuffled once with
+    a fixed seed, cycling; then `scanKeys` keys read in ascending order with the size of each posting.
+  - `pathIndexScan`: one lookup of the path's posting by its key, then every node key of the posting
+    in ascending order.
+  - `nameIndexPointGet`: one lookup of the next name of the stored names, shuffled once with a fixed
+    seed, cycling, with the exact-name residual of a NAME lookup.
+- *Nightly entries.* One per method, in group `index`.
 
 ### CONV-306 — Exact-zero allocation budgets
 
@@ -1026,7 +1070,7 @@ and a weekly/RC crash lane are required follow-up work, not completed by Markdow
 | CONV-302 | [test_timed_gate.py](../bundles/sirix-query/bench/common/test_timed_gate.py): pinned thresholds, scale invariance, the 2026-11-23 A/A control, shifted arms, the stop rule, allocation and the error cases; [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): allocation legs refused unless measured with escape analysis off, the Graal JIT disabled (HotSpot C2), a non-collecting collector and a fixed batch, and their figure per operation; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py) `ClickBenchColdRoundsTest`. | partial |
 | CONV-303 | [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): capture, fingerprint, hosted runner class (`RunnerTest`), CPU leg (`CpuLegTest`), conditions record, row schema, append-only file, run directory, importers; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py). | partial |
 | CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series, hosted allocation pooled over CPU classes (on the recorded ledger); [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule with start delays up to 20 hours, night naming, deferred nights merged from recorded artifacts, site dispatch, publisher, issues, dashboard. | partial |
-| CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the document-read benchmark's setup checks; a smoke run of each added entry, recorded in its pull request. | partial |
+| CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the setup checks of the document-read and HOT index-read benchmarks; `:sirix-benchmarks:verifyNightlyReadBenchmarks`; a smoke run of each added entry, recorded in its pull request. | partial |
 | CONV-306 | [Exact-zero allocation budget evidence mapping](#conv-306--exact-zero-allocation-budgets), and the inventory of suites measured on that instrument. | enforced |
 | CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
 | CONV-308 | [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): test selection, test sources, the two arms against a fixture repository with a stand-in Gradle wrapper, outcomes, restoring the checkout, the build limiter and fail-closed input; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`. | partial |

@@ -12,14 +12,14 @@ processes, and appends the figures to the results ledger as a single-arm `head` 
     ns_per_op            wall-clock time per operation, same process as the CPU  informational on a
                          figure                                                  hosted runner
 
-CONV-304 wants at least 20 accepted fresh processes per benchmark for a night to count. The driver
+CONV-304 wants at least 10 accepted fresh processes per benchmark for a night to count. The driver
 therefore works process by process: every benchmark of the set once, then the allocation legs of the
 set, then the next process. A time budget that ends the run early leaves every series with the same
 number of processes, never one series complete and another empty.
 
     nightly_run.py --jar JAR --java JAVA --ledger FILE --night YYYY-MM-DD --out DIR
                    [--commit SHA] [--runner kind=hosted,provider=github,label=ubuntu-24.04,image=TEXT]
-                   [--manifest FILE] [--processes 20] [--budget-seconds N]
+                   [--manifest FILE] [--processes 10] [--budget-seconds N]
 
 Exit status: 0 every series has its processes, 4 at least one series is short of them (the rows that
 were measured are recorded all the same), 5 the night is already in the ledger, 2 invalid input.
@@ -50,6 +50,8 @@ INCOMPLETE = 4
 NIGHT_RECORDED = 5
 DEFAULT_MANIFEST = Path(__file__).resolve().with_name("benchmarks.json")
 CPU_PROFILER = "io.sirix.benchmark.CpuTimeProfiler"
+# The dashboard group of an entry (CONV-305); `storage-components` holds the component micro-benchmarks.
+GROUPS = ("point-reads", "range-reads", "index", "writes", "time-travel", "diff", "storage-components")
 
 # What the project's own Gradle `jmh` task gives its forked JVMs (bundles/sirix-benchmarks/build.gradle).
 COMMON_JVM_ARGS = (
@@ -91,6 +93,7 @@ class Entry:
     benchmark: str  # Class.method, the name the ledger records
     params: tuple[tuple[str, str], ...]
     batch: int  # method calls per operation of the single-shot allocation leg
+    group: str  # the dashboard group (GROUPS), presentation only: not part of the series identity
     allocation: bool = True  # False for a benchmark whose allocation is below what the profiler can resolve
 
     @property
@@ -156,11 +159,14 @@ def parse_manifest(document: Any) -> Manifest:
         allocation = raw.get("allocation", True)
         if not isinstance(allocation, bool):
             raise RunError(f"manifest: {raw['benchmark']}: 'allocation' is true or false, got {allocation!r}")
+        group = raw.get("group")
+        if group not in GROUPS:
+            raise RunError(f"manifest: {raw['benchmark']}: 'group' is one of {', '.join(GROUPS)}, got {group!r}")
         identity = (raw["benchmark"], tuple(sorted(params.items())))
         if identity in seen:
             raise RunError(f"manifest: {raw['benchmark']} {dict(params)} is listed twice")
         seen.add(identity)
-        entries.append(Entry(raw["benchmark"], identity[1], batch, allocation))
+        entries.append(Entry(raw["benchmark"], identity[1], batch, group, allocation))
     return Manifest(
         warmup_iterations=_positive(document, "warmup_iterations"),
         measurement_iterations=_positive(document, "measurement_iterations"),
