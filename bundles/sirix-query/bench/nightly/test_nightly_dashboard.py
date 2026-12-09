@@ -603,6 +603,17 @@ class ManifestTest(unittest.TestCase):
             owners = [w["id"] for w in manifest["workloads"] if nightly_dashboard.claims(w, series)]
             self.assertEqual(1, len(owners), (entry, owners))
 
+    def test_every_entry_of_the_nightly_set_names_the_group_of_the_workload_that_claims_it(self) -> None:
+        # benchmarks.json names each entry's dashboard group (CONV-305); this page draws the entry under the
+        # group of the workload that claims it. The two must not drift apart.
+        manifest = self.shipped()
+        group_ids = {group["id"] for group in manifest["groups"]}
+        for entry in json.loads(BENCHMARKS.read_text(encoding="utf-8"))["benchmarks"]:
+            self.assertIn(entry["group"], group_ids, entry)
+            series = {"benchmark": entry["benchmark"], "params": entry["params"]}
+            owner = next(w for w in manifest["workloads"] if nightly_dashboard.claims(w, series))
+            self.assertEqual(owner["group"], entry["group"], (entry, owner["id"]))
+
     def test_a_workload_claims_its_method_with_the_parameters_it_pins(self) -> None:
         workload = {"benchmark": "A.m", "params": {"shape": "X"}}
         self.assertTrue(nightly_dashboard.claims(workload, {"benchmark": "A.m", "params": {"shape": "X", "n": "1"}}))

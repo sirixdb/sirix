@@ -617,16 +617,17 @@ credential for that it MUST say so and MUST NOT fail.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [benchmarks.json](../bundles/sirix-query/bench/nightly/benchmarks.json); [nightly_run.py](../bundles/sirix-query/bench/nightly/nightly_run.py) `parse_manifest`, `timed_command`, `allocation_command`, `run_night`; [JsonDocumentReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/JsonDocumentReadBenchmark.java); [HotIndexReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/HotIndexReadBenchmark.java).
-- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once, opts out of allocation only where it says and puts every entry in a group, the component micro-benchmarks in `storage-components`); the setup checks of `JsonDocumentReadBenchmark` and `HotIndexReadBenchmark`, which refuse a fixture of the wrong shape; `:sirix-benchmarks:verifyNightlyReadBenchmarks` (`NightlyReadBenchmarksSmoke`), which runs the read methods added on 2026-12-09 once each on small fixtures. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added.
+- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once, opts out of allocation only where it says and puts every entry in a group, the component micro-benchmarks in `storage-components`); [test_nightly_dashboard.py](../bundles/sirix-query/bench/nightly/test_nightly_dashboard.py) `test_every_entry_of_the_nightly_set_names_the_group_of_the_workload_that_claims_it`; the setup checks of `JsonDocumentReadBenchmark` and `HotIndexReadBenchmark`, which refuse a fixture of the wrong shape; `:sirix-benchmarks:verifyNightlyReadBenchmarks` (`NightlyReadBenchmarksSmoke`), which runs the read methods added on 2026-12-09 once each on small fixtures. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added.
 - **Evidence class:** code-only (the smoke run of each added entry is recorded in its pull request)
 - **Gap/note:** Extended on 2026-12-09 (stage 1c of the nightly redesign): the entries are grouped by workload, the child and following axis scans, the HOT index-read benchmark and the existing commit, time-travel, diff, point-read and typed-CAS benchmarks were added, and the recorder's budget was raised from 130 to 220 minutes for them. The insert-and-commit entries keep their allocation batch of 20: their allocation differs by about 10 % between fresh processes, and a batch of 200 did not narrow that (four processes each, 2026-12-09), so the spread is not the batch's. Adding them found that `VersionedDocWorkloadBenchmark.w4FieldHistoryAxis` left open every transaction its temporal axis handed it and failed at its fourteenth call; it now closes each, and `NightlyReadBenchmarksSmoke` runs it 16 times in one trial ([postmortem](../docs/postmortems/2026-12-09-field-history-benchmark-open-transactions.md)). Whether the component micro-benchmarks stay on the dashboard is open; until it is decided they keep running, marked by their group. Added on 2026-11-28 at the maintainer's request: the HOT point lookup, hot-key lookup and lower-bound seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit, the Chicago import and the document-read benchmark below. None of them has history: each forms new series per CPU class (CONV-303) and is `insufficient-history` until it has the recorded nights CONV-304 requires. The nightly HOT writer series runs about a second of shots per iteration, far below the 120 warm-up shots its gate needs to reach the put path's compiled plateau, so it is a trend figure of its own and not comparable with a gate figure. The per-node cursor cost work that the document-read benchmark measures (192 ns per move when it was specified) is follow-up work and is not specified here.
 
 **The set.** The curated set is the file `benchmarks.json`. An entry names one JMH method
 (`Class.method`) and MUST pin every parameter of its state that declares more than one value, so
 that one entry is exactly one series per metric. An entry MUST name its `group`, the workload the
-dashboard shows it under, one of `point-reads`, `range-reads`, `index-reads`, `writes`,
+dashboard shows it under, one of `point-reads`, `range-reads`, `index`, `writes`,
 `time-travel`, `diff` and `storage-components`; the recorder refuses a set with an entry without one
-or with another value. `storage-components` holds the micro-benchmarks of single storage components
+or with another value. Each is a group of the dashboard manifest (`dashboard.json`, CONV-304), and an
+entry's group MUST be the group of the workload that claims its series there. `storage-components` holds the micro-benchmarks of single storage components
 (codecs, variable-length integers, page serialisation, reference merges, bitmap and HOT inner-page
 lookups, the string dictionary), whose allocation is judged like any other series. The group is
 presentation only: it is not part of a series' identity, and moving an entry to another group
@@ -714,7 +715,7 @@ the reader a query uses for that index and its lookup cache.
     in ascending order.
   - `nameIndexPointGet`: one lookup of the next name of the stored names, shuffled once with a fixed
     seed, cycling, with the exact-name residual of a NAME lookup.
-- *Nightly entries.* One per method, in group `index-reads`.
+- *Nightly entries.* One per method, in group `index`.
 
 ### CONV-306 — Exact-zero allocation budgets
 

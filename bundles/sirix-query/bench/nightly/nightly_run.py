@@ -51,7 +51,7 @@ NIGHT_RECORDED = 5
 DEFAULT_MANIFEST = Path(__file__).resolve().with_name("benchmarks.json")
 CPU_PROFILER = "io.sirix.benchmark.CpuTimeProfiler"
 # The dashboard group of an entry (CONV-305); `storage-components` holds the component micro-benchmarks.
-GROUPS = ("point-reads", "range-reads", "index-reads", "writes", "time-travel", "diff", "storage-components")
+GROUPS = ("point-reads", "range-reads", "index", "writes", "time-travel", "diff", "storage-components")
 
 # What the project's own Gradle `jmh` task gives its forked JVMs (bundles/sirix-benchmarks/build.gradle).
 COMMON_JVM_ARGS = (

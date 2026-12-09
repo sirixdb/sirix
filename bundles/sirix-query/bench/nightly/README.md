@@ -41,7 +41,7 @@ per class, informational; the wall-clock series is kept in `analysis.json` for t
 stage 2. An engine work counter recorded as `work_<counter>_per_op` would be judged like allocation.
 
 Every entry names the workload group the dashboard shows it under: `point-reads`, `range-reads`,
-`index-reads`, `writes`, `time-travel`, `diff`, or `storage-components` for the micro-benchmarks of
+`index`, `writes`, `time-travel`, `diff`, or `storage-components` for the micro-benchmarks of
 single storage components (codecs, varints, page serialisation, reference merges), whose place on the
 dashboard is undecided. The group is not part of a series' identity. The read methods added for the
 groups run once each on small fixtures, without timing, with

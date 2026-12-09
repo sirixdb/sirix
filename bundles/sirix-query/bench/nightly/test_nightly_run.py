@@ -40,7 +40,7 @@ MANIFEST = {
     "timed_jvm_args": ["-Xms1g", "-Xmx2g", "-XX:+UseSerialGC"],
     "benchmarks": [
         {"group": "storage-components", "benchmark": "AlphaBenchmark.encode", "params": {"shape": "WIDE"}, "batch": 1000},
-        {"group": "index-reads", "benchmark": "BetaBenchmark.lookup", "params": {}, "batch": 50000},
+        {"group": "index", "benchmark": "BetaBenchmark.lookup", "params": {}, "batch": 50000},
     ],
 }
 
@@ -148,7 +148,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_an_entry_keeps_its_group_and_the_group_is_not_part_of_its_series(self) -> None:
         manifest = nightly_run.parse_manifest(MANIFEST)
-        self.assertEqual(["storage-components", "index-reads"], [entry.group for entry in manifest.entries])
+        self.assertEqual(["storage-components", "index"], [entry.group for entry in manifest.entries])
         moved = copy.deepcopy(MANIFEST)
         moved["benchmarks"][0]["group"] = "writes"
         alpha = nightly_run.parse_manifest(moved).entries[0]
