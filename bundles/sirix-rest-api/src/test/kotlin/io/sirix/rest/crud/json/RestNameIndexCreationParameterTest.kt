@@ -17,7 +17,6 @@ import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -38,7 +37,9 @@ import java.util.stream.Stream
  * `jn:create-name-index` numbers it and built in the transaction that shreds the body, so the one
  * revision a creation or replacement leaves holds the document and its indexes. An empty or
  * repeated value, and the parameter on an XML body, is a 400 naming `nameIndex` before anything is
- * created or changed (REST-210). Every effect is observed through a fresh database handle after the
+ * created or changed (REST-210). `POST /{database}` builds no such index, so it refuses the
+ * parameter with a 400 naming it and the route, before an upload file is staged, while the same
+ * upload without it is imported. Every effect is observed through a fresh database handle after the
  * server is gone, and lookups go through `jn:find-name-index`/`jn:scan-name-index`.
  */
 @Tag("offline")
@@ -172,6 +173,25 @@ class RestNameIndexCreationParameterTest {
     }
 
     @Test
+    @DisplayName("REST-221: nameIndex on POST /{database} is a 400 that creates nothing")
+    fun aMultipartUploadRefusesTheParameter() = runBlocking {
+        assertNothingCreatedBy("post ?nameIndex=year") { client, port ->
+            val response = DescendantCountRestSupport.create(client, port, directory, Route.POST_MULTIPART, false, DB,
+                "doc", "nameIndex=year", DOC)
+            DescendantCountRestSupport.assertBadRequestNaming(response, "post ?nameIndex=year", "nameIndex",
+                "POST /{database}")
+        }
+
+        // Positive control: the same upload without the parameter is imported.
+        DescendantCountRestSupport.withHttp(directory) { client, port ->
+            val created = DescendantCountRestSupport.create(client, port, directory, Route.POST_MULTIPART, false, DB,
+                "doc", "", DOC)
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+        }
+        assertEquals(emptyList<String>(), indexedFields(DB))
+    }
+
+    @Test
     @DisplayName("REST-221: the bundled OpenAPI document declares the repeatable parameter on createResource")
     fun bundledSchemaDeclaresTheParameter() {
         assertDeclared(DescendantCountRestSupport.bundledOpenApi(), "bundled")
@@ -202,6 +222,27 @@ class RestNameIndexCreationParameterTest {
         val schema = parameter["schema"] as Map<*, *>
         assertEquals("array", schema["type"], "$which: nameIndex is repeatable")
         assertEquals("string", (schema["items"] as Map<*, *>)["type"], "$which: each value is a field name")
+        assertEquals(setOf("createResource"), operationsDeclaringNameIndex(document),
+            "$which: no other operation may declare nameIndex, the other creation routes refuse it")
+    }
+
+    /** The operation ids whose parsed OpenAPI parameters declare `nameIndex`. */
+    private fun operationsDeclaringNameIndex(document: String): Set<String> {
+        val methods = setOf("get", "put", "post", "delete", "head", "patch", "options", "trace")
+        val found = LinkedHashSet<String>()
+        for ((_, item) in DescendantCountRestSupport.objectAt(DescendantCountRestSupport.openApi(document), "paths")) {
+            val pathItem = item as Map<*, *>
+            for ((method, candidate) in pathItem) {
+                if (method !in methods) continue
+                val operation = candidate as Map<*, *>
+                val inherited = pathItem["parameters"] as? List<*> ?: emptyList<Any>()
+                val declared = operation["parameters"] as? List<*> ?: emptyList<Any>()
+                if ((inherited + declared).any { (it as? Map<*, *>)?.get("name") == "nameIndex" }) {
+                    found.add(operation["operationId"] as String)
+                }
+            }
+        }
+        return found
     }
 
     /**

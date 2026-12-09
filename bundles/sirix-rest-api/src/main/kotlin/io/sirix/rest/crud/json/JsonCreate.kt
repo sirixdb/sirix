@@ -20,8 +20,8 @@ import io.sirix.access.User
 import io.sirix.api.Database
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.json.JsonResourceSession
+import io.sirix.query.json.CreationIndexes
 import io.sirix.query.json.NameIndexes
-import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
@@ -252,18 +252,14 @@ class JsonCreate(
             // #region debug trace
             debugLog("shredder_completed")
             // #endregion
-            // Auto-create the valid-time interval index in the SAME transaction as the shred (data
-            // and index land in one revision), mirroring the JSONiq jn:store behavior. No-op when
-            // the resource has no valid-time configuration or the index already exists; opt out
-            // with ?autoCreateValidTimeIndex=false.
+            // Auto-create the valid-time interval index and the requested name indexes (REST-221)
+            // in the SAME transaction as the shred, in one traversal, so the commit below stores
+            // the document and its indexes in one revision — as the JSONiq jn:store path does. The
+            // valid-time part is a no-op when the resource has no valid-time configuration or the
+            // index already exists; opt out with ?autoCreateValidTimeIndex=false.
             val autoCreateValidTimeIndex =
                 ctx.queryParam("autoCreateValidTimeIndex").getOrNull(0)?.toBoolean() ?: true
-            if (autoCreateValidTimeIndex) {
-                ValidTimeIndexes.createValidTimeIndexesIfConfigured(manager, wtx, databaseName)
-            }
-            // REST-221: the requested name indexes are built in the same transaction, so the commit
-            // below stores the document and its indexes in one revision.
-            NameIndexes.createNameIndexes(manager, wtx, nameIndexFields)
+            CreationIndexes.createBeforeCommit(manager, wtx, databaseName, autoCreateValidTimeIndex, nameIndexFields)
             wtx.commit(commitMessage, commitTimestamp)
             return@use wtx.maxNodeKey
         }

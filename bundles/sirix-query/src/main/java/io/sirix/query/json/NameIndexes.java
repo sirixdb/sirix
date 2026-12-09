@@ -2,15 +2,12 @@ package io.sirix.query.json;
 
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseType;
-import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.page.NamePage;
-import io.sirix.query.compiler.optimizer.PlanCache;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -63,28 +60,28 @@ public final class NameIndexes {
   }
 
   /**
-   * Create one name index per field within the given write transaction: registers the definitions,
-   * builds them from the transaction's current data in one shared traversal and attaches their change
-   * listeners. Does NOT commit: the caller's commit stores the content and the indexes together.
+   * The definition of one name index per field, in field order, allocated against the transaction's
+   * current name page. Collecting is separate from creating so that {@link CreationIndexes} can build
+   * these together with the valid-time definitions in one traversal of the content.
    *
    * @param resourceSession the resource session the write transaction belongs to
    * @param wtx the open write transaction
    * @param fields the fields, already validated by {@link #requireValidFields(List, String)}
+   * @return the definitions to create, empty when {@code fields} is empty
    */
-  public static void createNameIndexes(final JsonResourceSession resourceSession, final JsonNodeTrx wtx,
+  static Set<IndexDef> nameIndexDefs(final JsonResourceSession resourceSession, final JsonNodeTrx wtx,
       final List<String> fields) {
     requireNonNull(resourceSession, "resourceSession must not be null");
     requireNonNull(wtx, "wtx must not be null");
     requireNonNull(fields, "fields must not be null");
     final int size = fields.size();
     if (size == 0) {
-      return;
+      return Set.of();
     }
 
-    final JsonIndexController controller = resourceSession.getWtxIndexController(wtx.getRevisionNumber());
     final var storageEngineWriter = wtx.getStorageEngineWriter();
     final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final List<IndexDef> created = new ArrayList<>(size);
+    final Set<IndexDef> defs = new LinkedHashSet<>(size);
     // The first slot is the one jn:create-name-index would take. Slots are taken lowest-first and never
     // reused, so the slots that ever held an index form a prefix and every slot after the first free
     // one is free too (createIndexes refuses a slot that ever held an index, should that not hold).
@@ -93,14 +90,8 @@ public final class NameIndexes {
     final int firstSlot = namePage.nextUnallocatedSecondaryNameIndex(DatabaseType.JSON);
     for (int i = 0; i < size; i++) {
       final int indexDefNo = IndexDefs.logicalNameIndexDefNoForPhysicalSlot(firstSlot + i, IndexDef.DbType.JSON);
-      created.add(
-          IndexDefs.createSelectiveNameIdxDef(Set.of(new QNm(fields.get(i))), indexDefNo, IndexDef.DbType.JSON));
+      defs.add(IndexDefs.createSelectiveNameIdxDef(Set.of(new QNm(fields.get(i))), indexDefNo, IndexDef.DbType.JSON));
     }
-    controller.createIndexes(new LinkedHashSet<>(created), wtx);
-
-    // Invalidate cached query plans so the optimizer considers the new indexes. No statistics are
-    // invalidated: the resource is being created (a replacement writes under its staged name), so
-    // none have been recorded for it.
-    PlanCache.signalIndexSchemaChange();
+    return defs;
   }
 }

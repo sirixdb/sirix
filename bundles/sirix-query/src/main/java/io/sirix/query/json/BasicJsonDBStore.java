@@ -998,9 +998,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
       // resource's content and its name indexes land in one revision.
       ParallelJsonShredder.shred(database, resourceNames, partitions,
           name -> ResourceConfigurations.create(name, resourceOptions), numberOfNodesBeforeAutoCommit, 0,
-          AfterCommitState.KEEP_OPEN, resourceOptions.nameIndexes().isEmpty()
-              ? ParallelJsonShredder.NO_HOOK
-              : wtx -> NameIndexes.createNameIndexes(wtx.getResourceSession(), wtx, resourceOptions.nameIndexes()));
+          AfterCommitState.KEEP_OPEN, wtx -> CreationIndexes.createBeforeCommit(wtx.getResourceSession(), wtx, collName,
+              false, resourceOptions.nameIndexes()));
       // The parallel shredder commits internally, so the valid-time interval index is created in a
       // follow-up revision per resource (builder pass over the shredded data + change listener).
       if (resourceOptions.shouldAutoCreateValidTimeIndex()) {

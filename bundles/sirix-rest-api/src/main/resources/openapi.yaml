@@ -447,6 +447,11 @@ paths:
         the request fails on the first file that cannot be imported. A failed
         import removes its half-built resource; files imported before the
         failure remain.
+        This operation builds no name index, so a `nameIndex` query parameter
+        (REST-221) is rejected with 400 naming it, before any upload file is
+        staged and before the database is created, rather than silently
+        ignored; name indexes at creation are built only by
+        `PUT /{database}/{resource}`.
         See [REST-210](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-210--resource-creation-and-query-import-boundaries)
         for document validation and upload cleanup.
       operationId: createMultipleResources

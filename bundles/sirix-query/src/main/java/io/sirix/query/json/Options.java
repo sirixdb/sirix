@@ -29,7 +29,7 @@ import java.util.List;
  * @param autoCreateValidTimeIndex whether the valid-time interval index is created automatically
  *        when {@code validTimeConfig} is set (default {@code true})
  * @param nameIndexes fields that each get a name index built before the content's commit, in order;
- *        empty for none ({@code null} is read as empty)
+ *        empty for none
  */
 public record Options(String commitMessage, Instant commitTimestamp, boolean useTextCompression,
     boolean buildPathSummary, boolean buildPathStatistics, StorageType storageType, boolean useDeweyIDs,
@@ -38,9 +38,7 @@ public record Options(String commitMessage, Instant commitTimestamp, boolean use
     List<String> nameIndexes) {
 
   public Options {
-    nameIndexes = nameIndexes == null
-        ? List.of()
-        : List.copyOf(nameIndexes);
+    nameIndexes = List.copyOf(nameIndexes);
   }
 
   /**

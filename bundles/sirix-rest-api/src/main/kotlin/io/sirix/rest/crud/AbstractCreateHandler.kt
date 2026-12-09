@@ -73,6 +73,23 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         /**
+         * Refuses the `nameIndex` creation parameter of `POST /{database}` (REST-221): that route
+         * creates resources from its uploads but builds no name index, so a request that carries
+         * the parameter is answered with a client error naming it, never served without the indexes
+         * it asked for. Called by the route before its body handler stages an upload file, so a
+         * refused request leaves no database, resource or upload behind (REST-210).
+         *
+         * @throws IllegalArgumentException naming `nameIndex` and the route when the request carries
+         *         the parameter
+         */
+        internal fun requireNoNameIndexes(ctx: RoutingContext) {
+            require(ctx.queryParam(NAME_INDEX_PARAMETER).isEmpty()) {
+                "$NAME_INDEX_PARAMETER is not supported for POST /{database}: name indexes at " +
+                        "creation are built only by PUT /{database}/{resource}"
+            }
+        }
+
+        /**
          * Create [resPathName], or replace it when it already exists. Creating needs only the CREATE
          * role the route checked. Replacing discards the resource's history, so it also needs MODIFY
          * and DELETE on [databaseName], both checked before anything is removed (REST-210, #1477).
@@ -182,7 +199,9 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
      * before accessing the database filesystem (REST-202). The operation declares `hashType`
      * (REST-216), `descendantCounts` (REST-214) and `useDeweyIDs`; all three are read before the
-     * database is created. A request refused for an unsupported value creates nothing, and all
+     * database is created. This route builds no name index, so the route refuses a `nameIndex`
+     * parameter with [requireNoNameIndexes] before the body handler stages anything, rather than
+     * ignoring it (REST-221). A request refused for an unsupported value creates nothing, and all
      * three apply to every resource of the request. Files are imported in order under the
      * create-or-replace policy of [createAndWriteResource], which removes a file's own half-built
      * resource when its import fails. The route is therefore ordered rather than atomic across

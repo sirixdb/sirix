@@ -81,7 +81,7 @@ public final class ParallelJsonShredder {
   private static final Logger LOGGER = LoggerFactory.getLogger(ParallelJsonShredder.class);
 
   /** A before-commit hook that does nothing: the shard commits its content alone. */
-  public static final Consumer<JsonNodeTrx> NO_HOOK = wtx -> {
+  private static final Consumer<JsonNodeTrx> NO_HOOK = wtx -> {
   };
 
   private ParallelJsonShredder() {
