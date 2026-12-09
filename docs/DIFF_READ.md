@@ -64,12 +64,10 @@ scoped reads compare their endpoints without scanning unrelated document pages.
 
 Count availability is decided once per request by
 `DiffReadSerializer.countsAvailable`, then shared by candidate sizing, both endpoint
-sizes, display exactness and descendant metadata. That predicate still reads the hash
-kind: counts are used on ROLLING resources, and a NONE resource reports explicit lower
-bounds even when it stores counts. The independent persisted counts exist since
-descendant-count step 2 (CONF-110), so switching this one predicate to
-`ResourceConfiguration.hasDescendantCounts()` is the outstanding integration, with the
-cases that need it still gated
+sizes, display exactness and descendant metadata. The predicate is
+`ResourceConfiguration.hasDescendantCounts()` (CONF-110): a resource that stores counts
+reports exact sizes whether or not it is hashed, and only a resource created with
+`descendantCounts` false reports the explicit lower bounds
 ([REST-304](../spec/REST-api.md#rest-304--diff-metadata-change-type-counts-and-sizes)).
 Hash fields and the envelope's `hashed` flag continue to describe hashing.
 

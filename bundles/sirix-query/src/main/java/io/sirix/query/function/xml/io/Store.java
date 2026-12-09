@@ -57,8 +57,8 @@ import org.jspecify.annotations.Nullable;
         + "Several fragments are added under new automatic names. No call drops a collection or "
         + "replaces a resource: use xn:replace-resource to replace one, xn:drop-resource to remove "
         + "one, and xn:import to write into an existing resource. The fourth argument is the "
-        + "commit message or an options object with the members hashType, commitMessage and "
-        + "commitTimestamp, which apply to every resource the call creates.",
+        + "commit message or an options object with the members hashType, descendantCounts, "
+        + "commitMessage and commitTimestamp, which apply to every resource the call creates.",
     parameters = {"$coll", "$res", "$fragments", "$commit-message-or-options", "$commit-timestamp"})
 public final class Store extends AbstractFunction {
 

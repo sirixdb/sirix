@@ -185,28 +185,45 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
   @Test
   void anUnevenRangeSplitKeepsASingleContainerUnitAsItsOwnCollapsedRecord() throws Exception {
     for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
-      final String resource = "uneven" + hash.name();
-      final long[] keys = new long[5];
-      history(resource, hash, true, "[[0],1,2,3]", writer -> {
-        keys[0] = at(writer, 0);
-        keys[1] = at(writer, 1);
-        keys[3] = at(writer, 3);
-        replaceTwoAfterAnUpdatedContainer(writer, keys);
-        writer.commit();
-      });
-      final JsonObject response = read(resource, 1, 2, new CoreDiffRead.Request().budget(4)).result().json();
-      assertFields(diff(response), "totalChanges", 3, "totalChangeCounts", counts(0, 1, 0, 2), "grouped", true);
-      assertFields(meta(response), "change", "unchanged", "collapsed", false, "changes", 3);
-      final List<JsonObject> records = children(response);
-      assertEquals(3, records.size());
-      final boolean exact = hash == HashType.ROLLING;
-      assertSingleContainerUnit(records.get(0), keys[0], exact);
-      assertFields(meta(records.get(1)), "kind", "group", "collapsed", true, "groupFirst", keys[1], "groupFirstSide",
-          "old", "groupLast", keys[4], "groupLastSide", "new", "groupedChanges", 2, "changes", 2, "changeCounts",
-          counts(0, 0, 0, 2), "size", 4, "descs", 4, "mods", 4, "exact", exact);
-      assertFields(records.get(2), "value", 3);
-      assertFields(meta(records.get(2)), "kind", "node", "nodeKey", keys[3], "change", "unchanged", "collapsed", false);
+      assertUnevenRangeSplit("uneven" + hash.name(), hash, hash == HashType.ROLLING);
     }
+  }
+
+  /**
+   * REST-304 with CONF-110: sizes are exact whenever the resource stores descendant counts, also
+   * without hashes. The same history as above on a hashless resource that stores counts reports exact
+   * sizes, and the envelope's {@code hashed} flag still says that it has no hashes.
+   */
+  @Test
+  void aHashlessResourceThatStoresCountsReportsExactSizes() throws Exception {
+    final JsonObject response = assertUnevenRangeSplit("unevenCounted", HashType.NONE, true);
+    assertFields(diff(response), "hashed", false);
+    assertFields(meta(response), "exact", true);
+  }
+
+  /** The uneven split on a resource of the given hash kind; {@code counts} is its count setting. */
+  private JsonObject assertUnevenRangeSplit(final String resource, final HashType hash, final boolean counts)
+      throws Exception {
+    final long[] keys = new long[5];
+    history(resource, hash, counts, true, "[[0],1,2,3]", writer -> {
+      keys[0] = at(writer, 0);
+      keys[1] = at(writer, 1);
+      keys[3] = at(writer, 3);
+      replaceTwoAfterAnUpdatedContainer(writer, keys);
+      writer.commit();
+    });
+    final JsonObject response = read(resource, 1, 2, new CoreDiffRead.Request().budget(4)).result().json();
+    assertFields(diff(response), "totalChanges", 3, "totalChangeCounts", counts(0, 1, 0, 2), "grouped", true);
+    assertFields(meta(response), "change", "unchanged", "collapsed", false, "changes", 3);
+    final List<JsonObject> records = children(response);
+    assertEquals(3, records.size());
+    assertSingleContainerUnit(records.get(0), keys[0], counts);
+    assertFields(meta(records.get(1)), "kind", "group", "collapsed", true, "groupFirst", keys[1], "groupFirstSide",
+        "old", "groupLast", keys[4], "groupLastSide", "new", "groupedChanges", 2, "changes", 2, "changeCounts",
+        counts(0, 0, 0, 2), "size", 4, "descs", 4, "mods", 4, "exact", counts);
+    assertFields(records.get(2), "value", 3);
+    assertFields(meta(records.get(2)), "kind", "node", "nodeKey", keys[3], "change", "unchanged", "collapsed", false);
+    return response;
   }
 
   /**

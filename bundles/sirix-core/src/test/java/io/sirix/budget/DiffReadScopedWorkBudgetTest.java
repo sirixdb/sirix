@@ -44,8 +44,12 @@ final class DiffReadScopedWorkBudgetTest {
         final long[] baseline = new long[6];
         for (final int width : new int[] {1000, 10000}) {
           final String resource = hash.name() + width;
-          database.createResource(
-              ResourceConfiguration.newBuilder(resource).hashKind(hash).storageType(storage).storeDiffs(false).build());
+          database.createResource(ResourceConfiguration.newBuilder(resource)
+                                                       .hashKind(hash)
+                                                       .descendantCounts(hash != HashType.NONE)
+                                                       .storageType(storage)
+                                                       .storeDiffs(false)
+                                                       .build());
           try (var session = database.beginResourceSession(resource)) {
             final Keys keys = revisions(session, width);
             for (int scope = 0; scope < baseline.length; scope++) {
@@ -102,6 +106,7 @@ final class DiffReadScopedWorkBudgetTest {
       for (final HashType hash : HashType.values()) {
         database.createResource(ResourceConfiguration.newBuilder(hash.name())
                                                      .hashKind(hash)
+                                                     .descendantCounts(hash != HashType.NONE)
                                                      .storageType(storage)
                                                      .storeDiffs(false)
                                                      .build());

@@ -62,12 +62,23 @@ abstract class CoreDiffReadFixture {
    */
   void history(final String resource, final HashType hash, final boolean storeChildCount, final String initial,
       final Consumer<JsonNodeTrx> edits) {
+    history(resource, hash, hash != HashType.NONE, storeChildCount, initial, edits);
+  }
+
+  /**
+   * As {@link #history(String, HashType, boolean, String, Consumer)}, with the resource's
+   * {@code descendantCounts} setting stated (CONF-110): the short form stores counts exactly when the
+   * resource is hashed, the two configurations these tests were written for.
+   */
+  void history(final String resource, final HashType hash, final boolean descendantCounts,
+      final boolean storeChildCount, final String initial, final Consumer<JsonNodeTrx> edits) {
     if (!Files.exists(databasePath())) {
       Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
     }
     try (var database = Databases.openJsonDatabase(databasePath())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .hashKind(hash)
+                                                   .descendantCounts(descendantCounts)
                                                    .storeDiffs(true)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .storeChildCount(storeChildCount)

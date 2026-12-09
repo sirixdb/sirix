@@ -11,9 +11,12 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
  *
  * <p>
  * The work-budget tests bound count maintenance in counted work, never in time: how many container
- * records an operation modified for their count, and which ones. A modification is recorded at the
- * place that writes a changed count into a record. The counters are process-wide; a test resets
- * them around the operation it measures and runs isolated.
+ * records an operation modified for their count, and which ones. Two writers record their
+ * modifications: per-operation maintenance on a resource without hashes, and the pass that stores
+ * the counts of an imported subtree. The hashed walk, which stores a count together with the hash,
+ * and the bulk writers do not, so the counters say nothing about a hashed resource or a bulk
+ * import. The counters are process-wide; a test resets them around the operation it measures and
+ * runs isolated.
  */
 public final class DescendantCountDiagnostics {
 

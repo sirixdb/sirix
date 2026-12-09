@@ -98,7 +98,9 @@ public final class DiffReadSerializer {
   }
 
   private static boolean countsAvailable(final ResourceConfiguration config) {
-    return config.hashType != HashType.NONE;
+    // Exact sizes come from stored descendant counts, which a resource keeps independently of its
+    // hash kind (CONF-110, REST-304).
+    return config.hasDescendantCounts();
   }
 
   public void serialize() {

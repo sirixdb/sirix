@@ -60,6 +60,13 @@
   declares is exposed, so a browser client can read `ETag` and `Sirix-Diff-Source`, and every
   request header it declares is allowed by the preflight, so that client can send the `If-Match`
   and `If-None-Match` preconditions back.
+- Record the count-source integration of the diff-annotated read
+  ([REST-304](REST-api.md#rest-304--diff-metadata-change-type-counts-and-sizes),
+  [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read)):
+  the read decides count availability by the resource's `descendantCounts` setting (CONF-110), so
+  a hashless resource that stores counts reports exact sizes; the independent-count and
+  count-reuse cases of the conformance plan run, the large-subtree allocation case stays gated.
+  No requirement text changes.
 
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
