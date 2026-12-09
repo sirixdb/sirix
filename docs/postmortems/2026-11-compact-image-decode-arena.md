@@ -44,23 +44,31 @@
   suites count engine work (reads, slots, records), not heap bytes, and the only allocation budgets
   were on other paths. A JMH allocation profile found it, and only because an A/A comparison of two
   legs of identical code disagreed.
-- Regression test (**withdrawn with the fix**; recorded because the next attempt needs the same
-  witnesses):
+- Regression test: `io.sirix.page.CompactImageOwnershipTest` covers the landed lifetime — one block
+  per image, an exact view of that image, the block returned when the last guard goes, and a
+  recycled block no optimistic reader can certify — with `io.sirix.cache.CompactImagePoolTest` and
+  `io.sirix.cache.CompactImageAccountTest` on the pool and its account, and
+  `io.sirix.cache.CompactImageAllocationBudgetTest` on the warm lease, release and decode.
+  [MEM-301](../../spec/MEM-memory-pool.md#mem-301--one-account-for-the-compact-images) owns what each
+  of them claims.
+  The witnesses of the **withdrawn first attempt**, recorded because they shaped these and none of
+  them is in the tree:
   `:sirix-core:dictionaryReadViewAllocationTest --tests 'io.sirix.budget.CompactImageStorageAllocationBudgetTest'`
-  bounds a warmed lease/release cycle at 0 bytes (100,000 rounds, smallest of three legs) and keeps
-  the automatic arena as the positive control, which allocates; a third case ties the bound to the
+  bounded a warmed lease/release cycle at 0 bytes (100,000 rounds, smallest of three legs) and kept
+  the automatic arena as the positive control, which allocates; a third case tied the bound to the
   decode by asserting that a compact fragment decode leases exactly one block and returns it on
-  close. `io.sirix.page.CompactImageOwnershipTest` covers the lifetime: one block per image, a
-  guarded image keeps its block until the last guard goes, a closed image whose block has been
-  re-leased can no longer certify an optimistic reader's stamp (with the pool's poison-on-release
-  switch on, so a stale read is certain rather than lucky), and the pool's refusal still answers the
-  read. `io.sirix.cache.CompactImageStoreTest` covers the pool: the class table holds every legal
-  image size with bounded slack under `CompactImageStore.blockBytesFor`, a released block is leased
-  again rather than carved, a release of an unleased block is refused, and eight threads never receive
-  the same block twice.
-  On the parent commit the new tests fail (no lease exists to count); the two existing exact-size
-  assertions in `HOTCompactFragmentReadTest` and `HOTCompactFragmentBatchReadTest` are now bounds on
-  the slack instead, because a pooled block is its image rounded up to a class.
+  close. That attempt's `io.sirix.page.CompactImageOwnershipTest` covered the lifetime: one block
+  per image, a guarded image keeps its block until the last guard goes, a closed image whose block
+  has been re-leased can no longer certify an optimistic reader's stamp (with that attempt's
+  poison-on-release switch on, so a stale read is certain rather than lucky), and the pool's refusal
+  still answers the read. `io.sirix.cache.CompactImageStoreTest` covered its pool: the class table
+  holds every legal image size with bounded slack under `CompactImageStore.blockBytesFor`, a released
+  block is leased again rather than carved, a release of an unleased block is refused, and eight
+  threads never receive the same block twice.
+  On that attempt's parent commit its new tests failed (no lease existed to count), and it turned the
+  two exact-size assertions in `HOTCompactFragmentReadTest` and `HOTCompactFragmentBatchReadTest`
+  into bounds on the slack, because it handed the page its whole block; the landed fix hands the page
+  an exact view instead, so both assertions stand unchanged.
 - Lesson: when a decoder knows exactly when its memory dies, it must own that memory explicitly; an
   automatic arena per element turns a known lifetime into GC work and makes the path's allocation
   depend on whether escape analysis fires. See
