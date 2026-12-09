@@ -20,7 +20,7 @@
   midpoint; and the page may load the stylesheet and images of the site that serves it. Requested by
   the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
   queries that looks like sirix.io).
-- Add [REST-219](REST-api.md#rest-219--no-result-window-on-an-updating-query): a query request
+- Add [REST-219](REST-api.md#rest-219--no-result-window-on-a-mutating-query): a query request
   with `startResultSeqIndex` fails with 400 before any effect whenever it would mutate — whether
   the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`
   or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once

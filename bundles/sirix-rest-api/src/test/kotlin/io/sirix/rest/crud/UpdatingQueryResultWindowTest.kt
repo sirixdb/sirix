@@ -12,6 +12,7 @@ import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -222,16 +223,29 @@ class UpdatingQueryResultWindowTest {
     }
 
     /**
-     * The 400 carries the REST-209 error object whose message names both window parameters and says
-     * that the query is updating (spec/REST-api.md REST-219).
+     * The 400 carries the REST-209 error object whose message names `startResultSeqIndex` and says
+     * that the query changes data or commits, and which neither names `endResultSeqIndex` as part
+     * of the refused request nor calls the query updating (spec/REST-api.md REST-219). The same
+     * message is produced for an updating query and for a mutating function call, so it has to be
+     * true of both: a caller sending `jn:store` must not be told its query is updating, and no
+     * caller may be told `endResultSeqIndex` is refused while it alone is served.
      */
     private fun assertWindowRefusal(response: HttpResponse<Buffer>) {
         assertEquals(400, response.statusCode(), response.bodyAsString())
         val error = response.bodyAsJsonObject()
         assertEquals(400, error.getInteger("statusCode"), response.bodyAsString())
         val message = error.getString("message")
-        for (token in listOf("startResultSeqIndex", "endResultSeqIndex", "updating")) {
-            assertTrue(message != null && message.contains(token), "the refusal must name $token, but was: $message")
+        for (token in listOf("startResultSeqIndex", "changes data or commits")) {
+            assertTrue(
+                message != null && message.contains(token),
+                "the refusal must say \"$token\", but was: $message"
+            )
+        }
+        for (token in listOf("endResultSeqIndex", "updating")) {
+            assertFalse(
+                message != null && message.contains(token),
+                "the refusal must not say \"$token\", but was: $message"
+            )
         }
     }
 

@@ -86,7 +86,7 @@ class PermissionCheckingQuery {
             // REST-219: every page re-evaluates the query, so a windowed updating query would apply
             // and commit its updates once per page. Refuse it before evaluation and before any effect.
             if (isResultWindow) {
-                throw HttpException(HttpResponseStatus.BAD_REQUEST.code(), UPDATING_RESULT_WINDOW_MESSAGE)
+                throw HttpException(HttpResponseStatus.BAD_REQUEST.code(), RESULT_WINDOW_MUTATION_MESSAGE)
             }
         }
 
@@ -143,9 +143,14 @@ class PermissionCheckingQuery {
     }
 
     companion object {
-        internal const val UPDATING_RESULT_WINDOW_MESSAGE =
-            "startResultSeqIndex and endResultSeqIndex cannot be used with an updating query: every page " +
-                "re-evaluates the query, so its updates would be applied once per page. " +
-                "Send the updating query without a result window."
+        /**
+         * The one refusal message of REST-219, shared with [SessionMutationAuthorizer]: it must
+         * hold for a mutating function call too, so it states what the caller did — asked for a
+         * window on a query that changes data — rather than claiming the query is updating.
+         */
+        internal const val RESULT_WINDOW_MUTATION_MESSAGE =
+            "A result window (startResultSeqIndex) cannot be used with a query that changes data or " +
+                "commits: every page re-evaluates the query, so the change would be applied once per " +
+                "page. Send the query without startResultSeqIndex."
     }
 }

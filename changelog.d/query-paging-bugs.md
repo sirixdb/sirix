@@ -6,7 +6,7 @@ section: Fixed
   revision for every page a client fetched. Such a request now fails with `400` before any effect,
   whether the query is updating or mutates through a function call such as `jn:store`,
   `jn:replace-resource` or `sdb:commit`; send it without a window
-  ([REST-219](spec/REST-api.md#rest-219--no-result-window-on-an-updating-query),
+  ([REST-219](spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query),
   [write-up](docs/postmortems/paged-updating-query-recommits.md)).
 - **Cross-origin web clients can read the documented response headers.** The CORS handler exposed
   none, so a browser on another origin could not read `ETag` or `Sirix-Diff-Source`. Every response

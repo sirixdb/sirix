@@ -17,12 +17,14 @@ import io.vertx.ext.web.handler.HttpException
  * caller is authorized, the mutation is refused with 400 (REST-219). The query-level
  * updating-expression check in [PermissionCheckingQuery] covers only queries the compiler
  * classifies as updating; mutating function calls (`jn:store`, `jn:load`, `jn:replace-resource`,
- * `sdb:commit`, `sdb:rollback`, index DDL) reach this boundary instead.
+ * `sdb:commit`, `sdb:rollback`, index DDL) reach this boundary instead. It has no default: every
+ * authorizer a request hands to a query must answer for that request, and a store or collection
+ * decorator that forgot to pass it on would silently authorize a mutation inside a window.
  */
 internal class SessionMutationAuthorizer(
     private val user: User,
     private val authz: AuthorizationProvider,
-    private val resultWindow: Boolean = false
+    private val resultWindow: Boolean
 ) : MutationAuthorizer {
     override fun authorizeWrite(databaseName: String, resourceName: String) =
         authorize(databaseName, AuthRole.MODIFY)
@@ -40,7 +42,7 @@ internal class SessionMutationAuthorizer(
         if (resultWindow) {
             throw HttpException(
                 HttpResponseStatus.BAD_REQUEST.code(),
-                PermissionCheckingQuery.UPDATING_RESULT_WINDOW_MESSAGE
+                PermissionCheckingQuery.RESULT_WINDOW_MUTATION_MESSAGE
             )
         }
     }

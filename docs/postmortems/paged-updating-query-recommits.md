@@ -1,7 +1,7 @@
 # Bug: paging an updating query applied its updates once per page
 
 - Fix / issue: branch `fm/sirix-query-paging-bugs`; requirement
-  [REST-219](../../spec/REST-api.md#rest-219--no-result-window-on-an-updating-query). Found by the
+  [REST-219](../../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query). Found by the
   large-query-results design comparison, which read the query path while planning revision-pinned
   paging.
 - Symptom: a query request with `startResultSeqIndex` (and optionally `endResultSeqIndex`) whose

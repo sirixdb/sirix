@@ -21,7 +21,7 @@ The schema covers:
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
   `startResultSeqIndex` / `endResultSeqIndex` pagination, which a query that
   would mutate refuses with 400
-  ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-an-updating-query));
+  ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query));
   the JSON result wrapper `{"rest": […]}`.
 * Revision selection (`revision`, `revision-timestamp`,
   `start-/end-revision`, `start-/end-revision-timestamp`) and the JSON
