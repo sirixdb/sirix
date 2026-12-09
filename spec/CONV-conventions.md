@@ -740,7 +740,7 @@ params. The recorder refuses a set that breaks any of these before it measures.
   legs of that kit.
 - *Legs.* In every process of the night, after the JMH entries, each query leg runs twice, each time
   in a fresh JVM that runs every query of the leg `tries` times in a row and writes, through
-  `--probe`, one line per try with its wall-clock time, its process CPU time (the C library's
+  `--probe`, one line per try, on disk when the try ends, with its wall-clock time, its process CPU time (the C library's
   `CLOCK_PROCESS_CPUTIME_ID` in nanoseconds where it exists, the platform MXBean otherwise) and the
   bytes all threads allocated on the heap, read before and after the try with the allocation
   counter read inside the two clocks. The *timed leg* runs with the runtime's defaults and records

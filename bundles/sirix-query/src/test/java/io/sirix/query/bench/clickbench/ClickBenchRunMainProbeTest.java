@@ -68,6 +68,24 @@ final class ClickBenchRunMainProbeTest {
   }
 
   @Test
+  void aFailedTryLeavesTheNextQueryItsTries(@TempDir final Path directory) throws Exception {
+    final Path db = load(directory.resolve("db"));
+    // Q2 sums AdvEngineID and fails on an object; Q4 counts the distinct UserIDs all the same.
+    final Path mistyped = directory.resolve("mistyped");
+    try (BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(mistyped).build()) {
+      store.create(ClickBenchSchema.DATABASE, ClickBenchSchema.RESOURCE,
+          "[{\"AdvEngineID\":{\"id\":1},\"UserID\":7},{\"AdvEngineID\":{\"id\":2},\"UserID\":8}]");
+    }
+    final Path probe = directory.resolve("probe.jsonl");
+    final ClickBenchRunMain.Options options = ClickBenchRunMain.parseOptions(
+        new String[] {db.toString(), "--tries", "2", "--queries", "2,4", "--probe", probe.toString()});
+
+    runSuite(db, mistyped, options);
+
+    assertEquals(List.of("q4 try 1", "q4 try 2"), names(read(probe)));
+  }
+
+  @Test
   void withoutTheOptionTheRunWritesNoProbe(@TempDir final Path directory) throws Exception {
     final Path db = load(directory.resolve("db"));
     final ClickBenchRunMain.Options options =

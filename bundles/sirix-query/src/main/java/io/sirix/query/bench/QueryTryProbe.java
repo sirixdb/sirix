@@ -86,24 +86,26 @@ public final class QueryTryProbe implements Closeable {
         || !threads.isThreadAllocatedMemorySupported()) {
       throw new IllegalStateException("this JVM cannot count allocated bytes; the query probe needs it");
     }
-    if (!threads.isThreadAllocatedMemoryEnabled()) {
-      threads.setThreadAllocatedMemoryEnabled(true);
-    }
+    // Switched on whatever its state: a JVM may start with the counting off.
+    threads.setThreadAllocatedMemoryEnabled(true);
     final LongSupplier cpu = processCpuClock().orElseGet(QueryTryProbe::mxBeanCpuClock);
     return open(file, threads::getTotalThreadAllocatedBytes, cpu, System::nanoTime);
   }
 
-  private static LongSupplier mxBeanCpuClock() {
+  /** The platform's process CPU time, where the C library's clock is not offered. */
+  static LongSupplier mxBeanCpuClock() {
+    // -1 is the platform's answer when it cannot read the time.
     if (!(ManagementFactory.getOperatingSystemMXBean() instanceof OperatingSystemMXBean system)
-        || system.getProcessCpuTime() < 0) {
+        || system.getProcessCpuTime() == -1L) {
       throw new IllegalStateException("this JVM cannot read the process CPU time; the query probe needs it");
     }
     return system::getProcessCpuTime;
   }
 
   /**
-   * The process CPU clock of the C library, in nanoseconds; empty when it is not offered (not Linux)
-   * or cannot be read.
+   * The process CPU clock of the C library, in nanoseconds; empty when it is not offered (not Linux,
+   * or no {@code clock_gettime}). A call that fails throws {@link IllegalStateException}, which fails
+   * the try that read it.
    */
   static Optional<LongSupplier> processCpuClock() {
     if (!System.getProperty("os.name", "").startsWith("Linux")) {
@@ -132,14 +134,7 @@ public final class QueryTryProbe implements Closeable {
       return timespec.getAtIndex(ValueLayout.JAVA_LONG, 0) * NANOS_PER_SECOND
           + timespec.getAtIndex(ValueLayout.JAVA_LONG, 1);
     };
-    // One reading proves the call works here; a negative time would be no clock either.
-    try {
-      return clock.getAsLong() >= 0
-          ? Optional.of(clock)
-          : Optional.empty();
-    } catch (final IllegalStateException error) {
-      return Optional.empty();
-    }
+    return Optional.of(clock);
   }
 
   /** A probe over the given counters; for tests, which substitute counters they control. */

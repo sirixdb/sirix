@@ -3,7 +3,10 @@ package io.sirix.query.bench;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.sun.management.ThreadMXBean;
+
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +44,8 @@ final class QueryTryProbeTest {
         new Counter(1_000, 1_007, 1_007, 1_010))) {
       probe.begin();
       probe.end(3, 1);
+      // Each line is on disk when its try ends: a runner stopped later keeps the tries it finished.
+      assertEquals(1, Files.readAllLines(file, StandardCharsets.UTF_8).size());
       probe.begin();
       probe.end(3, 2);
     }
@@ -120,6 +125,60 @@ final class QueryTryProbeTest {
     assertTrue(spin > 0);
     // 20 ms of spinning on this thread, measured finer than the 10 ms tick of the platform MXBean.
     assertTrue(spent >= 15_000_000L && spent % 10_000_000L != 0, "process CPU time spent: " + spent);
+  }
+
+  @Test
+  void aClosedProbeWritesNoFurtherLine(@TempDir final Path directory) throws IOException {
+    final Path file = directory.resolve("q.jsonl");
+    final QueryTryProbe probe =
+        QueryTryProbe.open(file, new Counter(0, 1, 1, 2), new Counter(0, 1, 1, 2), new Counter(0, 1, 1, 2));
+    probe.begin();
+    probe.end(1, 1);
+    probe.close();
+    probe.begin();
+    assertThrows(IOException.class, () -> probe.end(1, 2));
+    assertEquals(1, Files.readAllLines(file, StandardCharsets.UTF_8).size());
+  }
+
+  @Test
+  void bothProcessClocksReadTheSameCpuTimeOfThisProcess() {
+    assumeTrue(System.getProperty("os.name", "").startsWith("Linux"), "CLOCK_PROCESS_CPUTIME_ID is read on Linux");
+    final LongSupplier library = QueryTryProbe.processCpuClock().orElseThrow();
+    final LongSupplier platform = QueryTryProbe.mxBeanCpuClock();
+    // Past the first second of CPU time, so that the seconds of the C library's timespec count too.
+    long spin = 0;
+    while (platform.getAsLong() < 1_200_000_000L) {
+      spin++;
+    }
+    assertTrue(spin >= 0);
+    final long before = library.getAsLong();
+    final long platformReading = platform.getAsLong();
+    final long after = library.getAsLong();
+    // The platform rounds to its tick; the two readings of one process agree within it.
+    final long tick = 20_000_000L;
+    assertTrue(platformReading >= before - tick && platformReading <= after + tick,
+        "library " + before + ".." + after + " ns, platform " + platformReading + " ns");
+  }
+
+  @Test
+  void countsAllocationEvenWhenTheJvmHadItSwitchedOff(@TempDir final Path directory) throws IOException {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    threads.setThreadAllocatedMemoryEnabled(false);
+    try {
+      final Path file = directory.resolve("q.jsonl");
+      try (QueryTryProbe probe = QueryTryProbe.open(file)) {
+        assertTrue(threads.isThreadAllocatedMemoryEnabled());
+        probe.begin();
+        final byte[] allocated = new byte[1 << 20];
+        allocated[allocated.length - 1] = 1;
+        probe.end(4, 1);
+      }
+      final String line = Files.readString(file, StandardCharsets.UTF_8);
+      final long bytes = Long.parseLong(line.substring(line.indexOf("\"alloc_bytes\":") + 14, line.indexOf('}')));
+      assertTrue(bytes >= 1 << 20, line);
+    } finally {
+      threads.setThreadAllocatedMemoryEnabled(true);
+    }
   }
 
   @Test
