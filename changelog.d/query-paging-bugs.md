@@ -13,6 +13,11 @@ section: Fixed
   `GET`/`POST /{database}/{resource}` a body window was silently discarded: the response carried the
   whole result sequence, and a query that changes data was not refused. Such a request now gets the
   window it asked for, or the `400` above.
+- **A malformed result-window value answers `400` naming the parameter instead of `500`.** A
+  `startResultSeqIndex`/`endResultSeqIndex` that is not an integer — a JSON string, a boolean or a
+  fraction in the body, an empty or non-numeric query parameter — became an internal error or, for
+  a fraction, a silently truncated window. Both carriers are now parsed strictly
+  ([REST-203](spec/REST-api.md#rest-203--serialization-revision-selection)).
 - **Cross-origin web clients can read the documented response headers.** The CORS handler exposed
   none, so a browser on another origin could not read `ETag` or `Sirix-Diff-Source`. Every response
   header `openapi.yaml` declares is now listed in `Access-Control-Expose-Headers`

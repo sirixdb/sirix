@@ -32,7 +32,7 @@ class AuthCheckingJsonDBCollection(
     private val wrapped: JsonDBCollection,
     private val user: User,
     private val authz: AuthorizationProvider,
-    resultWindow: Boolean = false
+    resultWindow: Boolean
 ) : JsonDBCollection by wrapped {
 
     private val mutationAuthorizer = SessionMutationAuthorizer(user, authz, resultWindow)

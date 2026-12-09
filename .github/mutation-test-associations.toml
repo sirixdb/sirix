@@ -498,7 +498,11 @@ tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractGetHandler"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.HandlerPreconditionsKt"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.SessionMutationAuthorizer"

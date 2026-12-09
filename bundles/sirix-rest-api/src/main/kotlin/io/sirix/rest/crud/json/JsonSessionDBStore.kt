@@ -28,7 +28,7 @@ class JsonSessionDBStore(
     private val dbStore: JsonDBStore,
     private val user: User,
     private val authz: AuthorizationProvider,
-    private val resultWindow: Boolean = false
+    private val resultWindow: Boolean
 ) : JsonDBStore by dbStore, MutationAuthorizer by SessionMutationAuthorizer(user, authz, resultWindow),
     ContentOnlyStore {
 

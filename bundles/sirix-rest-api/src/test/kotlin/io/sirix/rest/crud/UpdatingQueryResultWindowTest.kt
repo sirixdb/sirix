@@ -19,11 +19,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.nio.file.Path
+import java.util.stream.Stream
 
 /**
  * REST-219 over the HTTP routes (spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query):
@@ -33,6 +36,9 @@ import java.nio.file.Path
  * that mutates through an ordinary function call; the resource keeps its revisions, content,
  * resource list and index catalogue. The controls show that the very same calls still take effect
  * without a window, so a refusal cannot be mistaken for a broken query.
+ *
+ * The window parameters themselves follow REST-203: each is a decimal 64-bit integer, in the query
+ * string as in the JSON body, and a value that is not one is refused with 400 naming the parameter.
  */
 @Tag("offline")
 @Timeout(180)
@@ -199,6 +205,68 @@ class UpdatingQueryResultWindowTest {
         }
     }
 
+    /**
+     * A window bound is a decimal 64-bit integer (`openapi.yaml` declares both parameters
+     * `type: integer, format: int64`). A value that is not one comes from the request, so REST-203
+     * answers 400 with the error object naming the parameter; the plausible wrong behaviours are a
+     * 500 for a value the reader cannot cast and a silently truncated window for a fraction. The
+     * query is the updating one, so the on-disk witness also shows the refusal came before
+     * evaluation.
+     */
+    @ParameterizedTest(name = "{0} ?{1}={2}")
+    @CsvSource(
+        "global,startResultSeqIndex,''",
+        "global,startResultSeqIndex,abc",
+        "global,startResultSeqIndex,1.5",
+        "global,endResultSeqIndex,abc",
+        "resource,startResultSeqIndex,abc",
+        "resource,endResultSeqIndex,99999999999999999999"
+    )
+    fun aMalformedWindowValueInTheQueryStringIsRefusedNamingTheParameter(
+        route: String,
+        parameter: String,
+        value: String
+    ) = runBlocking {
+        withResource { client, port ->
+            val response = query(client, port, route, "json", "query", update, mapOf(parameter to value))
+            assertParameterRefusal(response, parameter)
+            assertNothingMutated()
+        }
+    }
+
+    /** The same contract for the JSON body, where the value carries a JSON type of its own. */
+    @ParameterizedTest(name = "{0} body {1}={2}")
+    @MethodSource("malformedWindowBodyValues")
+    fun aMalformedWindowValueInTheBodyIsRefusedNamingTheParameter(
+        route: String,
+        parameter: String,
+        value: Any
+    ) = runBlocking {
+        withResource { client, port ->
+            val response = query(client, port, route, "json", "body", update, mapOf(parameter to value))
+            assertParameterRefusal(response, parameter)
+            assertNothingMutated()
+        }
+    }
+
+    /**
+     * Control: a bound outside the Int range is a valid 64-bit integer and is served. The result
+     * sequence is exhausted before the window starts, which REST-203 requires to be a complete
+     * empty envelope rather than an error.
+     */
+    @ParameterizedTest
+    @CsvSource("global", "resource")
+    fun aWindowBoundBeyondTheIntRangeIsServedAsAnEmptyWindow(route: String) = runBlocking {
+        withResource { client, port ->
+            val read = "jn:doc('$DB','$RESOURCE').items[]"
+            val response =
+                query(client, port, route, "json", "body", read, mapOf("startResultSeqIndex" to 3_000_000_000L))
+            assertEquals(200, response.statusCode(), response.bodyAsString())
+            assertEquals(0, response.bodyAsJsonObject().getJsonArray("rest").size(), response.bodyAsString())
+            assertNothingMutated()
+        }
+    }
+
     /** The proven query shapes for the mutating functions REST-219 must refuse in a window. */
     private fun queryCalling(function: String): String {
         val document = "jn:doc('$DB','$RESOURCE')"
@@ -257,6 +325,28 @@ class UpdatingQueryResultWindowTest {
         }
     }
 
+    /**
+     * REST-203: a malformed numeric parameter is answered with 400 and the REST-209 error object,
+     * whose message names the parameter so the caller learns which value to correct. It must not be
+     * the REST-219 refusal either: a value that is not an integer selects no window, so the request
+     * cannot be turned down as a windowed mutating one — that is what a truncated fraction would
+     * produce.
+     */
+    private fun assertParameterRefusal(response: HttpResponse<Buffer>, parameter: String) {
+        assertEquals(400, response.statusCode(), response.bodyAsString())
+        val error = response.bodyAsJsonObject()
+        assertEquals(400, error.getInteger("statusCode"), response.bodyAsString())
+        val message = error.getString("message")
+        assertTrue(
+            message != null && message.contains(parameter),
+            "the refusal must name \"$parameter\", but was: $message"
+        )
+        assertFalse(
+            message != null && message.contains("changes data or commits"),
+            "a malformed value selects no window, so this must not be the window refusal: $message"
+        )
+    }
+
     private fun windowOf(page: Int): Map<String, Long> =
         mapOf("startResultSeqIndex" to page.toLong(), "endResultSeqIndex" to page.toLong())
 
@@ -267,7 +357,7 @@ class UpdatingQueryResultWindowTest {
         output: String,
         carrier: String,
         query: String,
-        window: Map<String, Long>
+        window: Map<String, Any>
     ): HttpResponse<Buffer> {
         val accept = if (output == "xml") "application/xml" else "application/json"
         val body = JsonObject().put("query", query)
@@ -345,9 +435,20 @@ class UpdatingQueryResultWindowTest {
         }
     }
 
-    private companion object {
-        const val HOST = "127.0.0.1"
-        const val DB = "paging"
-        const val RESOURCE = "doc"
+    companion object {
+        private const val HOST = "127.0.0.1"
+        private const val DB = "paging"
+        private const val RESOURCE = "doc"
+
+        /** A JSON string, a boolean and a fractional number: none of them is the declared integer. */
+        @JvmStatic
+        fun malformedWindowBodyValues(): Stream<Arguments> = Stream.of(
+            Arguments.of("global", "startResultSeqIndex", "0"),
+            Arguments.of("global", "startResultSeqIndex", true),
+            Arguments.of("global", "startResultSeqIndex", 1.5),
+            Arguments.of("global", "endResultSeqIndex", ""),
+            Arguments.of("resource", "startResultSeqIndex", "1"),
+            Arguments.of("resource", "endResultSeqIndex", 2.5)
+        )
     }
 }

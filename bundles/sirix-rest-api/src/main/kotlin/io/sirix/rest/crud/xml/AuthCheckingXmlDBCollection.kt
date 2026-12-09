@@ -30,7 +30,7 @@ class AuthCheckingXmlDBCollection(
     private val wrapped: XmlDBCollection,
     private val user: User,
     private val authz: AuthorizationProvider,
-    resultWindow: Boolean = false
+    resultWindow: Boolean
 ) : XmlDBCollection by wrapped {
 
     private val mutationAuthorizer = SessionMutationAuthorizer(user, authz, resultWindow)

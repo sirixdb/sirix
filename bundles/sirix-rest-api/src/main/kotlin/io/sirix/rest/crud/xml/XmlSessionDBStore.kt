@@ -26,7 +26,7 @@ class XmlSessionDBStore(
     private val dbStore: XmlDBStore,
     private val user: User,
     private val authz: AuthorizationProvider,
-    private val resultWindow: Boolean = false
+    private val resultWindow: Boolean
 ) : XmlDBStore by dbStore, MutationAuthorizer by SessionMutationAuthorizer(user, authz, resultWindow),
     ContentOnlyStore {
 

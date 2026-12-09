@@ -17,7 +17,9 @@ import java.nio.file.Path
 class JsonDelete(location: Path, private val authz: AuthorizationProvider) : AbstractDeleteHandler(location) {
 
     override fun createStore(ctx: RoutingContext): StructuredItemStore {
-        return JsonSessionDBStore(ctx, BasicJsonDBStore.newBuilder().build(), ctx.get("user") as User, authz)
+        return JsonSessionDBStore(
+            ctx, BasicJsonDBStore.newBuilder().build(), ctx.get("user") as User, authz, resultWindow = false
+        )
     }
 
     override fun database(dbFile: Path, sirixDBUser: io.sirix.access.User): Database<*> {

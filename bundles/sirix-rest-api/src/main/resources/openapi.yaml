@@ -198,8 +198,10 @@ paths:
         '200':
           description: |
             Query result. With `plan=true` (JSON output only) the result is
-            wrapped as `{"results": …, "plan": …}`. See the referenced result
-            schemas for empty-result handling.
+            wrapped as `{"results": …, "plan": …}`, except on a windowed
+            request: with `startResultSeqIndex` the plan parameters are ignored
+            and the response is the plain result envelope. See the referenced
+            result schemas for empty-result handling.
           content:
             application/json:
               schema:
@@ -1307,7 +1309,7 @@ components:
         plan:
           type: boolean
           default: false
-          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only).'
+          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only). Ignored together with `startResultSeqIndex`.'
         planStage:
           type: string
           enum: [parsed, optimized, both, candidates]
@@ -1341,7 +1343,7 @@ components:
 
     QueryResultWithPlan:
       type: object
-      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only).'
+      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only); not used for a windowed request, which answers with the plain result envelope.'
       required: [results, plan]
       properties:
         results:

@@ -64,7 +64,7 @@ class PermissionCheckingQueryTest {
         Mockito.`when`(authz.getAuthorizations(user)).thenReturn(Future.succeededFuture())
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
-            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithJsonStore(guarded).use { context ->
                 SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                     store.lookup("auth")!!.database.beginResourceSession("records").use { session ->
@@ -126,7 +126,7 @@ class PermissionCheckingQueryTest {
         val authz = Mockito.mock(AuthorizationProvider::class.java)
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
-            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithJsonStore(guarded).use { context ->
                 SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                     assertEquals("1", run(mode, chain, context, "sum(jn:doc('auth','records')[].n)", keycloak, authz, user))
@@ -165,7 +165,7 @@ class PermissionCheckingQueryTest {
         val beforeProjection: ByteArray
         val beforeAggregate: ByteArray
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
-            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithJsonStore(guarded).use { context ->
                 SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                     store.lookup("auth")!!.database.beginResourceSession("records").use { session ->

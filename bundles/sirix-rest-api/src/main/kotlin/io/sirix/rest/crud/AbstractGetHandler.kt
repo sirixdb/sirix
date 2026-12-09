@@ -119,10 +119,8 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         revisionNumber: IntArray?, query: String, routingContext: RoutingContext, vertxContext: Context,
         user: User, jsonBody: JsonObject?
     ): Buffer? {
-        val startResultSeqIndex = routingContext.queryParam("startResultSeqIndex").getOrNull(0)?.toLong()
-            ?: jsonBody?.getLong("startResultSeqIndex")
-        val endResultSeqIndex = routingContext.queryParam("endResultSeqIndex").getOrNull(0)?.toLong()
-            ?: jsonBody?.getLong("endResultSeqIndex")
+        val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
+        val endResultSeqIndex = resultWindowBound("endResultSeqIndex", routingContext, jsonBody)
 
         // ordered = false: the default (ordered = true) runs every blocking task of this verticle
         // context strictly serially server-wide, so one slow query stalled ALL concurrent requests.
@@ -209,6 +207,16 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             }
             body
         }, false).coAwait()
+    }
+
+    /**
+     * The one reader of a result-window bound: the query string first, then the JSON body, as
+     * `query` and `commitMessage` are read. A value that is not a decimal 64-bit integer answers
+     * 400 naming the parameter (REST-203), before the query is evaluated.
+     */
+    private fun resultWindowBound(name: String, routingContext: RoutingContext, jsonBody: JsonObject?): Long? {
+        routingContext.queryParam(name).getOrNull(0)?.let { return requireLongParam(name, it) }
+        return jsonBody?.getValue(name)?.let { requireLongField(name, it) }
     }
 
     private fun bindQueryContext(

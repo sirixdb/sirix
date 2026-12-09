@@ -20,6 +20,18 @@ fun requireLongParam(name: String, value: String): Long =
     value.toLongOrNull() ?: throw IllegalArgumentException("$name must be a long: '$value'")
 
 /**
+ * Parse-or-400 for a numeric field of a JSON request body, which the published schema declares an
+ * integer: a string, boolean or fractional value, or one outside the 64-bit range, names the field
+ * in a 400 (REST-203), with the same message [requireLongParam] gives for the query parameter of
+ * that name.
+ */
+fun requireLongField(name: String, value: Any): Long = when (value) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> throw IllegalArgumentException("$name must be a long: '$value'")
+}
+
+/**
  * Parses the `nodeId` of a DELETE strictly. It addresses one subtree, so it is only meaningful
  * with a resource in the path: given on a database or server-wide delete it would otherwise be
  * ignored and the delete widened to whole databases. Returns `null` when absent.
