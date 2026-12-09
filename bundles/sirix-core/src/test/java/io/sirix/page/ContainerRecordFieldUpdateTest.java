@@ -212,8 +212,11 @@ final class ContainerRecordFieldUpdateTest {
     final long[] moved = initialValues(key, counts);
     moved[PARENT] += 1;
     assertNotEquals(snapshot, create(kind, key, moved), "another parent");
-    final Object notARecord = "a string";
-    assertNotEquals(snapshot, notARecord, "an object of another type");
+    // A record of the kind that hashes the same fields is another node all the same: it agrees on
+    // every field the two kinds compare, so only the type guard in equals tells the two apart.
+    final StructNode anotherKind = create(sameHashKind(kind), key, expected);
+    assertEquals(snapshot.hashCode(), anotherKind.hashCode(), "the two kinds hash the same fields");
+    assertNotEquals(snapshot, anotherKind, "a record of another kind");
 
     final String text = snapshot.toString();
     assertTrue(text.contains("nodeKey=" + key), text);
@@ -399,6 +402,21 @@ final class ContainerRecordFieldUpdateTest {
       case "OBJECT" -> new ObjectNode(key, HASH);
       case "OBJECT_NAMED_OBJECT" -> new ObjectNamedObjectNode(key, HASH);
       case "OBJECT_NAMED_ARRAY" -> new ObjectNamedArrayNode(key, HASH);
+      default -> throw new IllegalArgumentException(kind);
+    };
+  }
+
+  /**
+   * The other kind whose records hash the same fields as this one's and compare the same fields. A
+   * record of it at the same key, parent and name agrees with this kind's on everything
+   * {@code equals} reads beyond the type guard, so it is the nearest miss another kind can offer.
+   */
+  private static String sameHashKind(final String kind) {
+    return switch (kind) {
+      case "ARRAY" -> "OBJECT";
+      case "OBJECT" -> "ARRAY";
+      case "OBJECT_NAMED_OBJECT" -> "OBJECT_NAMED_ARRAY";
+      case "OBJECT_NAMED_ARRAY" -> "OBJECT_NAMED_OBJECT";
       default -> throw new IllegalArgumentException(kind);
     };
   }
