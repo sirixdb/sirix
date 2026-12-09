@@ -1,4 +1,0 @@
----
-kind: row
----
-| An allocation comparison of two HTTP requests read one window each; a cost paid once per pool thread or per JVM (the JDK's per-thread I/O buffer cache, a fork-join submission queue, a method-handle customization) fell into the asserted window, and warm-up could not reach the thread a later request ran on. | Record the failing window's objects with their stacks before changing a budget. Where noise only adds bytes, measure the compared arms alternately in several pairs and compare each arm's least window; prove the shape with a planted one-time allocation that must pass and a planted per-record allocation that must fail. | [One-time costs write-up](postmortems/2026-12-diff-read-allocation-one-time-costs.md), `DiffReadWorkBudgetTest.additionalCollapsedChildCostsOnlyItsOutput` |

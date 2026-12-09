@@ -742,13 +742,16 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             repeat(8) { for (path in paths) measure(path, "recorded") }
             val windows = paths.map { mutableListOf<Sample>() }
             repeat(8) { for ((index, path) in paths.withIndex()) windows[index].add(measure(path, "recorded")) }
-            for (width in windows) {
-                assertEquals(1, width.map { it.records to it.bytes }.toSet().size, "the same request has one output")
+            for ((index, width) in windows.withIndex()) {
+                val outputs = width.map { it.records to it.bytes }
+                assertEquals(1, outputs.toSet().size,
+                    "w${index + 1} has one output per request, saw (records, bytes) $outputs")
             }
             val (small, large) = windows.map { it.first() }
             val (smallBytes, largeBytes) = windows.map { width -> width.minOf { it.work.allocatedBytes } }
             assertEquals(small.records + 1, large.records)
-            assertTrue(large.bytes > small.bytes && smallBytes > 0)
+            assertTrue(large.bytes > small.bytes && smallBytes > 0,
+                "output ${small.bytes} and ${large.bytes} bytes, least allocated $smallBytes and $largeBytes")
             assertTrue(largeBytes - smallBytes <= large.bytes - small.bytes,
                 "allocated ${windows.map { width -> width.map { it.work.allocatedBytes } }}, " +
                     "output ${small.bytes} and ${large.bytes} bytes")

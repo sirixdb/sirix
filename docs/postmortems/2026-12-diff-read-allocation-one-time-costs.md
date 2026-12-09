@@ -36,10 +36,18 @@
   the former test failed 3 and 1 times and the new one never; a planted one-time allocation in the
   last window fails the former test and passes the new one; a planted allocation per record fails
   the new test on both storage types, while the former one missed it on `FILE_CHANNEL`.
-- Lesson: before tightening or loosening an allocation comparison, attribute the failing window's
-  objects with their stacks; compare one-sided noise by the least of interleaved windows, not by a
-  single window. See [Lessons](../LESSONS.md)
-  (see the [fragment convention](../../changelog.d/README.md)).
+- Lesson: extended the existing warm-up and one-time-allocation entry in
+  [Lessons](../LESSONS.md) in place, which is what the
+  [fragment convention](../../changelog.d/README.md) asks for a recurring failure mode: before
+  tightening or loosening an allocation comparison, attribute the failing window's objects with
+  their stacks; compare one-sided noise by the least of interleaved windows, not by a single
+  window. That entry's earlier case, the
+  [compile-request write-up](2026-12-loader-budget-compile-request-strings.md), is the same family:
+  a cost paid once fell into the one asserted window. The remedy differs because
+  [CONV-306](../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets) leaves "a
+  budget that compares one arm with another" outside its no-top-tier instrument, so this comparison
+  takes the least of interleaved windows instead of that lane, although the no-top-tier arm below
+  shows its marginal cost to be a deterministic 16 bytes.
 
 ## Measurements
 
