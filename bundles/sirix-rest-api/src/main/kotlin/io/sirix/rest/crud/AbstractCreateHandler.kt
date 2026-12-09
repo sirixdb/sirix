@@ -30,6 +30,9 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     companion object {
         protected const val MAX_NODES_TO_SERIALIZE = 5000
 
+        /** The repeatable creation parameter naming one field per requested name index (REST-221). */
+        const val NAME_INDEX_PARAMETER = "nameIndex"
+
         /**
          * The `hashType` creation parameter (REST-216, CONF-111): NONE when omitted, otherwise NONE or
          * ROLLING in any letter case. Every other value is a client error naming the parameter, the
@@ -144,10 +147,12 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         if (resource != null) {
-            // REST-216, REST-214: an unsupported hash kind or descendantCounts value is refused
-            // before the database, the resource or the request body is touched; insertResource
-            // reads the validated values again.
+            // REST-216, REST-214, REST-221: an unsupported hash kind, descendantCounts value or
+            // name-index field is refused before the database, the resource or the request body is
+            // touched; insertResource reads the validated values again. The hash kind is validated
+            // inside requestedDescendantCounts, which the two settings constrain each other through.
             requestedDescendantCounts(ctx)
+            requireSupportedNameIndexes(ctx)
         }
 
         if (resource == null) {
@@ -276,6 +281,20 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             }
             dbConfig
         }.coAwait()
+    }
+
+    /**
+     * Refuses a `nameIndex` creation parameter of `PUT /{database}/{resource}` (REST-221) that this
+     * handler cannot serve. This handler's resources take no name index at creation: a request that
+     * carries the parameter is refused, never served without the index it asked for. A handler whose
+     * resources take name indexes overrides this with its own validation.
+     *
+     * @throws IllegalArgumentException naming `nameIndex` when the request carries it
+     */
+    protected open fun requireSupportedNameIndexes(ctx: RoutingContext) {
+        require(ctx.queryParam(NAME_INDEX_PARAMETER).isEmpty()) {
+            "$NAME_INDEX_PARAMETER is not supported for XML resources: name indexes at creation are JSON only"
+        }
     }
 
     abstract suspend fun insertResource(dbFile: Path?, resPathName: String, ctx: RoutingContext)

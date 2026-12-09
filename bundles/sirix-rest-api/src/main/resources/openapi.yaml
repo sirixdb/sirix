@@ -678,6 +678,14 @@ paths:
           in: query
           description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision).'
           schema: { type: boolean, default: true }
+        - name: nameIndex
+          in: query
+          description: 'JSON only (REST-221): repeatable; each value names one object field that gets a name index restricted to it, built in the same transaction as the document, so the revision that stores the document also stores its indexes. An empty or repeated value, or the parameter on an XML body, is a 400 and nothing is created or changed. A replacement builds exactly the indexes its request names.'
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, minLength: 1 }
         - name: If-None-Match
           in: header
           required: false

@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -78,6 +79,10 @@ import java.util.function.Function;
 public final class ParallelJsonShredder {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(ParallelJsonShredder.class);
+
+  /** A before-commit hook that does nothing: the shard commits its content alone. */
+  public static final Consumer<JsonNodeTrx> NO_HOOK = wtx -> {
+  };
 
   private ParallelJsonShredder() {
     throw new AssertionError("no instances");
@@ -180,11 +185,31 @@ public final class ParallelJsonShredder {
       final List<? extends Callable<JsonReader>> partitions,
       final Function<String, ResourceConfiguration> resourceConfigFactory, final int autoCommitNodeCount,
       final int maxConcurrency, final AfterCommitState afterCommitState) {
+    return shred(database, resourceNames, partitions, resourceConfigFactory, autoCommitNodeCount, maxConcurrency,
+        afterCommitState, NO_HOOK);
+  }
+
+  /**
+   * As {@link #shred(Database, List, List, Function, int, int, AfterCommitState)}, but with a hook
+   * each shard runs on its write transaction after the content is inserted and before its final
+   * commit, so whatever the hook writes (an index, for example) lands in the same revision as the
+   * content. The hook runs on the shard's worker thread, once per resource; a hook failure fails the
+   * shard like a parse failure, and every created resource is rolled back.
+   *
+   * @param beforeFinalCommit run on each shard's write transaction just before its final commit
+   * @return the created resource names, in order
+   */
+  public static List<String> shred(final Database<JsonResourceSession> database, final List<String> resourceNames,
+      final List<? extends Callable<JsonReader>> partitions,
+      final Function<String, ResourceConfiguration> resourceConfigFactory, final int autoCommitNodeCount,
+      final int maxConcurrency, final AfterCommitState afterCommitState,
+      final Consumer<JsonNodeTrx> beforeFinalCommit) {
     Objects.requireNonNull(database, "database");
     Objects.requireNonNull(resourceNames, "resourceNames");
     Objects.requireNonNull(partitions, "partitions");
     Objects.requireNonNull(resourceConfigFactory, "resourceConfigFactory");
     Objects.requireNonNull(afterCommitState, "afterCommitState");
+    Objects.requireNonNull(beforeFinalCommit, "beforeFinalCommit");
     if (resourceNames.size() != partitions.size()) {
       throw new IllegalArgumentException("resourceNames (" + resourceNames.size() + ") and partitions ("
           + partitions.size() + ") must have the same size");
@@ -196,7 +221,8 @@ public final class ParallelJsonShredder {
     final List<String> names = validatedNames(resourceNames, partitions);
     assertNoCollisions(database, names);
     final List<String> created = createResources(database, names, resourceConfigFactory);
-    shredAllInParallel(database, names, partitions, autoCommitNodeCount, maxConcurrency, created, afterCommitState);
+    shredAllInParallel(database, names, partitions, autoCommitNodeCount, maxConcurrency, created, afterCommitState,
+        beforeFinalCommit);
     return List.copyOf(names);
   }
 
@@ -266,7 +292,8 @@ public final class ParallelJsonShredder {
    */
   private static void shredAllInParallel(final Database<JsonResourceSession> database, final List<String> names,
       final List<? extends Callable<JsonReader>> partitions, final int autoCommitNodeCount, final int maxConcurrency,
-      final List<String> created, final AfterCommitState afterCommitState) {
+      final List<String> created, final AfterCommitState afterCommitState,
+      final Consumer<JsonNodeTrx> beforeFinalCommit) {
     final int n = names.size();
     final int concurrency = Math.min(n, maxConcurrency <= 0
         ? Runtime.getRuntime().availableProcessors()
@@ -287,7 +314,7 @@ public final class ParallelJsonShredder {
         final String name = names.get(i);
         final Callable<JsonReader> partition = partitions.get(i);
         futures.add(pool.submit(() -> {
-          shredOne(database, name, partition, autoCommitNodeCount, afterCommitState);
+          shredOne(database, name, partition, autoCommitNodeCount, afterCommitState, beforeFinalCommit);
           return null;
         }));
       }
@@ -427,8 +454,8 @@ public final class ParallelJsonShredder {
 
   /** Shred a single partition into its resource: open session + write trx, insert subtree, commit. */
   private static void shredOne(final Database<JsonResourceSession> database, final String resourceName,
-      final Callable<JsonReader> partition, final int autoCommitNodeCount, final AfterCommitState afterCommitState)
-      throws Exception {
+      final Callable<JsonReader> partition, final int autoCommitNodeCount, final AfterCommitState afterCommitState,
+      final Consumer<JsonNodeTrx> beforeFinalCommit) throws Exception {
     JsonReader reader = null;
     try (final JsonResourceSession session = database.beginResourceSession(resourceName)) {
       try {
@@ -459,6 +486,7 @@ public final class ParallelJsonShredder {
             : session.beginNodeTrx(afterCommitState)) {
           // Commit.NO: the explicit commit below is the single durable commit point for this shard.
           wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
+          beforeFinalCommit.accept(wtx);
           wtx.commit();
         }
       } finally {

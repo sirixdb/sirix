@@ -20,6 +20,7 @@ import io.sirix.access.User
 import io.sirix.api.Database
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.json.JsonResourceSession
+import io.sirix.query.json.NameIndexes
 import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
@@ -147,6 +148,17 @@ class JsonCreate(
         }
     }
 
+    /**
+     * REST-221: every `nameIndex` value names one field that gets a name index; an empty value and
+     * a value given twice are refused naming the parameter and the value.
+     */
+    override fun requireSupportedNameIndexes(ctx: RoutingContext) {
+        requestedNameIndexFields(ctx)
+    }
+
+    private fun requestedNameIndexFields(ctx: RoutingContext): List<String> =
+        NameIndexes.requireValidFields(ctx.queryParam(NAME_INDEX_PARAMETER), NAME_INDEX_PARAMETER)
+
     override fun openDatabase(dbFile: Path, user: User): Database<JsonResourceSession> =
         Databases.openJsonDatabase(dbFile, user)
 
@@ -201,6 +213,8 @@ class JsonCreate(
         databaseName: String?
     ): Long {
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
+        // Validated by handle before anything was touched (REST-221).
+        val nameIndexFields = requestedNameIndexFields(ctx)
         val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
         val commitTimestamp = if (commitTimestampAsString == null) {
             null
@@ -247,6 +261,9 @@ class JsonCreate(
             if (autoCreateValidTimeIndex) {
                 ValidTimeIndexes.createValidTimeIndexesIfConfigured(manager, wtx, databaseName)
             }
+            // REST-221: the requested name indexes are built in the same transaction, so the commit
+            // below stores the document and its indexes in one revision.
+            NameIndexes.createNameIndexes(manager, wtx, nameIndexFields)
             wtx.commit(commitMessage, commitTimestamp)
             return@use wtx.maxNodeKey
         }

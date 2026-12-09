@@ -393,6 +393,35 @@ The preflight of a cross-origin request MUST carry `Access-Control-Allow-Headers
 
 A change that declares a new header in `openapi.yaml` MUST add it to the matching list in the same change.
 
+### REST-221 — Name indexes built by the creating commit
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonCreate.kt):`insertJsonSubtreeAsFirstChild`, `requestedNameIndexFields`; [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt):`handle`, `requestedNameIndexFields`; [NameIndexes.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/NameIndexes.java); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`createResource`
+- **Verified by:** [RestNameIndexCreationParameterTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/json/RestNameIndexCreationParameterTest.kt): a creation and a replacement each leave exactly one revision holding the document and one name index per requested field, numbered as `jn:create-name-index` numbers them, that answers a lookup through `jn:find-name-index`/`jn:scan-name-index` after cold reopen (that a later update maintains indexes built this way is verified for the builder this route shares with `jn:store` by [StoreNameIndexOptionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/StoreNameIndexOptionTest.java)); a name index requested together with a valid-time configuration lands in the same single revision; an empty value, a repeated value and the parameter on an XML body are a 400 naming `nameIndex` against an absent target (nothing created) and against an existing one (content, history and settings unchanged); the bundled and served OpenAPI documents declare the repeatable parameter on `createResource`.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Asked for by the web GUI demo, whose resources each need one name index: before this requirement the index could only be added by a query, which committed it as a second revision beside the document or, with `jn:store`, after the document's own commit. `POST /{database}` (multipart) does not declare or read the parameter. With `maxNodes` checkpoints (creation only) the checkpoint revisions hold data without the indexes, as they hold data without the valid-time indexes; the indexes are in the revision of the final commit. A resource has 1,021 name-index slots; a request naming more fields fails when the indexes are built, after the body is read.
+
+`PUT /{database}/{resource}` with a JSON body MUST accept the repeatable query parameter
+`nameIndex`, whose every value names one object field. For each value, in the order given, the
+server MUST create one name index restricted to that field, the definition
+`jn:create-name-index($doc, $field)` creates, numbered as that function numbers it, and MUST build
+it in the write transaction that shreds the body, before that transaction's final commit and
+together with any valid-time indexes the request configures. The commit that stores the document
+therefore stores its indexes: a creation without `maxNodes` checkpoints, and every replacement,
+leaves exactly one revision, which holds both, and no request on this route leaves a revision that
+holds an index without its data. The indexes MUST answer lookups of their field from that revision
+on and MUST be maintained by later updates. A replacement creates exactly the indexes its request
+names and MUST NOT inherit the replaced resource's. Without the parameter the route is unchanged.
+
+An empty value and a value given more than once (field names are compared exactly) MUST be
+answered with 400 naming `nameIndex` and the value. A request with an XML body that carries the
+parameter MUST be answered with 400 naming `nameIndex`, because XML resources do not take it; it
+MUST NOT be ignored. These refusals MUST precede any database, resource or body read, under
+REST-210, and leave an existing resource unchanged. The OpenAPI schema (REST-101) MUST declare the
+parameter on `createResource` as a repeatable string.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST
@@ -1173,6 +1202,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-218 | [MissingNodePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MissingNodePreconditionTest.kt); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt) | partial |
 | REST-219 | [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt) | partial |
 | REST-220 | [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt) | partial |
+| REST-221 | See [REST-221 verification](#rest-221--name-indexes-built-by-the-creating-commit). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java) **Planned:** RestDiffConformance: XML rejection, invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |

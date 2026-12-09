@@ -159,7 +159,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest"]
+tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
@@ -441,7 +441,7 @@ tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.json.BasicJsonDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
@@ -805,3 +805,20 @@ tests = ["io.sirix.cache.CompactImageAccountTest", "io.sirix.page.CompactImageOw
 [[association]]
 class = "io.sirix.index.hot.cache.HOTFragmentCache"
 tests = ["io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]
+
+# REST-221 and the JSON nameIndexes store option: one behaviour suite drives every creation path.
+[[association]]
+class = "io.sirix.query.json.NameIndexes"
+tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
+
+[[association]]
+class = "io.sirix.query.json.CreationIndexes"
+tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
+
+[[association]]
+class = "io.sirix.query.json.OptionsFactory"
+tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
+
+[[association]]
+class = "io.sirix.query.json.Options"
+tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
