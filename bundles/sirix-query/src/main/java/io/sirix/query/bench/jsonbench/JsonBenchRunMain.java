@@ -83,8 +83,8 @@ public final class JsonBenchRunMain {
   }
 
   /** The harness's command line, after parsing and validation. */
-  private record Options(Path dbDir, int tries, int variant, int threads, double loadTime, boolean reuseExecutor,
-      Path dumpDir, Path jsonOut, String comment, String adHoc, Set<Integer> selected, boolean buildProjection,
+  record Options(Path dbDir, int tries, int variant, int threads, double loadTime, boolean reuseExecutor, Path dumpDir,
+      Path jsonOut, String comment, String adHoc, Set<Integer> selected, boolean buildProjection,
       boolean allowMissingProjection, Path probeFile) {
   }
 
@@ -188,7 +188,7 @@ public final class JsonBenchRunMain {
   private static final boolean PHASE_DIAG = Boolean.getBoolean("sirix.projDiag");
 
   /** Reads the command line; {@link #validate} checks the ranges. */
-  private static Options parseOptions(final String[] args) throws IOException {
+  static Options parseOptions(final String[] args) throws IOException {
     final Path dbDir = Path.of(args[0]);
     int tries = 4;
     int variant = 0;
@@ -277,7 +277,7 @@ public final class JsonBenchRunMain {
   }
 
   /** Runs the selected queries {@code --tries} times each, filling {@code timings} in place. */
-  private static void runSuite(final Options options, final SirixCompileChain chain, final SirixQueryContext ctx,
+  static void runSuite(final Options options, final SirixCompileChain chain, final SirixQueryContext ctx,
       final JsonResourceSession session, final int revision, final boolean fastPaths,
       final Map<Integer, double[]> timings) throws IOException {
     try (QueryTryProbe probe = options.probeFile() == null
