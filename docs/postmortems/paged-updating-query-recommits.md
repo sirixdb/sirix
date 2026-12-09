@@ -5,7 +5,7 @@
   large-query-results design comparison, which read the query path while planning revision-pinned
   paging.
 - Symptom: a query request with `startResultSeqIndex` (and optionally `endResultSeqIndex`) whose
-  query is updating answered 200 with an empty window and committed a new revision. Every window
+  query mutates answered 200 with an empty window and committed a new revision. Every window
   request evaluates the query anew, so a client paging the result applied the update again with
   each page it fetched. Expected: a request the client sends to read a window does not repeat a
   mutation; it is refused instead.
@@ -18,18 +18,32 @@
   pending update and calls `applyUpdates()`, and the request's `CommitStrategy.AUTO` commits them.
   So re-evaluation, which is harmless for a read, is a repeated side effect for an update. Nothing
   connected the two decisions: paging assumed queries are pure, and the update path assumed each
-  evaluation is the request's only one.
+  evaluation is the request's only one. The compiler's `isUpdating` flag is also only half of
+  "this query mutates": `jn:store`, `jn:load`, `jn:replace-resource`, `jn:import`, `sdb:commit`,
+  `sdb:rollback` and most of the index DDL mutate from an ordinary function call and declare no
+  flag, so a first fix placed at that flag would have left the same mutation-per-page reachable.
+  The boundary all of them do pass before any effect is the request's `MutationAuthorizer`
+  (`SessionMutationAuthorizer`), reached through `MutationAuthorization` from the query context the
+  REST layer feeds; marking the request there covers both kinds of mutation.
 - Why tests missed it: the paging tests (`QuerySerializerLifecycleTest`) used mocked or read-only
   queries and checked windows and iterator cleanup, and the update tests ran without a window. No
   test combined an updating query with a window, and none counted revisions after a read-shaped
   request.
-- Regression test: `UpdatingQueryResultWindowTest.aResultWindowOnAnUpdatingQueryIsRefusedWithoutAnyEffect`
-  (`./gradlew :sirix-rest-api:offlineTest --tests io.sirix.rest.crud.UpdatingQueryResultWindowTest`)
-  requests two windows on every query route, output format and parameter carrier and asserts the
-  revision count and content are unchanged, then 400 with the refusal message. With the production
-  change reverted (the message constant kept so the test compiles), all nine cases failed with
-  `revisions of paging/doc ==> expected: <1> but was: <2>`; with it they pass. The controls
-  `withoutAWindowTheUpdatingQueryCommitsOnce` and `aReadQueryStillPages` pass on both.
+- Regression test: `UpdatingQueryResultWindowTest`
+  (`./gradlew :sirix-rest-api:offlineTest --tests io.sirix.rest.crud.UpdatingQueryResultWindowTest`).
+  `aResultWindowOnAnUpdatingQueryIsRefusedWithoutAnyEffect` requests two windows on every query
+  route, output format and parameter carrier;
+  `aResultWindowOnAMutatingFunctionCallIsRefusedWithoutAnyEffect` does the same for `jn:store`,
+  `jn:load`, `jn:replace-resource`, `sdb:commit`, `sdb:rollback` and the CAS, path and name index
+  DDL. Each asserts the resource list, revision count, content and index catalogue are unchanged,
+  then 400 with a message naming both window parameters. With the production change reverted (the
+  message constant kept so the test compiles), the updating cases failed with
+  `revisions of paging/doc ==> expected: <1> but was: <2>`; with only the `isUpdating`-gated half
+  of the fix, the function-call cases still failed the same way. The controls
+  `withoutAWindowTheSameMutatingFunctionCallTakesEffect`,
+  `withoutAWindowTheUpdatingQueryCommitsOnce`,
+  `endResultSeqIndexAloneSelectsNoWindowAndStillCommitsOnce` and `aReadQueryStillPages` pass on
+  both, so the refusal is not a broken query path.
 - Lesson: a stateless continuation that re-executes its request is only safe for side-effect-free
-  requests; refuse or separate the side effect where the re-execution is decided
-  ([Lessons](../LESSONS.md)).
+  requests; mark the request read-only at the boundary every mutation already passes through,
+  rather than at the nearest classification of "this mutates" ([Lessons](../LESSONS.md)).

@@ -129,7 +129,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                 if (startResultSeqIndex == null) {
                     PermissionCheckingQuery(
                         sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
-                    ).prettyPrint().inResultWindow(endResultSeqIndex != null).serialize(
+                    ).prettyPrint().serialize(
                         queryCtx, XmlDBSerializer(printStream, true, true)
                     )
                 } else {

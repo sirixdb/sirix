@@ -1,10 +1,11 @@
 ---
 section: Fixed
 ---
-- **Paging an updating query no longer applies its updates once per page.** Each
-  `startResultSeqIndex`/`endResultSeqIndex` window re-evaluates its query, so an updating query
-  committed a new revision for every page a client fetched. Such a request now fails with `400`
-  before the query is evaluated; send an updating query without a window
+- **Paging a query that mutates no longer applies its updates once per page.** Each
+  `startResultSeqIndex` window re-evaluates its query, so an updating query committed a new
+  revision for every page a client fetched. Such a request now fails with `400` before any effect,
+  whether the query is updating or mutates through a function call such as `jn:store`,
+  `jn:replace-resource` or `sdb:commit`; send it without a window
   ([REST-219](spec/REST-api.md#rest-219--no-result-window-on-an-updating-query),
   [write-up](docs/postmortems/paged-updating-query-recommits.md)).
 - **Cross-origin web clients can read the documented response headers.** The CORS handler exposed

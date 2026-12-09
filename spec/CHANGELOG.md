@@ -21,10 +21,11 @@
   the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
   queries that looks like sirix.io).
 - Add [REST-219](REST-api.md#rest-219--no-result-window-on-an-updating-query): a query request
-  with `startResultSeqIndex` or `endResultSeqIndex` whose query is updating fails with 400 before
-  evaluation, because every window re-evaluates the query and used to commit its updates once per
-  page. A caller without MODIFY still receives 403 first. Mutating functions that do not declare
-  themselves updating, such as `sdb:commit`, remain a recorded gap in a windowed query.
+  with `startResultSeqIndex` fails with 400 before any effect whenever it would mutate — whether
+  the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`
+  or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once
+  per page. A caller without the required role still receives 403 first. `endResultSeqIndex` alone
+  selects no window and keeps being served as before.
 - Add [REST-220](REST-api.md#rest-220--cross-origin-readable-response-headers): responses to an
   admitted cross-origin request expose every response header `openapi.yaml` declares, so a browser
   client can read `ETag` and `Sirix-Diff-Source`.

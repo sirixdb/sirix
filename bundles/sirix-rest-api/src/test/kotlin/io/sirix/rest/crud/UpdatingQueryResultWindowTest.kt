@@ -1,7 +1,9 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.json.JsonIndexController
 import io.sirix.api.json.JsonResourceSession
+import io.sirix.index.IndexType
 import io.sirix.service.json.serialize.JsonSerializer
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonObject
@@ -10,26 +12,29 @@ import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.nio.file.Path
 
 /**
  * REST-219 over the HTTP routes (spec/REST-api.md#rest-219--no-result-window-on-an-updating-query):
- * a result window re-evaluates its query for every page, so an updating query asked for a window
- * would apply and commit its updates once per page. Such a request is refused with 400 before the
- * query is evaluated, on every query route and output format, and the resource keeps its revisions
- * and content. The controls show that the same updating query still commits exactly once without a
- * window, and that a read query still pages, so a refusal cannot be mistaken for a broken query.
+ * a result window re-evaluates its query for every page, so a request that asks for one must not
+ * mutate at all. Such a request is refused with 400 before the query is evaluated, on every query
+ * route and output format, both for a query the compiler classifies as updating and for a query
+ * that mutates through an ordinary function call; the resource keeps its revisions, content,
+ * resource list and index catalogue. The controls show that the very same calls still take effect
+ * without a window, so a refusal cannot be mistaken for a broken query.
  */
 @Tag("offline")
-@Timeout(120)
+@Timeout(180)
 class UpdatingQueryResultWindowTest {
     @TempDir
     lateinit var directory: Path
@@ -40,45 +45,108 @@ class UpdatingQueryResultWindowTest {
 
     /**
      * Each request asks for a window on an updating query: through the global and the
-     * resource-scoped routes, the JSON and XML output, the query string and the JSON body, and with
-     * either window parameter alone. Two pages are requested, as a client paging the result would.
-     * The resource-scoped route serves a JSON resource only as JSON, so its XML arm is the global one.
+     * resource-scoped routes, the JSON and XML output, and the query string and the JSON body. Two
+     * pages are requested, as a client paging the result would. The resource-scoped route serves a
+     * JSON resource only as JSON, and reads the window from the query string only.
      */
-    @ParameterizedTest(name = "{0} {1} {2} {3}")
+    @ParameterizedTest(name = "{0} {1} {2}")
     @CsvSource(
-        "global,json,body,start",
-        "global,json,body,end",
-        "global,json,query,start",
-        "global,json,query,end",
-        "global,xml,body,start",
-        "global,xml,body,end",
-        "global,xml,query,start",
-        "resource,json,query,start",
-        "resource,json,query,end"
+        "global,json,body",
+        "global,json,query",
+        "global,xml,body",
+        "global,xml,query",
+        "resource,json,query"
     )
-    fun aResultWindowOnAnUpdatingQueryIsRefusedWithoutAnyEffect(
-        route: String, output: String, carrier: String, window: String
-    ) = runBlocking {
+    fun aResultWindowOnAnUpdatingQueryIsRefusedWithoutAnyEffect(route: String, output: String, carrier: String) =
+        runBlocking {
+            withResource { client, port ->
+                for (page in 0..1) {
+                    val response = query(client, port, route, output, carrier, update, windowOf(page))
+                    // The state first: a page that applied the update shows up as one more revision.
+                    assertNothingMutated()
+                    assertWindowRefusal(response)
+                }
+            }
+        }
+
+    /**
+     * The mutating functions the compiler does not classify as updating, so the query-level check
+     * does not see them: they ask the request's mutation-authorization boundary before any effect,
+     * and in a windowed request that boundary refuses them.
+     */
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["store", "load", "replace-resource", "commit", "rollback",
+            "create-cas-index", "create-path-index", "create-name-index"]
+    )
+    fun aResultWindowOnAMutatingFunctionCallIsRefusedWithoutAnyEffect(function: String) = runBlocking {
         withResource { client, port ->
             for (page in 0..1) {
-                val response = query(client, port, route, output, carrier, update, windowOf(window, page))
-                // The state first: a page that applied the update shows up as one more revision.
-                assertPersisted(initial, revisions = 1)
-                assertEquals(400, response.statusCode(), response.bodyAsString())
-                val message = response.bodyAsJsonObject().getString("message")
-                assertEquals(PermissionCheckingQuery.UPDATING_RESULT_WINDOW_MESSAGE, message)
+                val response =
+                    query(client, port, "global", "json", "query", queryCalling(function), windowOf(page))
+                assertNothingMutated()
+                assertWindowRefusal(response)
             }
         }
     }
 
-    /** Control: without a window the same updating query commits once, on both routes. */
-    @ParameterizedTest
-    @CsvSource("global", "resource")
-    fun withoutAWindowTheUpdatingQueryCommitsOnce(route: String) = runBlocking {
+    /** Control: the resource-scoped route refuses the same call, so no route serves a window and mutates. */
+    @Test
+    fun theResourceScopedRouteRefusesAMutatingFunctionCallInAWindow() = runBlocking {
         withResource { client, port ->
-            val response = query(client, port, route, "json", "query", update, emptyMap())
-            assertEquals(200, response.statusCode(), response.bodyAsString())
-            assertPersisted("{\"items\":[1,2,3,4]}", revisions = 2)
+            val response =
+                query(client, port, "resource", "json", "query", queryCalling("commit"), windowOf(0))
+            assertNothingMutated()
+            assertWindowRefusal(response)
+        }
+    }
+
+    /**
+     * Control: without a window every one of those calls reaches the function and takes effect.
+     * `sdb:rollback` cannot: it is reached, and refuses with its own error about the read-only
+     * transaction rather than with the window refusal.
+     */
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["store", "load", "replace-resource", "commit", "rollback",
+            "create-cas-index", "create-path-index", "create-name-index"]
+    )
+    fun withoutAWindowTheSameMutatingFunctionCallTakesEffect(function: String) = runBlocking {
+        withResource { client, port ->
+            val response = query(client, port, "global", "json", "query", queryCalling(function), emptyMap())
+            val message = response.bodyAsJsonObject()?.getString("message")
+            when (function) {
+                "rollback" -> {
+                    assertEquals(400, response.statusCode(), response.bodyAsString())
+                    assertTrue(
+                        message != null && message.contains("not a write transaction"),
+                        "sdb:rollback must be reached and report its own error, but was: $message"
+                    )
+                    assertNothingMutated()
+                }
+                "store" -> {
+                    assertEquals(200, response.statusCode(), response.bodyAsString())
+                    assertEquals(setOf(RESOURCE, "other"), resources())
+                }
+                "load" -> {
+                    assertEquals(200, response.statusCode(), response.bodyAsString())
+                    assertEquals(setOf(RESOURCE, "loaded"), resources())
+                }
+                "replace-resource" -> {
+                    assertEquals(200, response.statusCode(), response.bodyAsString())
+                    // A replacement discards the old history: the new content is revision 1 again.
+                    assertPersisted("{\"replaced\":true}", revisions = 1)
+                }
+                "commit" -> {
+                    assertEquals(200, response.statusCode(), response.bodyAsString())
+                    assertPersisted(initial, revisions = 2)
+                }
+                else -> {
+                    assertEquals(200, response.statusCode(), response.bodyAsString())
+                    assertPersisted(initial, revisions = 2)
+                    assertEquals(1, indexCount(indexTypeOf(function), revision = 2))
+                }
+            }
         }
     }
 
@@ -93,15 +161,82 @@ class UpdatingQueryResultWindowTest {
             val items = response.bodyAsJsonObject().getJsonArray("rest")
             // A stored item is wrapped with the revision it was read at.
             assertEquals(listOf(2, 3), (0 until items.size()).map { items.getJsonObject(it).getInteger("revision") })
-            assertPersisted(initial, revisions = 1)
+            assertNothingMutated()
         }
     }
 
-    private fun windowOf(window: String, page: Int): Map<String, Long> = when (window) {
-        "start" -> mapOf("startResultSeqIndex" to page.toLong(), "endResultSeqIndex" to page.toLong())
-        "end" -> mapOf("endResultSeqIndex" to page.toLong())
-        else -> error(window)
+    /**
+     * Control: `endResultSeqIndex` alone selects no window — the whole result is serialized — so an
+     * updating query carrying only it is served and commits exactly once, as it did before REST-219.
+     */
+    @Test
+    fun endResultSeqIndexAloneSelectsNoWindowAndStillCommitsOnce() = runBlocking {
+        withResource { client, port ->
+            val response =
+                query(client, port, "global", "json", "body", update, mapOf("endResultSeqIndex" to 0L))
+            assertEquals(200, response.statusCode(), response.bodyAsString())
+            assertPersisted("{\"items\":[1,2,3,4]}", revisions = 2)
+        }
     }
+
+    /** Control: without a window the same updating query commits once, on both routes. */
+    @ParameterizedTest
+    @CsvSource("global", "resource")
+    fun withoutAWindowTheUpdatingQueryCommitsOnce(route: String) = runBlocking {
+        withResource { client, port ->
+            val response = query(client, port, route, "json", "query", update, emptyMap())
+            assertEquals(200, response.statusCode(), response.bodyAsString())
+            assertPersisted("{\"items\":[1,2,3,4]}", revisions = 2)
+        }
+    }
+
+    /** The proven query shapes for the mutating functions REST-219 must refuse in a window. */
+    private fun queryCalling(function: String): String {
+        val document = "jn:doc('$DB','$RESOURCE')"
+        return when (function) {
+            "store" -> "jn:store('$DB','other','{\"a\":1}')"
+            "load" -> "jn:load('$DB','loaded','{\"a\":1}')"
+            "replace-resource" -> "jn:replace-resource('$DB','$RESOURCE','{\"replaced\":true}')"
+            "commit" -> "sdb:commit($document)"
+            "rollback" -> "sdb:rollback($document)"
+            // The index definition itself is not JSON-serializable, and an uncommitted index leaves
+            // nothing on disk to assert: publish it with sdb:commit, as the query integration tests do.
+            else -> "let \$doc := $document " +
+                "let \$stats := jn:$function(\$doc,${indexArguments(function)}) " +
+                "return {\"revision\": sdb:commit(\$doc)}"
+        }
+    }
+
+    private fun indexArguments(function: String): String = when (function) {
+        "create-cas-index" -> "'xs:integer','/items/[]'"
+        "create-path-index" -> "'/items/[]'"
+        "create-name-index" -> "'items'"
+        else -> error(function)
+    }
+
+    private fun indexTypeOf(function: String): IndexType = when (function) {
+        "create-cas-index" -> IndexType.CAS
+        "create-path-index" -> IndexType.PATH
+        "create-name-index" -> IndexType.NAME
+        else -> error(function)
+    }
+
+    /**
+     * The 400 carries the REST-209 error object whose message names both window parameters and says
+     * that the query is updating (spec/REST-api.md REST-219).
+     */
+    private fun assertWindowRefusal(response: HttpResponse<Buffer>) {
+        assertEquals(400, response.statusCode(), response.bodyAsString())
+        val error = response.bodyAsJsonObject()
+        assertEquals(400, error.getInteger("statusCode"), response.bodyAsString())
+        val message = error.getString("message")
+        for (token in listOf("startResultSeqIndex", "endResultSeqIndex", "updating")) {
+            assertTrue(message != null && message.contains(token), "the refusal must name $token, but was: $message")
+        }
+    }
+
+    private fun windowOf(page: Int): Map<String, Long> =
+        mapOf("startResultSeqIndex" to page.toLong(), "endResultSeqIndex" to page.toLong())
 
     private suspend fun query(
         client: WebClient,
@@ -146,8 +281,29 @@ class UpdatingQueryResultWindowTest {
                 .putHeader("content-type", "application/json")
                 .sendBuffer(Buffer.buffer(initial)).coAwait()
             assertEquals(201, created.statusCode(), created.bodyAsString())
-            assertPersisted(initial, revisions = 1)
+            assertNothingMutated()
             block(client, port)
+        }
+
+    /** Everything a refused request could have mutated, read back from disk. */
+    private fun assertNothingMutated() {
+        assertEquals(setOf(RESOURCE), resources())
+        assertPersisted(initial, revisions = 1)
+        for (type in listOf(IndexType.CAS, IndexType.PATH, IndexType.NAME)) {
+            assertEquals(0, indexCount(type, revision = 1), "index definitions of type $type")
+        }
+    }
+
+    private fun resources(): Set<String> =
+        Databases.openJsonDatabase(directory.resolve("sirix-data/$DB")).use { database ->
+            database.listResources().map { it.fileName.toString() }.toSet()
+        }
+
+    private fun indexCount(type: IndexType, revision: Int): Int =
+        Databases.openJsonDatabase(directory.resolve("sirix-data/$DB")).use { database ->
+            database.beginResourceSession(RESOURCE).use { session ->
+                session.getRtxIndexController<JsonIndexController>(revision).indexes.getNrOfIndexDefsWithType(type)
+            }
         }
 
     /** Read the resource back from disk: a refused request is checked against what was stored. */

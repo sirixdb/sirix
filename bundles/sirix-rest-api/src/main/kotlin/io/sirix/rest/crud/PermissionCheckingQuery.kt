@@ -134,11 +134,11 @@ class PermissionCheckingQuery {
     }
 
     /**
-     * Mark this query as evaluated for a result window (`startResultSeqIndex` or
-     * `endResultSeqIndex`): an updating query is then refused with 400 before evaluation (REST-219).
+     * Mark this query as evaluated for a window of its result sequence: an updating query is then
+     * refused with 400 before evaluation (REST-219).
      */
-    fun inResultWindow(windowed: Boolean): PermissionCheckingQuery {
-        this.isResultWindow = windowed
+    fun inResultWindow(): PermissionCheckingQuery {
+        this.isResultWindow = true
         return this
     }
 

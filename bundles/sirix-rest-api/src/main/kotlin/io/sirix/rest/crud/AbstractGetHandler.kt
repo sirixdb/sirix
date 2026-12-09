@@ -117,15 +117,26 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         // Updating queries (CommitStrategy.AUTO) stay safe — per-resource exclusivity is enforced
         // by sirix's single-writer lock, and HTTP never guaranteed cross-request ordering anyway.
         return vertxContext.executeBlocking(Callable {
+            // REST-219: a window is served by evaluating the query again for every page, so the
+            // request must not mutate. The stores carry the marker, and every mutating function
+            // asks them before it takes effect.
+            val resultWindow = startResultSeqIndex != null
             // Initialize queryResource context and store.
             val jsonDBStore = JsonSessionDBStore(
                 routingContext,
                 BasicJsonDBStore.newBuilder().location(location).storeDeweyIds(true).build(),
                 user,
-                authz
+                authz,
+                resultWindow
             )
             val xmlDBStore =
-                XmlSessionDBStore(routingContext, BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true).build(), user, authz)
+                XmlSessionDBStore(
+                    routingContext,
+                    BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true).build(),
+                    user,
+                    authz,
+                    resultWindow
+                )
 
             val commitMessage = routingContext.queryParam("commitMessage").getOrElse(0) {
                 jsonBody?.getString("commitMessage")

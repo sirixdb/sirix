@@ -483,7 +483,7 @@ tests = ["io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadHi
 class = "io.sirix.rest.crud.json.JsonGet"
 tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
 
-# REST-219: a result window on an updating query is refused on every query route and format.
+# REST-219: a result window never mutates, on every query route and format.
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlGet"
 tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
@@ -495,6 +495,14 @@ tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
 [[association]]
 class = "io.sirix.rest.crud.QuerySerializer"
 tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.AbstractGetHandler"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.SessionMutationAuthorizer"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCandidates"
@@ -761,7 +769,11 @@ tests = ["io.sirix.access.HashKindApiConformanceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest"]
+tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.json.JsonSessionDBStore"
+tests = ["io.sirix.rest.crud.json.JsonSessionDBStoreAuthTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCursor"
