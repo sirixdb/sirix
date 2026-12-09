@@ -16,7 +16,8 @@ The schema covers:
 
 * Database/resource CRUD (`PUT`/`GET`/`DELETE`/`HEAD` on `/{database}` and
   `/{database}/{resource}`, multipart bulk upload on `POST /{database}`),
-  including `hashType`, `useDeweyIDs`, `commitMessage`, `commitTimestamp`.
+  including `hashType`, `descendantCounts`, `useDeweyIDs`, `commitMessage`,
+  `commitTimestamp`.
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
   `startResultSeqIndex` / `endResultSeqIndex` pagination; the JSON result
   wrapper `{"rest": […]}`.
@@ -116,3 +117,20 @@ before retrying.
 * **Client errors are 400s.** Invalid query expressions (`err:` codes) and
   malformed parameters now map to 400 with the engine/validation message
   (previously masked as generic 500s).
+* **`descendantCount` follows the resource setting, not the node hash.**
+  With full `withMetaData` the field is emitted exactly when the resource was
+  created with `descendantCounts` on, and only on container nodes (objects,
+  arrays, fused named objects and arrays, the document root) — see
+  [REST-215](../spec/REST-api.md#rest-215--descendant-counts-in-serialized-metadata).
+  On the default settings — no node hashes, counts on — every container now
+  carries it where a response carried none before, because the field used to
+  follow a nonzero node hash and a resource without hashes has none. With
+  `hashKind` ROLLING the field is gone from leaves: the wrapper metadata of a
+  paginated read (`nextTopLevelNodes`, `startNodeKey`) carried
+  `"descendantCount":0` for a leaf node, which the unbounded and
+  `maxLevel`/`maxChildren` reads never did. With `descendantCounts` false no
+  response carries the field, at either hash kind. This covers the resource
+  reads of REST-215; a diff-annotated read (`diffAgainst`) still derives count
+  availability from the hash kind, so on an unhashed resource it reports lower
+  bounds and no `descendantCount` — see the
+  [count-source seam](DIFF_READ.md#sources-and-concurrency).

@@ -277,9 +277,9 @@ that still passes it fails with a message naming the replace and drop functions.
 [migration table](docs/STORE_LOAD_FUNCTIONS_SPEC.md#removed-create-new-and-migration).
 
 `xn:store` and `xn:load` also take an options object in place of the commit message, to choose
-the hash kind of the resources the call creates:
+the hash kind and the descendant counts of the resources the call creates:
 `xn:store('names', 'hashed', <root/>, {"hashType": "ROLLING", "commitMessage": "first"})`. Its
-members are `hashType`, `commitMessage` and `commitTimestamp`; an unknown member or an invalid
+members are `hashType`, `descendantCounts`, `commitMessage` and `commitTimestamp`; an unknown member or an invalid
 value is refused before anything is created
 ([XML creation options](docs/STORE_LOAD_FUNCTIONS_SPEC.md#xml-creation-options)).
 
@@ -530,8 +530,11 @@ or with the `hashType` store option, or `?hashType=ROLLING` on REST resource cre
 mechanism also requires hashes; its planned replacement is the hash-independent
 [conditional-write token](spec/REST-api.md#rest-204--conditional-write-token-preconditions),
 which is not implemented yet. Hashes cost maintenance on every commit and storage on every
-container record. The [independent descendant-count option](docs/ERASURE_PREPARATION.md#descendant-counts)
-is specified for 1.0, with implementation pending. Node hashes also leave a trace: an ancestor's hash depends on its
+container record. [Descendant counts](docs/ERASURE_PREPARATION.md#descendant-counts) do not depend
+on them: a resource stores the number of records below every container by default, and
+`descendantCounts(false)`, the `descendantCounts` store option, `?descendantCounts=false` or
+`--descendant-counts false` creates one without — refused together with `ROLLING`, whose hashes
+require counts. Node hashes also leave a trace: an ancestor's hash depends on its
 descendants' values, so a deleted value stays confirmable from the revisions in which it existed —
 see [erasure preparation](docs/ERASURE_PREPARATION.md). These hashes do not provide cryptographic
 tamper evidence; see the [storage integrity limits](docs/DISK_FORMAT.md#3-integrity). See the

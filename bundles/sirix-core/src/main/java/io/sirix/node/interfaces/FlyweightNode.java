@@ -30,11 +30,33 @@ public interface FlyweightNode extends DataRecord {
    * lazy fields, they must be parsed first).
    * </p>
    *
+   * <p>
+   * Only kinds whose image is the same under either {@code descendantCounts} setting write it here. A
+   * kind with a descendant-count field refuses this form, because the image it would have to write is
+   * not determined without the setting (FMT-501).
+   * </p>
+   *
    * @param target the target MemorySegment to write to
    * @param offset the absolute byte offset to start writing at
    * @return the total number of bytes written
+   * @throws UnsupportedOperationException on a kind with a descendant-count field
    */
   int serializeToHeap(MemorySegment target, long offset);
+
+  /**
+   * Serialize this node into a page of a resource with the given {@code descendantCounts} setting.
+   * This is the only form that serializes a kind with a descendant-count field: such kinds override
+   * it, and their count field is present exactly when the resource stores descendant counts
+   * (FMT-501). Every other kind has no such field and writes the same bytes either way.
+   *
+   * @param target the target MemorySegment to write to
+   * @param offset the absolute byte offset to start writing at
+   * @param storeDescendantCount the resource's {@code descendantCounts} setting
+   * @return the total number of bytes written
+   */
+  default int serializeToHeap(final MemorySegment target, final long offset, final boolean storeDescendantCount) {
+    return serializeToHeap(target, offset);
+  }
 
   /**
    * Bind this node as a flyweight to a page MemorySegment. After binding, all getters/setters
@@ -46,6 +68,21 @@ public interface FlyweightNode extends DataRecord {
    * @param slotIndex the slot index in the page directory
    */
   void bind(MemorySegment page, long recordBase, long nodeKey, int slotIndex);
+
+  /**
+   * Bind this node to a record that lies outside a slotted page, from offset zero of {@code record}.
+   * A node whose last field ends where its record ends takes that end from {@code recordLength},
+   * because no slot directory states it there.
+   *
+   * @param record the segment holding the record
+   * @param recordLength the record's length in bytes, without a DeweyID trailer
+   * @param nodeKey the node key (for delta decoding)
+   * @param slotIndex the slot index the record belongs to
+   */
+  default void bindDetached(final MemorySegment record, final int recordLength, final long nodeKey,
+      final int slotIndex) {
+    bind(record, 0L, nodeKey, slotIndex);
+  }
 
   /**
    * Unbind from page memory and materialize all fields into Java primitives. After unbind, the node

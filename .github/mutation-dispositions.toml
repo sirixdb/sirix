@@ -1160,3 +1160,270 @@ JsonDiffSidecarRemovalTest#aDirectoryTheRemovalCannotReadDoesNotFailTheOperation
 update-operations unreadable through POSIX permissions, assumes the listing really fails so the
 case cannot pass vacuously, and requires that the sidecar survive and the caller not be failed. No
 result, error, persisted state, allocation, IO or traversal differs."""
+
+# CONF-110 / REST-214 / FMT-501 (descendant counts as a resource setting). The three setParentKey
+# entries are on lines the formatter joined; the layout constant they add is zero and was not
+# changed.
+[[mutant]]
+class = "io.sirix.node.json.ArrayNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.ARRAY_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+[[mutant]]
+class = "io.sirix.node.json.ObjectNamedObjectNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.OBJNAMEDOBJ_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+[[mutant]]
+class = "io.sirix.node.json.ObjectNamedArrayNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.OBJNAMEDARR_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+# CONF-110 on the command line: the pair of node hashes without descendant counts is refused before
+# a command creates anything. The hash kind is the process-wide sirix.hashType, read once per JVM,
+# so only a fresh JVM can select ROLLING: the test that observes these two mutants starts the CLI in
+# a child process, which runs the unmutated classes under PIT (evidence below each entry).
+[[mutant]]
+class = "io.sirix.cli.commands.AbstractCreate"
+method = "execute"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [10]
+description = "removed call to io/sirix/cli/commands/AbstractCreate::requireCountsWithHashes"
+kind = "killed-out-of-lane"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
+test = "io.sirix.cli.commands.DescendantCountCliConformanceTest#hashesWithoutCountsAreRefused"
+justification = """CONF-110: create with ROLLING and --descendant-counts false must be refused before
+anything is created. Without this call the command creates the database directory first and is
+refused only when the resource configuration is built, so the location exists after the refusal.
+The test starts the CLI's main in a child process with -Dsirix.hashType=ROLLING; its assertion that
+the location does not exist after the refused create fails with the mutant."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/AbstractCreate.kt
++++ b/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/AbstractCreate.kt
+@@ -19,7 +19,6 @@
+     @Throws(IllegalStateException::class)
+     override fun execute() {
+         requireSupportedHashKind()
+-        requireCountsWithHashes(descendantCounts)
+ 
+         if (createDatabase()) {
+             cliPrinter.prnLnV("Database '${options.location}' created.")
+'''
+command = ["./gradlew", "--no-daemon", ":sirix-kotlin-cli:test", "--tests", "io.sirix.cli.commands.DescendantCountCliConformanceTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-kotlin-cli:testClasses UP-TO-DATE
+> Task :sirix-query:processResources UP-TO-DATE
+> Task :sirix-query:generateHftBuildIdentity
+> Task :sirix-query:classes
+> Task :sirix-query:generatePomFileForMavenPublication
+> Task :sirix-query:jar UP-TO-DATE
+
+> Task :sirix-kotlin-cli:test
+WARNING: Using incubator modules: jdk.incubator.vector
+
+DescendantCountCliConformanceTest > CONF-110: ROLLING with --descendant-counts false is refused, naming both settings, before creating anything FAILED
+    org.opentest4j.AssertionFailedError at DescendantCountCliConformanceTest.kt:129
+
+===== FAILED TESTS (1) =====
+FAILED-TEST: io.sirix.cli.commands.DescendantCountCliConformanceTest > hashesWithoutCountsAreRefused(): org.opentest4j.AssertionFailedError: CONF-110: nothing is created ==> expected: <false> but was: <true>
+===== END FAILED TESTS =====
+
+6 tests completed, 1 failed
+
+> Task :sirix-kotlin-cli:test FAILED
+
+[Incubating] Problems report is available at: <the local Gradle problems report>
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-kotlin-cli:test'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-kotlin-cli:test run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.3/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 2m 15s
+21 actionable tasks: 8 executed, 13 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/AbstractCreate.kt"
+sha256 = "ba2bb21ae170f82f03b89ff93320e7358768dbce45e484fcc8b53cf6bfd8e109"
+
+[[mutant]]
+class = "io.sirix.cli.commands.CliCommand"
+method = "requireCountsWithHashes"
+descriptor = "(Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [5]
+description = "removed call to io/sirix/access/trx/node/DescendantCountSupport::requireCountsWithHashes"
+kind = "killed-out-of-lane"
+checked_at = "e0a16cd111c4873e346bfd3d3cdf3a7f7fba77fd"
+test = "io.sirix.cli.commands.DescendantCountCliConformanceTest#hashesWithoutCountsAreRefused"
+justification = """CONF-110: this is the CLI's check that node hashes come with descendant counts before
+a command creates anything. With its body removed, create with ROLLING and --descendant-counts false
+creates the database directory before the resource configuration refuses the pair, so the location
+exists after the refusal. The test starts the CLI's main in a child process with
+-Dsirix.hashType=ROLLING; its assertion that the location does not exist after the refused create
+fails with the mutant."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/CliCommand.kt
++++ b/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/CliCommand.kt
+@@ -44,7 +44,6 @@
+      * @throws IllegalArgumentException naming both settings
+      */
+     protected fun requireCountsWithHashes(descendantCounts: Boolean) {
+-        DescendantCountSupport.requireCountsWithHashes(ResourceConfiguration.DEFAULT_HASH_TYPE, descendantCounts)
+     }
+ 
+     protected fun path(): Path {
+'''
+command = ["./gradlew", "--no-daemon", ":sirix-kotlin-cli:test", "--tests", "io.sirix.cli.commands.DescendantCountCliConformanceTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-kotlin-cli:testClasses UP-TO-DATE
+> Task :sirix-query:processResources UP-TO-DATE
+> Task :sirix-query:generateHftBuildIdentity
+> Task :sirix-query:classes
+> Task :sirix-query:generatePomFileForMavenPublication
+> Task :sirix-query:jar UP-TO-DATE
+
+> Task :sirix-kotlin-cli:test
+WARNING: Using incubator modules: jdk.incubator.vector
+
+DescendantCountCliConformanceTest > CONF-110: ROLLING with --descendant-counts false is refused, naming both settings, before creating anything FAILED
+    org.opentest4j.AssertionFailedError at DescendantCountCliConformanceTest.kt:129
+
+===== FAILED TESTS (1) =====
+FAILED-TEST: io.sirix.cli.commands.DescendantCountCliConformanceTest > hashesWithoutCountsAreRefused(): org.opentest4j.AssertionFailedError: CONF-110: nothing is created ==> expected: <false> but was: <true>
+===== END FAILED TESTS =====
+
+6 tests completed, 1 failed
+
+> Task :sirix-kotlin-cli:test FAILED
+
+[Incubating] Problems report is available at: <the local Gradle problems report>
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-kotlin-cli:test'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-kotlin-cli:test run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.3/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 1m 57s
+21 actionable tasks: 8 executed, 13 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/CliCommand.kt"
+sha256 = "2742cab05e7e6d7d81d197d4f05583543ad30d8bfd5546ffb458d3a159bfb199"
+
+# TXN-906 / TXN-308: revertTo discards the count state a failed operation may have left collected.
+# Both discards are redundant under an invariant of today's code and are kept on purpose as a guard
+# on a data-safety path (a maintainer's decision, 2026-12-08), which is why they are recorded here
+# and not removed as CONV-201's last sentence would otherwise ask.
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertTo"
+descriptor = "(I)Lio/sirix/api/NodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [133]
+description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
+kind = "equivalent"
+checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+justification = """Document counts. discard() empties what an open count bracket collected and closes the bracket. A
+bracket is open or non-empty only between an operation's begin and end, on the writer's thread.
+Every insert, copy, move, replacement and import ends its bracket in a finally block, so it is
+closed and empty when the operation returns or throws. Only the two removals leave it open when
+they fail half-way, and both then mark the transaction rollback-only in the same catch block.
+revertTo does not end the rollback-only state (TXN-308: a rollback-only writer refuses mutation and
+commit until a successful rollback), so after such a failure every further mutation and commit is
+refused until rollback(), and rollback() discards the count state itself; that discard is killed by
+AbstractNodeTrxImplTest.aHalfDoneRemovalIsDiscarded. On a transaction that is not rollback-only the
+bracket is closed and empty when revertTo runs, and discard() then sets a zero depth to zero and
+clears an empty list. So no stored count, result, error, allocation or record access differs for
+any call sequence the transaction admits. The call is kept deliberately: it is on a data-safety
+path, and it guards a later bracket site that fails without marking the transaction rollback-only.
+A comment at the call site says so."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertTo"
+descriptor = "(I)Lio/sirix/api/NodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [138]
+description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
+kind = "equivalent"
+checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+justification = """Path-summary counts, the second maintenance of the transaction; its bracket opens and closes with
+the document one in beginCountedOperation and endCountedOperation, and the path-summary writer's
+own brackets end in finally blocks. The argument is that of the document counts: every operation
+but a removal that failed half-way leaves the bracket closed and empty, both removals mark the
+transaction rollback-only when they fail, revertTo does not end the rollback-only state (TXN-308),
+and the rollback that has to follow discards this state itself, which
+AbstractNodeTrxImplTest.aHalfDoneRemovalIsDiscarded detects. On a transaction that is not
+rollback-only discard() sets a zero depth to zero and clears an empty list, so no stored count,
+result, error, allocation or record access differs for any call sequence the transaction admits.
+The call is kept deliberately as a guard on a data-safety path for a later bracket site that fails
+without marking the transaction rollback-only; a comment at the call site says so."""

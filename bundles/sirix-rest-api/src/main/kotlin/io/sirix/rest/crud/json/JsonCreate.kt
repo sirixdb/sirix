@@ -23,6 +23,7 @@ import io.sirix.api.json.JsonResourceSession
 import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
@@ -84,6 +85,7 @@ class JsonCreate(
             database.use {
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
                 val hashKind = requestedHashKind(ctx)
+                val descendantCounts = requestedDescendantCounts(ctx)
                 val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
 
                 // Valid time configuration for bitemporal queries
@@ -103,6 +105,7 @@ class JsonCreate(
                     val resConfigBuilder = ResourceConfiguration.Builder(name)
                         .useDeweyIDs(useDeweyIDs)
                         .hashKind(hashKind)
+                        .descendantCounts(descendantCounts)
                         .customCommitTimestamps(commitTimestampAsString != null)
 
                     if (validTimeConfig != null) {

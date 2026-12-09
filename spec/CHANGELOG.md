@@ -48,6 +48,41 @@
   refuses a tag outside the table. FMT-219 also defines the body after each tag, one byte sequence
   in every encoding; the `NUMBER_VALUE` heap image's `BigInteger` and `BigDecimal` bodies now match
   the record codec's.
+- [CONF-110](CONF-configuration.md#conf-110--descendant-count-setting),
+  [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records),
+  [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal),
+  [TXN-901](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness),
+  [TXN-902](TXN-transactions-durability.md#txn-902--per-operation-maintenance-in-ordinary-transactions),
+  [REST-214](REST-api.md#rest-214--descendant-count-creation-parameter),
+  [REST-215](REST-api.md#rest-215--descendant-counts-in-serialized-metadata),
+  [QRY-701](QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses) and
+  [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter)
+  are implemented: the `descendantCounts` setting and its creation surfaces, the count field of
+  container and path-summary records, per-operation maintenance, the refusing
+  `getDescendantCount()`, the counts-gated metadata field, `sdb:SIRIXDBF0007` and the planner
+  fallbacks.
+  [TXN-906](TXN-transactions-durability.md#txn-906--rollback-crash-and-revert-carry-counts-with-their-records)
+  and [TXN-907](TXN-transactions-durability.md#txn-907--count-maintenance-work-and-allocation-budgets)
+  are implemented for ordinary transactions; their cases after an exhausted import reservation,
+  clause 4 and the import half of clause 5 wait for step 3. Their tests are enabled
+  (descendant-count step 2) and their statuses move from proposed to partial. The requirement
+  text changes in two places. REST-215 is limited to resource reads: query results carry no
+  per-node metadata. Decided by the maintainer on 2026-12-05: REST-215 covers resource reads; a
+  read with query ignores withMetaData and emits no per-node metadata, because query results have
+  no metadata mode. TXN-902's negative-count sentence was clarified on 2026-12-05 from "MUST
+  fail before it changes any record" to "MUST fail without storing the negative value and MUST
+  mark the transaction rollback-only, so nothing the transaction changed is committed". Decided by
+  the maintainer on 2026-12-05: the guarantee is that a negative count is never stored and nothing
+  the transaction changed can commit; checking every ancestor before the change would break
+  TXN-907 clause 1. TXN-908's note now records that its timed comparison is split by step:
+  benchmarks 1 and 3 run before step 2 merges, benchmark 2 and the hashed import before step 3.
+  TXN-308's test mapping names `AbstractNodeTrxImplTest.onlyARollbackLetsAWriterWorkAfterAFailedRemoval`
+  and `XmlImportFailureRollbackTest.anImportThatFailsPartWayCommitsNothing` for its rollback-only
+  sentence; no requirement text changes. TXN-901's note records a known gap:
+  an XML import asked for a sibling position whose text starts with a comment or a processing
+  instruction is placed below the cursor, a defect present before descendant counts; with
+  `hashKind` NONE its counts are exact for the tree as stored, with ROLLING its counts and its
+  ancestors' hashes are wrong until the placement is fixed.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:

@@ -10,6 +10,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeTrx;
@@ -139,6 +140,12 @@ public final class BasicXmlDBStore implements XmlDBStore {
     private HashType hashType = processHashType();
 
     /**
+     * Whether resources this store creates store descendant counts (CONF-110). The default is true and
+     * no process property selects another value.
+     */
+    private boolean descendantCounts = true;
+
+    /**
      * The hash kind the process properties select. The engine default is read first, so an unsupported
      * {@code sirix.hashType} is refused here, before this store creates a database, instead of when the
      * first resource configuration is built.
@@ -217,6 +224,19 @@ public final class BasicXmlDBStore implements XmlDBStore {
     }
 
     /**
+     * Sets whether resources this store creates store descendant counts (CONF-110). The default is
+     * true. Node hashes require counts: {@link #build()} refuses {@code false} together with
+     * {@link HashType#ROLLING}.
+     *
+     * @param descendantCounts {@code true} to store descendant counts
+     * @return this builder instance
+     */
+    public Builder descendantCounts(final boolean descendantCounts) {
+      this.descendantCounts = descendantCounts;
+      return this;
+    }
+
+    /**
      * Set the storage type.
      *
      * @param storageType storage type
@@ -278,12 +298,14 @@ public final class BasicXmlDBStore implements XmlDBStore {
      * @return new {@link BasicXmlDBStore} instance
      */
     public BasicXmlDBStore build() {
+      // CONF-110: refused here, before this store can create anything.
+      DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts);
       return new BasicXmlDBStore(this);
     }
 
     XmlResourceOptions resourceOptions() {
       return new XmlResourceOptions(storageType, buildPathSummary, buildPathStatistics, storeDeweyIds, hashType,
-          versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
+          descendantCounts, versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
     }
   }
 

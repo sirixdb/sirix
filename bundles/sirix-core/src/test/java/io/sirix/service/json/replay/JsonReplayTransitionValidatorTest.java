@@ -117,6 +117,9 @@ final class JsonReplayTransitionValidatorTest {
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .versioningApproach(versioning)
                                                  .hashKind(HashType.NONE)
+                                                 // These cases are about validation without stored counts,
+                                                 // which a hashless resource no longer implies (CONF-110).
+                                                 .descendantCounts(false)
                                                  .storeChildCount(false)
                                                  .useDeweyIDs(dewey)
                                                  .build());

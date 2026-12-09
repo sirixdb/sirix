@@ -625,7 +625,7 @@ A singleton LRU cache that maps `(database, resource, field, revision)` to histo
 
 When the optimizer encounters a field with no histogram in the catalog, it records the field for **deferred collection**. After optimization completes, `SirixOptimizer` exposes `collectPendingHistograms()` which callers can invoke to collect histograms asynchronously. The next query against the same field will benefit from the collected histogram.
 
-The collection itself is done by `HistogramCollector` (`HistogramCollector.java`, 300 lines), which:
+The collection itself is done by `HistogramCollector` (`HistogramCollector.java`), which:
 1. Opens a read-only transaction
 2. Walks the document according to the sampling policy in [HistogramCollector](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/HistogramCollector.java)
 3. Builds a histogram from the sampled values

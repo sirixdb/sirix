@@ -899,10 +899,10 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # either task alone to isolate it. See CONV-306 for the lane each budget names and checks.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
-# The core test task runs the planned TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
-# way, via :sirix-core:descendantCountAllocationTest. The descendant-count work budgets
-# (DescendantCountWorkBudgetTest, StreamingImportReReadBudgetTest) are planned until their
-# CountSteps step lands; -Dsirix.counts.planned=run runs them now.
+# The core test task runs the TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
+# way, via :sirix-core:descendantCountAllocationTest, and DescendantCountWorkBudgetTest with the
+# other count tests. StreamingImportReReadBudgetTest (TXN-904) is planned until step 3 of
+# CountSteps lands; -Dsirix.counts.planned=run runs it now.
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \

@@ -3,7 +3,7 @@
 The timed comparison the descendant-count implementation must pass before it merges
 ([TXN-908](../../../../spec/TXN-transactions-durability.md#txn-908--write-path-timed-acceptance)),
 judged under [CONV-302](../../../../spec/CONV-conventions.md#conv-302--timed-acceptance-verdict) and
-recorded under CONV-303. Written from the specification before the implementation exists; nothing here
+recorded under CONV-303. Written from the specification before the implementation existed; nothing here
 has been run against it yet.
 
 **Planned / pending baseline arm (TXN-908 benchmark 2, ROLLING, JSON and XML):** see the

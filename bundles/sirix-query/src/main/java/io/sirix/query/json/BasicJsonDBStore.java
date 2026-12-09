@@ -18,6 +18,7 @@ import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
@@ -158,6 +159,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
    */
   private final HashType hashType;
 
+  /** Whether resources this store creates store descendant counts (CONF-110). */
+  private final boolean descendantCounts;
+
   /**
    * Determines the versioning type.
    */
@@ -263,6 +267,12 @@ public final class BasicJsonDBStore implements JsonDBStore {
           ? engineDefault
           : HashType.fromString(override);
     }
+
+    /**
+     * Whether resources this store creates store descendant counts (CONF-110). The default is true and
+     * no process property selects another value.
+     */
+    private boolean descendantCounts = true;
 
     /**
      * Determines the versioning type.
@@ -380,6 +390,19 @@ public final class BasicJsonDBStore implements JsonDBStore {
     }
 
     /**
+     * Sets whether resources this store creates store descendant counts (CONF-110). The default is
+     * true. Node hashes require counts: {@link #build()} refuses {@code false} together with
+     * {@link HashType#ROLLING}.
+     *
+     * @param descendantCounts {@code true} to store descendant counts
+     * @return this builder instance
+     */
+    public Builder descendantCounts(final boolean descendantCounts) {
+      this.descendantCounts = descendantCounts;
+      return this;
+    }
+
+    /**
      * Sets the versioning type of the storage.
      *
      * @param versioningType the versioning type to set
@@ -424,6 +447,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
      * @return new {@link BasicJsonDBStore} instance
      */
     public BasicJsonDBStore build() {
+      // CONF-110: refused here, before this store can create anything.
+      DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts);
       return new BasicJsonDBStore(this);
     }
   }
@@ -444,6 +469,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     buildPathStatistics = builder.effectiveBuildPathStatistics();
     useDeweyIDs = builder.useDeweyIDs;
     hashType = builder.hashType;
+    descendantCounts = builder.descendantCounts;
     versioningType = builder.versioningType;
     numberOfNodesBeforeAutoCommit = builder.numberOfNodesBeforeAutoCommit;
     storeNodeHistory = builder.storeNodeHistory;
@@ -512,7 +538,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public Options options() {
     return new Options(null, null, false, buildPathSummary, buildPathStatistics, storageType, useDeweyIDs, hashType,
-        versioningType, numberOfNodesBeforeAutoCommit, storeNodeHistory, null, true);
+        descendantCounts, versioningType, numberOfNodesBeforeAutoCommit, storeNodeHistory, null, true);
   }
 
   @Override
