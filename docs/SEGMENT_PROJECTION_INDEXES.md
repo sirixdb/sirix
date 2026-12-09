@@ -1365,7 +1365,7 @@ that other entry points silently ignore it (`kit/README.md:245-256`).
 
 | Cache | Key → value | Default capacity | Eviction | Property |
 |---|---|---|---|---|
-| record page | `PageReference` → `KeyValueLeafPage` | no cap: shares the frame budget | global `ClockSweeper` second chance above 80 % (100 ms cycle, 10 % scan), guarded pages skipped; inline eviction above 110 % | — |
+| record page | `PageReference` → `KeyValueLeafPage` | no cap: shares the frame budget | proportional relief on a refused allocation, on the refused thread: its own clock with second chance, guarded pages skipped; no cap, so no `ClockSweeper` and no inline eviction | — |
 | record page fragment | fragment offset → `KeyValueLeafPage` | no cap: shares the frame budget | same | — |
 | HOT complete leaves, raw fragments, resolved-slot mini pages and verified sorted payloads | committed page/slot identity → retained view or copied payload | [Residency and budgets](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads) | guarded clock caches; byte-bounded sets for private payloads and immutable validated descriptors | see owner |
 | page (metadata pages) | `PageReference` → `Page` | [Entry cap and legacy estimate](operations.md#4-cache-budgets) | Caffeine size | see owner |
@@ -1958,7 +1958,7 @@ Allocator startup sizing and metadata entry caps, including the legacy byte esti
 | `sirix.offheap.bytes` (benchmark mains only) | 24 GiB (JSONBench/ClickBench runners and loaders) | arena size initialized before opening the database | `query/bench/jsonbench/JsonBenchRunMain.java:96-97` |
 | `sirix.cache.recordPage`, `sirix.cache.recordPageFragment` | — | removed: the frame caches share the allocator's frame budget without a cap of their own, and startup fails when one is set ([MEM-201](../spec/MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps)) | `core/cache/BufferManagerImpl.java` `refuseRemovedCaps` |
 | `sirix.cache.revisionRoot.max.entries` | 20 000 | revision root cache | `core/access/Databases.java:524`, `:533` |
-| `sirix.clockSweeper.highWaterPercent` | 80 | fill level at which sweeping starts | `cache/ClockSweeper.java:62` |
+| `sirix.clockSweeper.highWaterPercent` | 80 | fill level at which a capped cache's background sweeping starts; the uncapped frame caches have no sweeper | `cache/ClockSweeper.java:62` |
 | `sirix.projection.cacheBytes` | 8 GiB | projection handle cache weight | `proj/ProjectionIndexCatalog.java:139-140` |
 | `sirix.projection.eagerMaterializeBytes` | min(cacheBytes/2, maxHeap/4) | eager vs windowed payloads; column fill budget | `:1095-1096`; `proj/ProjectionColumnStore.java:1983-1985` |
 | `sirix.projection.promoteMaxBytes` | min(4 GiB, maxHeap/4) | largest background whole-leaf promotion | `proj/ProjectionIndexRegistry.java:1238-1253` |

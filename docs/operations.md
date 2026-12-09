@@ -142,10 +142,13 @@ they may fill the frame budget, which is the allocator allowance less the execut
 oversized headroom (13 GiB of the default 16 GiB), in whatever proportion the workload reads. When
 the allocator refuses a request, the caches evict unguarded pages, each in proportion to the frame
 memory it holds and by its own clock. They evict only what the request is short of, rounded up to
-2 MiB, so a cache is never emptied by a quarter because another one grew. No frame cache can be
-capped on its own: `sirix.allocator.maxSize` sizes the one budget. `sirix.cache.recordPage` and
-`sirix.cache.recordPageFragment`, which sized these caches in earlier versions, are removed, and
-startup fails when one of them is set. The
+2 MiB, so a cache is never emptied by a quarter because another one grew. That relief is their only
+reclamation: a cache without a cap has nothing for a background sweep to defend, so it gets no
+clock-sweeper thread, and `sirix.clockSweeper.highWaterPercent` reaches only the caches that keep
+one — the compact HOT images and the resolved-slot mini pages, both bounded by retained heap. No
+frame cache can be capped on its own: `sirix.allocator.maxSize` sizes the one budget.
+`sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, which sized these caches in earlier
+versions, are removed, and startup fails when one of them is set. The
 [memory-pool specification](../spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)
 owns these rules.
 
@@ -196,12 +199,9 @@ Initial sizing log line (look for it in startup output):
 
 ```
 INFO  io.sirix.access.Databases - Initializing global BufferManager with effective allocator allowance: 17179869184 bytes
-INFO  io.sirix.access.Databases -   - RecordPageCache: no cap (shares the allocator's frame budget)
-INFO  io.sirix.access.Databases -   - RecordPageFragmentCache: no cap (shares the allocator's frame budget)
+INFO  io.sirix.cache.BufferManagerImpl -   - Frame cache caps in bytes (0: none): RecordPageCache 0, RecordPageFragmentCache 0, HOTLeafPageCache 0, native HOTLeafFragmentCache 0
 INFO  io.sirix.cache.PageCache - PageCache created with maxEntries: 50000
 ```
-
-A cache with a cap reports it instead, as `8589934592 bytes (8192 MB) (user-configured)`.
 
 Arena lifetime is also a startup policy: HotSpot uses `shared` (explicit close); native images
 use `auto` (GC reclamation, for Vector API compatibility). `sirix.arena.strategy=global` and
@@ -325,7 +325,8 @@ storage allocator decisions, and ClockSweeper progress at INFO. Logger names:
 
 - `io.sirix.access.Databases` — startup, BufferManager init.
 - `io.sirix.cache.BufferManagerImpl` / `io.sirix.cache.ShardedPageCache` — cache lifecycle.
-- `io.sirix.cache.ClockSweeper` — eviction sweeps (PostgreSQL bgwriter pattern).
+- `io.sirix.cache.ClockSweeper` — eviction sweeps of the caches that have a cap (PostgreSQL bgwriter
+  pattern); the uncapped frame caches have no sweeper (§ 4).
 - `io.sirix.cache.FrameSlotAllocator` — off-heap allocator events.
 - `io.sirix.access.Databases$Databases` — close/cleanup warnings.
 
@@ -495,7 +496,7 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 | `IllegalAccessError` on startup | mandatory JVM flags (§ 2). |
 | `unsupported format version` on resource open | check the [format baseline](../spec/FMT-disk-format.md#fmt-401--10-format-baseline) for the version named in the error. |
 | `OutOfMemoryError: Direct buffer memory` | raise `-XX:MaxDirectMemorySize` (§ 3). |
-| `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR cap the record-page cache (§ 4). |
+| `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR lower the retained heap-cache envelope ([derived caches](DERIVED_QUERY_CACHES.md)); the frame caches hold off-heap frames and cannot be capped (§ 4). |
 | Page cache hit rate < 50 % | compare the working set with the frame budget (§ 4); raise `sirix.allocator.maxSize`. |
 | Long GC pauses | confirm ZGC is engaged (`-Xlog:gc*=info`); avoid G1 on heaps > 8 GB. |
 | Slow LZ77 decompression | confirm `libsirix_lz77.so` extracted (look for `SirixLZ77NativeDecoder loaded` at INFO). |

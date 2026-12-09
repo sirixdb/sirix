@@ -228,6 +228,42 @@ final class ShardedPageCacheLoadReliefTest {
   }
 
   @Test
+  @DisplayName("A load that cannot retire its losing page hands out no guard on the page that won")
+  void aLoadThatCannotRetireItsLoserLeavesTheWinnerEvictable() {
+    final FramePageStub published = FramePageStub.ofFrame(1, FRAME_BYTES);
+    final FramePageStub loser = FramePageStub.failingOnClose(2, FRAME_BYTES);
+    final ShardedPageCache<CacheablePage> cache = new ShardedPageCache<>(NO_CAP);
+
+    final IllegalStateException thrown =
+        assertThrows(IllegalStateException.class, () -> cache.getOrLoadAndGuard(LOADED_KEY, key -> {
+          cache.put(key, published);
+          return loser;
+        }));
+
+    assertTrue(thrown.getMessage().contains("page 2"), thrown.getMessage());
+    assertEquals(0, published.getGuardCount(), "no caller received the winner, so this call must hold no guard on it");
+    assertSame(published, cache.get(LOADED_KEY), "the winner stays the mapping");
+    assertEquals(FRAME_BYTES, cache.evictBytesUnderPressure(FRAME_BYTES), "the winner must stay evictable");
+    assertTrue(published.isClosed());
+    assertEquals(0L, cache.getCurrentWeightBytes());
+  }
+
+  @Test
+  @DisplayName("A loaded page that cannot be guarded is retired, and its retirement failure reaches the caller")
+  void aLoadedPageThatCannotBeGuardedIsRetired() {
+    final FramePageStub unguardable = FramePageStub.failingOnClose(2, FRAME_BYTES).refusingGuards();
+    final ShardedPageCache<CacheablePage> cache = new ShardedPageCache<>(NO_CAP);
+
+    final IllegalStateException thrown =
+        assertThrows(IllegalStateException.class, () -> cache.getOrLoadAndGuard(LOADED_KEY, _ -> unguardable));
+
+    assertTrue(thrown.getMessage().contains("page 2"), thrown.getMessage());
+    assertNull(cache.get(LOADED_KEY), "a page that could not be guarded is never published");
+    assertEquals(0L, cache.getCurrentWeightBytes(), "and is never charged");
+    assertEquals(0, unguardable.getGuardCount());
+  }
+
+  @Test
   @DisplayName("A load that fails leaves nothing behind, and the key can be loaded again from any thread")
   void aFailedLoadLeavesNothingBehind() throws Exception {
     final FramePageStub loaded = FramePageStub.ofFrame(2, FRAME_BYTES);

@@ -923,7 +923,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       }
 
       if (failures.first != null) {
-        if (loadState.candidateGuarded && loadState.candidate == page) {
+        if (page != null) {
           try {
             page.releaseGuard();
           } catch (final RuntimeException | Error guardReleaseFailure) {

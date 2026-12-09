@@ -2203,7 +2203,7 @@ graph TB
     end
 
     subgraph "Eviction"
-        CLOCK[ClockSweeper<br/>Background thread]
+        CLOCK[Allocator pressure relief<br/>proportional, on the refused thread]
     end
 
     READ[Read Path] --> RPC
@@ -2238,7 +2238,7 @@ graph TB
 │   3. Reader releases guard:                                                 │
 │      page.releaseGuard();    // guardCount--                                │
 │                                                                             │
-│   4. ClockSweeper checks:                                                   │
+│   4. Eviction checks:                                                       │
 │      if (guardCount == 0 && !hotBit) {                                      │
 │          evict(page);                                                       │
 │      }                                                                      │

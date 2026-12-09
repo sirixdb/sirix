@@ -8,6 +8,9 @@ section: Changed
   proportion to the memory it holds and by its own clock, so no cache is emptied while another holds
   the unused bulk, and only what the request is short of, rounded up to 2 MiB, instead of a quarter
   of every cache.
+  That relief is now their only reclamation: a cache without a cap no longer gets a background
+  clock-sweeper thread, which had nothing left to defend, so a database starts four fewer of them and
+  `sirix.clockSweeper.highWaterPercent` reaches only the caches that keep a cap.
   No frame cache can be capped on its own any more: `sirix.allocator.maxSize` sizes the one budget.
   **`sirix.cache.recordPage` and `sirix.cache.recordPageFragment` are removed, and startup fails
   when one of them is set**; remove them from launch scripts. The `sirix_*_cache_max_bytes` gauges

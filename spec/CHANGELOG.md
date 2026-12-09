@@ -69,6 +69,25 @@
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
 
+- Change [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-401](MEM-memory-pool.md#mem-401--configuration-surface): the frame caches have no cap at all.
+  `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, optional caps in the first step-2
+  text, are removed and refused when set; only proportional relief (MEM-202) decides which cache
+  gives frames back. The limits that remain are named in MEM-201: heap-only caches, the verification
+  buffer manager and test seams. A cache without a cap also gets no background clock sweeper, which
+  has nothing to defend there; `sirix.clockSweeper.highWaterPercent` reaches only the caches that
+  keep a cap. The requirement's title changes with the rule.
+- Record [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback): the second
+  comparison has one `regression` verdict, the JVM load's median commit time, which the maintainer
+  accepted on 2026-12-09 as explained by a sync collision with the derived-index maintainer. Status
+  moves from proposed to partial. No requirement text changes.
+- Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
+  relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
+  then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
+  remainder per cache and its own clock inside; what a guarded cache cannot give, the others give.
+  Caches equally far behind their share give in a stated order, fragments first.
+  The MEM-203 comparison found the strict order emptying a small cache in use before a large cold
+  one gave an entry. Slot relief keeps its order. The requirement's title changes with the rule.
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
   on a hosted runner the machine-independent metrics, allocation per operation and the engine's work

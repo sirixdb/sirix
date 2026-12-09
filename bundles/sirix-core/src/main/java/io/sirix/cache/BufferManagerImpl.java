@@ -10,7 +10,6 @@ import io.sirix.index.hot.cache.HOTLookupCache;
 import io.sirix.index.hot.cache.HOTMiniPageCache;
 import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.index.hot.page.HOTLeafPage;
-import io.sirix.index.hot.page.HOTMiniPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
@@ -835,6 +834,14 @@ public final class BufferManagerImpl implements BufferManager {
    * ClockSweepers run until BufferManager shutdown. This follows PostgreSQL bgwriter pattern -
    * background threads run independently of sessions.
    *
+   * <p>
+   * Only a cache with a cap gets one (MEM-201): a sweep reclaims below a cap, so a cache without one
+   * has nothing for a sweeper to defend and is reclaimed by the proportional relief of a refused
+   * allocation alone (MEM-202). In a database's buffer manager that leaves the heap-only
+   * compact-image and mini-page caches with a sweeper; the explicit-weight constructor, the test
+   * seams and the verification manager keep theirs wherever they cap a frame cache.
+   * </p>
+   *
    * @param globalEpochTracker the global epoch tracker for MVCC-aware eviction
    */
   public synchronized void startClockSweepers(RevisionEpochTracker globalEpochTracker) {
@@ -843,82 +850,53 @@ public final class BufferManagerImpl implements BufferManager {
       return;
     }
 
-    int sweepIntervalMs = 100; // Sweep every 100ms
+    final int sweepIntervalMs = 100; // Sweep every 100ms
 
-    // Start ClockSweeper for RecordPageCache (GLOBAL - handles all databases/resources)
-    {
-      ShardedPageCache.Shard<KeyValueLeafPage> shard = recordPageCache.getShard(new PageReference());
-      ClockSweeper sweeper = new ClockSweeper(shard, recordPageCache, globalEpochTracker, sweepIntervalMs, 0, 0, 0);
-      Thread thread = new Thread(sweeper, "ClockSweeper-RecordPage-GLOBAL");
-      thread.setDaemon(true);
-      thread.start();
-      clockSweepers.add(sweeper);
-      clockSweeperThreads.add(thread);
-      LOGGER.info("Started GLOBAL ClockSweeper thread for RecordPageCache");
-    }
+    // GLOBAL sweepers: one per capped cache, handling all databases/resources.
+    startClockSweeperOfCappedCache(recordPageCache, "ClockSweeper-RecordPage-GLOBAL", "RecordPageCache",
+        globalEpochTracker, sweepIntervalMs);
+    startClockSweeperOfCappedCache(recordPageFragmentCache, "ClockSweeper-FragmentPage-GLOBAL",
+        "RecordPageFragmentCache", globalEpochTracker, sweepIntervalMs);
+    startClockSweeperOfCappedCache(hotLeafPageCache, "ClockSweeper-HOTLeafPage-GLOBAL", "HOTLeafPageCache",
+        globalEpochTracker, sweepIntervalMs);
+    startClockSweeperOfCappedCache(hotLeafFragmentCache.nativeImages(), "ClockSweeper-HOTLeafFragment-GLOBAL",
+        "HOTLeafFragmentCache", globalEpochTracker, sweepIntervalMs);
+    startClockSweeperOfCappedCache(hotLeafFragmentCache.compactImages(), "ClockSweeper-HOTLeafFragmentHeap-GLOBAL",
+        "the compact HOTLeafFragmentCache half", globalEpochTracker, sweepIntervalMs);
+    startClockSweeperOfCappedCache(hotMiniPageCache.pages(), "ClockSweeper-HOTMiniPage-GLOBAL", "HOTMiniPageCache",
+        globalEpochTracker, sweepIntervalMs);
+  }
 
-    // Start ClockSweeper for RecordPageFragmentCache (GLOBAL)
-    {
-      final ShardedPageCache.Shard<KeyValueLeafPage> shard = recordPageFragmentCache.getShard(new PageReference());
-      final ClockSweeper sweeper =
-          new ClockSweeper(shard, recordPageFragmentCache, globalEpochTracker, sweepIntervalMs, 0, 0, 0);
-      final Thread thread = new Thread(sweeper, "ClockSweeper-FragmentPage-GLOBAL");
-      thread.setDaemon(true);
-      thread.start();
-      clockSweepers.add(sweeper);
-      clockSweeperThreads.add(thread);
-      LOGGER.info("Started GLOBAL ClockSweeper thread for RecordPageFragmentCache");
-    }
-
-    // Start ClockSweeper for HOTLeafPageCache (GLOBAL)
-    {
-      ShardedPageCache.Shard<HOTLeafPage> shard = hotLeafPageCache.getShard(new PageReference());
-      ClockSweeper sweeper = new ClockSweeper(shard, hotLeafPageCache, globalEpochTracker, sweepIntervalMs, 0, 0, 0);
-      Thread thread = new Thread(sweeper, "ClockSweeper-HOTLeafPage-GLOBAL");
-      thread.setDaemon(true);
-      thread.start();
-      clockSweepers.add(sweeper);
-      clockSweeperThreads.add(thread);
-      LOGGER.info("Started GLOBAL ClockSweeper thread for HOTLeafPageCache");
+  /**
+   * Start one daemon sweeper for {@code cache}, unless it has no cap to defend or does not exist (a
+   * disabled heap-only cache). See {@link #startClockSweepers}.
+   */
+  private void startClockSweeperOfCappedCache(final ShardedPageCache<?> cache, final String threadName,
+      final String description, final RevisionEpochTracker globalEpochTracker, final int sweepIntervalMs) {
+    if (cache == null || cache.getMaxWeightBytes() <= 0) {
+      return;
     }
 
-    // Start ClockSweeper for HOTLeafFragmentCache (GLOBAL)
-    {
-      final ShardedPageCache.Shard<HOTLeafPage> shard =
-          hotLeafFragmentCache.nativeImages().getShard(new PageReference());
-      final ClockSweeper sweeper =
-          new ClockSweeper(shard, hotLeafFragmentCache.nativeImages(), globalEpochTracker, sweepIntervalMs, 0, 0, 0);
-      final Thread thread = new Thread(sweeper, "ClockSweeper-HOTLeafFragment-GLOBAL");
-      thread.setDaemon(true);
-      thread.start();
-      clockSweepers.add(sweeper);
-      clockSweeperThreads.add(thread);
-      LOGGER.info("Started GLOBAL ClockSweeper thread for HOTLeafFragmentCache");
-    }
+    final ClockSweeper sweeper =
+        new ClockSweeper(cache.getShard(new PageReference()), cache, globalEpochTracker, sweepIntervalMs, 0, 0, 0);
+    final Thread thread = new Thread(sweeper, threadName);
+    thread.setDaemon(true);
+    thread.start();
+    clockSweepers.add(sweeper);
+    clockSweeperThreads.add(thread);
+    LOGGER.info("Started GLOBAL ClockSweeper thread for {}", description);
+  }
 
-    // Start ClockSweeper for the compact (frame-less) half of HOTLeafFragmentCache (GLOBAL)
-    if (hotLeafFragmentCache.compactEnabled()) {
-      final ShardedPageCache.Shard<HOTLeafPage> shard =
-          hotLeafFragmentCache.compactImages().getShard(new PageReference());
-      final ClockSweeper sweeper =
-          new ClockSweeper(shard, hotLeafFragmentCache.compactImages(), globalEpochTracker, sweepIntervalMs, 0, 0, 0);
-      final Thread thread = new Thread(sweeper, "ClockSweeper-HOTLeafFragmentHeap-GLOBAL");
-      thread.setDaemon(true);
-      thread.start();
-      clockSweepers.add(sweeper);
-      clockSweeperThreads.add(thread);
-      LOGGER.info("Started GLOBAL ClockSweeper thread for the compact HOTLeafFragmentCache half");
+  /**
+   * The names of the threads {@link #startClockSweepers} started, one per capped cache (MEM-201).
+   * Observability: a thread dump names them the same way.
+   */
+  synchronized List<String> clockSweeperThreadNames() {
+    final List<String> names = new ArrayList<>(clockSweeperThreads.size());
+    for (final Thread thread : clockSweeperThreads) {
+      names.add(thread.getName());
     }
-    final ShardedPageCache<HOTMiniPage> miniPages = hotMiniPageCache.pages();
-    if (miniPages != null) {
-      final ClockSweeper sweeper = new ClockSweeper(miniPages.getShard(new PageReference()), miniPages,
-          globalEpochTracker, sweepIntervalMs, 0, 0, 0);
-      final Thread thread = new Thread(sweeper, "ClockSweeper-HOTMiniPage-GLOBAL");
-      thread.setDaemon(true);
-      thread.start();
-      clockSweepers.add(sweeper);
-      clockSweeperThreads.add(thread);
-    }
+    return names;
   }
 
   /**

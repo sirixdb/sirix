@@ -148,9 +148,9 @@ public final class ClockSweeper implements Runnable {
         break;
       } catch (Throwable t) {
         // sweep() rethrows RETAINED page-retirement failures, and retention keeps Errors too
-        // (HOTLeafPage.releaseMemory deliberately rethrows frame-releaser Errors). This thread
-        // is the only reclamation below a cache's cap and nothing restarts a dead
-        // sweeper, so it must survive anything a sweep can surface — the failure is still loud.
+        // (HOTLeafPage.releaseMemory deliberately rethrows frame-releaser Errors). This thread is the
+        // only reclamation below the cap of the cache it sweeps, and nothing restarts a dead sweeper,
+        // so it must survive anything a sweep can surface — the failure is still loud.
         LOGGER.error("ClockSweeper[{}] error during sweep", shardIndex, t);
       }
     }

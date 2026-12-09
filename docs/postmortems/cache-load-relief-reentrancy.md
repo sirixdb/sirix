@@ -50,3 +50,33 @@ load, and `aFailedLoadLeavesNothingBehind` that a failed load releases its lock.
 
 `ShardedPageCache.get(key, mappingFunction)` still runs its function inside `compute`. No frame cache
 is read through it, and its documentation now forbids a function that allocates frames.
+
+## Review follow-up: the winner's guard outlived a failed retirement of the loser
+
+- Fix / issue: found reviewing the change above; same method, the new "a page published meanwhile
+  wins" branch.
+- Symptom: a load whose losing page could not be freed threw, leaving the winning page in the cache
+  with a guard nobody held. `evictAtClockHand` and `evictOneFrameOfClassPass` skip a guarded entry
+  for ever, so that page's frame could never be returned — and under one shared budget (MEM-201) the
+  loss is taken from every other cache's share.
+- Trigger: the loader returns its page after another path published a live page under the same key,
+  and retiring the loser fails. `HOTLeafPage.releaseMemory` deliberately rethrows a frame-releaser
+  `Error`, which is the failure mode the retirement collector and the sweeper's catch exist for.
+  Reached from `NodeStorageEngineReader.adoptFragmentBatch`, `handoffCachedHOTLeaf` and
+  `adoptChainFragment`, and through `HOTFragmentCache.cacheFor` from both HOT halves.
+- Root cause: the guard-release before the throw was conditional on `candidateGuarded`, which is set
+  only when the loaded page is the one that got published. The winner of the race is guarded inside
+  `compute` on the hit path, where that flag stays false, so the release was skipped exactly in the
+  branch the change added. The condition is now "a page this call will not hand to anybody", the same
+  `page != null` test the budget-enforcement failure below it already used.
+- Why tests missed it: the published-page-wins scenario and the retirement-failure scenarios existed
+  separately. Neither crossed them, and a leaked guard is invisible to a test that only reads the
+  mapping back.
+- Regression test: `ShardedPageCacheLoadReliefTest.aLoadThatCannotRetireItsLoserLeavesTheWinnerEvictable`
+  publishes a page under the key from inside the loader, returns a loser whose close fails, and
+  demands that the winner carries no guard and is still evicted by relief; it fails before the fix on
+  the guard count. `aLoadedPageThatCannotBeGuardedIsRetired` keeps the other side of the condition
+  honest: when the loaded page cannot be guarded, nothing is published or charged and its retirement
+  failure is what the caller sees.
+- Lesson: [the fragment](../lessons.d/undelivered-page-guard.md) — every guard a method takes is
+  either handed to the caller or released on every path that does not return it.

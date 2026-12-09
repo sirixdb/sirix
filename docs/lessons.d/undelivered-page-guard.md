@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A cache load released the guard it had taken only when the guarded page was the one it loaded; when a page published meanwhile won the race and freeing the loser then failed, the winner stayed in the cache guarded by nobody, so no eviction could ever return its frame. | Tie a guard release to "this call is not handing the page to anybody", never to which branch acquired it: enumerate every exit of a method that takes a guard, including the ones that only throw on behalf of another page. Cross the scenarios, not just the branches — a test that publishes a rival page and a test that fails a retirement pass separately while the leak lives between them, and a leaked guard shows only in a later eviction. | [Load relief write-up](postmortems/cache-load-relief-reentrancy.md#review-follow-up-the-winners-guard-outlived-a-failed-retirement-of-the-loser), `ShardedPageCacheLoadReliefTest.aLoadThatCannotRetireItsLoserLeavesTheWinnerEvictable` |

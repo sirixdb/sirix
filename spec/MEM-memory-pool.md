@@ -217,7 +217,7 @@ admitted bytes, preserving MEM-101.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) shared-budget constructors, `refuseRemovedCaps` and `FrameCacheCaps`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`; [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictIfOverBudget`
-- **Verified by:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): each of the four frame caches alone can hold frames up to *L_f* and reports no maximum; MEM-109 verifies every class's address-space capacity for that promise; `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set to any value, fail initialization with a message that names the property and `sirix.allocator.maxSize`. `MemoryConfigurationTest`: the two properties are no configuration any more. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds; the test seam caps a cache as an explicit weight does, and the verification manager keeps its caps. `ShardedPageCacheClockEvictionTest`: where a cap remains it is a maximum after every put, also when a concurrent put finds an eviction running. `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest` and `CacheSizeMetricsIntegrationTest` cover the test seam's caps and the gauges of a cache without one.
+- **Verified by:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): each of the four frame caches alone can hold frames up to *L_f* and reports no maximum; MEM-109 verifies every class's address-space capacity for that promise; `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set to any value, fail initialization with a message that names the property and `sirix.allocator.maxSize`. `MemoryConfigurationTest`: the two properties are no configuration any more. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds; the test seam caps a cache as an explicit weight does, and the verification manager keeps its caps; a manager starts a clock sweeper for a capped cache and none for an uncapped one. `ShardedPageCacheClockEvictionTest`: where a cap remains it is a maximum after every put, also when a concurrent put finds an eviction running. `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest` and `CacheSizeMetricsIntegrationTest` cover the test seam's caps and the gauges of a cache without one.
 - **Evidence class:** doc-only
 - **Gap/note:** Until step 2: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16. Between the first step-2 candidate and 2026-12-09 the two properties were optional caps; the maintainer removed them, following LeanStore and Umbra, which run one replacement policy over the whole pool. The heap-only HOT caches are still sized from the former record-page share, half of *B*. A cache without a cap reports a maximum of 0, also through its `_max_bytes` gauge.
 
@@ -229,6 +229,11 @@ required by MEM-109. `sirix.cache.recordPage` and `sirix.cache.recordPageFragmen
 earlier versions, MUST fail initialization explicitly as removed when set, with a message that names
 the property and `sirix.allocator.maxSize`: a cap that is set and silently ignored would let an
 operator believe a cache is bounded.
+
+A background clock sweeper reclaims a cache below its cap, so a cache without a cap MUST NOT get
+one: the proportional relief of a refused request (MEM-202) is the only reclamation of the frame
+caches of a database's buffer manager, and `sirix.clockSweeper.highWaterPercent` does not reach
+them. A cache that keeps a cap under one of the three limits below MUST keep its sweeper.
 
 Three limits remain. None is a cap an operator can put on a frame cache:
 

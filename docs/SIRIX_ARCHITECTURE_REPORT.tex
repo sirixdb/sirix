@@ -522,8 +522,9 @@ serialisation across a fork-join pool, and the REST layer runs on Vert.x event l
 pushed to a worker pool. \textbf{Caching} is centralised in one JVM-wide buffer manager, sized like a
 relational engine's shared buffer pool: a large record-page cache for leaf data, a fragment cache for
 versioning reconstruction, and smaller caches for metadata pages, names, path summaries, and revision
-roots, all evicted by background clock-sweeper threads that respect the oldest revision any live reader
-still needs. Above them sit the query planner's plan and statistics caches (Ch.~\ref{ch:query}).
+roots. The caches of page frames give memory back when the allocator refuses a request; a cache with a
+cap of its own is also trimmed by a background clock-sweeper thread. Neither evicts a page a live reader
+has guarded. Above them sit the query planner's plan and statistics caches (Ch.~\ref{ch:query}).
 
 \section{Concepts and terminology}
 
@@ -801,7 +802,8 @@ flyweight nodes of the previous section are thin cursors bound to a live segment
 state of their own.
 
 Native frames are obtained through the process-wide \code{Allocators} entry point and returned when
-their pages are evicted. The clock-sweeper and Transaction Intent Log manage that manual lifecycle;
+their pages are evicted. The pressure relief of \S\ref{sec:buffering}, the clock-sweeper of a capped
+cache and the Transaction Intent Log manage that manual lifecycle;
 \S\ref{sec:allocator} describes the stable-address recycling that protects optimistic page readers.
 The \href{operations.md\#4-cache-budgets}{operations guide's cache-budget contract} owns allocator
 configuration. Derived numeric lanes and transient buffers share that allocator's budget; their
@@ -2239,8 +2241,7 @@ cache                        holds                                             r
   \node[c] (rr) at (0,0.45)   {revision-root};
   \node[c] (ix) at (3.4,0.45) {index-node};
   \node[c] (nm) at (6.8,0.45) {names + path-summary};
-  \node[sw] (cs) at (3.4,-1.15) {clock-sweeper threads\\(second chance; skip guarded pages)};
-  \draw[->,ember!70!black,dashed] (cs.north) -- (ix.south);
+  \node[sw] (cs) at (3.4,-1.15) {allocator pressure relief\\(in proportion; second chance;\\skip guarded pages)};
   \draw[->,ember!70!black,dashed] (cs.north) to[bend left=11] (rp.south);
   \draw[->,ember!70!black,dashed] (cs.north) -- (fr.south);
 \end{tikzpicture}
@@ -2253,14 +2254,17 @@ and evict in clock order; metadata uses a Caffeine entry cap. Eviction skips any
 The caches that hold page frames (record pages, record fragments, HOT leaves) have no size of their
 own: together they may fill the allocator's frame budget, in whatever proportion the workload reads.
 Eviction is on demand. When the allocator refuses a request, a synchronous \textbf{pressure listener}
-evicts by priority (combined record pages, then HOT leaves, then fragments) and only as much as the
-request is short of, rounded up to one 2\,MiB batch. Within a cache it walks a persistent clock hand
-and gives each frame a second chance, clearing a \emph{hot} bit on the first visit and reclaiming the
-frame on the next. A cache that the operator has capped also evicts on its own, PostgreSQL-bgwriter
-style: a \textbf{clock-sweeper} thread wakes every 100\,ms once the cache nears its cap and scans
-about a tenth of its entries per cycle. What keeps this safe under a concurrent reader is the subject of the
-next section. Because pages are keyed by offset and not by revision, a fragment shared by many revisions
-is cached once and served to all of them.
+evicts only as much as the request is short of, rounded up to one 2\,MiB batch, and takes it from
+every frame cache in proportion to the frame bytes that cache holds --- no cache has priority over
+another, so a small cache in use is not emptied for a large cold one. Within a cache it walks a
+persistent clock hand and gives each frame a second chance, clearing a \emph{hot} bit on the first
+visit and reclaiming the frame on the next. This relief is the frame caches' only reclamation: a
+cache without a cap has nothing for a background sweep to defend. The heap-only caches that do keep a
+cap evict on their own, PostgreSQL-bgwriter style: a \textbf{clock-sweeper} thread wakes every
+100\,ms once such a cache nears its cap and scans about a tenth of its entries per cycle. What keeps
+this safe under a concurrent reader is the subject of the next section. Because pages are keyed by
+offset and not by revision, a fragment shared by many revisions is cached once and served to all of
+them.
 
 A few sweep cycles show the second-chance rule, where \emph{hot} means ``touched since the hand last
 passed'':
@@ -6116,7 +6120,7 @@ handling --- runs concurrently around that serial spine.
 \endhead
 Write serialization & per-resource \code{Semaphore(1)} & the single-writer spine; a second writer waits 5\,s then fails fast (this chapter)\\
 Readers & caller threads & any number, lock-free, revision-pinned; register in the epoch tracker (\S\ref{sec:reclaim})\\
-Cache eviction & clock-sweeper threads (one per page cache) & wake every 100\,ms, second-chance sweep $\sim$10\% of entries, skip guarded pages (\S\ref{sec:reclaim})\\
+Cache eviction & the refused thread for a frame cache, a clock-sweeper thread per capped cache & relief in proportion to frames held, or a sweep of $\sim$10\% of entries every 100\,ms; both second-chance and skip guarded pages (\S\ref{sec:reclaim})\\
 Commit serialisation & a parallel pool & dirty \code{KeyValueLeafPage}s serialise in parallel when more than four (\S\ref{sec:commit})\\
 Async bulk flush & background thread & \code{KEEP\_OPEN\_ASYNC} flushes the rotated TIL off the writer thread (this chapter)\\
 Timed auto-commit & a scheduled executor & flushes a time-bounded writer on its interval (this chapter)\\

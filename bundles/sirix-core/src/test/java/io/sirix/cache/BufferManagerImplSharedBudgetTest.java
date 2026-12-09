@@ -3,6 +3,7 @@
  */
 package io.sirix.cache;
 
+import io.sirix.access.trx.RevisionEpochTracker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -12,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,6 +32,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class BufferManagerImplSharedBudgetTest {
 
   private static final long PAGE_CACHE_BYTES = 1L << 20;
+
+  /**
+   * The sweeper thread of each frame-holding cache, in the order {@code startClockSweepers} starts
+   * them.
+   */
+  private static final List<String> FRAME_CACHE_SWEEPERS = List.of("ClockSweeper-RecordPage-GLOBAL",
+      "ClockSweeper-FragmentPage-GLOBAL", "ClockSweeper-HOTLeafPage-GLOBAL", "ClockSweeper-HOTLeafFragment-GLOBAL");
 
   private final HeapCacheBudget heap = new HeapCacheBudget(Runtime.getRuntime().maxMemory(), ignored -> null);
   private FrameSlotAllocator.PressureListener previousListener;
@@ -158,6 +167,33 @@ final class BufferManagerImplSharedBudgetTest {
     assertTrue(failure.getMessage().contains(property), failure.getMessage());
     assertSame(previousListener, FrameSlotAllocator.pressureListener(),
         "a manager that was never built registers no pressure listener");
+  }
+
+  @Test
+  @DisplayName("MEM-201: a clock sweeper reclaims below a cap, so only a capped cache gets one")
+  void onlyACappedCacheGetsAClockSweeper() {
+    final RevisionEpochTracker epochs = new RevisionEpochTracker(RevisionEpochTracker.defaultSlotCount());
+    try (BufferManagerImpl database = shared(32L << 20, Map.of())) {
+      database.startClockSweepers(epochs);
+      final List<String> sweepers = database.clockSweeperThreadNames();
+
+      assertEquals(List.of(), sweepersOfTheFrameCaches(sweepers),
+          "a frame cache of a database's manager has no cap, so relief on a refused request is its only reclamation");
+      assertTrue(database.getHeapHOTLeafFragmentCacheMaxWeightBytes() > 0, "the compact half keeps its heap cap");
+      assertTrue(sweepers.contains("ClockSweeper-HOTLeafFragmentHeap-GLOBAL"), sweepers.toString());
+      assertTrue(database.getHOTMiniPageCacheMaxWeightBytes() > 0, "the mini pages keep their heap cap");
+      assertTrue(sweepers.contains("ClockSweeper-HOTMiniPage-GLOBAL"), sweepers.toString());
+    }
+    try (BufferManagerImpl seam = seam(32L << 20, 64L << 20, 16L << 20)) {
+      seam.startClockSweepers(epochs);
+
+      assertEquals(FRAME_CACHE_SWEEPERS, sweepersOfTheFrameCaches(seam.clockSweeperThreadNames()),
+          "a frame cache that the test seam caps keeps the sweeper that defends that cap");
+    }
+  }
+
+  private static List<String> sweepersOfTheFrameCaches(final List<String> started) {
+    return FRAME_CACHE_SWEEPERS.stream().filter(started::contains).toList();
   }
 
   @Test

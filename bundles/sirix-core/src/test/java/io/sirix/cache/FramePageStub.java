@@ -16,6 +16,7 @@ final class FramePageStub implements CacheablePage {
   private final long pageKey;
   private final long frameBytes;
   private final boolean failOnClose;
+  private boolean refusesGuards;
   private boolean hot;
   private int guards;
   private boolean closed;
@@ -38,6 +39,14 @@ final class FramePageStub implements CacheablePage {
   /** Put this page into {@code cache} under its own key. */
   FramePageStub cachedIn(final ShardedPageCache<CacheablePage> cache) {
     cache.put(MemCachePageStub.keyOf(pageKey), this);
+    return this;
+  }
+
+  /**
+   * A page that another thread closes between its load and its guard: still open, but unguardable.
+   */
+  synchronized FramePageStub refusingGuards() {
+    refusesGuards = true;
     return this;
   }
 
@@ -78,7 +87,7 @@ final class FramePageStub implements CacheablePage {
 
   @Override
   public synchronized boolean acquireGuard() {
-    if (closed) {
+    if (closed || refusesGuards) {
       return false;
     }
     guards++;
