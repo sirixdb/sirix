@@ -3,6 +3,7 @@ package io.sirix.rest.crud
 import io.sirix.access.Databases
 import io.sirix.io.IOStorage
 import io.sirix.query.json.BasicJsonDBStore
+import io.sirix.query.scan.SirixVectorizedExecutor
 import io.sirix.utils.CommitTimestamps
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonArray
@@ -283,6 +284,58 @@ class QueryRevisionPagingTest {
             val snapshot = query(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))
             assertEquals(listOf(pinned), itemsOf(snapshot), "under the snapshot")
             assertEquals(listOf(head), itemsOf(query(client, port, JsonObject().put("query", query))), "without one")
+        }
+    }
+
+    /**
+     * `jn:valid-at` reads "the document" without a revision: under a token the valid-time state of the
+     * pinned revision, on the function and on the FLWOR the optimizer rewrites to the valid-time index.
+     */
+    @ParameterizedTest
+    @CsvSource(
+        quoteCharacter = '"',
+        delimiter = '|',
+        value = [
+            "count(jn:valid-at('db','vt', xs:dateTime('2025-01-01T00:00:00Z'))) | 1 | 2",
+            "count(for \$x in jn:doc('db','vt')[] where xs:dateTime(\$x._validFrom) <= xs:dateTime('2025-01-01T00:00:00Z') and xs:dateTime('2025-01-01T00:00:00Z') <= xs:dateTime(\$x._validTo) return \$x) | 1 | 2"
+        ]
+    )
+    fun aValidTimeReadUnderASnapshotReadsThePinnedRevision(query: String, pinned: Int, head: Int) = runBlocking {
+        serve { client, port ->
+            val created = client.put(port, "localhost", "/db/vt").addQueryParam("useConventionalValidTime", "true")
+                .putHeader("content-type", "application/json")
+                .sendBuffer(Buffer.buffer("""[{"id":1,"_validFrom":"2020-01-01T00:00:00Z","_validTo":"2030-01-01T00:00:00Z"}]"""))
+                .coAwait()
+            assertTrue(created.statusCode() in 200..201, created.bodyAsString())
+            val token = query(client, port, page("jn:doc('db','vt')[]", 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            update(client, port, "append json {\"id\":2,\"_validFrom\":\"2021-01-01T00:00:00Z\",\"_validTo\":\"2029-01-01T00:00:00Z\"} into jn:doc('db','vt')")
+
+            val snapshot = query(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(listOf(pinned), itemsOf(snapshot), "under the snapshot")
+            assertEquals(listOf(head), itemsOf(query(client, port, JsonObject().put("query", query))), "without one")
+        }
+    }
+
+    /**
+     * A resource query whose context revision is not the pinned one compiles without the context's
+     * executor, so the store's executor at the pinned revision serves `jn:doc` from the projection
+     * index instead of the generic pipeline.
+     */
+    @Test
+    fun aContextAtAnotherRevisionLeavesJnDocToTheProjectionAtThePin() = runBlocking {
+        serve { client, port ->
+            createResource(client, port, "/db/ages", """[{"age":1},{"age":2}]""")
+            update(client, port, "let \$doc := jn:doc('db','ages') let \$i := jn:create-projection-index(\$doc, '/[]', " +
+                "('/[]/age'), ('long')) return sdb:commit(\$doc)")
+            val token = query(client, port, page("jn:doc('db','ages')[]", 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            update(client, port, "append json {\"age\":4} into jn:doc('db','ages')")
+
+            SirixVectorizedExecutor.resetProjectionAggregateCounters()
+            val sum = "sum(for \$r in jn:doc('db','ages')[] return \$r.age)"
+            val pinned = client.get(port, "localhost", "/db/ages").addQueryParam("query", sum)
+                .addQueryParam("revision", "3").addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+            assertEquals(listOf(3), itemsOf(pinned))
+            assertTrue(SirixVectorizedExecutor.projectionAggregatesServed() > 0, "the projection at the pin did not serve")
         }
     }
 

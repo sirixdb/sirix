@@ -85,11 +85,4 @@ class SnapshotPinnedJsonDBCollection(
         val revision = snapshot.revisionFor(databaseName, resource, database.beginResourceSession(resource))
         return QuerySnapshot.openPinned { wrapped.getDocument(resource, revision) }
     }
-
-    // Interface delegation does not forward Object methods; keep the decorated collection's identity.
-    override fun equals(other: Any?): Boolean = wrapped == other
-
-    override fun hashCode(): Int = wrapped.hashCode()
-
-    override fun toString(): String = wrapped.toString()
 }
