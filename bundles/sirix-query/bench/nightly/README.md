@@ -12,7 +12,8 @@ and how to run them.
 | `benchmarks.json` | The curated set: JMH benchmark methods, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
 | `nightly_run.py` | Records one night: 20 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
 | `nightly_analysis.py` | CONV-304 states and Apache Otava change points for every series, merged into `analysis.json` |
-| `nightly_dashboard.py` | The static dashboard: inline SVG, no script, no request to another site; a series is headed by its short label, the full JMH name beside it ([CONV-304 Labels](../../../../spec/CONV-conventions.md#conv-304--nightly-trend-tier)) |
+| `nightly_dashboard.py` | The static dashboard, one card per workload of `dashboard.json`: inline SVG, no script, no request to another site, in the look of sirix.io (its header, footer, stylesheet and dark palette); a series is named by its short label, the full JMH name beside it ([CONV-304 Labels and Dashboard](../../../../spec/CONV-conventions.md#conv-304--nightly-trend-tier)) |
+| `dashboard.json` | The workload manifest: the groups of the page (point reads, range reads, the HOT indexes, queries, writes, time travel, diff, and the collapsed storage components) and, per workload, its title, the unit of one operation, its judged metrics and the JMH method whose series it claims |
 | `nightly_issues.py` | One issue per change point, deduplicated, labelled, linked |
 | `nightly_publish.py` | Pulls and pushes the `nightly-data` branch, replaces the `gh-pages` branch, merges the nights earlier runs deferred (`gather-pending`), asks sirix.io to deploy (`dispatch-site`) |
 | `download-pending.sh` | Downloads the artifacts of the latest nightly runs for `gather-pending` |
@@ -47,6 +48,30 @@ whole allocation, setup included, must fit `allocation_heap`.
 The recorder works one process at a time across the whole set, so a time budget that ends a night early
 leaves every series with the same number of processes. A night with fewer than 20 processes is not a
 recorded night of that series (CONV-304) and the job fails.
+
+## The page
+
+`dashboard.json` decides what the page shows and in which order. A workload claims the series of one
+JMH method, and of only those parameter sets that carry every parameter it pins; the first workload
+in the file that claims a series gets it. A workload whose benchmark has no recorded night yet is a
+card marked *new – first nights pending*, so a benchmark added to `benchmarks.json` appears with its
+first night. Add its workload to `dashboard.json` in the same change: `test_nightly_dashboard.py`
+fails when an entry of `benchmarks.json` is claimed by no workload or by two, and a series nobody
+claims is shown at the end of the page under *Other benchmarks*.
+
+Each card shows the judged series first (on a hosted runner the allocation per operation, pooled over
+the CPU classes), then one informational chart of CPU time with a colour per CPU class and no line
+between classes. Every chart's value range spans at least 10 % of its midpoint, so a change of a few
+percent is never drawn as a cliff. The *Storage components* group is folded away and draws allocation
+only.
+
+The page is served at `https://sirix.io/dashboard/` and wears that site's header, navigation, footer
+and dark palette: it links the site's stylesheet `/css/main.css` and logo by root-relative paths, and
+repeats the site's colour tokens inline so that it keeps its palette when opened on its own. To
+preview it as served, copy the site's `css/`, `images/` and `favicon.ico` from `sirixdb.github.io`
+next to a `dashboard/` directory written by `nightly_dashboard.py --out`, and serve that directory
+(`python3 -m http.server`). The site's web fonts (Inter, from Google Fonts) are not loaded, because
+the page requests nothing from another site; it falls back to the same font stack as the site.
 
 ## Where the history lives
 
