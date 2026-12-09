@@ -9,6 +9,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.json.JsonItem;
 import io.brackit.query.module.StaticContext;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.node.RevisionReferencesNode;
@@ -48,9 +49,12 @@ public final class LastExisting extends AbstractFunction {
     final JsonDBItem item = (JsonDBItem) args[0];
 
     final var resourceSession = item.getTrx().getResourceSession();
+    // QRY-801: the store's implicit revision is the most recent one this query sees; the record's
+    // revision list read there holds no later revision.
+    final int mostRecent = ImplicitRevisionResolver.forItem(ctx, item);
 
     final RevisionReferencesNode indexNode;
-    try (final var pageReadOnlyTrx = resourceSession.createStorageEngineReader()) {
+    try (final var pageReadOnlyTrx = resourceSession.createStorageEngineReader(mostRecent)) {
       indexNode = pageReadOnlyTrx.getRecord(item.getNodeKey(), IndexType.RECORD_TO_REVISIONS, 0);
     } catch (final Exception e) {
       throw new QueryException(new QNm(e.getMessage()), e);
@@ -62,10 +66,10 @@ public final class LastExisting extends AbstractFunction {
       final var hasMoved = rtx.moveTo(item.getNodeKey());
 
       if (hasMoved) {
-        if (revision < resourceSession.getMostRecentRevisionNumber()) {
+        if (revision < mostRecent) {
           // Has been inserted, but never been removed, thus open most recent revision.
           rtx.close();
-          return getJsonItem(item, resourceSession.getMostRecentRevisionNumber(), resourceSession);
+          return getJsonItem(item, mostRecent, resourceSession);
         } else {
           rtx.moveTo(item.getNodeKey());
           return new JsonItemFactory().getSequence(rtx, item.getCollection());
@@ -75,7 +79,7 @@ public final class LastExisting extends AbstractFunction {
       }
     }
 
-    for (int revisionNumber = resourceSession.getMostRecentRevisionNumber(); revisionNumber > 0; revisionNumber--) {
+    for (int revisionNumber = mostRecent; revisionNumber > 0; revisionNumber--) {
       final var rtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
       if (rtx.moveTo(item.getNodeKey())) {
         return new JsonItemFactory().getSequence(rtx, item.getCollection());

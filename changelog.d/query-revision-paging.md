@@ -11,3 +11,9 @@ section: Added
   revision was pruned, answers 410 Gone. A query that changes data sent with `snapshot` is
   refused with 400, as one sent with a result window already is, and cross-origin browsers can read both
   headers ([REST-401 to REST-404](spec/REST-api.md#rest-401--query-result-window-and-continuation-signal)).
+  The pin holds on every route the optimizer picks (index scans, projections, the vectorized
+  executor), and under a token `sdb:most-recent-revision` answers the pinned revision while
+  `jn:last-existing`, `jn:first-existing`, `sdb:item-history` and `sdb:is-deleted` stop at it.
+  Embedders get the same through the stores' `implicitRevisions` builder option, which decides the
+  revision every selection without a revision reads
+  ([QRY-801](spec/QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)).

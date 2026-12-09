@@ -131,12 +131,13 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
     }
     final var resourceSession = jsonCollection.getDatabase().beginResourceSession(revisionData.resourceName());
 
-    try (final var rtx = revisionData.revision() == -1
-        ? resourceSession.beginNodeReadOnlyTrx()
-        : resourceSession.beginNodeReadOnlyTrx(revisionData.revision());
-        final var pathSummary = revisionData.revision() == -1
-            ? resourceSession.openPathSummary()
-            : resourceSession.openPathSummary(revisionData.revision())) {
+    // QRY-801: plan against the revision a source that names none will read.
+    final int revision = revisionData.revision() == -1
+        ? jsonDBStore.implicitRevisions()
+                     .revision(revisionData.databaseName(), revisionData.resourceName(), resourceSession)
+        : revisionData.revision();
+    try (final var rtx = resourceSession.beginNodeReadOnlyTrx(revision);
+        final var pathSummary = resourceSession.openPathSummary(revision)) {
       if (DocumentNodeCount.estimate(rtx) < MIN_NODE_NUMBER) {
         return astNode;
       }
@@ -190,7 +191,7 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
           predicateLeafNode, predicateSegmentNames);
 
       boolean notFound = findIndexDefsForPathNodeKeys(predicateNode, type, predicateSegmentNames, revisionData,
-          resourceSession, pathSummary, pathNodeKeys, foundIndexDefsToPaths, foundIndexDefsToPredicateLevels);
+          revision, resourceSession, pathSummary, pathNodeKeys, foundIndexDefsToPaths, foundIndexDefsToPredicateLevels);
 
       if (!notFound) {
         return replaceFoundAST(astNode, revisionData, foundIndexDefsToPaths, foundIndexDefsToPredicateLevels,
@@ -321,7 +322,7 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
   }
 
   private boolean findIndexDefsForPathNodeKeys(AST predicateNode, Type type, Deque<String> predicateSegmentNames,
-      RevisionData revisionData, JsonResourceSession resourceSession, PathSummaryReader pathSummary,
+      RevisionData revisionData, int revision, JsonResourceSession resourceSession, PathSummaryReader pathSummary,
       List<Integer> pathNodeKeys, Map<IndexDef, List<Path<QNm>>> foundIndexDefsToPaths,
       Map<IndexDef, Integer> foundIndexDefsToPredicateLevels) {
     boolean notFound = false;
@@ -332,9 +333,7 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
       pathSummary.moveTo(pathNodeKey);
       final var pathToFoundNode = pathSummary.getPath();
 
-      final var indexController = revisionData.revision() == -1
-          ? resourceSession.getRtxIndexController(resourceSession.getMostRecentRevisionNumber())
-          : resourceSession.getRtxIndexController(revisionData.revision());
+      final var indexController = resourceSession.getRtxIndexController(revision);
 
       final var indexDef = findIndex(pathToFoundNode, indexController, type);
 

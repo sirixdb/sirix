@@ -1,6 +1,7 @@
 package io.sirix.rest.crud.xml
 
 import io.sirix.query.ContentOnlyStore
+import io.sirix.query.ImplicitRevisionResolver
 import io.sirix.query.MutationAuthorization
 import io.sirix.rest.crud.SessionMutationAuthorizer
 import io.sirix.query.MutationAuthorizer
@@ -44,6 +45,16 @@ class XmlSessionDBStore(
      */
     private fun wrap(collection: XmlDBCollection): XmlDBCollection =
         AuthCheckingXmlDBCollection(collection, user, authz, resultWindow)
+
+    /**
+     * QRY-801 / REST-403: under a snapshot every selection that names no revision, on every route the
+     * optimizer chooses and in the functions that start from the most recent revision, reads the
+     * revision the snapshot pins. Without one, as the wrapped store answers.
+     */
+    private val pinnedRevisions: ImplicitRevisionResolver? =
+        snapshot?.let { pin -> ImplicitRevisionResolver { database, resource, session -> pin.revisionFor(database, resource, session) } }
+
+    override fun implicitRevisions(): ImplicitRevisionResolver = pinnedRevisions ?: dbStore.implicitRevisions()
 
     override fun lookup(name: String): XmlDBCollection? {
         Auth.checkIfAuthorized(user, name, AuthRole.VIEW, authz)

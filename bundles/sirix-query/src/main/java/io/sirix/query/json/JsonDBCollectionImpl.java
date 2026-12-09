@@ -157,7 +157,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final JsonResourceSession resource = database.beginResourceSession(resName);
     try {
       final int version = revision == -1
-          ? resource.getMostRecentRevisionNumber()
+          ? implicitRevision(resName, resource)
           : revision;
 
       final JsonNodeReadOnlyTrx rtx = resource.beginNodeReadOnlyTrx(version);
@@ -190,11 +190,11 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     if (resources.size() > 1) {
       throw new DocumentException("More than one document stored in database/collection!");
     }
-    final JsonResourceSession resourceSession =
-        database.beginResourceSession(resources.get(0).getFileName().toString());
+    final String resourceName = resources.get(0).getFileName().toString();
+    final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
     try {
       final int version = revision == -1
-          ? resourceSession.getMostRecentRevisionNumber()
+          ? implicitRevision(resourceName, resourceSession)
           : revision;
       final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(version);
 
@@ -206,6 +206,14 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       resourceSession.close();
       throw e;
     }
+  }
+
+  /** QRY-801: the revision a selection that names none reads, from this collection's store. */
+  private int implicitRevision(final String resourceName, final JsonResourceSession session) {
+    final JsonDBStore store = jsonDbStore;
+    return store == null
+        ? session.getMostRecentRevisionNumber()
+        : store.implicitRevisions().revision(name, resourceName, session);
   }
 
   private JsonDBItem getItem(final JsonNodeReadOnlyTrx rtx) {
@@ -413,7 +421,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       final String resourceName = resourcePath.getFileName().toString();
       final JsonResourceSession resource = database.beginResourceSession(resourceName);
       try {
-        final JsonDBItem item = getItem(resource.beginNodeReadOnlyTrx());
+        final JsonDBItem item = getItem(resource.beginNodeReadOnlyTrx(implicitRevision(resourceName, resource)));
         if (item != null)
           documents.add(item);
       } catch (final SirixException e) {

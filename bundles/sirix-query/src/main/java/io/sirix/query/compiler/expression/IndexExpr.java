@@ -381,7 +381,7 @@ public final class IndexExpr implements Expr {
   private int resolveRevision(final SirixQueryContext context, final Tuple tuple, final JsonResourceSession session) {
     if (revisionOperand == null) {
       return revision == -1
-          ? session.getMostRecentRevisionNumber()
+          ? implicitRevision(context, session)
           : revision;
     }
     final boolean byInstant = Boolean.TRUE.equals(properties.get("revisionByInstant"));
@@ -396,8 +396,13 @@ public final class IndexExpr implements Expr {
         ? -1
         : ((IntNumeric) value).intValue();
     return number == -1
-        ? session.getMostRecentRevisionNumber()
+        ? implicitRevision(context, session)
         : number;
+  }
+
+  /** QRY-801: a selection that names no revision reads the store's implicit revision. */
+  private int implicitRevision(final SirixQueryContext context, final JsonResourceSession session) {
+    return context.getJsonItemStore().implicitRevisions().revision(databaseName, resourceName, session);
   }
 
   @SuppressWarnings("unchecked")

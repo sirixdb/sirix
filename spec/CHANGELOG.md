@@ -105,6 +105,13 @@
   no server-held state. A replaced, removed or pruned pin answers 410. REST-404 extends REST-219's
   refusal of mutating queries to `snapshot`, and both headers join REST-220's exposed list. No
   window cap is set; that is a new default and waits for the maintainer.
+- Add [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)
+  (maintainer decision of 2026-12-09): a query's store carries an implicit-revision resolver, by
+  default the most recent revision, and every read path that selects a revision the query does not
+  name consults it, the vectorized pipeline, index routes, executors and the functions that start
+  from the most recent revision included. REST-403 passes its snapshot as that resolver, so under a
+  token `sdb:most-recent-revision` answers the pinned revision and `jn:last-existing` and
+  `sdb:item-history` stop at it.
 
 - Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
   detached page be marked orphaned before the lock serializing the cache's detachments is released,

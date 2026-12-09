@@ -14,6 +14,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ReplacementNames;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
@@ -167,6 +168,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
    */
   private final VersioningType versioningType;
 
+  /** QRY-801: the revision a selection reads when the query names none. */
+  private final ImplicitRevisionResolver implicitRevisions;
+
   /**
    * Number of nodes before an auto-commit is issued during an import of an XML document.
    */
@@ -193,6 +197,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     /**
      * Storage type.
      */
+    private ImplicitRevisionResolver implicitRevisions = ImplicitRevisionResolver.MOST_RECENT;
+
     private StorageType storageType = System.getProperty("storageType") != null
         ? StorageType.fromString(System.getProperty("storageType"))
         : OS.isWindows()
@@ -442,6 +448,18 @@ public final class BasicJsonDBStore implements JsonDBStore {
     }
 
     /**
+     * The revision a selection reads when the query names none (QRY-801). Default: the most recent
+     * revision.
+     *
+     * @param implicitRevisions the resolver every implicit selection of this store's queries asks
+     * @return this builder instance
+     */
+    public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions) {
+      this.implicitRevisions = requireNonNull(implicitRevisions);
+      return this;
+    }
+
+    /**
      * Create a new {@link BasicJsonDBStore} instance
      *
      * @return new {@link BasicJsonDBStore} instance
@@ -474,6 +492,12 @@ public final class BasicJsonDBStore implements JsonDBStore {
     numberOfNodesBeforeAutoCommit = builder.numberOfNodesBeforeAutoCommit;
     storeNodeHistory = builder.storeNodeHistory;
     useAsyncFlushForImports = builder.useAsyncFlushForImports;
+    implicitRevisions = builder.implicitRevisions;
+  }
+
+  @Override
+  public ImplicitRevisionResolver implicitRevisions() {
+    return implicitRevisions;
   }
 
   /**

@@ -88,8 +88,9 @@ public final class JsonCASSourceStep extends Walker {
     // Borrow the store-owned session. Historical availability is checked again at execution.
     final var session = collection.getDatabase().beginResourceSession(resource.stringValue());
     final Type type = Type.INR;
-    final var definition =
-        session.getRtxIndexController(session.getMostRecentRevisionNumber()).getIndexes().findCASIndex(path, type);
+    // QRY-801: plan against the revision the rewritten source (revision -1) will read.
+    final int revision = store.implicitRevisions().revision(database.stringValue(), resource.stringValue(), session);
+    final var definition = session.getRtxIndexController(revision).getIndexes().findCASIndex(path, type);
     if (definition.isEmpty() || !definition.get().hasNumericValuesOnly()) {
       return node;
     }

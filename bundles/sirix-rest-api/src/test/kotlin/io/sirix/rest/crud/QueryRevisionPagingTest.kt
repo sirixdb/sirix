@@ -256,6 +256,59 @@ class QueryRevisionPagingTest {
     }
 
     /**
+     * QRY-801: the optimizer's routes (FLWOR aggregates, filters, the vectorized executor) and the
+     * functions that start from the most recent revision read the pinned revision too. Before the
+     * engine resolver, the FLWOR `sum`, `max` and `count` answered the most recent revision.
+     */
+    @ParameterizedTest
+    @CsvSource(
+        quoteCharacter = '"',
+        delimiter = '|',
+        value = [
+            "sum(for \$r in jn:doc('db','ages')[] return \$r.age) | 3 | 7",
+            "max(for \$r in jn:doc('db','ages')[] return \$r.age) | 2 | 4",
+            "count(for \$r in jn:doc('db','ages')[] where \$r.age gt 1 return \$r) | 1 | 2",
+            "sum(jn:doc('db','ages')[].age) | 3 | 7",
+            "count(jn:doc('db','ages')[]) | 2 | 3",
+            "sdb:revision(jn:doc('db','ages')) | 1 | 2",
+            "sdb:most-recent-revision(jn:doc('db','ages')) | 1 | 2"
+        ]
+    )
+    fun everyQueryShapeReadsThePinnedRevision(query: String, pinned: Int, head: Int) = runBlocking {
+        serve { client, port ->
+            createResource(client, port, "/db/ages", """[{"age":1},{"age":2}]""")
+            val token = query(client, port, page("jn:doc('db','ages')[]", 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            update(client, port, "append json {\"age\":4} into jn:doc('db','ages')")
+
+            val snapshot = query(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(listOf(pinned), itemsOf(snapshot), "under the snapshot")
+            assertEquals(listOf(head), itemsOf(query(client, port, JsonObject().put("query", query))), "without one")
+        }
+    }
+
+    /**
+     * The fast executor serves a resource-scoped query only when `jn:doc` would read the context
+     * revision; under a snapshot `jn:doc` reads the pinned revision, so a context at another revision
+     * must not hand the query to it.
+     */
+    @Test
+    fun aContextAtAnotherRevisionThanThePinKeepsJnDocPinned() = runBlocking {
+        serve { client, port ->
+            createResource(client, port, "/db/ages", """[{"age":1},{"age":2}]""")
+            val token = query(client, port, page("jn:doc('db','ages')[]", 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            update(client, port, "append json {\"age\":4} into jn:doc('db','ages')")
+
+            val sum = "sum(for \$r in jn:doc('db','ages')[] return \$r.age)"
+            val pinned = client.get(port, "localhost", "/db/ages").addQueryParam("query", sum)
+                .addQueryParam("revision", "2").addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+            assertEquals(listOf(3), itemsOf(pinned))
+            val head = client.get(port, "localhost", "/db/ages").addQueryParam("query", sum)
+                .addQueryParam("revision", "1").send().coAwait()
+            assertEquals(listOf(7), itemsOf(head))
+        }
+    }
+
+    /**
      * A resource created after the snapshot instant had no content then, so the pinned collection
      * does not contain it: its size and its documents are those of the snapshot.
      */

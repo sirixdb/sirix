@@ -1,0 +1,219 @@
+package io.sirix.query;
+
+import io.brackit.query.Query;
+import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
+import io.sirix.JsonTestHelper;
+import io.sirix.index.projection.ProjectionIndexRegistry;
+import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.scan.SirixVectorizedExecutor;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * QRY-801 (spec/QRY-query-execution.md): a store's implicit-revision resolver answers every
+ * revision a query does not name, on every route the optimizer may choose and in every function
+ * that starts from the most recent revision.
+ *
+ * <p>
+ * One history serves all cases. Revision 1 stores the records; revision 2 installs a projection
+ * index and a CAS index; revision 3 appends a record; revision 4 deletes the first one. A store
+ * whose resolver answers revision 2 must answer as of revision 2, and the default store as of the
+ * most recent revision, 4. An XML history of two revisions checks the XML store the same way.
+ */
+public final class ImplicitRevisionResolverTest {
+
+  private static final int PINNED = 2;
+
+  @TempDir
+  Path directory;
+
+  @BeforeEach
+  public void setUp() {
+    JsonTestHelper.deleteEverything();
+    ProjectionIndexRegistry.clear();
+    SequentialPipelineStrategy.setVectorizedExecutor(null);
+  }
+
+  @AfterEach
+  public void tearDown() {
+    ProjectionIndexRegistry.clear();
+    SequentialPipelineStrategy.setVectorizedExecutor(null);
+    JsonTestHelper.deleteEverything();
+  }
+
+  /** Without a resolver of its own, a store resolves to the most recent revision, as before. */
+  @Test
+  public void theDefaultResolverAnswersTheMostRecentRevision() throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      assertTrue(store.implicitRevisions() == ImplicitRevisionResolver.MOST_RECENT);
+      assertEquals("4", run(store, "sdb:most-recent-revision(jn:doc('db','ages'))"));
+    }
+  }
+
+  /**
+   * Each row is a query and its answer under the pin and at the head. The vectorized pipeline serves
+   * the FLWOR aggregates, the projection the aggregates over the indexed column, the CAS index the
+   * filtered names, and the generic pipeline the rest; the functions answer from the resolved
+   * revision as the most recent one.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      sum(for $r in jn:doc('db','ages')[] return $r.age)                                  | 3     | 6
+      max(for $r in jn:doc('db','ages')[] return $r.age)                                  | 2     | 4
+      count(for $r in jn:doc('db','ages')[] where $r.age gt 1 return $r)                  | 1     | 2
+      sum(jn:doc('db','ages')[].age)                                                      | 3     | 6
+      string-join(for $r in jn:doc('db','ages')[] return string($r.age), ' ')            | 1 2   | 2 4
+      string-join(for $u in jn:doc('db','people').users[] where $u.age gt 1 return $u.name, ' ') | b | b d
+      sdb:revision(jn:doc('db','ages'))                                                   | 2     | 4
+      sdb:most-recent-revision(jn:doc('db','ages'))                                       | 2     | 4
+      sdb:is-deleted(jn:doc('db','ages', 1)[0])                                           | false | true
+      sdb:revision(jn:last-existing(jn:doc('db','ages', 1)[0]))                           | 2     | 3
+      count(jn:first-existing(jn:doc('db','ages', 3)[2]))                                 | 0     | 1
+      count(sdb:item-history(jn:doc('db','ages', 3)[2]))                                  | 0     | 1
+      """)
+  public void everyImplicitSelectionReadsTheResolvedRevision(final String query, final String pinned, final String head)
+      throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .build()) {
+      assertEquals(pinned, run(store, query), "under the resolver");
+    }
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      assertEquals(head, run(store, query), "at the most recent revision");
+    }
+  }
+
+  /** The resolver is asked with the database, the resource and that resource's session. */
+  @Test
+  public void theResolverIsAskedForTheResourceItResolves() throws Exception {
+    createHistory();
+    final List<String> asked = new ArrayList<>();
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions((database, resource, session) -> {
+          asked.add(database + "/" + resource + "@" + session.getMostRecentRevisionNumber());
+          return PINNED;
+        }).build()) {
+      assertEquals("3", run(store, "sum(for $r in jn:doc('db','ages')[] return $r.age)"));
+    }
+    assertTrue(!asked.isEmpty() && asked.stream().allMatch("db/ages@4"::equals), asked.toString());
+  }
+
+  /** The projection route reads the projection of the resolved revision, not the head's. */
+  @Test
+  public void theProjectionRouteServesTheResolvedRevision() throws Exception {
+    createHistory();
+    SirixVectorizedExecutor.resetProjectionAggregateCounters();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .build()) {
+      assertEquals("3", run(store, "sum(for $r in jn:doc('db','ages')[] return $r.age)"));
+      assertEquals("2", run(store, "max(for $r in jn:doc('db','ages')[] return $r.age)"));
+    }
+    assertTrue(SirixVectorizedExecutor.projectionAggregatesServed() > 0,
+        "the projection never served the aggregates: the route under the resolver was not exercised");
+  }
+
+  /**
+   * Revision 1 predates the projection and CAS indexes: a route planned against it finds no index and
+   * the generic pipeline answers the revision 1 values, not an index of a later revision.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '"', textBlock = """
+      sum(for $r in jn:doc('db','ages')[] return $r.age)                                  | 3
+      max(for $r in jn:doc('db','ages')[] return $r.age)                                  | 2
+      string-join(for $u in jn:doc('db','people').users[] where $u.age gt 1 return $u.name, ' ') | b
+      """)
+  public void aRevisionBeforeTheIndexesIsServedWithoutThem(final String query, final String expected) throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> 1)
+                                                        .build()) {
+      assertEquals(expected, run(store, query));
+    }
+  }
+
+  /**
+   * The XML store resolves the same way: {@code xn:doc} without a revision, the collection's
+   * documents and {@code sdb:most-recent-revision} of an XML node.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      count(xn:doc('xdb','res')//i)                  | 1 | 2
+      count(collection('xdb')//i)                    | 1 | 2
+      sdb:most-recent-revision(xn:doc('xdb','res'))  | 1 | 2
+      """)
+  public void anXmlStoreResolvesTheSameWay(final String query, final String pinned, final String head)
+      throws Exception {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+      runXml(store, "xn:store('xdb','res',<items><i>1</i></items>)");
+      // An XML update names the revision it starts from.
+      runXml(store, "insert node <i>2</i> into xn:doc('xdb','res', 1)/items");
+    }
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
+                                                      .location(directory)
+                                                      .implicitRevisions((database, resource, session) -> 1)
+                                                      .build()) {
+      assertEquals(pinned, runXml(store, query), "under the resolver");
+    }
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+      assertEquals(head, runXml(store, query), "at the most recent revision");
+    }
+  }
+
+  private void createHistory() throws Exception {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      run(store, "jn:store('db','ages','[{\"age\":1},{\"age\":2}]')");
+      run(store, "jn:store('db','people','{\"users\":[{\"age\":1,\"name\":\"a\"},{\"age\":2,\"name\":\"b\"}]}')");
+      run(store, "let $doc := jn:doc('db','ages') let $i := jn:create-projection-index($doc, '/[]', ('/[]/age'), "
+          + "('long')) return sdb:commit($doc)");
+      run(store, "let $doc := jn:doc('db','people') let $i := jn:create-cas-index($doc, 'xs:integer', "
+          + "'/users/[]/age') return sdb:commit($doc)");
+      run(store, "append json {\"age\":4} into jn:doc('db','ages')");
+      run(store, "append json {\"age\":4,\"name\":\"d\"} into jn:doc('db','people').users");
+      run(store, "delete json jn:doc('db','ages')[0]");
+      run(store, "delete json jn:doc('db','people').users[0]");
+    }
+  }
+
+  private static String runXml(final BasicXmlDBStore store, final String query) throws Exception {
+    try (final SirixQueryContext ctx = SirixQueryContext.createWithNodeStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final PrintWriter writer = new PrintWriter(out, false, StandardCharsets.UTF_8)) {
+      new Query(chain, query).serialize(ctx, writer);
+      writer.flush();
+      return out.toString(StandardCharsets.UTF_8).trim();
+    }
+  }
+
+  private static String run(final BasicJsonDBStore store, final String query) throws Exception {
+    try (final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final PrintWriter writer = new PrintWriter(out, false, StandardCharsets.UTF_8)) {
+      new Query(chain, query).serialize(ctx, writer);
+      writer.flush();
+      return out.toString(StandardCharsets.UTF_8).trim();
+    }
+  }
+}

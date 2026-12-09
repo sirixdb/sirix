@@ -38,6 +38,9 @@ The chapter also covers the two query-side readers of stored descendant counts: 
 `sdb:descendant-count` (QRY-701) and the planner's size estimates (QRY-702). Their storage and
 maintenance belong to FMT-501, CONF-110 and TXN-901 to TXN-908.
 
+Last, it covers how every read path resolves a revision that a query does not name (QRY-801), the
+engine side of the REST snapshot (REST-403).
+
 Out of scope: secondary indexes (CAS, path, name), the projection index and the question of
 giving it a membership column (a separate specification, decision D3), group-by, order-by, string or numeric literals
 compared with something other than `=`/`eq`, and every other query shape, which keeps its current
@@ -511,6 +514,40 @@ node-key frontier for estimates, and stride 1 for sampling. They MUST NOT call t
 `getDescendantCount()`, and MUST NOT traverse to compute a count. A query's result MUST NOT depend
 on whether its resource has counts.
 
+## Requirements — implicit revisions
+
+### QRY-801 — One resolver answers every implicit revision
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); the read sites listed below
+- **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline. Item-level temporal navigation (the `jn:next`, `jn:last`, `jn:future` and `jn:all-times` axes and the last-of test behind them) runs inside stored items and sirix-core axes that hold no query context, so it still reaches the most recent revision. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
+
+A query's store, `JsonDBStore` for JSON and `XmlDBStore` for XML, carries an *implicit-revision
+resolver*. Given a database name, a resource name and the resource's session, it answers the
+revision that a selection naming no revision reads. The default answers the session's most recent
+revision, so a query on a store without another resolver MUST behave as before.
+
+Every read path that selects a revision the query does not name MUST resolve it through its
+store's resolver, and through nothing else:
+
+- the documents a store's collections answer for `jn:doc` / `xn:doc` without a revision or with
+  `-1`, for their document sequence and for the single document of a single-resource collection;
+- the vectorized pipeline (`VectorizedPipelineExpr`), the index scan (`IndexExpr`), the path and CAS
+  index rewrites (`AbstractJsonPathWalker`, `JsonCASSourceStep`) and the valid-time index rewrite
+  (`JsonValidTimeStep`), at compile time and at evaluation;
+- the store-bound executors (`StoreBoundExecutorCache`) and a session-bound executor: an executor
+  bound to revision `r` MAY serve a source that names no revision only when the resolver answers
+  `r` for it;
+- the functions that start from the most recent revision: `sdb:most-recent-revision` MUST answer
+  the resolved revision, and `jn:last-existing`, `jn:first-existing`, `sdb:item-history` and
+  `sdb:is-deleted` MUST treat the resolved revision as the most recent one, never returning or
+  consulting a later revision.
+
+A rewrite planned against the resolved revision is evaluated against that revision; an index route
+whose index is missing there falls back to the generic pipeline, as at any other revision.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -552,6 +589,7 @@ None of them is claimed by QRY-101.
 | QRY-601 | `RegionPredicatedAggregateDifferentialTest` switch-off run; `RegionPredicatedAggregateStartupTest` fresh-JVM switches; default flip carries QRY-501 and QRY-504 evidence | proposed |
 | QRY-701 | See [QRY-701 verification](#qry-701--sdbdescendant-count-answers-or-refuses). | partial |
 | QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | partial |
+| QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

@@ -7,6 +7,7 @@ import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.api.ResourceSession;
@@ -46,7 +47,8 @@ public final class IsDeleted extends AbstractFunction {
     final NodeReadOnlyTrx rtx = item.getTrx();
 
     final var resourceSession = rtx.getResourceSession();
-    final var mostRecentRevisionNumber = resourceSession.getMostRecentRevisionNumber();
+    // QRY-801: the store's implicit revision is the most recent one this query sees.
+    final var mostRecentRevisionNumber = ImplicitRevisionResolver.forItem(ctx, item);
     // Close the temporary transactions (try-with-resources): they used to leak unbounded within
     // a long-lived session when sdb:is-deleted was called repeatedly (ItemHistory closes
     // correctly; this function didn't).

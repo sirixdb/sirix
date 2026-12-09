@@ -193,8 +193,9 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     // compile: an executor built before a commit memoises aggregates, path statistics and decoded
     // columns for the revision it was pinned to, so reusing it afterwards answers from before the
     // write. Re-resolving here is what keeps an auto-wired chain honest across commits.
+    // QRY-801: a source that names no revision reads the store's implicit revision.
     final int revision = source.revision() == LATEST_REVISION
-        ? mostRecent
+        ? store.implicitRevisions().revision(source.database(), source.resource(), session)
         : source.revision();
     if (revision < 0 || revision > mostRecent) {
       return null;
@@ -211,6 +212,7 @@ final class StoreBoundExecutorCache implements AutoCloseable {
         return cached;
       }
       built = new SirixVectorizedExecutor(session, revision, executorLifecycle);
+      built.useImplicitRevisions(store.implicitRevisions());
       executors.put(key, built);
       evicted = evictEldestOnOverflow();
     }

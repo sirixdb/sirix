@@ -120,8 +120,10 @@ public final class VectorizedPipelineExpr implements Expr {
     final var resourceSession = database.beginResourceSession(resourceName);
     final JsonNodeReadOnlyTrx rtx;
     try {
+      // QRY-801: a source that names no revision reads the store's implicit revision.
       rtx = revision == null || revision == -1
-          ? resourceSession.beginNodeReadOnlyTrx()
+          ? resourceSession.beginNodeReadOnlyTrx(
+              jsonItemStore.implicitRevisions().revision(databaseName, resourceName, resourceSession))
           : resourceSession.beginNodeReadOnlyTrx(revision);
     } catch (final Exception e) {
       resourceSession.close();

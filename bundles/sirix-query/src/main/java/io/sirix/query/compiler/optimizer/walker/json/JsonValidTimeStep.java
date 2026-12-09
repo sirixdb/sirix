@@ -568,8 +568,10 @@ public final class JsonValidTimeStep extends Walker {
       if (validTimeConfig == null) {
         return null;
       }
+      // QRY-801: plan against the revision a source that names none will read.
       final int revision = revisionData.revision() == -1
-          ? resourceSession.getMostRecentRevisionNumber()
+          ? jsonDBStore.implicitRevisions()
+                       .revision(revisionData.databaseName(), revisionData.resourceName(), resourceSession)
           : revisionData.revision();
       final JsonIndexController controller = resourceSession.getRtxIndexController(revision);
       if (controller == null) {

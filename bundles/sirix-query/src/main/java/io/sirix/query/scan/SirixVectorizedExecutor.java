@@ -9,6 +9,7 @@ package io.sirix.query.scan;
 import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.index.projection.GroupBuffer;
 
 import io.sirix.utils.ChildCounts;
@@ -580,10 +581,26 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private final JsonResourceSession session;
   private final int revision;
 
+  /**
+   * QRY-801: the revision a source that names none reads. Set by the store-bound cache or the compile
+   * chain before the executor is published; the most recent revision otherwise.
+   */
+  private ImplicitRevisionResolver implicitRevisions = ImplicitRevisionResolver.MOST_RECENT;
+
   /** Omitted root count, resolved only when a route needs exact cardinality. */
   private volatile long unstoredTopLevelRecordCount = -1L;
   private final ExecutionLifecycle executionLifecycle;
   private final boolean ownsExecutionLifecycle;
+
+  /**
+   * Answer sources that name no revision through {@code implicitRevisions} (QRY-801). Call before the
+   * executor is published to other threads.
+   *
+   * @param implicitRevisions the resolver of the store whose queries this executor serves
+   */
+  public void useImplicitRevisions(final ImplicitRevisionResolver implicitRevisions) {
+    this.implicitRevisions = Objects.requireNonNull(implicitRevisions);
+  }
 
   /** The revision this executor is pinned to; its caches are only valid for that revision. */
   public int getRevision() {
@@ -1790,9 +1807,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return false;
       }
       if (source.opensLatestRevision()) {
-        // A bare jn:doc opens the most-recent revision, so a pinned executor may serve it only when it
-        // is itself bound to that most-recent revision (else it would answer with stale data).
-        return revision == session.getMostRecentRevisionNumber();
+        // A bare jn:doc opens the store's implicit revision (QRY-801), by default the most recent one,
+        // so a pinned executor may serve it only when it is itself bound to that revision.
+        return revision == implicitRevisions.revision(databaseName, resourceName, session);
       }
       return source.revision() == revision;
     } catch (final RuntimeException e) {

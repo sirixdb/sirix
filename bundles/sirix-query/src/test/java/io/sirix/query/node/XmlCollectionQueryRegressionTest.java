@@ -193,7 +193,8 @@ class XmlCollectionQueryRegressionTest {
             case "enumeration-engine" -> new SirixException(new IllegalStateException("reader unavailable"));
             default -> new IllegalStateException("reader unavailable");
           };
-          doThrow(failure).when(failingSession).beginNodeReadOnlyTrx();
+          // The documents open the store's implicit revision by number (QRY-801).
+          doThrow(failure).when(failingSession).beginNodeReadOnlyTrx(anyInt());
           assertThrows(RuntimeException.class, collection::getDocuments);
         }
         case "writer-open" -> {

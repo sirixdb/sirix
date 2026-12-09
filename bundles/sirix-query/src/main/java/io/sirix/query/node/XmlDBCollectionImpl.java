@@ -9,6 +9,7 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.api.Database;
@@ -79,6 +80,9 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
    */
   private final Map<InstantDocumentData, XmlDBNode> instantDocumentDataToXmlDBNodes;
 
+  /** QRY-801: the revision a selection that names none reads; the store's resolver. */
+  private final ImplicitRevisionResolver implicitRevisions;
+
   /**
    * Construct a collection with resource defaults from {@link BasicXmlDBStore#newBuilder()}.
    *
@@ -86,14 +90,15 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
    * @param database Sirix {@link Database} reference
    */
   public XmlDBCollectionImpl(final String name, final Database<XmlResourceSession> database) {
-    this(name, database, BasicXmlDBStore.newBuilder().resourceOptions());
+    this(name, database, BasicXmlDBStore.newBuilder().resourceOptions(), ImplicitRevisionResolver.MOST_RECENT);
   }
 
   XmlDBCollectionImpl(final String name, final Database<XmlResourceSession> database,
-      final XmlResourceOptions resourceOptions) {
+      final XmlResourceOptions resourceOptions, final ImplicitRevisionResolver implicitRevisions) {
     super(requireNonNull(name));
     this.database = requireNonNull(database);
     this.resourceOptions = requireNonNull(resourceOptions);
+    this.implicitRevisions = requireNonNull(implicitRevisions);
     id = ID_SEQUENCE.incrementAndGet();
     documentDataToXmlDBNodes = new HashMap<>();
     instantDocumentDataToXmlDBNodes = new HashMap<>();
@@ -184,7 +189,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
     if (revision == -1) {
-      return createXmlDBNode(revision, database.beginResourceSession(resName));
+      final XmlResourceSession session = database.beginResourceSession(resName);
+      return createXmlDBNode(implicitRevision(resName, session), session);
     }
     final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
     if (cached != null) {
@@ -240,6 +246,15 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       return getDocumentInternal(resourceName, revision);
     } catch (final SirixException e) {
       throw new DocumentException(e.getCause());
+    }
+  }
+
+  private int implicitRevision(final String resourceName, final XmlResourceSession session) {
+    try {
+      return implicitRevisions.revision(getName(), resourceName, session);
+    } catch (final RuntimeException e) {
+      closeResourceSession(session);
+      throw e;
     }
   }
 
@@ -419,7 +434,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final String resourceName = resourcePath.getFileName().toString();
       final XmlResourceSession resource = database.beginResourceSession(resourceName);
       try {
-        final XmlNodeReadOnlyTrx trx = resource.beginNodeReadOnlyTrx();
+        final XmlNodeReadOnlyTrx trx = resource.beginNodeReadOnlyTrx(implicitRevision(resourceName, resource));
         documents.add(new XmlDBNode(trx, this));
       } catch (final SirixException e) {
         closeResourceSession(resource);
