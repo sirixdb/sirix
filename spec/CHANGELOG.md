@@ -65,7 +65,7 @@
   index per named field in the transaction that shreds the body, before its commit, so the
   revision that stores the document also stores its indexes and no index-only revision is made.
   An empty or repeated value, the parameter on an XML body, and the parameter on
-  `POST /{database}`, which builds no such index, is a 400 before anything is
+  `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
 
