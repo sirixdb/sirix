@@ -1,7 +1,11 @@
 package io.sirix.rest.crud.xml
 
+import io.brackit.query.atomic.IntNumeric
+import io.brackit.query.jdm.Item
+import io.brackit.query.jdm.Iter
 import io.brackit.query.jdm.Stream
 import io.brackit.query.node.stream.ArrayStream
+import io.brackit.query.sequence.ItemSequence
 import io.sirix.query.node.XmlDBCollection
 import io.sirix.query.node.XmlDBNode
 import io.sirix.rest.crud.QuerySnapshot
@@ -20,6 +24,10 @@ class SnapshotPinnedXmlDBCollection(
 
     private val databaseName: String = wrapped.getName()
 
+    private val pinnedDocuments: Array<XmlDBNode> by lazy { openPinnedDocuments() }
+
+    private val pinnedSequence: ItemSequence by lazy { ItemSequence(*pinnedDocuments) }
+
     override fun getDocument(name: String, revision: Int): XmlDBNode =
         if (revision == -1) pinnedDocument(name) else wrapped.getDocument(name, revision)
 
@@ -36,13 +44,24 @@ class SnapshotPinnedXmlDBCollection(
 
     override fun getDocument(): XmlDBNode = getDocument(-1)
 
-    override fun getDocuments(): Stream<XmlDBNode> {
+    override fun getDocuments(): Stream<XmlDBNode> = ArrayStream(pinnedDocuments)
+
+    // A collection is also the sequence of its documents: `jn:collection` / `xn:collection` answer
+    // the collection itself. Interface delegation would forward these members to the decorated
+    // collection, which iterates its own, unpinned documents, so they answer the pinned documents.
+    // A function result is never used as a tuple or an expression, so the Tuple and Expr members
+    // stay delegated. The pinned documents are opened once per decorator, that is per request.
+    override fun iterate(): Iter = pinnedSequence.iterate()
+
+    override fun size(): IntNumeric = pinnedSequence.size()
+
+    override fun get(position: IntNumeric): Item? = pinnedSequence.get(position)
+
+    override fun booleanValue(): Boolean = pinnedSequence.booleanValue()
+
+    private fun openPinnedDocuments(): Array<XmlDBNode> {
         val resources = wrapped.getDatabase().listResources()
-        val documents = ArrayList<XmlDBNode>(resources.size)
-        for (resource in resources) {
-            documents.add(pinnedDocument(resource.fileName.toString()))
-        }
-        return ArrayStream(documents.toTypedArray())
+        return Array(resources.size) { index -> pinnedDocument(resources[index].fileName.toString()) }
     }
 
     private fun singleResourceName(): String? {

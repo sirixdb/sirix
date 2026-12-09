@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito
 import java.nio.charset.StandardCharsets
@@ -155,12 +156,14 @@ class QuerySnapshotTest {
         assertEquals("Malformed snapshot token", failure.payload)
     }
 
-    @Test
-    fun aWellFormedTokenIsAccepted() {
+    /** Revision 0 and every lowercase hex digit of an incarnation id are part of a well-formed pin. */
+    @ParameterizedTest
+    @CsvSource("0,ffffffffffffffff,-1", "3,0123456789abcdef,81985529216486895", "1,000000000000002a,42")
+    fun aWellFormedTokenIsAccepted(revision: Int, incarnationId: String, incarnation: Long) {
         val snapshot = QuerySnapshot.decode(
-            encode("""{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":0,"i":"ffffffffffffffff"}}}}""")
+            encode("""{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":$revision,"i":"$incarnationId"}}}}""")
         )
-        assertEquals(0, snapshot.revisionFor("db", "res", session(head = 0, incarnation = -1L, atInstant = 0)))
+        assertEquals(revision, snapshot.revisionFor("db", "res", session(head = 3, incarnation = incarnation, atInstant = 0)))
     }
 
     // REST-402: the request ----------------------------------------------------------------------

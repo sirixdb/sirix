@@ -196,7 +196,7 @@ class QuerySnapshot private constructor(
          * Runs [open], which opens a revision a snapshot pinned, and answers 410 if retention pruned
          * that revision (REST-403).
          */
-        inline fun <T> openPinned(open: () -> T): T {
+        fun <T> openPinned(open: () -> T): T {
             try {
                 return open()
             } catch (e: RuntimeException) {

@@ -1,5 +1,9 @@
 package io.sirix.rest.crud
 
+import io.sirix.access.Databases
+import io.sirix.io.IOStorage
+import io.sirix.query.json.BasicJsonDBStore
+import io.sirix.utils.CommitTimestamps
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
@@ -19,7 +23,10 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 
 /**
  * REST-401 to REST-404 (spec/REST-api.md): revision-pinned paging of query results over the real
@@ -203,22 +210,97 @@ class QueryRevisionPagingTest {
     @Test
     fun xmlWindowsArePinnedAndReportTheirContinuation() = runBlocking {
         serve { client, port ->
-            val created = client.put(port, "localhost", "/xdb/xres").putHeader("content-type", "application/xml")
-                .sendBuffer(Buffer.buffer("<items>" + (0..9).joinToString("") { "<i>$it</i>" } + "</items>")).coAwait()
-            assertTrue(created.statusCode() in 200..201, created.bodyAsString())
+            createXmlItems(client, port)
             val query = "xn:doc('xdb','xres')//i"
             val first = xmlQuery(client, port, page(query, 0, 3))
             assertEquals(listOf(0, 1, 2, 3), xmlItemsOf(first))
             assertEquals("true", first.getHeader(QuerySnapshot.MORE_HEADER))
             val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
 
-            val deleted = xmlQuery(client, port, JsonObject().put("query", "let \$doc := xn:doc('xdb','xres', 1) return delete node sdb:select-item(\$doc, 2)"))
-            assertEquals(200, deleted.statusCode(), deleted.bodyAsString())
+            deleteFirstXmlItem(client, port)
 
             val pinned = xmlQuery(client, port, page(query, 6, 9).put(QuerySnapshot.PARAMETER, token))
             assertEquals(listOf(6, 7, 8, 9), xmlItemsOf(pinned))
             assertEquals("false", pinned.getHeader(QuerySnapshot.MORE_HEADER))
             assertEquals(listOf(7, 8, 9), xmlItemsOf(xmlQuery(client, port, page(query, 6, 9))))
+        }
+    }
+
+    /**
+     * Every implicit selection is pinned, not only `jn:doc` / `xn:doc` with a resource name: the
+     * collection a query iterates and the document of a single-resource XML database (`doc`).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["collection", "xmlCollection", "xmlSingleResourceDocument"])
+    fun everyImplicitSelectionReadsThePinnedRevision(shape: String) = runBlocking {
+        serve { client, port ->
+            val xml = shape.startsWith("xml")
+            val query = when (shape) {
+                "collection" -> "for \$d in jn:collection('db') return \$d.items[]"
+                "xmlCollection" -> "collection('xdb')//i"
+                else -> "doc('xdb')//i"
+            }
+            val itemsIn: (HttpResponse<Buffer>) -> List<Int> = if (xml) ::xmlItemsOf else ::itemsOf
+            val send: suspend (JsonObject) -> HttpResponse<Buffer> =
+                if (xml) { body -> xmlQuery(client, port, body) } else { body -> query(client, port, body) }
+            if (xml) createXmlItems(client, port) else createItems(client, port)
+            val first = send(page(query, 0, 3))
+            assertEquals(listOf(0, 1, 2, 3), itemsIn(first))
+            val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+
+            if (xml) deleteFirstXmlItem(client, port) else update(client, port, "delete json jn:doc('db','res').items[0]")
+
+            assertEquals(listOf(4, 5, 6, 7), itemsIn(send(page(query, 4, 7).put(QuerySnapshot.PARAMETER, token))))
+            assertEquals(listOf(5, 6, 7, 8), itemsIn(send(page(query, 4, 7))))
+        }
+    }
+
+    /**
+     * A resource created after the snapshot instant had no content then, so the pinned collection
+     * does not contain it: its size and its documents are those of the snapshot.
+     */
+    @ParameterizedTest
+    @CsvSource(
+        quoteCharacter = '"',
+        value = [
+            "count(jn:collection('db')), 1, 2",
+            "count(jn:collection('late')), 0, 1",
+            "for \$d in jn:collection('db') return count(\$d.items[]), 10, 10 1"
+        ]
+    )
+    fun aResourceCreatedAfterTheSnapshotIsNotInItsCollection(query: String, pinned: String, head: String) = runBlocking {
+        serve { client, port ->
+            createItems(client, port)
+            val token = query(client, port, page(items, 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            createResource(client, port, "/db/later", """{"items":[100]}""")
+            createResource(client, port, "/late/res", """{"items":[100]}""")
+
+            val snapshot = query(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(numbers(pinned), itemsOf(snapshot).sorted())
+            assertEquals(numbers(head), itemsOf(query(client, port, JsonObject().put("query", query))).sorted())
+        }
+    }
+
+    /**
+     * The token carries no server state, so another server run continues it; once retention pruned
+     * the revision it pins, the context item or document it names is gone.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["contextItem", "document"])
+    fun aPinnedRevisionThatRetentionPrunedAnswers410(shape: String) = runBlocking {
+        var token: String? = null
+        serve { client, port ->
+            createItems(client, port)
+            token = (if (shape == "contextItem") resourceQuery(client, port, "\$\$.items[]", 0, 3, null)
+            else query(client, port, page(items, 0, 3))).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            update(client, port, "delete json jn:doc('db','res').items[0]")
+        }
+        pruneRevision(directory.resolve("sirix-data/db/resources/res"), 1)
+        serve { client, port ->
+            val response = if (shape == "contextItem") resourceQuery(client, port, "\$\$.items[]", 4, 7, token)
+            else query(client, port, page(items, 4, 7).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(410, response.statusCode(), response.bodyAsString())
+            assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
         }
     }
 
@@ -232,6 +314,25 @@ class QueryRevisionPagingTest {
             val response = query(client, port, page(items, 0, 3).put(QuerySnapshot.PARAMETER, token))
             assertEquals(400, response.statusCode(), response.bodyAsString())
             assertTrue(response.bodyAsJsonObject().getString("message").contains("snapshot"), response.bodyAsString())
+            assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["xmlDeletedResource", "xmlDeletedDatabase"])
+    fun aSnapshotOfAnXmlResourceThatIsGoneAnswers410(change: String) = runBlocking {
+        serve { client, port ->
+            createXmlItems(client, port)
+            val created = client.put(port, "localhost", "/xdb/keep").putHeader("content-type", "application/xml")
+                .sendBuffer(Buffer.buffer("<keep/>")).coAwait()
+            assertTrue(created.statusCode() in 200..201, created.bodyAsString())
+            val query = "xn:doc('xdb','xres')//i"
+            val token = xmlQuery(client, port, page(query, 0, 3)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            val deleted = client.delete(port, "localhost", if (change == "xmlDeletedResource") "/xdb/xres" else "/xdb")
+                .send().coAwait()
+            assertTrue(deleted.statusCode() in 200..204, deleted.bodyAsString())
+            val response = xmlQuery(client, port, page(query, 4, 7).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(410, response.statusCode(), response.bodyAsString())
             assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
         }
     }
@@ -292,6 +393,38 @@ class QueryRevisionPagingTest {
     private suspend fun createItems(client: WebClient, port: Int) =
         createResource(client, port, "/db/res", """{"items":[0,1,2,3,4,5,6,7,8,9]}""")
 
+    private suspend fun createXmlItems(client: WebClient, port: Int) {
+        val created = client.put(port, "localhost", "/xdb/xres").putHeader("content-type", "application/xml")
+            .sendBuffer(Buffer.buffer("<items>" + (0..9).joinToString("") { "<i>$it</i>" } + "</items>")).coAwait()
+        assertTrue(created.statusCode() in 200..201, created.bodyAsString())
+    }
+
+    // The first <i> has node key 2. An XML update names the revision it starts from.
+    private suspend fun deleteFirstXmlItem(client: WebClient, port: Int) {
+        val query = "let \$doc := xn:doc('xdb','xres', 1) return delete node sdb:select-item(\$doc, 2)"
+        val deleted = xmlQuery(client, port, JsonObject().put("query", query))
+        assertEquals(200, deleted.statusCode(), deleted.bodyAsString())
+    }
+
+    /** Writes the retention tombstone the engine leaves for a pruned revision (as RevertHandlerTest does). */
+    private fun pruneRevision(resource: Path, revision: Int) {
+        val timestamp = BasicJsonDBStore.newBuilder().location(directory.resolve("sirix-data")).build().use { store ->
+            store.lookup("db").getDatabase().beginResourceSession(resource.fileName.toString()).use { session ->
+                session.beginNodeReadOnlyTrx(revision).use { it.revisionTimestamp }
+            }
+        }
+        val record = ByteBuffer.allocate(IOStorage.REVISIONS_FILE_RECORD_SIZE)
+        IOStorage.writePrunedRevisionRecord(record, CommitTimestamps.toEpochMicros(timestamp))
+        record.flip()
+        FileChannel.open(resource.resolve("data").resolve(IOStorage.REVISIONS_FILENAME), StandardOpenOption.WRITE)
+            .use { channel ->
+                var offset = IOStorage.revisionsFileOffset(revision)
+                while (record.hasRemaining()) offset += channel.write(record, offset)
+                channel.force(false)
+            }
+        Databases.clearGlobalCaches()
+    }
+
     private suspend fun createResource(client: WebClient, port: Int, path: String, json: String) {
         val response = client.put(port, "localhost", path).putHeader("content-type", "application/json")
             .sendBuffer(Buffer.buffer(json)).coAwait()
@@ -335,6 +468,8 @@ class QueryRevisionPagingTest {
             }
         }
     }
+
+    private fun numbers(spaceSeparated: String): List<Int> = spaceSeparated.split(' ').map { it.toInt() }.sorted()
 
     private fun xmlItemsOf(response: HttpResponse<Buffer>): List<Int> {
         assertEquals(200, response.statusCode(), response.bodyAsString())
