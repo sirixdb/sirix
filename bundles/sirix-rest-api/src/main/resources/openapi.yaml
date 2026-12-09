@@ -74,7 +74,8 @@ info:
     Failures are returned as `{"statusCode": <int>, "message": "<reason>"}`
     with `Content-Type: application/json`. Malformed parameters, invalid query
     expressions (`err:` codes), stale node-hash update/delete preconditions and
-    a result window on a query that changes data or commits map to 400; failed resource PUT existence preconditions map to 412;
+    a result window on a query that changes data or commits map to 400; failed
+    resource PUT existence preconditions map to 412;
     missing/invalid tokens to 401; missing roles to 403; unknown
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
@@ -167,7 +168,8 @@ paths:
         commits cannot be paged: `startResultSeqIndex` on one is refused with
         400 before any effect, because every window re-evaluates the query.
         This covers an updating query and a mutating function call such as
-        `jn:store` or `sdb:commit`. Responses follow the selected output format, as described below.
+        `jn:store` or `sdb:commit`. Responses follow the selected output
+        format, as described below.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.

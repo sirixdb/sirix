@@ -164,3 +164,13 @@ before retrying.
   under [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution):
   send such a query without a window, and page only queries that read
   ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query)).
+* **A result window in the JSON body is honoured on the resource-scoped query
+  route too.** `startResultSeqIndex`/`endResultSeqIndex` sent in the body of
+  `POST /{database}/{resource}` used to be discarded, so the response carried
+  the whole result sequence; that route now reads the body after the query
+  string, as `POST /` already did. A client that sent a body window to it now
+  gets the window it asked for — or the refusal above, when its query changes
+  data. A body value that is not a JSON integer answers 400 naming the
+  parameter instead of 500, and a fraction is no longer truncated into a
+  different window
+  ([REST-203](../spec/REST-api.md#rest-203--serialization-revision-selection)).
