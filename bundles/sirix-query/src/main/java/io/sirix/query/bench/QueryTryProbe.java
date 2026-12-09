@@ -132,12 +132,14 @@ public final class QueryTryProbe implements Closeable {
       return timespec.getAtIndex(ValueLayout.JAVA_LONG, 0) * NANOS_PER_SECOND
           + timespec.getAtIndex(ValueLayout.JAVA_LONG, 1);
     };
+    // One reading proves the call works here; a negative time would be no clock either.
     try {
-      clock.getAsLong();
+      return clock.getAsLong() >= 0
+          ? Optional.of(clock)
+          : Optional.empty();
     } catch (final IllegalStateException error) {
       return Optional.empty();
     }
-    return Optional.of(clock);
   }
 
   /** A probe over the given counters; for tests, which substitute counters they control. */
