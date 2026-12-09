@@ -19,6 +19,15 @@ import org.jspecify.annotations.Nullable;
  * these calls, so permission must be checked at the mutation itself.
  * </p>
  *
+ * <p>
+ * For the same reason an implementation may refuse a mutation the request as a whole must not
+ * perform, not only one its caller lacks the role for: the REST session stores refuse every
+ * mutation of a request served as a window of its result sequence, because such a request is
+ * evaluated once per window (REST-219). An implementation therefore answers for the request, and
+ * the authorizers a request binds to its stores and collections must all answer for that one
+ * request.
+ * </p>
+ *
  * @author Johannes Lichtenberger
  */
 public interface MutationAuthorizer {
@@ -29,7 +38,8 @@ public interface MutationAuthorizer {
    *
    * @param databaseName the target's full collection name used for REST roles, never a path basename
    * @param resourceName the resource the mutation targets
-   * @throws RuntimeException if the caller may not mutate it; the implementation chooses the type
+   * @throws RuntimeException if the mutation is refused, whether for the caller's role or for the
+   *         request; the implementation chooses the type
    */
   void authorizeWrite(String databaseName, String resourceName);
 
@@ -47,7 +57,8 @@ public interface MutationAuthorizer {
    *
    * @param databaseName the target's full collection name used for REST roles, never a path basename
    * @param resourceName the resource to create, or {@code null} when the store generates the name
-   * @throws RuntimeException if the caller may not create it; the implementation chooses the type
+   * @throws RuntimeException if the creation is refused, whether for the caller's role or for the
+   *         request; the implementation chooses the type
    */
   void authorizeCreate(String databaseName, @Nullable String resourceName);
 }

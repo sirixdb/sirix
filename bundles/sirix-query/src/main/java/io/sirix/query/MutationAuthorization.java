@@ -70,7 +70,7 @@ public final class MutationAuthorization {
    *
    * @param ctx the query context the function was handed
    * @param document the item the mutation targets
-   * @throws RuntimeException if the caller may not mutate the resource
+   * @throws RuntimeException if the authorizer refuses the mutation
    */
   public static void requireWritable(final QueryContext ctx, final Item document) {
     Objects.requireNonNull(ctx, "ctx");
@@ -111,7 +111,7 @@ public final class MutationAuthorization {
    *
    * @param ctx the query context the function was handed
    * @param databaseName the target's full collection name used for REST roles
-   * @throws RuntimeException if the caller may not remove data from it
+   * @throws RuntimeException if the authorizer refuses the removal
    */
   public static void requireDelete(final QueryContext ctx, final String databaseName) {
     Objects.requireNonNull(ctx, "ctx");
@@ -133,7 +133,8 @@ public final class MutationAuthorization {
   }
 
   /**
-   * If both stores implement MutationAuthorizer, they must carry the same caller identity.
+   * If both stores implement MutationAuthorizer, they must answer for the same request: the same
+   * caller identity, and the same request-level refusals the authorizer carries.
    */
   private static MutationAuthorizer authorizerOf(final QueryContext ctx) {
     if (ctx.getJsonItemStore() instanceof MutationAuthorizer jsonAuthorizer) {

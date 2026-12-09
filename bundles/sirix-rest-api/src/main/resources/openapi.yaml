@@ -1331,8 +1331,9 @@ components:
         JSON document nodes are serialized from storage (annotated with
         `revisionNumber`/`revisionTimestamp` when they stem from a versioned
         resource). Atomics are serialized as JSON scalars. Empty result
-        sequences, including excluded pagination windows and updating queries
-        with no result, produce `{"rest":[]}`.
+        sequences, including a window that excludes every item of a query that
+        changes nothing, and an updating query with no result, produce
+        `{"rest":[]}`.
 
         XML nodes (including index-definition nodes returned by index-creation
         queries), function items and other unsupported result items cause a
