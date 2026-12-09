@@ -49,16 +49,25 @@ PGDATA="${PGDATA:-/var/lib/postgresql/16/main}"
 PGCONF="${PGCONF:-/etc/postgresql/16/main/postgresql.conf}"
 PGUSER_OS="${PGUSER_OS:-postgres}"
 
-# Regime A vs B: matched cache budgets on both sides. -Xmx is NOT the SirixDB figure -- its page
-# cache is off-heap, so the allocator allowance below is what actually decides residency (see
-# section 1 of the document). The frame caches have no cap of their own: 13/16 of the allowance is
-# their one frame budget, 1.625 GiB of 2 GiB.
+# Regime A vs B. These flags reach the query phase only; sirixingest runs with the default
+# allowance. -Xmx is NOT the SirixDB figure -- its record pages are off-heap, so the allocator
+# allowance is what decides residency (see section 1 of the document). The frame caches have no cap
+# of their own, so the allowance is the one setting, and it bounds every off-heap byte of that JVM
+# and not only the caches: 13/16 of it is the single frame budget they share.
+#
+# The regime A figures in COMPARISON_POSTGRES_BULK.md were measured with the per-cache caps that are
+# now removed (record pages 1 GB, fragments 384 MB) and are not re-measured.
 #
 # Arrays, not strings: a flag list spliced into a command line as an unquoted scalar is at the
 # mercy of IFS and globbing. "${JVM_ARGS[@]}" passes exactly these words, whatever they contain.
-SIRIX_A=(-Dsirix.allocator.maxSize=2G
+
+# 13/16 of 1261M is a frame budget of 1 GiB, matched to PG_A below and under SirixDB's own 1.24 GB
+# store, so the regime stays buffer-pressured.
+SIRIX_A=(-Dsirix.allocator.maxSize=1261M
          -Dsirix.cache.page=134217728)
-SIRIX_B=()   # defaults: 16 GiB allowance, 13 GiB of frames shared by the frame caches
+# The default allowance: 16 GiB, 13 GiB of frames shared by the frame caches. Both sides are
+# cache-resident here, and the two are not matched byte for byte.
+SIRIX_B=()
 PG_A="1GB"
 PG_B="8GB"
 

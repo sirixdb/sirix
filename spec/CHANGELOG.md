@@ -87,6 +87,12 @@
   verdict, the JVM load's median commit time, accepted that day as explained by a sync collision
   with the derived-index maintainer and removed by a change of its own. Status moves from proposed
   to partial. CONV-302's outcome rule is unchanged.
+- Correct the test mapping of [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall)
+  and the [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) inventory row of
+  `PressureReliefAllocationBudgetTest`: what it measures is that relief allocates nothing per evicted
+  entry inside a clock revolution that has already started, every measured window's revolution being
+  started by the relief that ends its preparation. The start of a revolution allocates one key
+  iterator over the cache. No requirement text changes.
 - Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
   relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
   then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried

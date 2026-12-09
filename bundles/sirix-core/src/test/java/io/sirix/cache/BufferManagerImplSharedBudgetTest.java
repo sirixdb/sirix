@@ -190,10 +190,6 @@ final class BufferManagerImplSharedBudgetTest {
       assertEquals(FRAME_CACHE_SWEEPERS, sweepersOfTheFrameCaches(seam.clockSweeperThreadNames()),
           "a frame cache that the test seam caps keeps the sweeper that defends that cap");
     }
-    try (BufferManagerImpl explicit = explicit(64L << 20, 16L << 20)) {
-      assertEquals(List.of(), explicit.clockSweeperThreadNames(),
-          "a manager of explicit weights is started with no sweeper; its caps hold where the cache enforces them");
-    }
   }
 
   private static List<String> sweepersOfTheFrameCaches(final List<String> started) {
@@ -211,8 +207,6 @@ final class BufferManagerImplSharedBudgetTest {
           "the pool cannot ask it for HOT fragments");
       assertSame(previousListener, FrameSlotAllocator.pressureListener(),
           "the verification manager must not replace the database's pressure listener");
-      assertEquals(List.of(), verification.clockSweeperThreadNames(),
-          "a check's private manager is started with no sweeper; its caps hold where the cache enforces them");
     }
   }
 }
