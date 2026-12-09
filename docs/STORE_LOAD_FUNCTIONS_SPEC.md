@@ -274,9 +274,11 @@ including several sources loaded into a new database in parallel, where each res
 indexes are built before that resource's own final commit. Import checkpoints, where the store
 configures them, are revisions with data only; the indexes are in the revision of the final commit.
 A resource created without content receives the definitions in the revision that creates it, so
-later updates maintain them; without index options such a call commits no revision. An empty array
-creates no index. Building the indexes invalidates cached query plans, as `jn:create-name-index`
-does, so a query compiled earlier in the process considers them.
+later updates maintain them. Without index options, such a call commits no revision when it
+creates the database; into an existing database it commits an empty revision 1, pre-existing
+behaviour this requirement leaves unchanged. An empty array creates no index. Building the
+indexes invalidates cached query plans, as `jn:create-name-index` does, so a query compiled
+earlier in the process considers them.
 
 A `nameIndexes` that is not an array, a member that is not a string or is an empty string, and a
 field named twice (names compare exactly) MUST be refused with a query error naming `nameIndexes`,
