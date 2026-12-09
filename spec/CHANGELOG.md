@@ -68,6 +68,11 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Note in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that the
+  per-round truncation of a cache's credit to whole bytes drifts past the stated two entries over a
+  sequence long enough to evict the whole frame budget, and that carrying the fraction would change
+  the rule. Requirement text and behaviour unchanged.
+
 - Record in [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
   [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) what bounds the
   heap a cached complete HOT leaf retains beside its frame: only the frame budget, through the

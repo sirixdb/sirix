@@ -3394,8 +3394,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         assert missKeys[adopted].revision() == fragment.getRevision()
             : "Revision mismatch: key=" + missKeys[adopted].revision() + ", page=" + fragment.getRevision();
         // Atomic cache-or-store with guard (handles the race with other threads). If another thread
-        // won, its instance is cached and guarded for us; ours was never adopted — close it to free
-        // its off-heap segments (production builds have no Cleaner fallback).
+        // won, its instance is cached and guarded for us, and the cache has already retired ours in
+        // the "published meanwhile wins" block of ShardedPageCache.getOrLoadAndGuard, as
+        // Cache#getOrLoadAndGuard's contract states. The close below is a second, idempotent
+        // teardown kept as a safeguard (production builds have no Cleaner fallback).
         final KeyValueLeafPage cached = fragmentCache.getOrLoadAndGuard(misses[adopted], _ -> fragment);
         if (cached != fragment) {
           try {
@@ -4098,6 +4100,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
 
     if (canonical == null) {
+      // The cache did not admit this instance: it was closed already, or the cache retired it when
+      // its guard could not be acquired. The teardown below is a second, idempotent one kept as a
+      // safeguard.
       detachAndRetireHOTLeaf(cache, incoming, null);
       return null;
     }
@@ -4105,6 +4110,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     boolean handedOff = false;
     try {
       if (canonical != incoming) {
+        // The instance published meanwhile won, and the cache has already retired ours in the
+        // "published meanwhile wins" block of ShardedPageCache.getOrLoadAndGuard, as
+        // Cache#getOrLoadAndGuard's contract states; this retire is a second, idempotent teardown
+        // kept as a safeguard.
         incoming.retire();
       }
       handoffReference.setPage(canonical);
@@ -4422,9 +4431,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return adopted; // adopted by the cache AND guarded for us
     }
     if (adopted != null) {
-      // Another thread's instance won the race; ours was never adopted, so free it. The winner is
-      // already guarded for the caller. If loser teardown fails, release that guard before
-      // propagating or the cache entry would remain permanently pinned with no caller to release it.
+      // Another thread's instance won the race, and the cache has already retired ours in the
+      // "published meanwhile wins" block of ShardedPageCache.getOrLoadAndGuard, as
+      // Cache#getOrLoadAndGuard's contract states; the retire below is a second, idempotent teardown
+      // kept as a safeguard. The winner is already guarded for the caller. If loser teardown fails,
+      // release that guard before propagating or the cache entry would remain permanently pinned
+      // with no caller to release it.
       try {
         fragment.retire();
       } catch (final Throwable loserRetirementFailure) {
