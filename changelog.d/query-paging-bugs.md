@@ -1,0 +1,14 @@
+---
+section: Fixed
+---
+- **Paging an updating query no longer applies its updates once per page.** Each
+  `startResultSeqIndex`/`endResultSeqIndex` window re-evaluates its query, so an updating query
+  committed a new revision for every page a client fetched. Such a request now fails with `400`
+  before the query is evaluated; send an updating query without a window
+  ([REST-219](spec/REST-api.md#rest-219--no-result-window-on-an-updating-query),
+  [write-up](docs/postmortems/paged-updating-query-recommits.md)).
+- **Cross-origin web clients can read the documented response headers.** The CORS handler exposed
+  none, so a browser on another origin could not read `ETag` or `Sirix-Diff-Source`. Every response
+  header `openapi.yaml` declares is now listed in `Access-Control-Expose-Headers`
+  ([REST-220](spec/REST-api.md#rest-220--cross-origin-readable-response-headers),
+  [write-up](docs/postmortems/cors-unexposed-response-headers.md)).

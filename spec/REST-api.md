@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311) and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
+P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311), query result windows, cross-origin response headers and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
 
 ## Requirements
 
@@ -362,6 +362,30 @@ the current token when the request identifies one surviving resource head.
 - **Gap/note:** Interim contract for the node-hash mechanism that REST-204 retires. When the token replaces the hash, an absent `If-Match` becomes optional (428 only under `requirePreconditions`) and this requirement is retired with a record in [RETIRED](RETIRED.md). Until then the failure is a dedicated exception type, not an IllegalStateException, so no other IllegalStateException is reclassified as a client error (REST-209). The 428 of REST-204 and the current-token header of REST-211 are not part of this interim.
 
 Until REST-204's token replaces it, an update or delete of a non-root node on a resource that stores node hashes (`hashType` other than `NONE`) MUST carry the node hash in `If-Match` or the legacy request `ETag` header. A request that carries neither MUST return 400 with the REST-209 error object, whose message names the missing `If-Match` header, and MUST NOT commit a revision or change the resource. The failure MUST be raised by a type that identifies this one condition, so that no other internal failure is answered with a 4xx status. A resource without stored hashes, and a document-root target, keep accepting the request without the header.
+
+### REST-219 — No result window on an updating query
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [QuerySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySerializer.kt):`serializePaginated`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`
+- **Verified by:** [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Before this requirement every page of a windowed updating query evaluated the whole query, applied its updates and committed a new revision, so each page a client fetched repeated the update. The refusal covers queries the compiler classifies as updating: XQuery Update and JSONiq update expressions, and the functions that declare themselves updating (`jn:create-temporal-aggregate-index`, `jn:drop-temporal-aggregate-index`, `jn:drop-projection-index`, `jn:drop-database`, `jn:drop-resource`). The other mutating functions (the remaining index DDL, `sdb:commit`, `sdb:rollback` and the store, load and replace functions) do not, so a windowed query that calls only those is still evaluated, and still mutates, once per page; closing that needs the shared mutation boundary of REST-201 to know that the request is windowed. The resource-scoped query route reads the window parameters from the query string only.
+
+A query request that carries `startResultSeqIndex` or `endResultSeqIndex` asks for a window of the result sequence, and the server serves each window by evaluating the query again. When the query is updating, such a request MUST fail with status 400 and the REST-209 error object, whose message names both window parameters and says that the query is updating. This applies on every query route (`GET /` and `POST /` with `query`, and the resource-scoped query read), for JSON and XML output, whether the parameter arrives in the query string or the JSON body, and to `endResultSeqIndex` given without `startResultSeqIndex`. The refusal MUST happen before the query is evaluated and MUST NOT apply an update, commit a revision or change any resource. It follows the MODIFY check that every updating query passes first (REST-201), so a caller without MODIFY still receives 403. The same updating query without a window parameter MUST still be evaluated once and commit its updates, and a window on a query that is not updating MUST be served as before.
+
+### REST-220 — Cross-origin readable response headers
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt):`EXPOSED_RESPONSE_HEADERS`, `start`
+- **Verified by:** [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Before this requirement the CORS handler exposed no response header, so a browser client on another origin could not read the `ETag` of a read or an update, nor `Sirix-Diff-Source`. Response headers added later, such as those of revision-pinned query paging, join the list in the change that documents them; the test reads the served schema, so a documented header left out fails it. Request headers are out of scope here: the allowed request headers still omit `If-Match` and `If-None-Match`, so a cross-origin browser cannot yet send the preconditions of REST-204 and REST-217.
+
+A response to a cross-origin request, one whose `Origin` the configured `cors.allowedOriginPattern` admits, MUST carry `Access-Control-Expose-Headers` naming every response header that the bundled `openapi.yaml` declares on any response, except the CORS-safelisted response headers (`Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified`, `Pragma`), which a browser exposes anyway. A change that declares a new response header in `openapi.yaml` MUST add it to that list in the same change. A request without `Origin` MUST NOT receive `Access-Control-Expose-Headers`.
 
 ### REST-301 — Diff-annotated read: request and envelope
 
@@ -1141,6 +1165,8 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-213 | [RetiredPaginationParameterTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/json/RetiredPaginationParameterTest.kt); [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt) | partial |
 | REST-217 | [PutPreconditionHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/PutPreconditionHttpTest.kt); [CreateOrReplacePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CreateOrReplacePreconditionTest.kt) **Planned:** RestCreateOrReplacePreconditionConformance: create and replace with no precondition, `If-None-Match: *`, matching, stale, weak, malformed, list-valued and `*` `If-Match`, both headers together and a regenerated incarnation id, for JSON and XML; assert 201/200 with the published token, 412 with no effect, authorization ahead of the check and unchanged existing state after cold reopen. | partial |
 | REST-218 | [MissingNodePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MissingNodePreconditionTest.kt); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt) | partial |
+| REST-219 | [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt) | partial |
+| REST-220 | [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt) | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java) **Planned:** RestDiffConformance: XML rejection, invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |

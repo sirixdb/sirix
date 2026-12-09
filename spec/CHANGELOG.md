@@ -20,6 +20,14 @@
   midpoint; and the page may load the stylesheet and images of the site that serves it. Requested by
   the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
   queries that looks like sirix.io).
+- Add [REST-219](REST-api.md#rest-219--no-result-window-on-an-updating-query): a query request
+  with `startResultSeqIndex` or `endResultSeqIndex` whose query is updating fails with 400 before
+  evaluation, because every window re-evaluates the query and used to commit its updates once per
+  page. A caller without MODIFY still receives 403 first. Mutating functions that do not declare
+  themselves updating, such as `sdb:commit`, remain a recorded gap in a windowed query.
+- Add [REST-220](REST-api.md#rest-220--cross-origin-readable-response-headers): responses to an
+  admitted cross-origin request expose every response header `openapi.yaml` declares, so a browser
+  client can read `ETag` and `Sirix-Diff-Source`.
 
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):

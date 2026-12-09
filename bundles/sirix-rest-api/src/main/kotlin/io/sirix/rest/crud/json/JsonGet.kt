@@ -68,7 +68,10 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     routingContext.get("user")!!,
                     authz
                 )
-                permissionCheckingQuery.prettyPrint().serialize(queryCtx, serializer)
+                // endResultSeqIndex without startResultSeqIndex selects no window, but it still asks
+                // for one: an updating query is refused either way (REST-219).
+                permissionCheckingQuery.prettyPrint().inResultWindow(endResultSeqIndex != null)
+                    .serialize(queryCtx, serializer)
             } else {
                 QuerySerializer.serializePaginated(
                     sirixCompileChain,

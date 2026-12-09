@@ -37,7 +37,8 @@ class QuerySerializer {
 
             serializer.use {
                 val sequence =
-                    PermissionCheckingQuery(sirixCompileChain, query, keycloak, user, authz).execute(queryCtx)
+                    PermissionCheckingQuery(sirixCompileChain, query, keycloak, user, authz)
+                        .inResultWindow(true).execute(queryCtx)
 
                 if (sequence == null) return
                 if (sequence is Item) {

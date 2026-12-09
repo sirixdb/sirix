@@ -194,7 +194,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest"]
+tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -481,7 +481,20 @@ tests = ["io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadHi
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonGet"
-tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest"]
+tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+# REST-219: a result window on an updating query is refused on every query route and format.
+[[association]]
+class = "io.sirix.rest.crud.xml.XmlGet"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.PermissionCheckingQuery"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.QuerySerializer"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCandidates"

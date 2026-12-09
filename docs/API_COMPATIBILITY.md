@@ -19,8 +19,10 @@ The schema covers:
   including `hashType`, `descendantCounts`, `useDeweyIDs`, `commitMessage`,
   `commitTimestamp`.
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
-  `startResultSeqIndex` / `endResultSeqIndex` pagination; the JSON result
-  wrapper `{"rest": […]}`.
+  `startResultSeqIndex` / `endResultSeqIndex` pagination, which an updating
+  query refuses with 400
+  ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-an-updating-query));
+  the JSON result wrapper `{"rest": […]}`.
 * Revision selection (`revision`, `revision-timestamp`,
   `start-/end-revision`, `start-/end-revision-timestamp`) and the JSON
   serialization parameters (`nodeId`, `maxLevel`, `maxChildren`,
@@ -43,6 +45,9 @@ The schema covers:
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes,
   and content negotiation (`application/json` default, `application/xml` via
   `Accept`).
+* Cross-origin access: every documented response header is listed in
+  `Access-Control-Expose-Headers`
+  ([REST-220](../spec/REST-api.md#rest-220--cross-origin-readable-response-headers)).
 * HTTP metric names on `/metrics` (`http_requests_total`,
   `http_request_duration_seconds*`, `http_active_requests`).
 

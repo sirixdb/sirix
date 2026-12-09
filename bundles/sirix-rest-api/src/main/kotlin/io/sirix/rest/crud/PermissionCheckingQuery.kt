@@ -29,6 +29,7 @@ import java.io.PrintWriter
 class PermissionCheckingQuery {
     private val module: Module
     private var isPrettyPrint: Boolean = false
+    private var isResultWindow: Boolean = false
     val keycloak: OAuth2Auth
     val user: User
     val authz: AuthorizationProvider
@@ -82,6 +83,11 @@ class PermissionCheckingQuery {
                     throw HttpException(HttpResponseStatus.FORBIDDEN.code(), "User is not allowed to modify the database")
                 }
             }
+            // REST-219: every page re-evaluates the query, so a windowed updating query would apply
+            // and commit its updates once per page. Refuse it before evaluation and before any effect.
+            if (isResultWindow) {
+                throw HttpException(HttpResponseStatus.BAD_REQUEST.code(), UPDATING_RESULT_WINDOW_MESSAGE)
+            }
         }
 
         val result = body.evaluate(ctx, TupleImpl())
@@ -125,5 +131,21 @@ class PermissionCheckingQuery {
     fun prettyPrint(): PermissionCheckingQuery {
         this.isPrettyPrint = true
         return this
+    }
+
+    /**
+     * Mark this query as evaluated for a result window (`startResultSeqIndex` or
+     * `endResultSeqIndex`): an updating query is then refused with 400 before evaluation (REST-219).
+     */
+    fun inResultWindow(windowed: Boolean): PermissionCheckingQuery {
+        this.isResultWindow = windowed
+        return this
+    }
+
+    companion object {
+        internal const val UPDATING_RESULT_WINDOW_MESSAGE =
+            "startResultSeqIndex and endResultSeqIndex cannot be used with an updating query: every page " +
+                "re-evaluates the query, so its updates would be applied once per page. " +
+                "Send the updating query without a result window."
     }
 }
