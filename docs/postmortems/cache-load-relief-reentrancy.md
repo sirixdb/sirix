@@ -114,10 +114,69 @@ is read through it, and its documentation now forbids a function that allocates 
 - Lesson: [the fragment](../lessons.d/relief-takes-no-page-lock.md) — a pressure listener runs on the
   thread the allocator refused, so nothing it reaches may take a lock that an allocating thread holds.
 
-The fix stops the cache reading page state under either lock. Relief reports the frame part of the
-charge it removes for the entry, which is the amount the cache's frame bytes drop and is what MEM-202
+The first half removes monitor-taking region-table reads from callbacks under either cache lock.
+Relief reports the frame part of the charge it removes for the entry, which is the amount the cache's frame bytes drop and is what MEM-202
 now specifies; before, relief reported a live figure while the weight dropped by the recorded charge,
 so the two could disagree. The two reads the caches still perform on a region table — its retained
 footprint and its size-class probe — are lock-free, over fields the mutators maintain under the
 monitor, as `nonFrameRetainedBytes` already was. A reader can see a figure one update old, which is
 what admission charges anyway.
+
+## Review follow-up: the close of an evicted page took the page's own monitor
+
+- Fix / issue: found reviewing the change above; `ShardedPageCache` teardown and the region builders
+  of `KeyValueLeafPage`.
+- Symptom: the same stall as above, one lock further out — a thread installing a region and a thread
+  evicting that page waited for each other for ever, and every later refusal queued behind the
+  eviction lock. On one thread it was a corruption instead: a region installed into a closed page and
+  a frame appended to a table nobody owned.
+- Trigger: a reader takes an unguarded cached record page and materializes a region of it. The
+  builder released its walk guard before taking the page monitor for the install, and the allocator
+  refuses the payload under that monitor, so the builder's own relief — or another thread's — reaches
+  that page as a candidate.
+- Root cause: two halves of the same lock order. The cache closed a page physically while it still
+  held the lock the installing thread was waiting for: `retireAndUnchargeEvictedPage` called
+  `retire()` inside the clock's `compute` function under the eviction lock, and the admission paths,
+  `clear()` and the sweeper did the same inside their own `compute`. `KeyValueLeafPage.close()` is
+  `synchronized`, and as the last owner of its region table it takes that table's monitor too. The
+  other half: the page the installing thread allocates for was an eviction candidate, because the
+  builder held no guard across its install, so a single thread could evict the page it was installing
+  into.
+- Why tests missed it: `ReliefUnderRegionTableMonitorTest` pinned the table with `tryRetain()` from a
+  second thread, so the evicted page was never the table's last owner and the close released nothing,
+  and the test held the table's monitor rather than the page's — the lock the close actually takes.
+  No test held a page's monitor across a cache operation at all, and the install path that holds one
+  needs a refused allocation, which fixed per-cache shares made rare.
+- Regression test: `ReliefUnderPageMonitorTest` holds a cached page's monitor, requires byte
+  relief, slot relief and a displacing put to detach before closing, then enters relief from the
+  monitor-holding thread. After releasing the monitor it checks returned frames and charges. Its
+  guarded-admission cases hold a private candidate's or racing winner's monitor and require relief
+  of a colliding entry to complete. `RegionInstallEvictionGuardTest` reserves the real allocator's
+  remaining budget and consumes recycled slots, then causes a real refusal during every region
+  builder and HOT slot growth. The refusal listener requests relief and checks that the installing
+  page stays open and cached, then releases the reservation so the install can finish. Teardown must
+  leave the allocator's live bytes at the starting value.
+- Lesson: [the fragment](../lessons.d/close-outside-the-cache-lock.md) — enumerate the far side's
+  locks for teardown as well as reads; detach under the cache lock and destroy after it.
+
+The correction keeps one evicted page in the cache's preallocated holder while detaching it, takes
+that page and its collected failure into locals before unlocking, then retires before returning to
+the allocator. Each compute-based admission carries its displaced pages in its existing failure
+collector; clear reserves its retirement list before detaching anything and retires after releasing
+both cache locks. Collectors retain the same retirement and version failures, and relief reports the
+removed frame charge. No per-eviction holder or growing retirement array is allocated.
+
+Each region builder guards its install before taking the page monitor and releases after leaving
+it. Keeping the separate walk guard preserves the existing closed-orphan refusal at the walk's
+final release. HOT slot growth also takes its own guard before the leaf monitor instead of relying
+on every mutating caller to have one. A cached leaf can be handed to a mutator through its public
+interface, so the shared growth boundary enforces the invariant itself.
+
+Guard acquisition needed the same lock-order check: taking a synchronized page guard inside compute
+could hold a bin lock while waiting for an installing thread's page monitor. Slow guarded lookups
+now acquire outside compute. A slow load observes and guards its prospective winner before the
+compute, retries if the mapping changed, and releases every guard not handed to its caller. This
+keeps the successful load and racing-winner lifetimes while removing the reverse lock order.
+
+The slot-relief and sweeper teardown hazard predates this change; both already closed pages under
+the eviction lock. The shared frame budget makes the refused allocation that exposes it ordinary.

@@ -2862,47 +2862,56 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /** Cold first-mutation path; the monitor never touches an already-mutable leaf's hot write path. */
-  private synchronized void ensureMutableSlotMemorySlow() {
-    assert !binarySearchOnly : "Compact HOT fragments are immutable; mutate a copy";
-    if (binarySearchOnly || packedBody != null) {
-      throw new IllegalStateException("Encoded or compact HOT images are immutable; mutate a copy");
+  private void ensureMutableSlotMemorySlow() {
+    if (!acquireGuard()) {
+      throw new IllegalStateException("Cannot make a closed HOT leaf mutable");
     }
-    if (slotMemory.byteSize() >= DEFAULT_SIZE) {
-      return;
-    }
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
-    // Construct the ownership handle before acquiring its native frame. The ordinary production
-    // path therefore cannot fail with a Java-heap allocation between publication and releaser swap.
-    final AllocatorSegmentReleaser newFrame = new AllocatorSegmentReleaser(allocator);
-    boolean published = false;
     try {
-      final MemorySegment previousMemory = slotMemory;
-      final MemorySegment newMemory = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));
-      newFrame.bind(newMemory);
-      MemorySegment.copy(previousMemory, 0, newMemory, 0, usedSlotMemorySize);
-      final long coordinates = slotCoordinatesOf(newMemory, null);
-      if (closed.get()) {
-        throw new IllegalStateException("Cannot make a closed HOT leaf mutable");
-      }
+      synchronized (this) {
+        assert !binarySearchOnly : "Compact HOT fragments are immutable; mutate a copy";
+        if (binarySearchOnly || packedBody != null) {
+          throw new IllegalStateException("Encoded or compact HOT images are immutable; mutate a copy");
+        }
+        if (slotMemory.byteSize() >= DEFAULT_SIZE) {
+          return;
+        }
+        final MemorySegmentAllocator allocator = Allocators.getInstance();
+        // Construct the ownership handle before acquiring its native frame. The ordinary production
+        // path therefore cannot fail with a Java-heap allocation between publication and releaser swap.
+        final AllocatorSegmentReleaser newFrame = new AllocatorSegmentReleaser(allocator);
+        boolean published = false;
+        try {
+          final MemorySegment previousMemory = slotMemory;
+          final MemorySegment newMemory = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));
+          newFrame.bind(newMemory);
+          MemorySegment.copy(previousMemory, 0, newMemory, 0, usedSlotMemorySize);
+          final long coordinates = slotCoordinatesOf(newMemory, null);
+          if (closed.get()) {
+            throw new IllegalStateException("Cannot make a closed HOT leaf mutable");
+          }
 
-      final Runnable oldReleaser = releaser;
-      // Both calls below are non-allocating and non-throwing. releaseMemory() takes the same monitor,
-      // so teardown can observe only the old pair or the new pair, never a new segment with the old
-      // frame owner.
-      publishSlotMemory(newMemory, coordinates);
-      releaser = newFrame;
-      published = true;
+          final Runnable oldReleaser = releaser;
+          // Both calls below are non-allocating and non-throwing. releaseMemory() takes the same monitor,
+          // so teardown can observe only the old pair or the new pair, never a new segment with the old
+          // frame owner.
+          publishSlotMemory(newMemory, coordinates);
+          releaser = newFrame;
+          published = true;
 
-      // The old slot becomes recyclable only after every old stamp was invalidated by publication.
-      // If an external releaser reports a failure, the page remains valid and owns the new frame.
-      if (oldReleaser != null) {
-        oldReleaser.run();
+          // The old slot becomes recyclable only after every old stamp was invalidated by publication.
+          // If an external releaser reports a failure, the page remains valid and owns the new frame.
+          if (oldReleaser != null) {
+            oldReleaser.run();
+          }
+        } catch (final RuntimeException | Error failure) {
+          if (!published) {
+            releaseAfterFailure(failure, newFrame);
+          }
+          throw failure;
+        }
       }
-    } catch (final RuntimeException | Error failure) {
-      if (!published) {
-        releaseAfterFailure(failure, newFrame);
-      }
-      throw failure;
+    } finally {
+      releaseGuard();
     }
   }
 

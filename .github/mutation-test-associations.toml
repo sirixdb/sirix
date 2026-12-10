@@ -80,7 +80,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest"]
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
@@ -296,7 +296,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 # MEM step 2: the cap and the byte relief of the caches are specified through the buffer manager.
 [[association]]
 class = "io.sirix.cache.ShardedPageCache"
-tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.ShardedPageCacheClockEvictionTest", "io.sirix.cache.ShardedPageCacheLoadReliefTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.cache.ShardedPageCacheFrameBytesTest"]
+tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.ShardedPageCacheClockEvictionTest", "io.sirix.cache.ShardedPageCacheLoadReliefTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.cache.ShardedPageCacheFrameBytesTest", "io.sirix.page.chunked.ReliefUnderPageMonitorTest", "io.sirix.page.chunked.ReliefUnderRegionTableMonitorTest", "io.sirix.cache.RegionInstallEvictionGuardTest"]
 
 [[association]]
 class = "io.sirix.cache.CacheablePage"
@@ -308,7 +308,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 
 [[association]]
 class = "io.sirix.page.KeyValueLeafPage"
-tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest"]
+tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"
@@ -340,7 +340,7 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.page.CompactImageOwnershipTest"]
+tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]

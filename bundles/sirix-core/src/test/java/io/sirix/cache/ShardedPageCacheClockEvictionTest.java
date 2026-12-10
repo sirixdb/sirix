@@ -19,6 +19,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -477,11 +478,11 @@ final class ShardedPageCacheClockEvictionTest {
   }
 
   @Test
-  @DisplayName("MEM-201: a put that finds an eviction running leaves its excess to that eviction")
-  void aRunningEvictionTakesTheExcessOfAConcurrentPut() throws Exception {
+  @DisplayName("MEM-201/MEM-202: concurrent budget evictions detach before their physical closes finish")
+  void concurrentBudgetEvictionsCloseOutsideTheEvictionLock() throws Exception {
     final long cap = 64 * PAGE_BYTES;
     final ShardedPageCache<ClockPage> cache = new ShardedPageCache<>(cap);
-    final CountDownLatch closing = new CountDownLatch(1);
+    final CountDownLatch closing = new CountDownLatch(2);
     final CountDownLatch mayClose = new CountDownLatch(1);
     final ClockPage[] pages = new ClockPage[66];
     for (int i = 0; i < 64; i++) {
@@ -493,21 +494,26 @@ final class ShardedPageCacheClockEvictionTest {
 
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     try {
-      final Future<?> evicting = executor.submit(() -> cache.put(keyFor(64), pages[64]));
-      assertTrue(closing.await(10, TimeUnit.SECONDS), "the first put is evicting its one page of excess");
-      final Future<?> leaving = executor.submit(() -> cache.put(keyFor(65), pages[65]));
-      leaving.get(10, TimeUnit.SECONDS); // returns although the first put still holds the eviction lock
-      assertEquals(66 * PAGE_BYTES, cache.getCurrentWeightBytes(), "precondition: the second put evicted nothing");
-      assertFalse(evicting.isDone());
-
+      final Future<?> first = executor.submit(() -> cache.put(keyFor(64), pages[64]));
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (closing.getCount() == 2 && System.nanoTime() - deadline < 0) {
+        LockSupport.parkNanos(500_000);
+      }
+      assertEquals(1, closing.getCount(), "the first eviction reaches physical close");
+      final Future<?> second = executor.submit(() -> cache.put(keyFor(65), pages[65]));
+      assertTrue(closing.await(10, TimeUnit.SECONDS), "both evictions can close outside the eviction lock");
+      assertEquals(cap, cache.getCurrentWeightBytes(), "detachment removes both excess charges before close");
+      assertFalse(first.isDone());
+      assertFalse(second.isDone());
       mayClose.countDown();
-      evicting.get(10, TimeUnit.SECONDS);
+      first.get(10, TimeUnit.SECONDS);
+      second.get(10, TimeUnit.SECONDS);
     } finally {
       mayClose.countDown();
       executor.shutdownNow();
     }
 
-    assertEquals(cap, cache.getCurrentWeightBytes(), "the running eviction went on until the cache was at its cap");
+    assertEquals(cap, cache.getCurrentWeightBytes());
     assertEquals(2, closed(pages));
   }
 

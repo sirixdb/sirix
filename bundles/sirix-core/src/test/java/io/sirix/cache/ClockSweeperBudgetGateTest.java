@@ -7,6 +7,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -204,6 +209,38 @@ class ClockSweeperBudgetGateTest {
     assertTrue(page.isClosed(), "the final guard release must complete the deferred close");
   }
 
+  @Test
+  @DisplayName("MEM-202: a sweeper closes detached pages without holding the eviction lock")
+  void closeDoesNotHoldTheEvictionLock() throws Exception {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(PAGE_BYTES);
+    final PageReference key = keyFor(999);
+    final FakePage page = new FakePage(999);
+    cache.put(key, page);
+    page.clearHot();
+    final ClockSweeper sweeper = globalSweeperFor(cache, key);
+    final ExecutorService threads = Executors.newFixedThreadPool(2);
+    try {
+      final Future<?> swept;
+      synchronized (page) {
+        swept = threads.submit(sweeper::sweep);
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (cache.size() != 0 && System.nanoTime() - deadline < 0) {
+          LockSupport.parkNanos(500_000);
+        }
+        assertEquals(0, cache.size(), "the mapping leaves before close takes the page monitor");
+        assertEquals(0, cache.getCurrentFrameBytes());
+        assertFalse(threads.submit(() -> cache.evictOneFrameOfClass(0)).get(20, TimeUnit.SECONDS));
+      }
+      swept.get(20, TimeUnit.SECONDS);
+      assertTrue(page.isClosed());
+      assertEquals(1, page.versionForTest());
+      assertEquals(1, sweeper.getPagesEvicted());
+    } finally {
+      threads.shutdownNow();
+      cache.clear();
+    }
+  }
+
   /** Minimal {@link CacheablePage} test double — fixed 1 KiB weight, software HOT bit + guards. */
   private static final class FakePage implements CacheablePage {
     private final long pageKey;
@@ -279,7 +316,7 @@ class ClockSweeperBudgetGateTest {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
       if (guards.get() == 0) {
         closed = true;
       }

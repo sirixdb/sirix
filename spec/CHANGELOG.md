@@ -69,6 +69,16 @@
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
 - Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
+  a cache, under its eviction lock and inside its map-compute functions, do no more than detach an
+  entry and leave the physical close of the detached page — which takes that page's monitor — to
+  after both are released, a relief call retiring each detached page before it returns; and that a thread asking
+  the allocator while holding a page's monitor hold a guard on that page, so the page is no eviction
+  candidate for that window. Close the page-monitor and last-owner region-table-monitor cycle,
+  including guarded admission: guards are acquired outside compute, with publication retried when
+  the mapping changes. Cover real refusals for every derived column and HOT slot growth, last-owner
+  teardown, slot relief, replacement and colliding guarded admissions.
+
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
   relief never waits for a lock a thread requesting a frame can hold, and that relief and admission
   complete while another owner of a cached page's region table holds that table's monitor. State in
   the same requirement that the bytes a relief call reports as freed are the frame bytes charged for
