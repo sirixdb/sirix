@@ -809,7 +809,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         // Even without initial data, persist the valid-time and name index definitions so their
         // change listeners maintain the indexes for all subsequent insertions.
         if (resourceOptions.createsIndexes()) {
-          createIndexesInOwnRevision(database, resourceName, collName, resourceOptions);
+          createIndexesInOwnRevision(database, resourceName, resourceOptions);
         }
         return collection;
       }
@@ -840,7 +840,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
                 indexController.createProjectionIndexAtLoadStart(projectionDef, wtx, projectionExpectedRows);
           }
           loader.load(wtx);
-          CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, collName);
+          CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx);
           // The FINAL commit closes the load-time projection build: it writes the dictionaries,
           // fingerprint blocks, fences and metadata that replace the tombstone.
           wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
@@ -912,10 +912,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
    * holds the definitions, so their change listeners maintain the indexes for later insertions.
    */
   private void createIndexesInOwnRevision(final Database<JsonResourceSession> database, final String resourceName,
-      final String collName, final Options resourceOptions) {
+      final Options resourceOptions) {
     try (final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
         final JsonNodeTrx wtx = resourceSession.beginNodeTrx()) {
-      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, collName);
+      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx);
       wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
     }
   }
@@ -998,8 +998,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
       // resource's content and its name indexes land in one revision.
       ParallelJsonShredder.shred(database, resourceNames, partitions,
           name -> ResourceConfigurations.create(name, resourceOptions), numberOfNodesBeforeAutoCommit, 0,
-          AfterCommitState.KEEP_OPEN, wtx -> CreationIndexes.createBeforeCommit(wtx.getResourceSession(), wtx, collName,
-              false, resourceOptions.nameIndexes()));
+          AfterCommitState.KEEP_OPEN,
+          wtx -> CreationIndexes.createBeforeCommit(wtx.getResourceSession(), wtx, false,
+              resourceOptions.nameIndexes()));
       // The parallel shredder commits internally, so the valid-time interval index is created in a
       // follow-up revision per resource (builder pass over the shredded data + change listener).
       if (resourceOptions.shouldAutoCreateValidTimeIndex()) {
@@ -1130,7 +1131,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     try (final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
         final JsonNodeTrx wtx = beginImportTrx(resourceSession)) {
       wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
-      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, collName);
+      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx);
       wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
     }
   }

@@ -128,7 +128,7 @@ class JsonCreate(
                     val manager = database.beginResourceSession(target)
 
                     manager.use {
-                        val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile?.fileName?.toString())
+                        val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx)
 
                         if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                             body = serializeResource(manager, ctx)
@@ -209,8 +209,7 @@ class JsonCreate(
 
     private suspend fun insertJsonSubtreeAsFirstChild(
         manager: JsonResourceSession,
-        ctx: RoutingContext,
-        databaseName: String?
+        ctx: RoutingContext
     ): Long {
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
         // Validated by handle before anything was touched (REST-221).
@@ -259,7 +258,7 @@ class JsonCreate(
             // index already exists; opt out with ?autoCreateValidTimeIndex=false.
             val autoCreateValidTimeIndex =
                 ctx.queryParam("autoCreateValidTimeIndex").getOrNull(0)?.toBoolean() ?: true
-            CreationIndexes.createBeforeCommit(manager, wtx, databaseName, autoCreateValidTimeIndex, nameIndexFields)
+            CreationIndexes.createBeforeCommit(manager, wtx, autoCreateValidTimeIndex, nameIndexFields)
             wtx.commit(commitMessage, commitTimestamp)
             return@use wtx.maxNodeKey
         }

@@ -98,7 +98,7 @@ public final class ValidTimeIndexes {
    * Invalidate stale histogram statistics since the index schema changed. Best-effort; must not
    * prevent index creation.
    */
-  static void invalidateStatistics(final @Nullable String databaseName, final @Nullable String resourceName) {
+  private static void invalidateStatistics(final @Nullable String databaseName, final @Nullable String resourceName) {
     if (databaseName != null && resourceName != null) {
       try {
         StatisticsCatalog.getInstance().invalidate(databaseName, resourceName);
@@ -117,14 +117,19 @@ public final class ValidTimeIndexes {
    * — the caller owns the transaction lifecycle, so data shred and index creation can land in one
    * revision.
    *
+   * <p>Invalidates no histogram statistics: this transaction is the one that writes the resource's
+   * content, so the catalogue records none for it yet. {@code jn:create-valid-time-index} on a
+   * resource that already holds data invalidates them through
+   * {@link #createIntervalIndex(JsonIndexController, JsonNodeTrx, Set, String, String)}.
+   *
    * @param resourceSession the resource session the write transaction belongs to
    * @param wtx the open write transaction (data may already be inserted but not yet committed)
-   * @param databaseName the database (collection) name for statistics invalidation, may be
-   *        {@code null}
+   * @param databaseName the database (collection) name the resource belongs to, may be
+   *        {@code null}; not read, because this path invalidates no statistics
    */
   public static void createValidTimeIndexesIfConfigured(final JsonResourceSession resourceSession,
       final JsonNodeTrx wtx, final @Nullable String databaseName) {
-    CreationIndexes.createBeforeCommit(resourceSession, wtx, databaseName, true, List.of());
+    CreationIndexes.createBeforeCommit(resourceSession, wtx, true, List.of());
   }
 
   /**

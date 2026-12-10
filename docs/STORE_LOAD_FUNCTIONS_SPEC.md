@@ -281,6 +281,9 @@ creates the database; into an existing database it commits an empty revision 1, 
 behaviour this requirement leaves unchanged. An empty array creates no index. Building the
 indexes invalidates cached query plans, as `jn:create-name-index` does, so a query compiled
 earlier in the process considers them.
+Creation-time index building MUST NOT invalidate histogram statistics: the newly created or
+staged resource has none to invalidate. Explicit index creation on an existing resource retains
+its statistics invalidation.
 
 A `nameIndexes` that is not an array, a member that is not a string or is an empty string, and a
 field named twice (names compare exactly) MUST be refused with a query error naming `nameIndexes`,
