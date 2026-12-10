@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend the Dashboard paragraph of
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
+  element of it, and a listed change of a metric its group does not draw links to the card of its
+  workload. A bug fix of the page, no new default.
+
 - Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
   with query legs (stage 1d of the nightly redesign) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) so that a query leg's allocation is a

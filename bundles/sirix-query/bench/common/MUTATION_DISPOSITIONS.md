@@ -286,22 +286,45 @@ GitHub's documented JSON content type and API version). 75 remain:
 
 ## Workload dashboard (CONV-304 Dashboard, 2026-12-09)
 
-mutmut 3.8.1 over the whole of the rewritten `nightly_dashboard.py`, `test_nightly_dashboard.py` as the
-oracle: 1914 mutants, 1471 killed, 443 survived. The change shipped the same day by the maintainer's
-decision, before the survivors were worked through, so this record is **incomplete** and its
-follow-up is open:
+mutmut 3.8.1 over the whole of `nightly_dashboard.py`, `test_nightly_dashboard.py` as the oracle. The
+change that rewrote the page shipped the same day with 1914 mutants, 1471 killed and 443 survived. The
+maintainer decided that the survivors in logic and layout are closed with tests and that the wording
+ones are accepted. After that follow-up: 1917 mutants, 1773 killed, 144 survived, none of them logic or
+layout over what the ledger or the manifest says. Of the 443, 295 are now killed by behaviour tests of
+the Dashboard paragraph (grouping and claiming, series order, the judged state, the summary and the
+latest-night panel, value range, units and colours, chart geometry, pending and empty series, manifest
+refusals, the command and the files it writes) and 4 went with a local of `_card` that nothing read.
 
-- **Markup and wording, 277**: string constants of the page (the sirix.io header and footer links, the
-  CSS, captions and prose). The tests assert the page's structure, its claims and every request it
-  makes, not its wording; these are dispositioned as display text, as before.
-- **Behaviour, 166, open**: among them the error messages of `parse_manifest` (the refusal itself is
-  asserted), the latest state counted by `_summary` and the card pill, the colour order of a CPU class
-  seen in several benchmarks and of more classes than the palette has, the workload title in the
-  changes table, the value range of negative levels in `value_bounds`, the order of a work counter in
-  a card, the label prefixes of a workload that claims several parameter sets, `write_site`'s JSON
-  layout and the command's error output. Each is to be answered by a behaviour test derived from the
-  CONV-304 Dashboard paragraph, by removing code with no observable effect, or by an equivalence
-  reason recorded here.
+One behaviour the tests exposed was wrong and is fixed
+([write-up](../../../../docs/postmortems/2026-12-09-dashboard-change-links-to-undrawn-charts.md)):
+the changes table linked to the chart of a metric that the workload's group does not draw.
+
+**Equivalent, 26.**
+
+- **The axis tick, 7** (`_Frame.axes`: `rsplit` without a limit, with limit 2, or `split`; `per` dropped
+  from `format_value` there, and `None` passed for it by `chart_svg` and `class_chart_svg`). The tick is
+  the formatted value up to the slash. A value in `ns/op` or `B/op` has one slash and any other unit is
+  printed without `per`, so every variant cuts at the same place. This holds while no operation name
+  holds a slash, which is so for every `unit` of `dashboard.json`.
+- **Letter case that HTML ignores, 5**: the closing tags `</g></svg>`, `</g>`, `</header>` and
+  `</body></html>`, and the doctype, `html`, `head` and `meta charset` line, in capitals.
+- **`_summary`'s join of the pending part, 1**: with no judged series there is one part, so no separator
+  is written.
+- **The same value, 4**: `class_colours` `night <= first[...]` replaces a pair with an equal one; `_slug`
+  strips `X` from text that was just lower-cased; `_run_time` `run or "XXXX"` matches no run id either;
+  `_series_order` `3 +` moves every rank after the work counters alike.
+- **Codec alias `UTF-8`, 5**: `load_manifest`, `main` and the three writes of `write_site`.
+- **Bytes that do not depend on the encoding, 4**: `analysis.json` is written with `ensure_ascii`, so it
+  is ASCII, and `.nojekyll` is empty; dropping `encoding` or passing `None` writes the same bytes.
+
+**Wording and static markup, accepted, 118.** Presentation text, not pinned by tests: `site_footer` 64,
+the page's lead, banner, legend, navigation, headings and notes in `render` 27, `_lead` 4,
+`_changes_table` 3, `_card` 2 and `_latest_panel` 1, the `argparse` help and the wording of the
+`--repository` refusal in `main` 15, and two manifest refusal messages wrapped in extra characters. Each
+changes the characters of a constant string and nothing computed from data. 37 of them put a whole
+literal in capitals or change it so that a tag, a class name, a style value or a footer link address
+changes with the text: **no test would notice a mistyped footer address or class name**, and the
+screenshot review of a page change remains the check for them.
 
 ## Query legs of the nightly set (CONV-305 Query legs, 2026-12-09)
 

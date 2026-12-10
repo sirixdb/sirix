@@ -595,9 +595,11 @@ not valid (an unknown group, a repeated id, a field of the wrong type) MUST make
 rather than drop a series. A group MAY be collapsed and MAY limit the metrics it draws. A hosted
 runner's CPU-time series of one benchmark, one per CPU class, share one chart with one colour per
 class and no line joining two classes. The visible value range of a chart spans at least 10 % of its
-midpoint, so that a change smaller than that is never drawn as a cliff. The page runs no script and
-requests nothing from another site; it MAY load the stylesheet, images and icon of the site that serves
-it, by root-relative paths, so that it looks like the rest of that site.
+midpoint, so that a change smaller than that is never drawn as a cliff. A link within the page MUST
+land on an element of it: a listed change of a metric its group does not draw links to the card of its
+workload. The page runs no script and requests nothing from another site; it MAY load the stylesheet,
+images and icon of the site that serves it, by root-relative paths, so that it looks like the rest of
+that site.
 
 **Window.** Nothing public MUST be committed, pushed, deployed or opened by the nightly tier between
 04:00 and 17:30 Europe/Berlin on Monday to Friday, local time, whatever the offset from UTC. GitHub
