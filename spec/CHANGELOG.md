@@ -68,6 +68,7 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+
 - Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
   a cache, under its eviction lock and inside its map-compute functions, do no more than detach an
   entry and leave the physical close of the detached page — which takes that page's monitor — to

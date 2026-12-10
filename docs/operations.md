@@ -197,8 +197,8 @@ otherwise refuse a reservation. Same-class reuse stays resident without an OS ro
 [memory-pool specification](../spec/MEM-memory-pool.md#requirements--step-1-frames-return-budget-across-classes)
 owns transfer, platform-release and class-specific slot-relief semantics.
 
-Explicit cache byte caps use the same checked binary-unit parser; malformed, nonpositive and
-overflowing values fail instead of falling back. Entry counts must be positive decimal integers.
+The legacy metadata byte estimate uses the same checked binary-unit parser; malformed, nonpositive
+and overflowing values fail instead of falling back. Entry counts must be positive decimal integers.
 
 The deprecated `sirix.cache.page` byte estimate and the long `PageCache` constructor translate
 1,000 bytes to one entry, rounding down with a minimum of one. They do **not** measure or bound

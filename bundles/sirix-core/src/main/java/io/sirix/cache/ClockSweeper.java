@@ -257,9 +257,8 @@ public final class ClockSweeper implements Runnable {
             return page; // Keep in cache
           }
 
-          // Evict atomically within compute(). A guard can arrive after the count check above;
-          // retiring transfers the deferred physical close to that holder, but cache ownership and
-          // accounting end now. The cache bumps the page version only if close already completed.
+          // Detach atomically within compute(); physical retirement follows outside both cache
+          // locks. A racing guard then owns the deferred close. The version bumps only after close.
           cache.onEvicted(ref, page);
           pagesEvicted.incrementAndGet();
           return null;

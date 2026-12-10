@@ -851,8 +851,8 @@ public final class Databases {
   /**
    * Initialize the global BufferManager. Called when the first database is opened.
    * <p>
-   * The record-page, record-fragment and HOT caches share the allocator's frame budget and have no
-   * cap of their own (MEM-201); {@code sirix.cache.recordPage} and
+   * The record-page, record-fragment and frame-holding HOT caches share the allocator's frame budget
+   * and have no cap of their own (MEM-201); {@code sirix.cache.recordPage} and
    * {@code sirix.cache.recordPageFragment}, their caps in earlier versions, are refused when set.
    * System properties size the other caches:
    * <ul>

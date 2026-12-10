@@ -32,8 +32,8 @@ import java.util.function.Function;
  * Uses a single ConcurrentHashMap with clock-based eviction. Simplified from multi-shard design for
  * easier debugging and maintenance.
  * <p>
- * Provides: - Direct control over eviction (revision watermark + guardCount checks) - Clock-based
- * second-chance eviction algorithm - ConcurrentHashMap's built-in lock-free read optimization
+ * Provides: - Direct control over eviction (guardCount checks) - Clock-based second-chance eviction
+ * algorithm - ConcurrentHashMap's built-in lock-free read optimization
  * <p>
  * Inspired by LeanStore/Umbra buffer management architectures.
  * <p>
@@ -660,7 +660,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     return Math.max(0L, currentWeightBytes.get() - insertedWeights.nonFrameBytes());
   }
 
-  /** Maximum weight (bytes) this cache will hold before eviction. */
+  /** Weight cap in bytes; a non-positive value means no cap (MEM-201). */
   public long getMaxWeightBytes() {
     return maxWeightBytes;
   }

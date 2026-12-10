@@ -37,15 +37,14 @@ import java.util.function.Predicate;
  * <li><b>Specialized caches:</b> RevisionRootPages, HOT lookups, Names, PathSummary</li>
  * </ul>
  * <p>
- * The buffer manager coordinates with background ClockSweeper threads for eviction, following the
- * PostgreSQL bgwriter pattern. Eviction uses a second-chance clock algorithm with revision
- * watermark protection for MVCC safety.
+ * Frame caches reclaim on allocator pressure (MEM-201, MEM-202); only capped caches also have
+ * background ClockSweeper threads. Both use second-chance eviction and skip guarded pages.
  * <p>
  * <b>Cache Architecture:</b>
  * <ul>
  * <li>ShardedPageCache for KeyValueLeafPages (direct eviction control)</li>
  * <li>Caffeine-based caches for other page types</li>
- * <li>Global ClockSweeper threads for background eviction</li>
+ * <li>Global ClockSweeper threads for background eviction of capped caches</li>
  * </ul>
  * <p>
  * <b>Thread Safety:</b> All caches are thread-safe and support concurrent access from multiple
@@ -601,17 +600,10 @@ public final class BufferManagerImpl implements BufferManager {
     recordPageCache = new ShardedPageCache<>(caps.recordPages());
     recordPageFragmentCache = new ShardedPageCache<>(caps.recordFragments());
 
-    // Budget-aware HOT caches, together capped at a quarter of the record-page budget.
-    // That ceiling is SPLIT between combined leaves and raw fragments, not granted to each: giving
-    // the new fragment cache its own quarter would silently double the HOT ceiling from 25% to 50%
-    // of the record-page budget.
-    //
-    // The record-page budget is derived from the allocator's OFF-HEAP budget, so it sizes every
-    // cache of allocator frames correctly: the combined leaves, and the native half of the fragment
-    // cache, which keeps that share in full. Compact fragments live in compact-image pool blocks and
-    // mini pages own heap bytes; neither can release allocator frames. Their separate heap-derived
-    // ceiling is documented with HOT_HEAP_CACHE_BYTES_PROPERTY; the pool reserves its slabs from the
-    // allocator budget, up to the same HOT_IMAGES share, as its own account (MEM-301).
+    // Preserve heap-only HOT sizing from the former capped split (MEM-201). Only test seams and
+    // verification still apply this split as caps on combined leaves and native fragments.
+    // Compact fragments live in pool blocks; the pool reserves its slabs from the allocator budget,
+    // up to the heap-derived HOT_IMAGES share, as its own account (MEM-301).
     //
     // The split is 3:1 in favour of the combined leaves, not even. Combined leaves back every HOT
     // read, and their working set is the whole live index; fragments back only the copy-on-write
@@ -623,9 +615,9 @@ public final class BufferManagerImpl implements BufferManager {
     // DEFAULT_SIZE regardless of fill: below roughly two fragments per concurrently written leaf the
     // cache cannot hold a single window, so every load misses AND takes the blocking eviction path,
     // which is strictly worse than the uncached read it replaced. The floor is itself capped at half
-    // the HOT budget so a small configured budget cannot starve the combined-leaf read cache, and it
-    // is skipped entirely when the record-page cache is disabled (budget 0), where ShardedPageCache
-    // reads a non-positive maximum as "unbounded" and a floor would create an uncapped cache.
+    // the HOT budget so a small test cap cannot starve the combined-leaf read cache. A non-positive
+    // sizing allowance skips the floor and disables mini-page and blob retention below; a
+    // non-positive frame-cache maximum means uncapped, not disabled.
     //
     // The two frame-holding HOT caches of a database's manager have no cap (MEM-201): the arithmetic
     // below then only sizes the heap-only caches, from the share they had before. It caps the two
@@ -650,7 +642,7 @@ public final class BufferManagerImpl implements BufferManager {
         ? hotLeafBudget
         : Math.min(hotLeafBudget / 2, Math.max(hotLeafBudget / 4, MIN_HOT_FRAGMENT_BUDGET_BYTES));
     // Reserve 1/16 of the existing complete-leaf share, capped by its heap share, for resolved slots.
-    // The total HOT allowance and raw-fragment allowance do not increase.
+    // This sizing does not reserve frames; frame caches share the allocator budget.
     final long combinedBudget = hotLeafBudget - hotFragmentBudget;
     final long miniAllowance = Math.min(hotHeapBudget, heapBudget.bytes(Pool.HOT_MINI_PAGES));
     final long miniBudget = combinedBudget <= 0

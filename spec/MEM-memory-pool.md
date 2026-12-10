@@ -251,7 +251,8 @@ Three limits remain. None is a cap an operator can put on a frame cache:
   heap-only HOT caches stay sized from a quarter of *B*/2.
 - **The verification buffer manager** of a backup check (`BufferManagerImpl.forVerification`) is
   private to one check and is not the allocator's pressure listener, so the pool cannot ask it for
-  frames. Its frame caches keep a fixed cap of 1 MiB each.
+  frames. Its record-page and record-fragment caches keep fixed caps of 1 MiB each; its HOT frame
+  caps derive from that record-page weight in `BufferManagerImpl.forVerification`.
 - **Test seams.** The allocator budget of a process is fixed by its first initialization, so a test
   that needs eviction in a shared process cannot shrink the pool. The explicit-weight constructor of
   `BufferManagerImpl` and `Databases.reinitializeBufferManagerForTesting` MAY cap a frame cache for
