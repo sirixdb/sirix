@@ -159,7 +159,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest"]
+tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
@@ -174,7 +174,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 # classes is specified by one suite whose name matches none of them.
 [[association]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
-tests = ["io.sirix.rest.crud.RestHashKindParameterConformanceTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest"]
+tests = ["io.sirix.rest.crud.RestHashKindParameterConformanceTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlCreate"
@@ -194,7 +194,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest"]
+tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -441,7 +441,7 @@ tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.json.BasicJsonDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
@@ -736,7 +736,7 @@ tests = ["io.sirix.query.function.sdb.trx.DescendantCountFunctionConformanceTest
 
 [[association]]
 class = "io.sirix.query.json.OptionsFactory"
-tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.JsonStoreOptionsTest"]
+tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.JsonStoreOptionsTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
@@ -805,3 +805,20 @@ tests = ["io.sirix.cache.CompactImageAccountTest", "io.sirix.page.CompactImageOw
 [[association]]
 class = "io.sirix.index.hot.cache.HOTFragmentCache"
 tests = ["io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]
+
+# REST-221 and the JSON nameIndexes store option: one behaviour suite drives every creation path.
+[[association]]
+class = "io.sirix.query.json.NameIndexes"
+tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
+
+[[association]]
+class = "io.sirix.query.json.CreationIndexes"
+tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
+
+[[association]]
+class = "io.sirix.query.json.Options"
+tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
+
+[[association]]
+class = "io.sirix.query.json.ValidTimeIndexes"
+tests = ["io.sirix.query.json.ValidTimeFreshAllocationTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
