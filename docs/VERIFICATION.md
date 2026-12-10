@@ -915,6 +915,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
           :sirix-query:bitemporalLoaderAllocationTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'
+./gradlew :sirix-rest-api:offlineTest --tests 'io.sirix.budget.*'
 
 # Timed acceptance verdict, results ledger, nightly trend and the kits' run record (CONV-302 to
 # CONV-304). Standard-library Python, nothing timed; the `Benchmark protocol tooling` CI job runs it.
