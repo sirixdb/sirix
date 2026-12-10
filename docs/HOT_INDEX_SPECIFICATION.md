@@ -19,7 +19,7 @@ pages on memory-mapped storage
 
 This document is for an engineer who has to understand, verify or reimplement SirixDB's Height
 Optimized Trie (HOT) indexes. Normative sections (formats, invariants, algorithms, defaults) cite
-the code as `alias/File.java:line`. Descriptive sections say what the older design documents
+the code as `alias/File.java#member`. Descriptive sections say what the older design documents
 establish and which of them are stale. Where the code and a comment or document disagree, the
 code is taken as the truth and the disagreement is listed in §8.
 
@@ -44,7 +44,13 @@ the projection indexes, which store their pages in a HOT tree, and the I/O layer
 
 ### 0.1 Path aliases
 
-All paths are relative to the repository root.
+All paths are relative to the repository root. Code is cited by symbol, not by line number:
+`path/File.java#member` names a method, field, constant or nested type of that file (a bare
+`#member` continues the previous file), and a quoted phrase after it points at one spot inside a
+long member. Resolve a citation by searching the file for the symbol. A parenthesised signature
+disambiguates an overload, `#first` through `#last` names a run of adjacent members, a phrase such
+as "class Javadoc" or "the static initializer" names a region instead of a member, and a
+`.md#anchor` names a section heading slug in that document rather than a symbol.
 
 | Alias | Path |
 |---|---|
@@ -69,16 +75,16 @@ Short class names used without an alias: `AbstractHOTIndexWriter` = `hot/Abstrac
 ### 0.2 Bits, bytes and order
 
 - **Key order** is unsigned lexicographic byte order: `Arrays.compareUnsigned`, so a strict prefix
-  sorts before any extension of it (`hot/HOTKeySerializer.java:129-131`).
+  sorts before any extension of it (`hot/HOTKeySerializer.java#compare`).
 - **Absolute bit index** = `byteIndex * 8 + bitInByte`, where bit 0 is the most significant bit of
-  byte 0 (`hot/DiscriminativeBitComputer.java:82`, `:296`, `:457-469`). "MSB-first" below means
+  byte 0 (`hot/DiscriminativeBitComputer.java#computeDifferingBit`, `#isBitSet`, `#getByteIndex`, `#getBitPositionInByte`). "MSB-first" below means
   "smaller absolute index first".
 - **Key words** used for partial-key extraction are loaded **big-endian**: key byte `p` lands in
-  long bits 56-63 (`hot/page/HOTIndirectPage.java:800-829`, `hot/page/HOTLeafPage.java:770-778`). Several
+  long bits 56-63 (`hot/page/HOTIndirectPage.java#getKeyWordAt`, `#computeMultiMaskPartialKeySIMD`, `hot/page/HOTLeafPage.java#loadWordBE`). Several
   field comments say "LE" for these masks; they are wrong (§8.3).
 - **On-disk integers** of page bodies are little-endian; see the
   [endianness contract](DISK_FORMAT.md#endianness). "varlong" is the stop-bit encoding: 7 data bits per byte,
-  least significant group first, `0x80` = continuation (`bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesOut.java:164-172`).
+  least significant group first, `0x80` = continuation (`bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesOut.java#writeStopBit`).
 - **Key vs. entry vs. slot.** A *key* is the byte string stored in a leaf. An *entry* is one key and
   its value inside a `HOTLeafPage`. *Slot* is used by the projection storage for the logical unit it
   stores under one key.
@@ -96,21 +102,21 @@ cited. "Asserted" means a comment or Javadoc claims the property but no check or
 
 HOT is the only ordered secondary-index structure of `sirix-core`. No red-black tree
 classes remain in `src/main`; `NodeReferences` and `CASValue` still live in the legacy package name
-`io.sirix.index.redblacktree.keyvalue` (`hot/AbstractHOTIndexWriter.java:36`), and `IndexDef` has no
+`io.sirix.index.redblacktree.keyvalue` (the import of `NodeReferences` in `hot/AbstractHOTIndexWriter.java`), and `IndexDef` has no
 backend selector.
 
 | Index type | Writer | Reader | Logical key | Value | Wiring |
 |---|---|---|---|---|---|
-| PATH | `HOTLongIndexWriter` (PATH only, `hot/HOTLongIndexWriter.java:62`, `:95`) | `HOTLongIndexReader` | path class reference (PCR), `long` | posting list of node keys | `idx/path/PathIndexListenerFactory.java:24`, `idx/path/PathIndexBuilderFactory.java:24` |
-| CAS (content-and-structure, "value index") | `HOTIndexWriter<CASValue>` + `CASKeySerializer` | `HOTIndexReader<CASValue>` | (PCR, typed atomic value) | posting list | `idx/cas/CASIndexListenerFactory.java:27`, `idx/cas/CASIndexBuilderFactory.java:27` |
-| NAME | `HOTIndexWriter<QNm>` + `NameKeySerializer` | `HOTIndexReader<QNm>` | [expanded name](../README.md#indexes) | posting list | `idx/name/NameIndexListenerFactory.java:25`, `idx/name/NameIndexBuilderFactory.java:25` |
+| PATH | `HOTLongIndexWriter` (PATH only, `hot/HOTLongIndexWriter.java#HOTLongIndexWriter` ("only supports PATH indexes")) | `HOTLongIndexReader` | path class reference (PCR), `long` | posting list of node keys | `idx/path/PathIndexListenerFactory.java#create`, `idx/path/PathIndexBuilderFactory.java#create` |
+| CAS (content-and-structure, "value index") | `HOTIndexWriter<CASValue>` + `CASKeySerializer` | `HOTIndexReader<CASValue>` | (PCR, typed atomic value) | posting list | `idx/cas/CASIndexListenerFactory.java#create`, `idx/cas/CASIndexBuilderFactory.java#create` |
+| NAME | `HOTIndexWriter<QNm>` + `NameKeySerializer` | `HOTIndexReader<QNm>` | [expanded name](../README.md#indexes) | posting list | `idx/name/NameIndexListenerFactory.java#create`, `idx/name/NameIndexBuilderFactory.java#create` |
 | VALIDTIME | `HOTIndexWriter<ValidTimeKey>` + `ValidTimeKeySerializer` | `HOTIndexReader<ValidTimeKey>` | RI-tree endpoints and companion evidence (§2.3.4) | posting list | `idx/interval/ValidTimeIntervalIndexFactory.java`, `idx/interval/HotOrderedStore.java` |
-| PROJECTION | `ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long>` (`proj/ProjectionIndexHOTStorage.java:100`) | same class, via `HOTTrieReader` | 8-byte slot key | opaque bytes, last writer wins, zero length = tombstone | `proj/ProjectionIndexBuilder.java:942` |
+| PROJECTION | `ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long>` (`proj/ProjectionIndexHOTStorage.java`) | same class, via `HOTTrieReader` | 8-byte slot key | opaque bytes, last writer wins, zero length = tombstone | `proj/ProjectionIndexBuilder.java#buildAndPersist` ("beginBulkSlotAccumulation") |
 | TEMPORAL_AGGREGATE | `TemporalAggregateStorage` | `TemporalAggregateStorage.Reader` | group head or part-chunk key | opaque bytes | [Temporal aggregate reference](TEMPORAL_AGGREGATE_INDEX.md) |
 | CHANGE_LOG | `ChangeLogStorage` | same class | source-row provenance or revision-slab key | opaque bytes | [Change-log layout](DISK_FORMAT.md#2-pages) |
 
 **DeweyIDs are not stored in HOT.** `DeweyIDPage` builds a keyed trie
-(`page/DeweyIDPage.java:105`, `PageUtils.createKeyedTrie(..., IndexType.DEWEYID_TO_RECORDID, ...)`),
+(`page/DeweyIDPage.java#createIndexTree`, `PageUtils.createKeyedTrie(..., IndexType.DEWEYID_TO_RECORDID, ...)`),
 and no DeweyID `HOTKeySerializer` exists in `src/main`. `docs/DEWEYID_HOT_INDEX_FORMAL_PROOF.md`
 describes a proposal (§5.1). HOT writer allocation and root dispatch accept the types in the table;
 unsupported types throw. `IndexType.hasOpaqueValues()` owns the distinction between raw-slot
@@ -146,22 +152,22 @@ RevisionRootPage (one per revision)
 - Each occupied secondary HOT container slot roots one HOT tree.
   VALIDTIME uses two physical slots per catalog index (§2.3.4).
   The container also persists, per physical tree id, the largest HOT page key it has
-  issued (`Int2LongMap maxHotPageKeys`, `page/CASPage.java:47-70`); deserialization requires
+  issued (`Int2LongMap maxHotPageKeys`, `page/CASPage.java#maxHotPageKeys`); deserialization requires
   strictly increasing index ids `< 1024` and non-negative maxima.
 - A new tree is a single empty `HOTLeafPage` with page key `ROOT_PAGE_KEY = 0` placed in the
-  transaction intent log (`page/PageUtils.java:114-130`). The root becomes an indirect page on the
+  transaction intent log (`page/PageUtils.java#createHOTTree`). The root becomes an indirect page on the
   first split (§4.5.3).
 - **Two key spaces.** A HOT page header carries a *logical page key* issued by the per-index
-  allocator (`hot/AbstractHOTIndexWriter.java:710-726`; rationale `:944-951`). The `PageReference`
+  allocator (`hot/AbstractHOTIndexWriter.java#createPageKeyAllocator`; rationale `#prepareLeafOfTree`, comment "The page key comes from the allocator"). The `PageReference`
   that points at the page carries the *disk key*, a byte offset into `sirix.data`
-  (`docs/DISK_FORMAT.md:47`). They are unrelated numbers.
+  (`docs/DISK_FORMAT.md#sirixdata-file_channel-the-default`). They are unrelated numbers.
 - **Page references and fragments.** A `PageReference` holds the disk key of the newest physical
   image of a page and, for versioned pages, an ordered list of older fragment keys
-  `(revision, key)` (`page/PageFragmentKeyImpl.java:11`). §3.5 specifies how a HOT leaf is rebuilt
+  `(revision, key)` (`page/PageFragmentKeyImpl.java`). §3.5 specifies how a HOT leaf is rebuilt
   from them.
 - **Versioning types.** The resource's `VersioningType` (FULL, DIFFERENTIAL, INCREMENTAL,
   SLIDING_SNAPSHOT; default SLIDING_SNAPSHOT with `maxNumberOfRevisionsToRestore = 3`,
-  `bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java:182`, `:199`) applies
+  `bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java#VERSIONING`, `#VERSIONS_TO_RESTORE`) applies
   to HOT leaves exactly as to record pages. HOT indirect pages are never versioned: every revision
   that changes one writes a complete copy.
 - **Writers** stage every page they change in the `TransactionIntentLog` (TIL) as a
@@ -176,14 +182,14 @@ RevisionRootPage (one per revision)
 
 The design follows Binna et al., "HOT: A Height Optimized Trie Index for Main-Memory Database
 Systems" (SIGMOD 2018), and ports `HOTSingleThreaded.hpp` routines (for example
-`hot/reader/HOTTrieReader.java:409-449`). The differences that matter for reimplementation:
+`hot/reader/HOTTrieReader.java#lowerBound`). The differences that matter for reimplementation:
 
 - **Multi-entry, page-sized leaves.** A Binna leaf holds one tuple identifier. A SirixDB leaf holds
-  up to 512 sorted entries in a 64 KiB frame (`hot/page/HOTLeafPage.java:116`, `:165`), so every search
+  up to 512 sorted entries in a 64 KiB frame (`hot/page/HOTLeafPage.java#MAX_ENTRIES`, `#DEFAULT_SIZE`), so every search
   ends with an in-leaf search, and the leaf-split bit is computed over many keys.
   `docs/HOT_PAPER_IMPOSSIBILITY.md` is the long argument about what this costs.
 - **No sibling pointers.** Range scans keep a parent stack; sibling pointers would force a
-  copy-on-write cascade over all siblings (`hot/reader/HOTRangeCursor.java:44-48`).
+  copy-on-write cascade over all siblings (`hot/reader/HOTRangeCursor.java` class Javadoc).
 - **Chunked posting lists.** A logical posting list is split across keys `logicalKey ‖ chunkIdx`
   (§2.2), so one hot key never produces a value larger than a leaf.
 - **Versioned leaves.** A leaf's state for a revision is the combination of fragments (§3.5).
@@ -201,12 +207,12 @@ serializer interfaces.
 
 | Member | Contract | Cite |
 |---|---|---|
-| Order preservation (object keys) | "∀ a, b: a.compareTo(b) < 0 ⟺ compare(serialize(a), serialize(b)) < 0" | `hot/HOTKeySerializer.java:43-50` |
-| Order preservation (long keys) | signed long order must equal unsigned byte order ("typically requires XORing the sign bit") | `hot/HOTLongKeySerializer.java:42-50` |
-| `serialize(K, byte[], int)` | writes at an offset, returns the length; throws `IllegalArgumentException` for null or an empty serialization | `hot/HOTKeySerializer.java:63-78` |
-| `maxSerializedLength(K)` | an upper bound computed *before* serializing; "Deliberately not defaulted" | `hot/HOTKeySerializer.java:80-98` |
-| `compare` default | `Arrays.compareUnsigned` | `hot/HOTKeySerializer.java:129-131` |
-| `SERIALIZED_SIZE` / `CHUNKED_SERIALIZED_SIZE` (long keys) | 8 / 12 | `hot/HOTLongKeySerializer.java:65`, `:131` |
+| Order preservation (object keys) | "Byte comparison determines stored-key order" (per-kind guarantees are in §2.4) | `hot/HOTKeySerializer.java` class Javadoc ("Order Preservation") |
+| Order preservation (long keys) | signed long order must equal unsigned byte order ("typically requires XORing the sign bit") | `hot/HOTLongKeySerializer.java` class Javadoc ("Order Preservation") |
+| `serialize(K, byte[], int)` | writes at an offset, returns the length; throws `IllegalArgumentException` for null or an empty serialization | `hot/HOTKeySerializer.java#serialize` |
+| `maxSerializedLength(K)` | an upper bound computed *before* serializing; "Deliberately not defaulted" | `hot/HOTKeySerializer.java#maxSerializedLength` |
+| `compare` default | `Arrays.compareUnsigned` | `hot/HOTKeySerializer.java#compare` |
+| `SERIALIZED_SIZE` / `CHUNKED_SERIALIZED_SIZE` (long keys) | 8 / 12 | `hot/HOTLongKeySerializer.java#SERIALIZED_SIZE`, `#CHUNKED_SERIALIZED_SIZE` |
 
 The object-key contract is violated on purpose in the cases listed in §2.4; readers that depend on
 exact order compensate for them.
@@ -223,17 +229,17 @@ chunk value  = the set { nodeKey & 0xFFFF } of the chunk's node keys
 nodeKey      = ((chunkIdx & 0xFFFFFFFF) << 16) | bit16
 ```
 
-- `CHUNK_IDX_BYTES = 4` (`hot/HOTKeySerializer.java:154-160`); composition at
-  `hot/HOTKeySerializer.java:181-185`, `hot/HOTLongKeySerializer.java:148-152`; chunk derivation at
-  `hot/HOTIndexWriter.java:225-229` and `hot/HOTLongIndexWriter.java:151-155`; reconstruction at
-  `hot/NodeReferencesSerializer.java:438-445`.
-- **Node-key range invariant:** `0 ≤ nodeKey ≤ 2^48 − 1` (`hot/AbstractHOTIndexWriter.java:1477`,
-  `:1485-1493`).
+- `CHUNK_IDX_BYTES = 4` (`hot/HOTKeySerializer.java#CHUNK_IDX_BYTES`); composition at
+  `hot/HOTKeySerializer.java#serializeWithChunkIdx`, `hot/HOTLongKeySerializer.java#serializeWithChunkIdx`; chunk derivation at
+  `hot/HOTIndexWriter.java#addNodeKeyToChunk` and `hot/HOTLongIndexWriter.java#addNodeKeyToChunk`; reconstruction at
+  `hot/NodeReferencesSerializer.java#mergeChunkOrDelta`.
+- **Node-key range invariant:** `0 ≤ nodeKey ≤ 2^48 − 1` (`hot/AbstractHOTIndexWriter.java#MAX_NODE_KEY`,
+  `hot/AbstractHOTIndexWriter.java#checkNodeKeyRange`).
 - **Chunk payload domain invariant:** every value in a chunk is in `[0, 65535]` and a payload is never
   empty ("Silently masking a wider value would alias it to an unrelated posting",
-  `hot/NodeReferencesSerializer.java:995-1014`).
+  `hot/NodeReferencesSerializer.java#requireChunkBit16`).
 - A logical key's chunks occupy the contiguous key range `[k ‖ 00000000, k ‖ FFFFFFFF]`
-  (`hot/HOTIndexWriter.java:284-290`).
+  (`hot/HOTIndexWriter.java#reassembleChunksForPrefix`).
 - The authoritative CAS/VALIDTIME base and delta key layout, referenced marker, and compatibility
   policy are in [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks). Readers use the
   serializer's `logicalKeyLength` to distinguish a base from its delta slots. NAME logical keys may
@@ -248,7 +254,7 @@ removal, so out-of-order delta additions alone need not allocate a bitmap
 ([`NodeReferencesSerializer.ChunkAccumulator`](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeReferencesSerializer.java)).
 
 **Projection slot keys** are 8-byte sign-flipped big-endian longs without a chunk suffix
-(`hot/HOTBulkSlotLoader.java:208-222`, `proj/ProjectionIndexHOTStorage.java:123`), so projection
+(`hot/HOTBulkSlotLoader.java#spliceInto`, `proj/ProjectionIndexHOTStorage.java#slotKeyBytes`), so projection
 keys are fixed-width and prefix-free. Their values are specified in the projection document.
 
 ### 2.3 Key layouts
@@ -257,16 +263,16 @@ keys are fixed-width and prefix-free. Their values are specified in the projecti
 
 | Offset | Width | Field |
 |---|---|---|
-| 0 | 8 | `pathNodeKey ^ 0x8000_0000_0000_0000`, big-endian (`:59`, `:71-86`) |
+| 0 | 8 | `pathNodeKey ^ 0x8000_0000_0000_0000`, big-endian (`hot/PathKeySerializer.java#SIGN_FLIP`, `#serialize`) |
 
-Fixed width. "serialize(-1) < serialize(0) < serialize(1)" (`:36-44`). `deserialize` rejects any
-length other than 8 (`:90-92`). The same serializer encodes projection slot keys and projection side-map
-owner keys (`hot/AbstractHOTIndexWriter.java:5643`, `:6738`; `hot/HOTIncrementalInsert.java:228`).
+Fixed width. "serialize(-1) < serialize(0) < serialize(1)" (`hot/PathKeySerializer.java` class Javadoc). `deserialize` rejects any
+length other than 8 (`hot/PathKeySerializer.java#deserialize`). The same serializer encodes projection slot keys and projection side-map
+owner keys (`hot/AbstractHOTIndexWriter.java#rehomeSplitLeafSideReferences`, `#resolveCapturedReferenceOwner`; `hot/HOTIncrementalInsert.java#routeSegmentRefs`).
 
 #### 2.3.2 NAME (`hot/NameKeySerializer.java`)
 
-Namespace-free name (including every JSON field): the local name as raw UTF-8, no terminator
-or overhead. The prefix is never stored; [NAME matching semantics](../README.md#indexes)
+Complete namespace-free name (including every JSON field): the local name as raw UTF-8, no
+terminator or overhead. The prefix is never stored; [NAME matching semantics](../README.md#indexes)
 apply to both lookups and scans.
 
 Namespaced name (with either an empty or non-empty prefix):
@@ -279,13 +285,56 @@ Namespaced name (with either an empty or non-empty prefix):
 | 3+N | M | local name, UTF-8 |
 
 - `0xFF` never occurs in valid UTF-8, so namespace-free keys sort before namespaced keys.
-- Namespaced keys order by URI bytes then local-name bytes; the URI terminator sorts before
+- Complete namespaced keys order by URI bytes then local-name bytes; the URI terminator sorts before
   extensions of the URI. Escaping makes component boundaries unambiguous.
 - Deserialization reconstructs the URI and local name with an empty prefix.
-- An empty local name is rejected. URI and local-name lengths are not truncated. ASCII components
-  write directly into the reusable destination; namespace-free names still discriminate at byte 0.
+- An empty local name is rejected. ASCII components write directly into the reusable destination;
+  namespace-free names still discriminate at byte 0.
+- [FMT-305](../spec/FMT-disk-format.md#fmt-305--hot-routable-key-bound) bounds the stored key to
+  4096 bytes including its four-byte chunk index and four-byte posting-delta suffix allowance.
+  Complete expanded names of at most 4088 encoded bytes keep the encoding above unchanged. Longer
+  names reserve one byte for a trailing `0xFF` truncation marker and store character-aligned URI
+  and local-name prefixes in the remaining budget. A namespace reserves the actual encoded width
+  of the first local character, so that component never becomes empty. The trailing marker cannot
+  end a complete UTF-8 name and is removed before decoding the shortened components. Marked keys
+  are candidate buckets; exact and filtered NAME reads re-check their postings against the node's
+  dictionary name. Complete keys incur no such record reads. Stored-byte order governs the buckets;
+  a shortened bucket does not represent an exact name-order range. Re-check matching compares
+  resolved URI and local-name strings directly, ignoring prefixes, with include/exclude lookups
+  prepared once per read. Each complete component uses its existing ASCII check/copy or one UTF-8
+  encoding. ASCII length or the produced UTF-8 byte-array length determines its stored size; those
+  same bytes are written without a separate size traversal. Only a truncated name needs
+  component prefix-budget scans; its namespace can survive whole when the local name exceeds the
+  remaining budget. Exact HOT NAME lookup captures the trailing marker before its chunk
+  walk and passes that decision to the re-check; it never recounts the requested name. The chunk
+  cache retains candidate postings, so different names sharing one key are each re-checked against
+  their own requested components.
 - This replaces the old prefix/local codec. Existing NAME index data must be rebuilt; there is no
   old-format reader.
+
+The NAME read surface has two layers:
+
+| Entry point | Posting contract |
+|---|---|
+| `HOTIndexReader.get`, `HOTIndexWriter.get` | Exact expanded-name lookup. Both capture the serialized marker before candidate chunk assembly and call `NameIndexRecheck.exactPostings`; complete keys pass through without dictionary reads. |
+| `NameIndex.openIndex`, one include and no excludes | Uses the exact reader point lookup. |
+| `NameIndex.openIndex`, multiple includes or excludes | Walks stored buckets, tests the raw marker and uses the shared component-matching loop for marked candidates. Filter lookup preparation is once per read. |
+| `NameIndex.openIndex`, no filter | Includes every posting from every bucket; a shared bucket needs no name decision. |
+| `HOTIndexReader.iterator`, both `range` overloads, `iteratorFrom`, `iteratorTo` | Deliberately return stored-key **candidate buckets**, with `RawKeyBytes` metadata. Bounds and exclusivity apply to serialized buckets, not full expanded-name order. A NAME consumer selecting original names must apply the residual; `NameIndex.openIndex` does. The direct NAME cursor tests check bucket order, while production CAS/VALIDTIME callers use their own serializers. |
+| `ChunkAggregatingIterator`, `pointLookup` and its cache, writer `reassembleChunksForPrefix`, raw `HOTTrieReader` cursors, protected mutation reads | Candidate-only assembly/physical access. Keeping shared candidates is necessary for later exact requests for different names and for mutation membership. |
+
+`HOTIndexWriter` has no public range or iteration read; its `index` return value is the supplied
+mutation input, not a lookup. Primitive long readers/writers have PATH keys, not expanded names.
+Interval/temporal adapters (`ValidTimeIntervalIndexFactory`, `HotOrderedStore`) use
+`ValidTimeKeySerializer`; projection/derived storage uses numeric or dedicated tuple codecs.
+Repository NAME serialization originates only in the NAME builder/listener factories and the NAME
+read facade, so these entry points cover its public posting reads without adding name residuals to
+unrelated index kinds. No separate NAME prefix-read API exists; the bounded cursor family above is
+the serialized-prefix surface.
+
+The shared NAME matching loop copies the local-name key, URI key and node kind before the first
+dictionary lookup. Dictionary reconstruction can perform record reads and release the candidate's
+page guard, so no page-backed candidate field is accessed after that boundary.
 
 #### 2.3.3 CAS (`hot/CASKeySerializer.java`)
 
@@ -298,27 +347,27 @@ depend on `Type.ordinal()` (`CASKeySerializer`'s `getTypeId` and policy table).
 |---|---|---|---|
 | 0 | OTHER (e.g. `xs:duration`, `xs:anyURI`, untyped atomic) | bounded prefix | string encoding; stored cap owned by [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks) |
 | 1 | STRING | bounded prefix | UTF-8 (a multi-byte sequence may be split); stored cap owned by [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks) |
-| 2 | BOOLEAN | 1 | `0x00` / `0x01`; lexical `"true"` or `"1"` is true (`:305-310`, `:645-669`) |
+| 2 | BOOLEAN | 1 | `0x00` / `0x01`; lexical `"true"` or `"1"` is true (`#encodeAtomicOrderPreserving` ("case TYPE_BOOLEAN"), `#booleanValueOf`) |
 | 3 | DOUBLE | 8 | IEEE order-preserving transform (below) |
-| 4 | FLOAT | 8 | narrowed to `float`, then encoded as a double (`:296-304`, `:364-376`) |
-| 5 | INTEGER and subtypes | 8 | saturating conversion to `long`, `^ SIGN_FLIP`, big-endian (`:289-291`, `:604-643`, `:688-718`) |
-| 6 | burned | — | intentionally unused (`:745-748`) |
+| 4 | FLOAT | 8 | narrowed to `float`, then encoded as a double (`#encodeAtomicOrderPreserving` ("case TYPE_FLOAT"), `#encodeNumericOrderPreserving` ("roundToFloat")) |
+| 5 | INTEGER and subtypes | 8 | saturating conversion to `long`, `^ SIGN_FLIP`, big-endian (`#encodeAtomicOrderPreserving` ("case TYPE_INTEGER"), `#encodeIntegerOrderPreserving`, `#saturatingLong`) |
+| 6 | burned | — | intentionally unused (`#BURNED_TYPE_ID`) |
 | 7 | DECIMAL | 8 + bounded suffix + 1 | double prefix, normalized exact suffix, sign-dependent terminator; suffix budget owned by [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks) |
-| 8, 9, 10 | DATETIME, DATE, TIME | 10 | `InstantKeyCodec`: year `^0x8000` (u16 BE), month, day, hours, minutes, micros (u32 BE), after UTC canonicalization; untimezoned = UTC (`idx/InstantKeyCodec.java:51-57`, `:81-82`, `:102-120`) |
+| 8, 9, 10 | DATETIME, DATE, TIME | 10 | `InstantKeyCodec`: year `^0x8000` (u16 BE), month, day, hours, minutes, micros (u32 BE), after UTC canonicalization; untimezoned = UTC (`idx/InstantKeyCodec.java` class Javadoc, `#BYTES`, `#encode`) |
 
-Double encoding (`:349-426`): non-numeric atomics are parsed with `Double.parseDouble` (failure →
+Double encoding (`hot/CASKeySerializer.java#encodeNumericOrderPreserving`): non-numeric atomics are parsed with `Double.parseDouble` (failure →
 0.0); `-0.0` becomes `+0.0`; NaN becomes `0xFFFF_FFFF_FFFF_FFFF`, above `+∞`; otherwise
 `bits ^ 0x8000…` for `d ≥ 0` and `bits ^ 0xFFFF…` for `d < 0`, written big-endian.
 
 Atomic decimal codec: the 8-byte double prefix, then `stripTrailingZeros().toPlainString()` as ASCII
 (bitwise complemented for negative values), then a terminator `0x00` (positive) or `0xFF`
 (negative). The complemented alphabet `0xC6..0xD2` never contains `0x00` or `0xFF`, so the atomic
-suffix needs no internal escaping before CAS framing (`:499-534`, `:517-520`). The suffix is omitted for NaN, infinities and unparseable input
-(`:493-498`). `1.50` and `1.5` share a key (`:470-476`).
+suffix needs no internal escaping before CAS framing (`#encodeDecimalOrderPreserving`, comment "No escaping is needed"). The suffix is omitted for NaN, infinities and unparseable input
+(`#encodeDecimalOrderPreserving`, comment "NaN, an infinity"). `1.50` and `1.5` share a key (`#normalizedDecimalString`).
 
 A per-type policy table, checked at class initialization, records whether a type is lexical,
-numeric and byte-ordered (`:721-766`; a type without a policy fails with
-`ExceptionInInitializerError`, `:761-765`):
+numeric and byte-ordered (`#POLICY`; a type without a policy fails with
+`ExceptionInInitializerError`, the static initializer of `CASKeySerializer`):
 
 | Type ids | Flags |
 |---|---|
@@ -338,7 +387,7 @@ Stored-format replacement policy is owned by
 | 1 | 8 | `forkNode ^ SIGN_FLIP`, big-endian |
 | 9 | 8 | `endpoint ^ SIGN_FLIP`, big-endian |
 
-`KEY_BYTES = 17` (`:39-40`). The RI-tree's lower and upper stores share the HOT root at the catalog
+`KEY_BYTES = 17` (`idx/interval/ValidTimeKeySerializer.java#KEY_BYTES`). The RI-tree's lower and upper stores share the HOT root at the catalog
 index id. A companion HOT root holds verification, immediate-parent membership, and conservative
 array-order evidence. `ValidTimeIntervalIndexFactory.metadataIndex` pairs the roots using
 `Constants.INP_REFERENCE_COUNT - 1 - indexNumber` and restricts catalog ids to the lower half of
@@ -359,22 +408,23 @@ Byte order equals key order within each serializer, except:
 | Capped CAS decimal suffixes | distinct normalized decimals can share the stored suffix | `CASKeySerializer.truncates` selects residual equality comparisons; `hasCappedDecimalSuffix` detects capped candidates requiring original document values (§4.4.3) |
 | CAS string bounds containing unpaired surrogates | UTF-8 encoding would replace the original literal | open that side of the scan and compare the original bounds as residuals; see §4.4.3 |
 | CAS decimals that map to the same double | "WITHIN one double … the suffix decides, and that is not value order" (`CASKeySerializer.encodeDecimalOrderPreserving`) | all ordered decimal bounds expand outside their equal-double buckets through `CASIndex.residualScanBound`, followed by exact original numeric comparisons (§4.4.3); uncapped single-PCR equality keeps its exact seek |
-| CAS integers outside `long` | saturate to `Long.MIN_VALUE`/`MAX_VALUE` (`:688-718`) | `narrowsNumeric` |
-| CAS floats | narrowed through `float` (`:296-304`) | `narrowsNumeric` returns true when `(double)(float)d != d` |
-| CAS keys of different type ids | the type id is not part of `CASValue.compareTo` (`idx/redblacktree/keyvalue/CASValue.java:81-90`) | range scans only use a byte range when `isByteOrderPreserving(type)` (`idx/cas/CASIndex.java:654-675`) |
-| NAME Unicode strings containing supplementary code points | UTF-8 byte order can differ from the UTF-16 order used by `QNm.cmp` | NAME lookups use EQUAL or filtered full scans, never ordered bounds |
+| CAS integers outside `long` | saturate to `Long.MIN_VALUE`/`MAX_VALUE` (`hot/CASKeySerializer.java#saturatingLong`, `#encodeIntegerOrderPreserving`) | `narrowsNumeric` |
+| CAS floats | narrowed through `float` (`hot/CASKeySerializer.java#encodeNumericOrderPreserving`) | `narrowsNumeric` returns true when `(double)(float)d != d` |
+| CAS keys of different type ids | the type id is not part of `CASValue.compareTo` (`idx/redblacktree/keyvalue/CASValue.java#compareTo`) | range scans only use a byte range when `isByteOrderPreserving(type)` (`idx/cas/CASIndex.java#openHOTIndexWithRangeFilter`, `#openHOTIndexWithFilter`) |
+| Bounded NAME keys | stored buckets need not preserve original-name order or identity | the NAME candidate-bucket contract in §2.3.2 |
+| NAME Unicode strings containing supplementary code points | UTF-8 byte order can differ from the UTF-16 order used by `QNm.cmp` | the NAME facade uses EQUAL or filtered full scans; direct cursors follow §2.3.2 |
 | VALIDTIME store byte | raw byte vs. `Byte.compare` agree only for 0..127; all discriminators in `ValidTimeKey` are in that range | none needed |
 
-CAS keys are designed "INJECTIVE first and order-preserving second" (`hot/CASKeySerializer.java:150-151`).
+CAS keys are designed "INJECTIVE first and order-preserving second" (`hot/CASKeySerializer.java#TYPE_OTHER`, comment above it).
 
 ### 2.5 Discriminative bits
 
 **Definition.** The discriminative bit (DB) of two different keys is the smallest absolute bit index
-at which they differ (`hot/DiscriminativeBitComputer.java:42-43`, `:81-83`). The most significant
+at which they differ (`hot/DiscriminativeBitComputer.java` class Javadoc, `#computeDifferingBit`). The most significant
 discriminative bit (MSDB) of a sorted key set is the DB of its first and last key; for sorted keys it
 equals the minimum DB over adjacent pairs.
 
-`computeDifferingBit(a, b)` (`hot/DiscriminativeBitComputer.java:95-135`):
+`computeDifferingBit(a, b)` (`hot/DiscriminativeBitComputer.java#computeDifferingBit(byte[], byte[])`):
 
 1. both empty → −1; exactly one empty → 0;
 2. compare 8-byte big-endian words; on the first unequal word return
@@ -383,11 +433,11 @@ equals the minimum DB over adjacent pairs.
 4. equal common prefix, different lengths → `minLen * 8`;
 5. identical → −1.
 
-It is scalar (no Vector API) and its early exits contradict the Javadoc's "Branchless" (`:55-57`).
-Variants for `MemorySegment` pairs and same-segment ranges have the same semantics (`:148-286`).
+It is scalar (no Vector API) and its early exits contradict the Javadoc's "Branchless" (`hot/DiscriminativeBitComputer.java` class Javadoc, "Performance" paragraph).
+Variants for `MemorySegment` pairs and same-segment ranges have the same semantics (`#computeDifferingBit(MemorySegment, MemorySegment)`, `#computeDifferingBit(MemorySegment, long, int, long, int)`, `#computeDifferingBit(MemorySegment, byte[])`).
 
-`isBitSet(key, abs)` treats bytes past the end of the key as zero (`:299-352`), and so does
-`computeDiscriminativeMask` (`:367-402`), which ORs the XORs of adjacent sorted keys over an 8-byte
+`isBitSet(key, abs)` treats bytes past the end of the key as zero (`#isBitSet`), and so does
+`computeDiscriminativeMask` (`#computeDiscriminativeMask`), which ORs the XORs of adjacent sorted keys over an 8-byte
 window.
 
 **Prefix edge case (open for NAME, §7).** For `K` and `K ‖ 0x00…`, step 4 returns `len(K)*8`, but
@@ -406,25 +456,25 @@ into a *dense partial key*:
 
 | Layout (id) | Stored fields | Extraction |
 |---|---|---|
-| `SINGLE_MASK` (0) | `initialBytePos` (int in memory, u16 on disk) and a 64-bit `bitMask` over the 8-byte big-endian window starting there | `Long.compress(keyWordBE(initialBytePos), bitMask)` — PEXT (`hot/page/HOTIndirectPage.java:532-539`) |
-| `MULTI_MASK` (1) | `extractionPositions[]` (key byte indices, u8 each) and `extractionMasks[]` (one u64 per 8 extraction bytes) | gather the extraction bytes into big-endian chunk words, compress each with its mask, concatenate MSB-first (SIMD `vpshufb` if the span is ≤ 32 bytes, otherwise scalar) (`:628-637`, `:647-673`, `:766-797`) |
+| `SINGLE_MASK` (0) | `initialBytePos` (int in memory, u16 on disk) and a 64-bit `bitMask` over the 8-byte big-endian window starting there | `Long.compress(getKeyWordAt(key, initialBytePos, keyLen), bitMask)` — PEXT (`hot/page/HOTIndirectPage.java#computeDensePartialKey`) |
+| `MULTI_MASK` (1) | `extractionPositions[]` (key byte indices, u8 each) and `extractionMasks[]` (one u64 per 8 extraction bytes) | gather the extraction bytes into big-endian chunk words, compress each with its mask, concatenate MSB-first (SIMD `vpshufb` if the span is ≤ 32 bytes, otherwise scalar) (`hot/page/HOTIndirectPage.java#computeMultiMaskPartialKey`, `#computeMultiMaskPartialKeySIMD`, `#computeMultiMaskPartialKeyScalar`) |
 
-- Enum ids are explicit stable bytes, not ordinals (`hot/page/HOTIndirectPage.java:116-120`, `:143-148`,
-  `:179-184`).
+- Enum ids are explicit stable bytes, not ordinals (`hot/page/HOTIndirectPage.java#NodeType` and `#LayoutType`, each with `getID` and
+  `fromID`).
 - Because the window is big-endian and `Long.compress` keeps bit order, the smallest absolute bit
   lands in the highest result bit. Dense partial keys therefore compare like the keys on the bits
   of `D`.
 - `mostSignificantBitIndex = initialBytePos*8 + (63 − highestSetBit(mask))`, stored as a `short`
-  (`hot/page/HOTIndirectPage.java:201-207`, `:227`). A `short` overflows for bit indices above 32767
-  (key byte 4095); CAS, PATH and VALIDTIME keys are far shorter, NAME keys are not bounded by the
-  serializer.
-- Bytes past the end of the search key read as 0 (`:800-829`).
+  (`hot/page/HOTIndirectPage.java#computeMostSignificantBitIndex`, `#mostSignificantBitIndex`). A `short` overflows for bit indices above 32767
+  (key byte 4095); FMT-305 bounds stored keys, including NAME keys and their suffixes, to 4096
+  bytes so that every leading position fits.
+- Bytes past the end of the search key read as 0 (`hot/page/HOTIndirectPage.java#getKeyWordAt`, `#computeMultiMaskPartialKeySIMD`).
 
 #### 2.6.2 Sparse partial keys and search
 
 Each child `i` stores a *sparse partial key* `sparse[i]`: only the bits of the BiNodes on the path
 from the node's root to child `i` are set, all other bits of `D` are 0
-(`hot/SparsePartialKeys.java:51-55`). The search (`hot/page/HOTIndirectPage.java:560-612`):
+(`hot/SparsePartialKeys.java` class Javadoc). The search (`hot/page/HOTIndirectPage.java#findChildByPartialKey`):
 
 1. `SINGLE_MASK` and `initialBytePos ≥ keyLen` → child 0.
 2. `dense = extract(key)`.
@@ -433,27 +483,27 @@ from the node's root to child `i` are set, all other bits of `D` are 0
    keys with at most eight live entries use the allocation-free machine-word lanes in
    `ByteLaneSearch.subset`; byte-key nodes with more entries use one `ByteVector.SPECIES_256` compare,
    short keys up to two, int keys up to four
-   (`hot/SparsePartialKeys.java:79-89`, `:143-151`, `:154-308`). The scalar fallbacks are unreachable
-   because the species lengths are constants (`:190`, `:232`, `:279`).
+   (`hot/SparsePartialKeys.java#MAX_ENTRIES`, `#BYTE_SPECIES`, `#SHORT_SPECIES`, `#INT_SPECIES`, `#search`, `#searchBytes`, `#searchShorts`, `#searchInts`). The scalar fallbacks are unreachable
+   because the species lengths are constants (`#searchBytes`, `#searchShorts`, `#searchInts`).
 4. `matchMask == 0` → `NOT_FOUND` (−1), which callers treat as structural corruption.
 5. Prefer a match whose partial key equals `dense`; otherwise take the highest set bit of `matchMask`.
 
 Taking the highest subset match is Binna's rule; preferring equality is a SirixDB addition that the
-code now explains (`hot/page/HOTIndirectPage.java:566-572`).
+code now explains (`hot/page/HOTIndirectPage.java#findChildByPartialKey`, comment "Equality-preferred with subset fallback").
 
 #### 2.6.3 Partial-key width and fanout
 
 - Width by `|D|`: ≤ 8 bits → 1 byte, ≤ 16 → 2 bytes, otherwise 4 bytes
-  (`hot/page/HOTIndirectPage.java:296-304`). The invariant is `|D| ≤ 32`:
+  (`hot/page/HOTIndirectPage.java#determinePartialKeyWidthFromBitCount`). The invariant is `|D| ≤ 32`:
   `extractPartialKey` casts the compressed value to `int`
-  (`hot/DiscriminativeBitComputer.java:440-449`). Compatible-child preparation refuses
+  (`hot/DiscriminativeBitComputer.java#extractPartialKey`). Compatible-child preparation refuses
   unions above 32 bits, and `HOTIndirectPage.createFoldedNode` checks that bound again
   before allocating a replacement.
 - Node types: `SPAN_NODE` (id 0) and `MULTI_NODE` (id 1), in both `SINGLE_MASK` and `MULTI_MASK`
   layouts. Span and multi nodes share the canonical PEXT route; their distinction is fanout, not
   lookup format. The legal fanout domain and its enforcement are specified in §2.8.
 - There is no BiNode page type. `createBiNode` builds a 2-child `SINGLE_MASK` `SPAN_NODE` with partial
-  keys {0, 1} and mask bit `1L << (63 − bitInWindow)` (`hot/page/HOTIndirectPage.java:378-399`).
+  keys {0, 1} and mask bit `1L << (63 − bitInWindow)` (`hot/page/HOTIndirectPage.java#createBiNode`).
 - Structural height H is the maximum number of indirect pages on a root-to-leaf path:
   a leaf has H=0 and an indirect page has H=1+max(child H). Every stored `height`
   MUST equal this structural height, including after a subtree-local insertion, commit,
@@ -480,6 +530,25 @@ A boundary-child collision MUST NOT publish a new local root at or above the con
 child's leading discriminator. Unless a direct leaf can certainly accept the mutation
 without splitting, use the existing outer structural-frontier fallback before publication.
 Commit normalization may remove redundant valid levels; it cannot defer routing invariants.
+An incremental fold that assumes one compound level MUST decline before publication when
+the union of its discriminative bits needs multiple routing levels. This applies at every
+level of a full-parent capacity cascade; the complete structural frontier handles that
+geometry instead. A leaf overflow below a full root MUST preserve exact heights immediately,
+including when the overflow's parent also has no free child slot.
+
+Assembly shape audit (all production `assembleIndirect` calls and their primitive callers):
+
+| Consumer | Shape contract |
+|---|---|
+| `HOTBulkBuilder.BulkContext.buildIndirect`, `assembleGroup`, `assembleOverLevels` | Consume actual child/root heights; recursive assembly may return a nest. The counting allocator counts every level. |
+| `HOTIncrementalInsert.compressHalf`, `mergeBiNodeAtExistingDiscBit`, `addChildAtCombination` | Retain or reduce a valid source mask. A subset of a nameable mask stays nameable, so assembly remains flat. Split primitives derive the BiNode height from the actual halves. |
+| `compressRangeWithEntry`, `addEntryWithInsertInfo` | Branch insertion's `routeCanNameBranchBit` checks the source mask plus the new bit, including the boundary child and ancestors. Compressed halves use subsets of that checked union. |
+| `addEntry`, `foldIntoHalf`, `integrate` | `canIntegrateBiNodeCleanly` checks the mask-plus-bit union at each cascade level before a leaf overflow, branch split or strand discharge publishes. A subset used by a split half is also nameable. Root/intermediate materialization has one bit and cannot need a level split. |
+| `AbstractHOTIndexWriter.tryTwoLeafMigration` | Reuses the existing mask and child order, computes actual child heights, and propagates the replacement height up the spine. |
+| `assembleFrontierBlock`, `joinOrderedParts` | Accept nested output, consume its actual height, and follow routes to original part references rather than assuming direct child slots. |
+| `replaceSingleChildAndReencode`, `propagateStructuralSpliceAfterPublication` | Reuse nameable ancestor masks and compute heights from the actual replacement children; no new discriminative bit is introduced. |
+| `HOTIncrementalInsert.prepareCompatibleChild` / commit folding | Refuse an unnameable union before materialization; do not call multi-level assembly. |
+
 For a compatible compound-child fold, composed sparse partials MUST remain strictly ordered
 and unique; acceptance MUST preserve the original two-stage router for every key, including
 absent keys. Reject a fold whose combined sparse requirements alias or reorder slots.
@@ -540,9 +609,13 @@ four/eight 512-entry leaves and reach H=1 after commit; live height may be great
 metadata MUST already equal the live structure. Every key routes to its actual leaf before
 and after commit. Descending skewed
 50,000-key seeds 5 and 6 exercise deeper ancestors and fanout overflow; their regression bound
-is H<=3 after commit (live H=9), with the attainable H=2 remaining a known gap under issue #1452.
-All stored heights must equal independently walked child-reference heights. Check live and cold-reopened
-snapshots and historical revisions. These checks do not establish global minimality.
+is H<=3 after commit (live H=9), with the attainable H=2 remaining a known gap under issue #1457;
+it needs repartitioning across block boundaries, because the only remaining height-3 edge joins a
+fanout-32 parent to a fanout-32 child and a direct fold would need 63 children against the limit of 32.
+[FMT-306](../spec/FMT-disk-format.md#fmt-306--hot-stored-height-and-spine-continuity) owns the
+stored-height and spine-continuity contract these bounds depend on, including lifecycle coverage;
+the invariant validator checks heights as [I13](HOT_INVARIANTS_CATALOG.md#i13--stored-height-exact).
+These workload bounds do not establish global minimality.
 Bulk SMHP construction and rebuilding from leaf minima are separate follow-ups; minima alone
 are insufficient to establish routing equivalence for multi-entry leaves.
 
@@ -553,22 +626,22 @@ nodes of at most 32 children so that height is minimal. SirixDB uses related str
 primitives in three places, without promising that minimality for multi-entry leaves.
 **`HeightOptimalSplitter`, `PartialKeyMapping`, `NodeUpgradeManager` and `SiblingMerger` are not
 among them**: they have no production callers (only each other, tests, and a Javadoc mention in
-`bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/JsonCostModel.java:55`).
+`bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/JsonCostModel.java#HOT_EFFECTIVE_FANOUT`).
 `HeightOptimalSplitter.splitLeafPage` splits at the midpoint and every branch of
-`splitLeafPageOptimal` returns that BiNode (`hot/HeightOptimalSplitter.java:108-175`, `:220-240`,
-`:300-308`); `PartialKeyMapping` has a byte-layout mismatch between `getSuccessiveMaskForBit` and
-extraction (`hot/PartialKeyMapping.java:381` vs `:103`, `:213`); `SiblingMerger` concatenates partial
-keys of differently masked nodes without re-extraction (`hot/SiblingMerger.java:169-182`). Treat these
+`splitLeafPageOptimal` returns that BiNode (`hot/HeightOptimalSplitter.java#splitLeafPage`, `#splitLeafPageOptimal`, `#createSpanNodeSplit`,
+`#findOptimalSplitPoint`); `PartialKeyMapping` has a byte-layout mismatch between `getSuccessiveMaskForBit` and
+extraction (`hot/PartialKeyMapping.java#getSuccessiveMaskForBit` vs `#forSingleBit`, `#extractMask`); `SiblingMerger` concatenates partial
+keys of differently masked nodes without re-extraction (`hot/SiblingMerger.java#mergeSiblings` ("Collect all children from both nodes")). Treat these
 four classes as dead code; do not reimplement from them.
 
 The production criterion:
 
 1. **Leaf split = MSDB split.** A full leaf with the new key is split on the MSDB of the union: keys
    with that bit 0 go left, 1 go right, and the parent gains one BiNode on that bit
-   (`hot/HOTIncrementalInsert.java:125-198`, split bit `:167`; in-place variant
-   `hot/page/HOTLeafPage.java:3293-3442`). "Splitting on the MSDB rather than at the midpoint is what
-   makes this safe to repeat: the parent BiNode routes on one bit" (`hot/page/HOTLeafPage.java:3270-3333`).
-   If a half does not fit one leaf it is built by `HOTBulkBuilder` (`hot/HOTIncrementalInsert.java:283-305`).
+   (`hot/HOTIncrementalInsert.java#splitLeafPage` (split bit: "Split bit = the union's key-set MSDB"); in-place variant
+   `hot/page/HOTLeafPage.java#splitToWithInsert`). "Splitting on the MSDB rather than at the midpoint is what
+   makes this safe to repeat: the parent BiNode routes on one bit" (`hot/page/HOTLeafPage.java#splitToWithInsert`).
+   If a half does not fit one leaf it is built by `HOTBulkBuilder` (`hot/HOTIncrementalInsert.java#buildHalf`).
 2. **Integration = Binna's insertion cases** (§4.5.3): the new BiNode is added to the parent if the
    parent is not full and the bit is new, merged at an existing bit if it is already in `D`, placed
    as an intermediate node if the parent is higher, or the parent is split on its own MSB and the
@@ -577,7 +650,7 @@ The production criterion:
    nodes of ≤ 32 children and leaves of ≤ 512 entries and ≤ 64 KiB (§4.7).
 
 A tree built by bulk construction is not guaranteed to have the shape incremental insertion would
-produce (`docs/HOT_BULK_BUILD.md:36-59`); both must satisfy the invariants of §2.8.
+produce (`docs/HOT_BULK_BUILD.md#1-shape-canonicity--bulk-output-is-canonical-the-incremental-trie-is-not`); both must satisfy the invariants of §2.8.
 
 ### 2.8 Structural invariants
 
@@ -593,11 +666,11 @@ the writer's local guard `AbstractHOTIndexWriter.nodeStructurallyMalformed`.
 | I7 | partial keys are strictly ascending (unsigned) in child order | detector `firstPartialViolation`; writer guard |
 | I8 | children are ordered by ascending first key of their subtrees | detector `firstRangeViolation`; writer guard |
 | I11 | every indirect child's MSB index is greater than N's | detector `firstTrieViolation`; writer guard |
-| I12 | key ranges of consecutive children are disjoint; hence leaf visit order is lexicographic | detector `firstRangeViolation`; writer guard; relied on by `hot/reader/HOTRangeCursor.java:215-219` |
+| I12 | key ranges of consecutive children are disjoint; hence leaf visit order is lexicographic | detector `firstRangeViolation`; writer guard; relied on by `hot/reader/HOTRangeCursor.java#advanceToValid` ("I12 invariant") |
 | I5 | leaf constancy: every key K in child i's subtree satisfies `(p_i & ~dense(K)) == 0` for its partial key `p_i`, tombstones included | detector `firstConstancyViolation` and `findI5FailingKey` (not in the writer's local guard) |
-| leaf order | entries of a leaf are sorted by unsigned key order and unique | `hot/page/HOTLeafPage.java:2284-2291`; `put` rejects an existing key (`:1633-1652`) |
-| leaf bounds | ≤ 512 entries; suffix and value ≤ 65535 bytes | `hot/page/HOTLeafPage.java:165`, `:184`, `:2227-2234`, `:2266-2282` |
-| height | ≤ 64 levels | `hot/reader/HOTTrieReader.java:93`, `:1165-1167`; `hot/AbstractHOTIndexWriter.java:93`, `:890-892` |
+| leaf order | entries of a leaf are sorted by unsigned key order and unique | `hot/page/HOTLeafPage.java#insertAtSuffix`, `#insertAtSuffixRange`, `#insertAtSuffixSegmentRange`; `put` rejects an existing key (`#put`) |
+| leaf bounds | ≤ 512 entries; suffix and value ≤ 65535 bytes | `hot/page/HOTLeafPage.java#MAX_ENTRIES`, `#MAX_KEY_VALUE_LENGTH`, `#requireStorableLengths`, `#insertAtSuffix` |
+| height | ≤ 64 levels | `hot/reader/HOTTrieReader.java#MAX_TREE_HEIGHT`, `#pushPath`; `hot/AbstractHOTIndexWriter.java#MAX_PATH_DEPTH`, `#prepareLeafOfTree` ("HOT tree depth exceeds MAX_PATH_DEPTH") |
 
 One-child indirect pages are illegal in every layout and representation. SpanNodes have 2–16
 children and MultiNodes have 2–32 children; BiNodes have exactly two. A single subtree is represented
@@ -611,18 +684,20 @@ publication/preflight guards enforce the same I10 rule as `HOTInvariantValidator
 ## 3. Node and page formats
 
 `docs/DISK_FORMAT.md` specifies the file layout, the page envelope, the page kind ids and the index
-container pages; it contains no body layout for either HOT page kind. This section adds them.
+container pages and links to the normative leaf format. This section explains HOT representations
+and their implementation.
 
 ### 3.1 Common framing
 
 - The [page-envelope contract](DISK_FORMAT.md#2-pages) owns framing, the supported binary
   version, and rejection of unsupported versions and flags.
 - Kind ids: `HOT_LEAF_PAGE = 12`, `HOT_INDIRECT_PAGE = 13`; 14 is permanently reserved
-  (`page/PageKind.java:5804`, `:5989`, `:6800-6801`; `docs/DISK_FORMAT.md:185-188`).
+  (`page/PageKind.java#HOT_LEAF_PAGE`, `#HOT_INDIRECT_PAGE`, `#RESERVED_PAGE_KIND_ID_14`; `docs/DISK_FORMAT.md#2-pages`).
 - The serialized page then passes through the resource's byte-handler pipeline (compression,
-  optional encryption) as a whole (`io/filechannel/FileChannelWriter.java:990`, `:1013-1033`); there
-  is no compression inside a HOT body. The reader decompresses into a `DecompressionResult` that a
-  leaf may adopt without copying (§3.2.3).
+  optional encryption) as a whole (`io/filechannel/FileChannelWriter.java#bufferSerializedPage` ("pipeline.compress(byteBufferBytes.getDestination())")).
+  The [leaf format contract](DISK_FORMAT.md#hot-leaves-kind-12-v0) defines the
+  directory width and the packed body modes selected by the envelope. The byte-handler reader passes a
+  `DecompressionResult` that a leaf may adopt without copying (§3.2.3).
 
 ### 3.2 HOTLeafPage
 
@@ -630,19 +705,18 @@ container pages; it contains no body layout for either HOT page kind. This secti
 
 | Constant | Value | Meaning | Cite |
 |---|---|---|---|
-| `DEFAULT_SIZE` | 65 536 | off-heap frame of a mutable leaf | `hot/page/HOTLeafPage.java:116` |
-| `MAX_ENTRIES` | 512 | entry limit | `:165` |
-| `PEXT_MAX_ENTRIES` | 32 | in-leaf PEXT/SIMD search used for 2..32 entries | `:168`, `:619` |
-| `MAX_KEY_VALUE_LENGTH` | 0xFFFF | suffix and value length limit (u16 fields) | `:184`, `:2227-2234` |
-| `FLAG_OVERFLOW_PAGE_REFS` | 0x01 | envelope flag: side-reference map present | `:124` |
-| min free space before split | 128 bytes | `needsSplit()` is true below 128 free bytes or at 512 entries | `:2324-2333` |
+| `DEFAULT_SIZE` | 65 536 | off-heap frame of a mutable leaf | `hot/page/HOTLeafPage.java#DEFAULT_SIZE` |
+| `MAX_ENTRIES` | 512 | entry limit | `#MAX_ENTRIES` |
+| `PEXT_MAX_ENTRIES` | 32 | in-leaf PEXT/SIMD search used for 2..32 entries | `#PEXT_MAX_ENTRIES`, `#buildPextIndex` |
+| `MAX_KEY_VALUE_LENGTH` | 0xFFFF | suffix and value length limit (u16 fields) | `#MAX_KEY_VALUE_LENGTH`, `#requireStorableLengths` |
+| `FLAG_OVERFLOW_PAGE_REFS` | 0x01 | envelope flag: side-reference map present | `#FLAG_OVERFLOW_PAGE_REFS` |
+| min free space before split | 128 bytes | `needsSplit()` is true below 128 free bytes or at 512 entries | `#needsSplit` |
 | side-map key | validated by `HOTLeafPage.overflowPageRefKey` | projection owner slot or posting owner token, plus sub-id; posting layout in [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks) | `HOTLeafPage.overflowPageRefKey` |
-| `MAX_HOT_LEAF_SIDE_REFERENCES` | 512 × 65 536 | format ceiling of the side map | `page/PageKind.java:6460-6461` |
 
 #### 3.2.2 In-memory layout
 
 ```
-ordinary leaf slotMemory (64 KiB off-heap frame, or an exact-size slice of a decompression buffer)
+ordinary leaf slotMemory (native storage; decoded-read ownership is specified below)
 +--------------------------------------------------------------------------------+
 | entry | entry | dead bytes | entry | ... | entry |            free              |
 +--------------------------------------------------------------------------------+
@@ -654,15 +728,16 @@ slotOffsets[0..entryCount)  ascending KEY order; heap positions are NOT monotone
 dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 ```
 
-- Ordinary leaf fields: `recordPageKey`, `revision`, `indexType` (final); `slotMemory`, `slotOffsets[512]`,
-  `entryCount`, `usedSlotMemorySize` (`hot/page/HOTLeafPage.java:246-257`, `:500`, `:515`).
-  Compact raw images follow the [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
+- Ordinary leaf fields: `recordPageKey`, `revision`, `indexType` (final); `slotMemory`,
+  `char[] slotOffsets` (512 entries for ordinary leaves), `entryCount`, `usedSlotMemorySize` (`hot/page/HOTLeafPage.java#recordPageKey` through `#usedSlotMemorySize`).
+  Packed read images retain the wire directory in `HOTLeafBody` instead of a separate offset array.
+  Compact images follow the [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 - Entries are appended at `usedSlotMemorySize`; order is carried only by `slotOffsets`, which an
-  insert shifts with `System.arraycopy` (`:2284-2291`).
-- **Prefix compression**: the first insert sets `commonPrefix` to the whole key (`:2056-2061`); a key
-  with a shorter common prefix rewrites every entry (`handlePrefixForInsert`, `:2063-2070`;
-  `rebuildForShorterPrefix`, `:2125-2220`); after a split or truncation the prefix grows back to
-  LCP(first, last) (`recomputePrefix`, `:3624-3704`).
+  insert shifts with `System.arraycopy` (`#insertAtSuffix`).
+- **Prefix compression**: the first insert sets `commonPrefix` to the whole key (`#handlePrefixForInsert`); a key
+  with a shorter common prefix rewrites every entry (`handlePrefixForInsert`;
+  `rebuildForShorterPrefix`); after a split or truncation the prefix grows back to
+  LCP(first, last) (`recomputePrefix`).
 - **A prefix shrink consumes space and can be refused.** Shortening the prefix by `e` bytes grows
   every resident entry by `e`, so the rebuilt image is `liveBytes + entryCount × e`; with a few dozen
   large values a handful of reclaimed bytes per entry exceeds the frame although the pending entry is
@@ -672,69 +747,60 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
   (both buffers are 64 KiB, so this second bound bites only for a frame a caller sized past
   `DEFAULT_SIZE`, which is then refused like any other overflow and never grown into),
   `entryCount < 512` and every rebuilt suffix is `≤ 0xFFFF`; otherwise the insert returns its "does
-  not fit" result with the leaf unchanged (`:2132-2174`) and the caller takes its ordinary leaf-full
-  path: a split (`mergeIntoLeaf`, `hot/AbstractHOTIndexWriter.java:3972-3999`), a skipped
-  consolidation merge (`hot/HOTIncrementalInsert.java:1046-1058`) or a multi-page half (`:283-305`;
-  `hot/HOTBulkBuilder.java:339-360`). Only live bytes count, because the rebuild repacks the heap.
+  not fit" result with the leaf unchanged (`#rebuildForShorterPrefix`) and the caller takes its ordinary leaf-full
+  path: a split (`mergeIntoLeaf`, `hot/AbstractHOTIndexWriter.java#splitLeafAndDischargeOverflow`), a skipped
+  consolidation merge (`hot/HOTIncrementalInsert.java#consolidateNodeLeaves`) or a multi-page half (`#buildHalf`;
+  `hot/HOTBulkBuilder.java#tryBuildLeaf`). Only live bytes count, because the rebuild repacks the heap.
   Bytes and offsets are staged in thread-local scratch and published after every entry was validated
   and copied, so no failure leaves relocated offsets over un-relocated bytes
-  (`hot/page/HOTLeafPage.java:2176-2219`). Consequently an entry that is refused never leaves a shortened
+  (`hot/page/HOTLeafPage.java#rebuildForShorterPrefix`). Consequently an entry that is refused never leaves a shortened
   prefix behind.
 - **Updates**: a smaller or equal value is overwritten in place; a larger one is appended and the
   offset repointed; dead bytes are reclaimed only by `compact()` when an append does not fit
-  (`:2450-2507`, `:2760-2791`).
+  (`#updateValue`, `#updateValueRange`, `#compact`).
 - **Ordinary in-leaf search**: common-prefix check, then for 2..32 entries a lazily built PEXT index
-  over the leaf's own discriminative bits (spanning < 8 bytes, ≤ 32 bits) searched with `ByteLaneSearch.equal`
-  for byte keys with at most eight entries, otherwise SIMD equality, and
-  verified against the full suffix, otherwise binary search over suffixes; result is the index or
-  `−(insertionPoint + 1)` (`:619-686`, `:833`, `:844-928`, `:1037-1046`).
+  over the leaf's own discriminative bits (spanning < 8 bytes, ≤ 32 bits). `ByteLaneSearch.equal`
+  handles byte keys with at most eight entries; other partial-key searches use 256-bit SIMD equality
+  when the runtime's preferred vector width is at least 256 bits, or scalar equality on narrower
+  runtimes. Candidates are verified against the full suffix, with binary search over suffixes as
+  the fallback; the result is the index or
+  `−(insertionPoint + 1)` (`#findEntry`, `#buildPextIndex`, `#pextSearch`, `#simdEqualitySearchBytes`, `#binarySearchSuffix`).
 - **Side-reference map**: `PageReference`s to overflow pages owned by entries (used by projection
   segments and referenced CAS/VALIDTIME posting chunks), with a lifecycle ACTIVE → RETIRED → RELEASING → RELEASED
-  (`:294-299`, `:347-445`, `:4331-4342`).
-- **Versioning state**: `completePageRef` (the source image a copy was made from, `:450-454`) and
-  `completeDump` (this page holds every entry of its key range, `:456-460`).
+  (`#SIDE_REFERENCES_ACTIVE`, `#SideReferenceMap`, `#retireAndReleaseSideReferences`).
+- **Versioning state**: `completePageRef` (the source image a copy was made from, `#completePageRef`) and
+  `completeDump` (this page holds every entry of its key range, `#completeDump`).
 - **β-constancy metadata** `ancestorOwnedBits[]`/`ancestorOwnedValues[]`: sorted absolute bit
   positions that ancestors route on and the constant value every key in this leaf has there
-  (`:462-477`); propagated on copy and split and checked by `mergeWithNodeRefsStrict` (`:2844-2860`).
+  (`#ancestorOwnedBits`); propagated on copy and split and checked by `mergeWithNodeRefsStrict`.
 - **Tombstones**: posting indexes store `[0xFE]`; opaque-slot indexes store a zero-length value
-  (`:2655-2679`). `delete`/`deleteAt` never remove a key; they overwrite its value with the
-  tombstone so a newer fragment shadows older ones (`:2681-2730`).
+  (`#TOMBSTONE_VALUE`, `#OPAQUE_TOMBSTONE_VALUE`). `delete`/`deleteAt` never remove a key; they overwrite its value with the
+  tombstone so a newer fragment shadows older ones (`#delete`, `#deleteAt`).
 
 #### 3.2.3 Serialized layout (`PageKind.HOT_LEAF_PAGE`)
 
-Writer `page/PageKind.java:5904-5984`; reader `:5806-5899`.
-Body fields below follow the shared envelope and any extension block.
-
-| # | Width | Field | Notes |
-|---|---|---|---|
-| 1 | u8 | kind = 12 | |
-| 2 | u8 | binaryVersion | see the [page-envelope contract](DISK_FORMAT.md#2-pages) |
-| 3 | u8 | flags | kind-specific bits and optional block: see the [page-envelope contract](DISK_FORMAT.md#2-pages) |
-| 4 | varlong | recordPageKey | logical key (§1.2) |
-| 5 | i32 LE | revision | revision that wrote this physical image |
-| 6 | u8 | index type id | stable ids defined by `IndexType`, pinned by `GoldenFormatTest.indexTypeIdsArePinned` |
-| 7 | u16 LE | commonPrefixLen | |
-| 8 | bytes | commonPrefix | |
-| 9 | i32 LE | `entryCount \| (completeDump ? 0x80000000 : 0)` | in a sparse image: the dirty-entry count (`:5941-5944`, `:5962-5964`) |
-| 10 | i32 LE | usedSlotMemorySize | full image: sum of live slot sizes, excluding retired bytes; sparse image: size of the packed dirty entries |
-| 11 | count × i32 LE | slotOffsets | full: original offsets when already dense, otherwise offsets into live entries packed in key order; sparse: offsets into the packed dirty entries |
-| 12 | usedSlotMemorySize bytes | heap | full: only live entries, bulk-copied if already dense, otherwise concatenated in key order; sparse: the dirty entries concatenated |
-| 13 | if flag bit 0: varlong count, then count × (i64 compositeKey, i64 diskKey) | side map | composite keys signed-ascending; **every image carries the complete map**; an unresolved (−1) disk key throws (`:6725-6763`, `:5910-5917`) |
+The authoritative wire layout and validation rules are
+[FMT-210, FMT-211, FMT-212 and FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes);
+writer selection is
+[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance): the 1.0 writer
+emits every leaf in mode zero.
+`PageKind.serializeHOTLeaf` and `PageKind.deserializeHOTLeaf` implement that contract.
 
 - Full-image packing changes only the serialized offsets and payload; the source leaf's offsets,
   dirty state and native ownership remain unchanged (`PageKind.HOT_LEAF_PAGE.serializePage`).
-- **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && hasDirty()`
-  (`page/PageKind.java:5907-5908`). A sparse image holds only the entries changed since the page was
+- **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && getDirtyEntryCount() > 0`
+  (`PageKind.serializeHOTLeaf`). A sparse image holds only the entries changed since the page was
   copied from its previous image. Fresh pages from splits and structural rewrites are full images
-  with `completeDump = true` (`hot/AbstractHOTIndexWriter.java:6871-6875`; `hot/page/HOTLeafPage.java:3010-3018`).
-- `PageKind.deserializeHOTLeaf` rejects entry counts above 512 and packed byte counts outside
-  `[0, 65536]`. Ordinary decoding reserves the full writable offset directory; compact raw decoding
-  follows the [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
-- **Zero-copy ordinary decoding**: if the input is a `MemorySegmentBytesIn` with a
-  `DecompressionResult`, `slotMemory` becomes a slice of the decompressed buffer and ownership of
-  that buffer transfers to the page;
-  otherwise a 64 KiB frame is allocated and the heap copied (`:5838-5871`). The first mutation of a
-  zero-copy leaf promotes it into a fresh frame (`hot/page/HOTLeafPage.java:2379-2441`).
+  with `completeDump = true` (`hot/AbstractHOTIndexWriter.java#registerFreshPage` ("freshLeaf.setCompleteDump(true)"); `hot/page/HOTLeafPage.java#copyAsFreshPage`).
+- Mode-zero materialization reads the u16 directory directly into a `char[]` with writable
+  capacity. Packed materialization retains a `HOTLeafBody` with its wire directory, metadata and
+  slots. Compact decoding follows the
+  [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
+- Ordinary decoding may transfer ownership of a `DecompressionResult` without copying. Parsing uses
+  its bounded `segment()`; the page records `backingBuffer()` for stamp binding and retains the
+  releaser for the whole allocation. Without that handoff, mode-zero decoding allocates a writable
+  frame and packed decoding requests storage for the packed body. Mutable copies restore ordinary
+  slots with independently owned values (§3.4); a mode-zero slice promotes on first mutation.
 - There is no checksum in the body; see §3.6 for what is and is not hashed.
 
 ### 3.3 HOTIndirectPage
@@ -744,13 +810,13 @@ Body fields below follow the shared envelope and any extension block.
 `pageKey`, `revision`, `nodeType` (final); exact structural `height` (writer-owned mutation only),
 transient `normalizationPending`, `layoutType`, `numChildren`, the mask fields of
 §2.6.1, `mostSignificantBitIndex`, `int[] partialKeys`, `SparsePartialKeys`, `PageReference[]
-childReferences` (`hot/page/HOTIndirectPage.java:210-239`). A per-child first-key memo
+childReferences` (`hot/page/HOTIndirectPage.java#pageKey` through `#childReferences`). A per-child first-key memo
 (`childFirstKeyCache`, 32 entries, lazily created, never serialized) is used only by readers without
-an intent log and is cleared by every `setChildReference` (`:849-898`).
+an intent log and is cleared by every `setChildReference` (`#childFirstKeyCache`, `#setChildReference`).
 
 #### 3.3.2 Serialized layout (`PageKind.HOT_INDIRECT_PAGE`)
 
-Writer `page/PageKind.java:6099-6158`; reader `:5991-6096`.
+Writer `page/PageKind.java#HOT_INDIRECT_PAGE` (`serializePage`); reader `#HOT_INDIRECT_PAGE` (`deserializePage`).
 Body fields below follow the shared envelope and any extension block.
 
 | # | Width | Field |
@@ -764,35 +830,39 @@ Body fields below follow the shared envelope and any extension block.
 | 7 | u8 | nodeType id |
 | 8 | u8 | layoutType id |
 | 9 | i32 LE | numChildren |
-| 10a | SINGLE_MASK: u16 LE `initialBytePos`, u64 LE `bitMask`, i16 LE `mostSignificantBitIndex` | the i16 is written but **ignored** on read; the factory recomputes it (`:6124-6126`, `:6034-6036`, `:6090-6092`) |
-| 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 positions, ⌈n/8⌉ × u64 LE masks | (`:6117-6121`, `:6019-6027`) |
-| 11 | numChildren × {u8 \| u16 LE \| i32 LE} | partial keys, width per §2.6.3 (`hot/page/HOTIndirectPage.java:1105-1135`; `page/PageKind.java:6044-6058`) |
-| 12 | numChildren × (i64 childDiskKey, u8 fragmentCount, fragmentCount × (i32 revision, i64 key)) | child references with their fragment chains; a null child is written as key −1, count 0; `fragmentCount > 255` throws (`:6135-6156`, `:6062-6077`) |
+| 10a | SINGLE_MASK: u16 LE `initialBytePos`, u64 LE `bitMask`, i16 LE `mostSignificantBitIndex` | the i16 is written but **ignored** on read; the factory recomputes it (`#HOT_INDIRECT_PAGE`: `serializePage` "SingleMask: write initialBytePos + bitMask"; `deserializePage` "SingleMask: read initialBytePos + bitMask" and the `createSpanNode` / `createMultiNode` calls) |
+| 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 positions, ⌈n/8⌉ × u64 LE masks | (`#HOT_INDIRECT_PAGE`: `serializePage` "MultiMask: write extraction positions and masks"; `deserializePage` "MultiMask: read extraction positions and masks") |
+| 11 | numChildren × {u8 \| u16 LE \| i32 LE} | partial keys, width per §2.6.3 (`hot/page/HOTIndirectPage.java#writePartialKeys`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Read partial keys")) |
+| 12 | numChildren × (i64 childDiskKey, u8 fragmentCount, fragmentCount × (i32 revision, i64 key)) | child references with their fragment chains; a null child is written as key −1, count 0; `fragmentCount > 255` throws (`#HOT_INDIRECT_PAGE`: `serializePage` "Write child references"; `deserializePage` "Read child references with embedded pageFragments") |
 
 - The field order of a child reference (`key, count, fragments`) differs from the generic
-  reference encoding (`count, fragments, key, hash`) (`page/SerializationType.java:65-80`, `:209-222`).
+  reference encoding (`count, fragments, key, hash`) (`page/SerializationType.java#DATA` (`serializeBitmapReferencesPage`), `#writePageFragments`, `#readPageFragments`).
 - **Child references carry no hash** (§3.6).
 - Child-count validation and its error cases follow §2.8.
 
 #### 3.3.3 Copy-on-write helpers
 
 The copy constructor deep-copies masks and partial keys and creates a new `PageReference` per child
-that keeps the child's disk key and fragments (`hot/page/HOTIndirectPage.java:437-468`);
+that keeps the child's disk key and fragments (`hot/page/HOTIndirectPage.java#HOTIndirectPage(long, int, HOTIndirectPage)`);
 `copyWithNewPageKey`, `withUpdatedChild` and `copyWithUpdatedChild` are the other forms
-(`:475-479`, `:1272-1323`). `commit` recurses only into children whose log key is set, i.e. children
-staged in the intent log (`:1514-1521`).
+(`#copyWithNewPageKey`, `#withUpdatedChild`, `#copyWithUpdatedChild`). `commit` recurses only into children whose log key is set, i.e. children
+staged in the intent log (`#commit`).
 
 ### 3.4 Leaf copies
 
 | Method | Page key | Revision | `completePageRef` | `completeDump` | Dirty bits | Cite |
 |---|---|---|---|---|---|---|
-| `copy()` | same | same | `this` | unchanged | cleared | `hot/page/HOTLeafPage.java:2974-2976`, `:3020-3085` |
-| `copyForRevision(rev)` | same | `rev` (≥ source) | `this` | false | cleared | `:2990-3001` |
-| `copyAsFreshPage(key, rev)` | new | new | null | **true** | cleared | `:3010-3018` |
+| `copy()` | same | same | `this` | unchanged | cleared | `hot/page/HOTLeafPage.java#copy`, `#copyInternal` |
+| `copyForRevision(rev)` | same | `rev` (≥ source) | `this` | false | cleared | `#copyForRevision` |
+| `copyAsFreshPage(key, rev)` | new | new | null | **true** | cleared | `#copyAsFreshPage` |
 
-All copies allocate a new 64 KiB frame and copy `[0, usedSlotMemorySize)` including dead bytes;
-side references are deep-copied except references whose page write is still pending, which are
-shared (`:3023-3068`).
+`copyForRead()` preserves the page key, revision and completeness boundary without a CoW
+dependency. It and the writable copies above allocate a 64 KiB frame: ordinary sources copy
+`[0, usedSlotMemorySize)` including dead bytes, while packed sources expand into independent ordinary
+slots, so the leaf page cache only ever holds mode-zero leaves (FMT-210). Cache charges follow
+the [retained-allocation rule](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
+All copies deep-copy side references except those whose page write is still pending, which remain
+shared (`HOTLeafPage.copyInternal`).
 
 ### 3.5 Versioned leaf chains
 
@@ -800,18 +870,18 @@ shared (`:3023-3068`).
 
 For a HOT leaf, `reference.getKey()` is the disk key of the newest physical image and
 `getPageFragments()` lists older images newest-first; reconstructing a leaf reads the window of
-`1 + fragments.size()` images (`trx/NodeStorageEngineReader.java:3978-3979`, `:4004-4038`). On disk a
+`1 + fragments.size()` images (`trx/NodeStorageEngineReader.java#loadHOTPageFragments`, `#loadHOTLeafPageWithVersioning`). On disk a
 fragment is `(i32 revision, i64 key)`; database and resource ids are patched in after reading
-(`page/SerializationType.java:194-207`; `page/PageKind.java:6059-6061`). Each chain image's header
+(`page/SerializationType.java#readPageFragments`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Database/resource ids on PageFragmentKeyImpl are placeholders")). Each chain image's header
 revision must equal its fragment key's revision, otherwise `SirixIOException`
-(`trx/NodeStorageEngineReader.java:4168-4172`).
+(`trx/NodeStorageEngineReader.java#loadChainFragmentsGuarded` ("HOT fragment revision mismatch")).
 
 #### 3.5.2 Reading: `combineHOTLeafPages`
 
-- FULL: only the newest image is read and used (`trx/NodeStorageEngineReader.java:3774-3777`;
-  `set/VersioningType.java:1176`).
-- DIFFERENTIAL, INCREMENTAL, SLIDING_SNAPSHOT use one merge (`set/VersioningType.java:1184`,
-  `:1314-1408`):
+- FULL: only the newest image is read and used (`trx/NodeStorageEngineReader.java#loadHOTLeafPageWithVersioning`;
+  `set/VersioningType.java#combineHOTLeafPages`).
+- DIFFERENTIAL, INCREMENTAL, SLIDING_SNAPSHOT use one merge (`set/VersioningType.java#combineHOTLeafPages`,
+  `#mergeHOTFragmentsByKey`):
   1. one image → return it;
   2. newest image has `completeDump` → return it;
   3. `result = newest.copy()`, clear `completePageRef` and dirty bits;
@@ -823,11 +893,11 @@ revision must equal its fragment key's revision, otherwise `SirixIOException`
   5. **stop after an image with `completeDump`**: "A complete dump is a replacement snapshot, not
      another delta … entries moved to the right-hand leaf are absent from this page but still exist
      in older fragments for its former range. Continuing past this boundary would … make them visible
-     again" (`:1385-1395`);
+     again" (`#mergeHOTFragmentsByKey`);
   6. recompute the common prefix.
 
 Because a key is inserted only when absent, no posting sets are OR-merged across images: the newest
-image of a key wins (`:1365-1379`).
+image of a key wins (`#mergeHOTFragmentsByKey`, "Newer fragment owns this key").
 
 ```
 reference ──► image r7 (sparse: k2', k9 tombstone)
@@ -841,12 +911,12 @@ combined(r7) = { k1, k2', k5', k9 = tombstone }
 #### 3.5.3 Writing: `combineHOTLeafPagesForModification`
 
 Called by `AbstractHOTIndexWriter.cowHOTLeafForModificationUnpoisoned`
-(`hot/AbstractHOTIndexWriter.java:1591-1626`); implementation `set/VersioningType.java:1465-1531`.
+(`hot/AbstractHOTIndexWriter.java#cowHOTLeafForModificationUnpoisoned`); implementation `set/VersioningType.java#combineHOTLeafPagesForModification`.
 
 1. Load the window before the bump when a sliding-snapshot rotation or a differential chain needs it
-   (`:1478-1483`).
+   (`#combineHOTLeafPagesForModification`, "final boolean slidingRotation").
 2. `bumpHOTPageFragmentChain(reference, priorRevision, currentRevision, revsToRestore, …)`
-   (`:1496-1498`, `:1592-1677`):
+   (`#combineHOTLeafPagesForModification`, "final boolean forceFullEmit = bumpHOTPageFragmentChain"; `#bumpHOTPageFragmentChain`):
 
    | Versioning | Chain after the bump | Forces a full image |
    |---|---|---|
@@ -856,16 +926,16 @@ Called by `AbstractHOTIndexWriter.cowHOTLeafForModificationUnpoisoned`
    | SLIDING_SNAPSHOT | `[prior] + existing`, truncated to `max(0, revsToRestore − 1)` | never |
    | INCREMENTAL | `[prior] + existing`, capped; cleared when `existing.size() + 1 > cap` | when the chain is cleared |
 
-3. `modified = source.copyForRevision(currentRevision)` (`:1500`).
-4. Mark entries dirty so the sparse image is sufficient for later reads (`:1501-1506`):
+3. `modified = source.copyForRevision(currentRevision)` (`#combineHOTLeafPagesForModification`, "modifiedLeaf = hotLeaf.copyForRevision(currentRevision)").
+4. Mark entries dirty so the sparse image is sufficient for later reads (`#combineHOTLeafPagesForModification`, "if (this == FULL || forceFullEmit)"):
    - FULL or forced → all entries;
    - SLIDING_SNAPSHOT rotation → `carryForwardAgingHOTEntries`: entries of the image about to leave
      the window that are not tombstones and absent from every newer image in the window; the
-     *current combined* value is re-emitted, so a delete is not resurrected (`:1717-1778`);
+     *current combined* value is re-emitted, so a delete is not resurrected (`#carryForwardAgingHOTEntries`);
    - DIFFERENTIAL delta → `carryForwardDifferentialDelta`: every key of the prior cumulative delta,
-     tombstones included (`:1795-1804`).
+     tombstones included (`#carryForwardDifferentialDelta`).
 5. On failure the original fragment list is restored and the copy retired; window images are released
-   in `finally` (`:1509-1531`).
+   in `finally` (`#combineHOTLeafPagesForModification`, "releaseHOTLeafFragments(windowFragments, hotLeaf)").
 
 The serialized result is sparse unless FULL, no `completePageRef`, or no dirty entry (§3.2.3).
 
@@ -873,13 +943,14 @@ The serialized result is sparse unless FULL, no `completePageRef`, or no dirty e
 
 Additional HOT details owned by this specification, beyond the scope of `docs/DISK_FORMAT.md`:
 
-1. No body layout for `HOT_LEAF_PAGE` or `HOT_INDIRECT_PAGE` (§3.2.3, §3.3.2).
-2. The side-map framing: the leading varlong count and signed-ascending composite keys
-   (`page/PageKind.java:6732-6745`); the document shows only the pair mapping (`docs/DISK_FORMAT.md:456-459`).
+1. The indirect-page body layout (§3.3.2); the leaf wire contract is owned by
+   [FMT-210 through FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+2. The side-map's in-memory representation and ownership (§3.2.2); its wire framing is owned by
+   [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-directory-and-slot-framing).
 3. Sparse leaf images, the `completeDump` bit and HOT fragment chains (§3.5).
 4. The logical page key in HOT headers vs. the disk key in references (§1.2).
-5. `NamePage` also serializes the HOT allocator map (`page/PageKind.java:5333`, `:5382`); the document
-   lists only CAS, Path, Projection and ValidTime pages (`docs/DISK_FORMAT.md:201-206`).
+5. `NamePage` also serializes the HOT allocator map (`page/PageKind.java#NAMEPAGE` (`maxHotPageKeys` in `deserializePage` and `serializePage`)); the document
+   lists the CAS, Path, Projection, ValidTime, TemporalAggregate and ChangeLog index pages but not `NamePage` (`docs/DISK_FORMAT.md#2-pages`).
 6. **HOT references are not a complete Merkle chain.** Indirect child references, side-map
    references, and older fragment keys persist offsets without hashes (`PageKind.HOT_INDIRECT_PAGE`,
    `PageKind.HOT_LEAF_PAGE`, `NodeStorageEngineReader`). Only a hash-bearing head reference enables
@@ -895,46 +966,47 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
 
 ### 4.1 Loading a page
 
-`HOTTrieReader.loadPage(ref)` (`hot/reader/HOTTrieReader.java:1224-1282`):
+`HOTTrieReader.loadPage(ref)` (`hot/reader/HOTTrieReader.java#loadPage`):
 
 1. In guarded mode take the guarded route (§4.9.4).
 2. If `ref.getPage()` is set and not closed, use it (the swizzle).
 3. If `ref.getKey() < 0 && ref.getLogKey() < 0`, the child does not exist → null.
 4. Otherwise `storageEngineReader.loadHOTPage(ref)` and swizzle the result onto `ref`.
-5. An indirect page is returned as is ("eviction only de-swizzles it, never closes it", `:1251-1252`).
+5. An indirect page is returned as is ("eviction only de-swizzles it, never closes it", `#loadPage`).
 6. For a leaf, snapshot the stamp binding and stamp (§4.9.3); if either is odd, drop the swizzle,
    switch to guarded mode and load guarded.
 7. Record the current leaf and give the clock sweeper a second-chance hint.
 
-`NodeStorageEngineReader.loadHOTPage(ref, retainLeafGuard)` (`trx/NodeStorageEngineReader.java:4364-4436`):
+`NodeStorageEngineReader.loadHOTPage(ref, retainLeafGuard)` (`trx/NodeStorageEngineReader.java#loadHOTPage(PageReference, boolean)`):
 
 1. **Intent log** (write transactions): the container's modified page, else its complete page.
 2. **Swizzled page**: a live leaf (guarded if requested) or an indirect page.
 3. Non-existent reference → null.
 4. **Global HOT leaf cache**, keyed by a canonical `PageReference(key, databaseId, resourceId)`:
    `getAndGuard`, swizzle onto the caller's reference, release the guard unless the caller keeps it
-   (`:4410-4417`, `:3902-3921`).
+   (`#handoffCachedHOTLeaf`).
 5. **Raw head or disk**: read-only transactions on non-shared backends first try a guarded raw head
    and take `copyForRead()`, preserving its completeness boundary without a CoW dependency on the
    cached source. Otherwise use `pageReader.read(reference, resourceConfig)`. An indirect page is
    swizzled and returned without any cache. A leaf goes through `loadHOTLeafPageWithVersioning`:
    FULL adopts the image; otherwise the chain is loaded (§4.1.1) and combined (§3.5.2);
-   the result is adopted into the leaf
-   cache with `getOrLoadAndGuard`, and a losing duplicate is retired (`:3768-3894`).
+   a packed result is first expanded into ordinary slots (`expandForCache`, FMT-210) and then
+   adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired
+   (`#loadHOTLeafPageWithVersioning`, `#expandForCache`, `#adoptCompleteHOTLeaf`).
 6. `SirixIOException` → null, which `HOTTrieReader` turns into
-   `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java:544-546`, `:860-862`).
+   `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#getFirstKeyOfChild`).
 
 HOT cache sizing, residency and requested-slot admission are owned by
 [Projection read performance](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 
 #### 4.1.1 Fragment-chain batching
 
-`loadChainFragmentsGuarded` (`trx/NodeStorageEngineReader.java:4093-4174`) reads a chain in two
+`loadChainFragmentsGuarded` (`trx/NodeStorageEngineReader.java#loadChainFragmentsGuarded`) reads a chain in two
 passes: a guarded probe of the fragment cache for every key, then **one**
 `Reader.readHOTLeafFragments(PageReference[], ResourceConfiguration)` for all misses, hinted to the
 backend before the first read. Element 0 is the caller-owned newest image, possibly a private copy
 of a cached raw head; the chain loader does not adopt it into the fragment cache. A backend that
-answers the batch form with null gets scalar reads (`readDurableBatch`, `:3291-3312`). This is tier B
+answers the batch form with null gets scalar reads (`trx/NodeStorageEngineReader.java#readDurableBatch`). This is tier B
 of the batched-reads change measured in
 [SEGMENT_PROJECTION_INDEXES.md §8.3 and §9.4](SEGMENT_PROJECTION_INDEXES.md).
 
@@ -945,11 +1017,11 @@ frames or leave guards nobody releases:
   call before the failure propagates, subject to the ownership contract in
   [`Reader.returnsSharedPages()`](../bundles/sirix-core/src/main/java/io/sirix/io/Reader.java).
   `FileChannelReader` and `MMFileReader` do the same in their coalesced overrides
-  (`io/filechannel/FileChannelReader.java:643-646`; `io/memorymapped/MMFileReader.java:204-219`).
+  (`io/filechannel/FileChannelReader.java#read(PageReference[], ResourceConfiguration)`; `io/memorymapped/MMFileReader.java#read(PageReference[], ResourceConfiguration)`).
 - **In the chain loader.** A `loadChainFragmentsGuarded` that throws part way releases exactly the
   guards this call acquired (elements ≥ 1): "a permanently guarded entry can never be evicted,
   pinning its off-heap slot for the JVM's lifetime"
-  (`trx/NodeStorageEngineReader.java:4016-4032`).
+  (`trx/NodeStorageEngineReader.java#loadHOTPageFragments` ("guarded entry can never be evicted")).
 
 Both were added by PR #1214.
 
@@ -962,7 +1034,7 @@ The ordinary leaf lookup below remains the path for posting indexes and complete
 
 #### 4.2.1 Trie level: descent
 
-`navigateToLeafUnchecked(rootRef, key, keyLen)` (`hot/reader/HOTTrieReader.java:854-907`):
+`navigateToLeafUnchecked(rootRef, key, keyLen)` (`hot/reader/HOTTrieReader.java#navigateToLeafUnchecked`):
 
 ```
 depth = 0; ref = rootRef
@@ -980,11 +1052,11 @@ loop:
 `get(rootRef, key)` wraps this in the optimistic retry loop: descend, `leaf.findEntry(key)`, take the
 value slice, validate the leaf stamp; on failure re-descend, at most `MAX_STAMP_RETRIES = 64` times,
 then `IllegalStateException(... "sustained allocator thrashing")`
-(`hot/reader/HOTTrieReader.java:232-244`, `:298-331`, `:533-536`). A `RuntimeException` thrown while the stamp
-still validates is rethrown as corruption, not retried (`:319-322`). The returned slice views
-unpinned memory: the caller must validate again after reading it or copy it (`:287-292`).
+(`hot/reader/HOTTrieReader.java#MAX_STAMP_RETRIES`, `#get`, `#stampRetriesExhausted`). A `RuntimeException` thrown while the stamp
+still validates is rethrown as corruption, not retried (`hot/reader/HOTTrieReader.java#get`, the `catch (RuntimeException e)` branch). The returned slice views
+unpinned memory: the caller must validate again after reading it or copy it (`hot/reader/HOTTrieReader.java#get`, its javadoc).
 
-**Complexity**: O(h) page loads with h ≤ 64 (typically 3-5 levels per the comment at `:1220`); per
+**Complexity**: O(h) page loads with h ≤ 64 (typically 3-5 levels per the comment on `hot/reader/HOTTrieReader.java#loadPage`); per
 indirect node one PEXT and one machine-word or ≤ 256-bit SIMD compare; per ordinary leaf O(1)
 machine-word or SIMD compares for ≤ 32 entries, otherwise O(log 512) suffix comparisons; at most 64 retries.
 
@@ -992,42 +1064,42 @@ machine-word or SIMD compares for ≤ 32 entries, otherwise O(log 512) suffix co
 
 `HOTIndexReader.get(key, mode)` and `HOTLongIndexReader.get(long, mode)` accept only
 `SearchMode.EQUAL`; any other mode throws `IllegalArgumentException("… use the range cursors")`
-because the lookup-cache key does not include the mode (`hot/AbstractHOTIndexReader.java:256-270`).
+because the lookup-cache key does not include the mode (`hot/AbstractHOTIndexReader.java#requireEqualMode`).
 
-`pointLookup(keyBuf, keyLen)` (`hot/AbstractHOTIndexReader.java:291-332`):
+`pointLookup(keyBuf, keyLen)` (`hot/AbstractHOTIndexReader.java#pointLookup`):
 
 1. Probe `HOTLookupCache` with a borrowed key; a hit returns a fresh copy, `long[0]` means absent
-   (`:304-315`).
-2. On a miss copy the key and **capture the cache generation before the walk** (`:322`, `:328`).
+   (`#pointLookup`).
+2. On a miss copy the key and **capture the cache generation before the walk** (`#pointLookup`, "cache.generation()").
 3. `collectChunksViaLowerBoundWalk`: seek the first chunk of the logical prefix, then accumulate
    bases and apply CAS/VALIDTIME deltas in stored order. Referenced bases are resolved through the
    revision's side-page reader before decoding. Validate once per leaf; advance to the next leaf;
    on a torn read restart the whole walk (≤ 64 attempts). Slot layouts are owned by §2.2's references.
 4. `memoize`: store `ABSENT` for a null result; skip lists longer than 256 node keys; refuse (with a
-   warning) a non-ascending array; `cache.put(key, nodeKeys, generation)` (`:342-388`).
+   warning) a non-ascending array; `cache.put(key, nodeKeys, generation)` (`#memoize`).
 
 The index root reference is resolved from the revision root's container page and memoized only for
-readers without an intent log (`:537-590`). Committed container-page reuse follows the
+readers without an intent log (`#getRootReference`, `#resolveRootReference`). Committed container-page reuse follows the
 [revision-scoped index-metadata contract](formal-verification.md#revision-scoped-index-metadata).
 
 #### 4.2.3 `HOTLookupCache`
 
 | Aspect | Specification | Cite |
 |---|---|---|
-| Scope | one per `BufferManagerImpl`; the JVM-global buffer manager makes it JVM-global | `cache/BufferManagerImpl.java:342-344`; `bundles/sirix-core/src/main/java/io/sirix/access/Databases.java:60` |
-| Key | `databaseId, resourceId, revisionNumber, indexType, indexNumber, key bytes`, precomputed hash (multiply mix `0x9E3779B97F4A7C15`) | `hot/cache/HOTLookupKey.java:41-64`, `:137-157` |
-| Value | ascending `long[]` node keys; `long[0]` = absent | `hot/cache/HOTLookupCache.java:55-63` |
-| Structure | set-associative, 8 ways, power-of-two sets, `sets = min(highestOneBit(maxEntries/8), MAX_SLOTS/8)`, `MAX_SLOTS = 1 << 24` | `:102`, `:120-123`, `:184-204` |
-| Default capacity | `recordPageBudget / 32 / 2400` entries clamped to [1024, 65536]; 65536 if no budget | `cache/BufferManagerImpl.java:83-126` |
-| Entry limit | lists of more than `MAX_CACHED_NODE_KEYS = 256` are not cached | `hot/cache/HOTLookupCache.java:81`, `:345-347` |
-| Eviction | a free way, else a per-set rotating victim counter (deliberately racy) | `:125-134`, `:366-374` |
-| Staleness | none by construction: the revision is part of the key and committed content is immutable | `:24-33` |
-| Invalidation | `invalidateResource`/`invalidateDatabase` (O(capacity) scans) after `truncateTo`, rollback and recovery, which reuse revision numbers | `:403-490`; `bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java:478`; `trx/NodeStorageEngineWriter.java:4625` |
-| Admission race | a sweep bumps a volatile generation *before* scanning; `put` checks the generation, stores, `fullFence()`, checks again and CAS-removes its own entry if it changed ("this is Dekker") | `:138-158`, `:324-401`, `:452-463` |
-| Bypassed when | the reader has an intent log; no buffer manager; cache disabled (`maxEntries = 0` or `EmptyBufferManager`); `databaseId == 0` (collision guard for the global table); any range or scan API | `hot/AbstractHOTIndexReader.java:186-237` |
+| Scope | one per `BufferManagerImpl`; the JVM-global buffer manager makes it JVM-global | `cache/BufferManagerImpl.java#hotLookupCache`; `bundles/sirix-core/src/main/java/io/sirix/access/Databases.java#GLOBAL_BUFFER_MANAGER` |
+| Key | `databaseId, resourceId, revisionNumber, indexType, indexNumber, key bytes`, precomputed hash (multiply mix `0x9E3779B97F4A7C15`) | `hot/cache/HOTLookupKey.java` (the fields), `#computeHash`, `#MIX` |
+| Value | ascending `long[]` node keys; `long[0]` = absent | `hot/cache/HOTLookupCache.java` (class comment "Why the value is a long[] and not a NodeReferences") |
+| Structure | set-associative, 8 ways, power-of-two sets, `sets = min(highestOneBit(maxEntries/8), MAX_SLOTS/8)`, `MAX_SLOTS = 1 << 24` | `hot/cache/HOTLookupCache.java#WAYS`, `#table`, `#setMask`, `#MAX_SLOTS`, `#HOTLookupCache(int)` |
+| Default capacity | `recordPageBudget / 32 / 2400` entries clamped to [1024, 65536]; 65536 if no budget | `cache/BufferManagerImpl.java#HOT_LOOKUP_WORST_CASE_ENTRY_BYTES`, `#HOT_LOOKUP_BUDGET_DIVISOR`, `#MIN_HOT_LOOKUP_CACHE_ENTRIES`, `#defaultHotLookupCacheEntries` |
+| Entry limit | lists of more than `MAX_CACHED_NODE_KEYS = 256` are not cached | `hot/cache/HOTLookupCache.java#MAX_CACHED_NODE_KEYS`, `#put` |
+| Eviction | a free way, else a per-set rotating victim counter (deliberately racy) | `hot/cache/HOTLookupCache.java#victims`, `#put` |
+| Staleness | none by construction: the revision is part of the key and committed content is immutable | `hot/cache/HOTLookupCache.java` (class comment "Why there is no invalidation protocol") |
+| Invalidation | `invalidateResource`/`invalidateDatabase` (O(capacity) scans) after `truncateTo`, rollback and recovery, which reuse revision numbers | `hot/cache/HOTLookupCache.java#invalidateResource`, `#invalidateDatabase`, `#invalidateMatching`; callers `bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java#truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists`; `trx/NodeStorageEngineWriter.java#truncateStorageToUnderCommitLock`, `#invalidateCachesForAbortedUncommittedWrites` |
+| Admission race | a sweep bumps a volatile generation *before* scanning; `put` checks the generation, stores, `fullFence()`, checks again and CAS-removes its own entry if it changed ("this is Dekker") | `hot/cache/HOTLookupCache.java#generation`, `#put`, `#invalidateMatching` |
+| Bypassed when | the reader has an intent log; no buffer manager; cache disabled (`maxEntries = 0` or `EmptyBufferManager`); `databaseId == 0` (collision guard for the global table); any range or scan API | `hot/AbstractHOTIndexReader.java#AbstractHOTIndexReader` (constructor) |
 
 The implementation replaced Caffeine after a measurement recorded in the class comment (miss 622 ns
-uncached vs. 1207 ns with Caffeine, hit 121 ns; `hot/cache/HOTLookupCache.java:35-53`).
+uncached vs. 1207 ns with Caffeine, hit 121 ns; `hot/cache/HOTLookupCache.java`, class comment "Why a set-associative array and not a general-purpose cache").
 
 ### 4.3 Lower and upper bound
 
@@ -1057,7 +1129,7 @@ root leaf is the empty tree, on which every seek reports exhaustion.
 
 #### 4.3.2 Algorithm
 
-`lowerOrUpperBound` adapts Binna §4.2 / `HOTSingleThreaded.hpp:347-415` of the paper's reference
+`lowerOrUpperBound` adapts Binna §4.2 / `HOTSingleThreaded.hpp` (`lower_bound`) of the paper's reference
 implementation (that file is not in this repository) to multi-entry leaves
 (`hot/reader/HOTTrieReader.java`, `lowerOrUpperBound`):
 
@@ -1094,61 +1166,63 @@ costs at most 32 first-key resolutions, each at most one leftmost descent.
 #### 4.4.1 Cursor
 
 `HOTTrieReader.range(root, fromKey, toKey)` creates a `HOTRangeCursor`; both bounds are inclusive
-(`hot/reader/HOTTrieReader.java:376-378`; `hot/reader/HOTRangeCursor.java:138-139`, `:322`).
+(`hot/reader/HOTTrieReader.java#range`; `hot/reader/HOTRangeCursor.java#HOTRangeCursor` (constructor), `#classifyAgainstBounds`).
 
 - **Seek**: `fromKey == null` → leftmost leaf, index 0; otherwise `lowerBound`; a null leaf means
-  exhausted (`hot/reader/HOTRangeCursor.java:167-187`).
-- **Step** (`advanceToValid`, `:197-267`): classify one batch of reads, validate the stamp, then apply
+  exhausted (`hot/reader/HOTRangeCursor.java#descendToFirstEntry`).
+- **Step** (`hot/reader/HOTRangeCursor.java#advanceToValid`): classify one batch of reads, validate the stamp, then apply
   the verdict:
   - `ADVANCE_LEAF` at the end of the leaf;
   - at index 0 a whole-leaf test against entry 0 and the last entry → `EXIT_SCAN` (entry 0 past
     `toKey`) or `SKIP_LEAF`;
   - per entry `classifyAgainstBounds` → `EXIT_SCAN`, `SKIP_ENTRY` or `EMIT`.
 - **Torn read**: `recoverTorn` reloads the same `PageReference` and keeps the position, which is
-  valid because content per reference is immutable (`:263-296`; `hot/reader/HOTTrieReader.java:523-530`,
-  `:1356-1366`).
+  valid because content per reference is immutable (`hot/reader/HOTRangeCursor.java#recoverTorn`; `hot/reader/HOTTrieReader.java#recoverTorn`,
+  `#refreshCurrentLeaf`).
 - **End**: the parent stack is exhausted, or the first key past `toKey` (sound because of I12).
 - **APIs**: `Iterator.next()` copies key and value (length clamped to `slotCapacity()`) and validates;
-  the zero-allocation API (`advance()`, `currentKeySlice`, `currentValueSlice`, `validateLeaf()`)
-  leaves validation to the caller (`:367-536`).
+  the positioned API (`advance()`, `currentKeySlice`, `currentValueSlice`, `validateLeaf()`)
+  leaves validation to the caller (`hot/reader/HOTRangeCursor.java#next`, `#advance`, `#validateLeaf`, `#currentKeySlice`, `#currentValueSlice`). `currentValueSlice` follows
+  `HOTLeafPage.getValueSlice`'s ordinary-representation contract, which allocates when expanding a
+  frame-of-reference posting; encoded posting consumers use the leaf's `valueRef` accessors.
 
-**Leaf to leaf** (`advanceToNextLeaf`, `hot/reader/HOTTrieReader.java:964-995`): from the deepest stack entry
+**Leaf to leaf** (`hot/reader/HOTTrieReader.java#advanceToNextLeaf`): from the deepest stack entry
 upwards, take the next child of the parent, hint the sibling window, descend to its leftmost leaf
 (pushing each level); pop levels whose children are exhausted; an empty stack ends the scan.
 Amortized O(1) stack work per leaf plus the popped levels.
 
 #### 4.4.2 Sibling windows and the per-level watermark
 
-- `PREFETCH_WINDOW = Integer.getInteger("sirix.hot.prefetch.window", 16)` (`hot/reader/HOTTrieReader.java:100`).
-- `prefetchSiblingWindow(parent, startIdx, numChildren, depth)` (`:1044-1074`):
+- `PREFETCH_WINDOW = Integer.getInteger("sirix.hot.prefetch.window", 16)` (`hot/reader/HOTTrieReader.java#PREFETCH_WINDOW`).
+- `prefetchSiblingWindow(parent, startIdx, numChildren, depth)` (`hot/reader/HOTTrieReader.java#prefetchSiblingWindow`):
   `from = max(startIdx, pathPrefetchedUntil[depth])`, `end = min(startIdx + WINDOW, numChildren)`;
   nothing if `from ≥ end`; otherwise set the watermark to `end` and hint every child in `[from, end)`
   that is not swizzled and has a disk key.
-- The watermark is reset to 0 whenever that stack slot is pushed (`:1175`), so **each sibling is
+- The watermark is reset to 0 whenever that stack slot is pushed (`#pushPath`), so **each sibling is
   hinted at most once per visit of its parent**. After the first window, each leaf advance hints one
-  new sibling; the inline comment "one batch per window of leaves" (`:982-983`) is looser than the code.
+  new sibling; the inline comment "one batch per window of leaves" (`#advanceToNextLeaf`) is looser than the code.
 - **Advisory route** (the backend advertises `preferredPrefetchBatch() > 0`, `spanPrefetchCapable`,
-  `:272`): the window is collected into `spanScratch` and handed to
+  `hot/reader/HOTTrieReader.java#spanPrefetchCapable`): the window is collected into `spanScratch` and handed to
   `storageEngineReader.prefetchPageSpans`, which forwards to `Reader.prefetch` only for readers
-  without an intent log (`trx/NodeStorageEngineReader.java:2077-2091`). `FileChannelReader` implements
+  without an intent log (`trx/NodeStorageEngineReader.java#prefetchPageSpans`). `FileChannelReader` implements
   it as `posix_fadvise(WILLNEED)` and `MMFileReader` as `madvise(WILLNEED)`; the contract is a pure
-  I/O hint that must not change what any read returns (`io/Reader.java:172-173`, `:196-206`).
+  I/O hint that must not change what any read returns (`io/Reader.java#prefetch`, `#preferredPrefetchBatch`).
 - **Virtual-thread route** (non-advisory backends): a semaphore-gated virtual thread loads and
   swizzles the sibling. Its default permit count `sirix.hot.prefetch.parallelism = 0` disables it
   after measured regressions and `NativeThreadSet` contention
-  (`hot/reader/HOTTrieReader.java:102-183`, `:1392-1423`).
+  (`hot/reader/HOTTrieReader.java#PREFETCH_PARALLELISM_DEFAULT`, `#PREFETCH_LIMIT`, `#prefetchPage`).
 - **Point descents do not hint** on the advisory route: "a point descent has no evidence that the sibling
-  is needed next" (`:883-897`).
-- `prefetchLeafPaths(root, keys, keyLen, count)` (`:1101-1163`): for `count ≥ 2` keys on an advisory
+  is needed next" (`hot/reader/HOTTrieReader.java#navigateToLeafUnchecked`).
+- `prefetchLeafPaths(root, keys, keyLen, count)` (`hot/reader/HOTTrieReader.java#prefetchLeafPaths`): for `count ≥ 2` keys on an advisory
   backend, descend all keys level-synchronously; at each level hint all not-yet-resident children of
   the whole frontier in batches of 128, then load them and route each key one level down. Loads use
   the ordinary `loadPage`, so the per-key descents that follow find their path resident. Any
   `RuntimeException` is swallowed (advisory). Used by `ProjectionIndexHOTStorage.readBlobBatch`
-  (`proj/ProjectionIndexHOTStorage.java:4020`).
+  (`proj/ProjectionIndexHOTStorage.java#readBlobBatch`).
 
 #### 4.4.3 Index-level ranges
 
-`ChunkAggregatingIterator` (`hot/AbstractHOTIndexReader.java:800-1076`) turns chunk slots back into
+`ChunkAggregatingIterator` (`hot/AbstractHOTIndexReader.java#ChunkAggregatingIterator`) turns chunk slots back into
 logical entries. `slotWithinBounds` rejects every slot of an excluded logical group, including its
 deltas; NAME keys also need a logical comparison because they may extend one another. Each group
 uses the serializer's logical boundary, accumulates resolved bases and applies live deltas. On a
@@ -1164,11 +1238,11 @@ capped lexical bounds use inclusive candidate bounds. Ordered queries over sever
 without byte ordering use a filtered full scan (`idx/cas/CASIndex.java`,
 `openHOTIndexWithFilter` and `openHOTIndexWithRangeFilter`); PATH and NAME use
 `get` for a single PCR or name and a filtered full scan otherwise
-(`idx/path/PathIndex.java:24-73`; `idx/name/NameIndex.java:29-81`). PATH and CAS first return an empty
+(`idx/path/PathIndex.java#openIndex`; `idx/name/NameIndex.java#openIndex`). PATH and CAS first return an empty
 iterator without opening HOT when supplied paths resolve to no PCRs; see the
 [path-filter contract](../README.md#indexes). HOT posting lists span every
 revision's node keys while the path summary describes the query revision, so CAS checks for stale
-PCRs (`idx/cas/CASIndex.java:599-605`).
+PCRs (`idx/cas/CASIndex.java#resolvesToADifferentPathClass`).
 
 `CASIndex.openRangeWithResidual` handles capped lexical values (including OTHER types), capped or
 multi-PCR decimal equality, and all ordered decimal comparisons and range filters, with one or
@@ -1219,17 +1293,17 @@ delta writes or folds mark the transaction rollback-only.
 The thresholds and stored layout are owned by
 [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks).
 
-`doMutation` (`hot/AbstractHOTIndexWriter.java:1939-2012`):
+`doMutation` (`hot/AbstractHOTIndexWriter.java#doMutation`):
 
 1. check that the transaction is writable and the arguments are valid; REMOVE branches off (§4.6);
 2. `prepareLeafOfTree(root, key)`: top-down copy-on-write descent into the intent log (§4.9.2),
    recording the spine in arrays of `MAX_PATH_DEPTH = 64`;
-3. `dispatchInsert` (`:2252-2301`):
-   1. `analyzeDescentInto` (`hot/HOTIncrementalInsert.java:1826-1897`): binary-search the leaf; if the
+3. `dispatchInsert` (`#dispatchInsert`):
+   1. `analyzeDescentInto` (`hot/HOTIncrementalInsert.java#analyzeDescentInto`): binary-search the leaf; if the
       key exists or the leaf is empty, β = −1; otherwise β = max of the DB against the two neighbours
       at the insertion point; d* = the deepest spine node whose MSB < β;
    2. **merge or branch**: `merge = β < 0 || pathDepth == 0 || β > leastSignificantDiscBit(deepest spine node)`
-      (`hot/AbstractHOTIndexWriter.java:2272`). **A merge still has to keep spine order.** The bound
+      (`hot/AbstractHOTIndexWriter.java#dispatchInsert`, "final boolean merge"). **A merge still has to keep spine order.** The bound
       looks at the deepest spine node only, and a sibling leaf that holds keys on both sides of bits
       the block discriminates on for *other* children (a shape the Direction-1 sub-inserts of §4.5.4
       build on purpose) can own a range the routed leaf's new extreme would reach into: the key
@@ -1254,12 +1328,12 @@ The thresholds and stored layout are owned by
    creates through the package-private `setConsolidationIntervalForTesting`), consolidate the direct
    parent of the route: merge
    adjacent leaf pairs under a BiNode up to `CONSOLIDATION_TARGET = 384` entries, never leaves with
-   side references (`hot/AbstractHOTIndexWriter.java:152`, `:158`, `:1993-2011`, `:4867-4928`;
-   `hot/HOTIncrementalInsert.java:1017-1098`).
+   side references (`hot/AbstractHOTIndexWriter.java#CONSOLIDATION_INTERVAL`, `#CONSOLIDATION_TARGET`, `#doMutation`, `#consolidateLeafParent`;
+   `hot/HOTIncrementalInsert.java#consolidateNodeLeaves`).
 
 #### 4.5.2 Merge path
 
-`mergeIntoLeaf` (`hot/AbstractHOTIndexWriter.java:3964-4036`):
+`mergeIntoLeaf` (`hot/AbstractHOTIndexWriter.java#mergeIntoLeaf`):
 
 1. A referenced CAS/VALIDTIME base is resolved and merged through `mergeIntoReferencedChunk`,
    retaining its marker and replacing its immutable side payload. Other postings use
@@ -1318,16 +1392,16 @@ The thresholds and stored layout are owned by
 
 #### 4.5.3 `integrate`: propagating a BiNode
 
-`hot/HOTIncrementalInsert.java:1960-2042`:
+`hot/HOTIncrementalInsert.java#integrate`:
 
 | Situation | Action |
 |---|---|
 | depth 0 | materialize the BiNode as a 2-child root: **the tree grows one level** |
 | `parent.height > biNode.height` | materialize a 2-child intermediate node in the old slot; parent untouched |
-| parent has < 32 children, β ∉ D | `addEntry`: add β to D and re-encode partial keys (rejects β ∈ D, `:1164-1168`) |
-| parent has < 32 children, β ∈ D | `mergeBiNodeAtExistingDiscBit` (`:1282`) |
+| parent has < 32 children, β ∉ D | `addEntry`: add β to D and re-encode partial keys (rejects β ∈ D, `hot/HOTIncrementalInsert.java#addEntry`) |
+| parent has < 32 children, β ∈ D | `hot/HOTIncrementalInsert.java#mergeBiNodeAtExistingDiscBit` |
 | parent full, β ∈ D | `splitIndirectWithSlotReplaceAndInsertion` |
-| parent full, β ∉ D | check the trie condition (throws otherwise, `:2032-2035`); `splitIndirect` on the parent's MSB (halves recompressed; a 1:31 lone child is pulled up bare, `:376-426`); fold into the half; recurse one level up |
+| parent full, β ∉ D | check the trie condition (throws otherwise, `hot/HOTIncrementalInsert.java#integrate`, "trie condition violated"); `splitIndirect` on the parent's MSB (halves recompressed; a 1:31 lone child is pulled up bare, `hot/HOTIncrementalInsert.java#splitIndirect`); fold into the half; recurse one level up |
 
 **Placement of a β ∈ D fold.** Both β ∈ D folds keep the slot's partial for the β = 0 half and insert
 the β = 1 half at `partial | βbit`, at that partial's ascending position. The two halves are one key
@@ -1339,12 +1413,12 @@ first key (I8), and the sibling's keys that carry β now subset-match the insert
 slot and are routed away from their leaf. With no partial in between, no existing key's match
 changes: a key routed to an earlier slot did not match the slot's partial and cannot match a superset
 of it, and a later slot still wins by index. `canMergeBiNodeAtExistingDiscBit`
-(`hot/HOTIncrementalInsert.java:1296-1322`) therefore reports three un-mergeable corners — the
-straddle orientation, the C2 collision, and this placement (`landsBesideSlot`, `:1342-1347`, counted
+(`hot/HOTIncrementalInsert.java#canMergeBiNodeAtExistingDiscBit`) therefore reports three un-mergeable corners — the
+straddle orientation, the C2 collision, and this placement (`hot/HOTIncrementalInsert.java#landsBesideSlot`, counted
 by `EXISTING_BIT_FOLD_NOT_ADJACENT`) — and both fold primitives throw `IllegalArgumentException` on
 the last two if called regardless. The merge path asks the predicate before it folds (§4.5.2 step 5);
 the branch path asks it through `canIntegrateBiNodeCleanly`
-(`hot/AbstractHOTIndexWriter.java:4698-4718`), whose `false` hands the insert to the complete-frontier
+(`hot/AbstractHOTIndexWriter.java#canIntegrateBiNodeCleanly`), whose `false` hands the insert to the complete-frontier
 splice (§4.5.4 case 9).
 
 **Placement of a β ∉ D fold.** `addEntry` puts the β = 1 half right after the slot and gives every
@@ -1501,13 +1575,13 @@ reaches that refusal through the public writer, pins `MERGE_OVERFLOW_ROUTED_FROM
 then checks the dropped owner's reference on `K`'s fresh leaf (§4.5.2 step 7). This is constructed
 state coverage, not evidence of an ordinary put stream reaching the shape.
 
-Each `integrate` publishes with exactly one `setPage` (`:1969-1972`, `:1983`, `:2003`). Node
+Each `integrate` publishes with exactly one `setPage` (`hot/HOTIncrementalInsert.java#integrate`, its three `setPage` sites). Node
 "upgrades" from span to multi node are implicit: the layout is chosen from the discriminative-bit
-span when a node is assembled (`hot/HOTBulkBuilder.java:563-600`).
+span when a node is assembled (`hot/HOTBulkBuilder.java#assembleRoutableIndirect`).
 
 #### 4.5.4 Branch path
 
-`branchAboveLeaf` → `tryBranchIncremental` (`hot/AbstractHOTIndexWriter.java:4054-4589`) handles β at
+`branchAboveLeaf` → `tryBranchIncremental` (`hot/AbstractHOTIndexWriter.java#tryBranchIncremental`) handles β at
 or above a spine node (d*).
 
 **Spine order is proved before any case runs.** Every case places `K` inside the subtree the
@@ -1568,8 +1642,8 @@ Cases, in order:
 
 1. β ∈ D(d*), d* not full: new leaf {K}, `addChildAtCombination(d*, subtreePrefix | βbit)`; on a
    partial-key collision try, in order, `subInsertAt` into the affected child if it keeps I8 and the
-   spine's order at the child's depth (`:3366-3395`), a leaf-pair splice, an opposite-frontier wrap;
-   strand and malformation guards before publishing (`:4117-4182`).
+   spine's order at the child's depth (`#tryBranchIncremental` ("C2 -- comboPartial coincides")), a leaf-pair splice, an opposite-frontier wrap;
+   strand and malformation guards before publishing (`#branchAddStrandsExisting` and `#nodeStructurallyMalformed`, called from `#tryBranchIncremental` ("h:combo-site1")).
 2. β ∈ D(d*), d* full: `branchFullNodeAtExistingBit` → `foldIntoSplitHalf` → `publishFoldedSplit`.
    Declines before anything is allocated when the cascade above d* would not integrate cleanly
    (`canIntegrateBiNodeCleanly`), when either half of the split would break the trie condition, or
@@ -1592,7 +1666,7 @@ Cases, in order:
    logged — the writer and the commit keep the unfolded child and K is lost with the trie
    well-formed. Folds into a lone indirect half are counted by `FULL_EXISTING_BIT_LONE_HALF_FOLD`.
 3. β ∉ D, d* full, all children affected: wrap the node and the new leaf under a BiNode and integrate
-   (`:4202-4254`).
+   (`#tryBranchIncremental` ("The affected subtree is the whole node")).
 4. β ∉ D, d* full, some children affected: `branchSplitFullNode` — `splitIndirectWithEntry`
    partitions the node at its MSB and folds `K`'s new leaf into the affected half. After the cascade
    and inter-half boundary pre-checks, both unpublished halves are checked with
@@ -1603,15 +1677,15 @@ Cases, in order:
    malformed, the writer closes the speculative key leaf, increments `BRANCH_COMPLETE_FRONTIER`
    and returns false to use case 9 before publishing either half. Valid candidates integrate as
    before; the rollback-only post-publication guard (§4.8) remains in force.
-5. one affected entry that is a boundary child with β ∈ D(child): cases 1-2 one level down (`:4258-4335`).
+5. one affected entry that is a boundary child with β ∈ D(child): cases 1-2 one level down (`#tryBranchIncremental` ("beta already a disc bit of the boundary child")).
 6. one affected entry that is a leaf (leaf pair): canonical-cut guard, then — the pair keeps the
    leaf's slot, whose range becomes `[min(leaf, K), max(leaf, K)]` — the spine-order guard for the
    side `K` moves (`pairKeepsSpineOrder`), then split the union at its MSDB and integrate
-   (`:4376-4461`, `:5052-5097`). A cut that is not canonical goes to the strand discharge, which
+   (`#tryBranchIncremental` ("Canonical-cut guard"), `#strandDischargeSplitIntegrate`). A cut that is not canonical goes to the strand discharge, which
    asks the same question for the same slot.
 7. one affected boundary node not full: `addEntryWithInsertInfo` (new partition root); full: wrap and
-   integrate (`:4485-4549`).
-8. several affected entries: fold the new leaf into d* (`:4556-4576`).
+   integrate (`#tryBranchIncremental` ("the single affected entry is a boundary node")).
+8. several affected entries: fold the new leaf into d* (`#tryBranchIncremental` ("K's leaf is folded into d*'s block")).
 9. **any case that returns false**, and the cascade-refused merge-path overflow of §4.5.2 step 7 →
    `spliceCompleteFrontierIncrementally`: from d* upwards, find the minimal complete BiNode frontier
    that contains both the routed and the lexicographic slot; split only the boundary path (copying at
@@ -1624,7 +1698,7 @@ Cases, in order:
    mini-root. Preflight (the block routes each part's extremes to it, fresh pages not malformed, the
    routed descent contains the key, the splice can propagate); publish; propagate height changes up
    the spine without rewriting stored partial keys. If no level works:
-   `IllegalStateException("could not construct an invariant-clean incremental frontier")` (`:5401-5402`).
+   `IllegalStateException("could not construct an invariant-clean incremental frontier")` (`hot/AbstractHOTIndexWriter.java#spliceCompleteFrontierIncrementally`).
    What the boundary split may find of `K` is the caller's to state (`StructuralSplitKey`): a branch
    insert's key is absent and finding it is a defect; the bit boundary the block's own split uses
    may coincide with a stored key, which then opens the right half; and a merge-path overflow on a
@@ -1653,21 +1727,21 @@ Cases, in order:
 
 - The `addEntry` straddle guard (`splitBitIsSafe`, `subtreeStraddles`, `HOTStraddleException`) no longer
   exists; β ∈ D cases are routed to `mergeBiNodeAtExistingDiscBit` and
-  `splitIndirectWithSlotReplaceAndInsertion` (`hot/HOTIncrementalInsert.java:1164-1168`, `:1999-2030`).
+  `splitIndirectWithSlotReplaceAndInsertion` (`hot/HOTIncrementalInsert.java#integrate`).
   `docs/HOT_STRADDLE_GUARD_REMOVAL_PLAN.md` is implemented.
 - `docs/HOT_BETAISDISCBIT_REBUILD_ELIMINATION_PLAN.md` §4.1 is `branchFullNodeAtExistingBit`
-  (`hot/AbstractHOTIndexWriter.java:4708`, citing the plan at `:4636`), §4.2 is the boundary-child case
-  (`:4261-4335`, citing it at `:4264`).
+  (`hot/AbstractHOTIndexWriter.java#branchFullNodeAtExistingBit`, citing the plan in its Javadoc), §4.2 is the boundary-child case
+  (`#tryBranchIncremental` ("beta already a disc bit of the boundary child"), citing it in the same comment).
 - `docs/HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md` is implemented and exceeded: `rebuildWholeIndex`,
   `rebuildSubtree` and `detectAndHeal` were removed in `09a20540c` (`git log -S`).
 - Remaining `HOTBulkBuilder.build` calls on the mutation path are bounded: a split half that does not
-  fit one leaf (`hot/HOTIncrementalInsert.java:304`); a two-leaf strand migration
-  (`hot/AbstractHOTIndexWriter.java:5216-5217`); direct-leaf frontier canonicalization over ≤ 32 leaf
-  children, refusing indirect children (`:6118-6146`).
+  fit one leaf (`hot/HOTIncrementalInsert.java#buildHalf`); a two-leaf strand migration
+  (`hot/AbstractHOTIndexWriter.java#tryTwoLeafMigration`); direct-leaf frontier canonicalization over ≤ 32 leaf
+  children, refusing indirect children (`#tryCanonicalLeafFrontierSplice`).
 - Dead remnants: `TransactionIntentLog.RELEASE_SITE_REBUILD_SUBTREE`, `REBUILD_EXISTING` and
-  `LEAF_REBUILD_ROOT` have no callers (`cache/TransactionIntentLog.java:163-203`); Javadoc still says
-  "rebuilt canonically" (`hot/AbstractHOTIndexWriter.java:1895`) and "detectAndHeal's fixed point"
-  (`hot/HOTMalformedSubtreeDetector.java:21`, `:42`, `:234`).
+  `LEAF_REBUILD_ROOT` have no callers (`cache/TransactionIntentLog.java#RELEASE_SITE_REBUILD_SUBTREE`, `#RELEASE_SITE_REBUILD_EXISTING`, `#RELEASE_SITE_LEAF_REBUILD_ROOT`); Javadoc still says
+  "rebuilt canonically" (`hot/AbstractHOTIndexWriter.java#doIndex`) and "detectAndHeal's fixed point"
+  (a code comment, not Javadoc, in `hot/HOTMalformedSubtreeDetector.java#firstRangeViolation`).
 
 #### 4.5.6 Budgets and fail-closed behaviour
 
@@ -1734,7 +1808,7 @@ Cases, in order:
 | Operation | Cost |
 |---|---|
 | merge without split | O(h) copy-on-write descent + O(log 512) leaf search + the spine-order proof of §4.5.1: two comparisons against the leaf's end entries for a key inside its range, otherwise one upward walk that stops at the first level with a neighbour on the moving side and one descent to that neighbour's facing extreme leaf — every comparison in place, over the serialization buffer and the stored entry; the guard materializes no key arrays, while copy-on-write and leaf updates retain their page-, prefix- and value-dependent allocations (§3.2.2) |
-| leaf split | O(entries) union materialization (one `Entry` object per key, `hot/HOTIncrementalInsert.java:134-158`) + O(h · 32) integration |
+| leaf split | O(entries) union materialization (one `Entry` object per key, `hot/HOTIncrementalInsert.java#splitLeafPage`) + O(h · 32) integration |
 | branch cases | O(32) node re-encoding + guards O(children · h); exact scans ≤ 63 pages |
 | merge after an overflow split | the same O(children · h) cascade pre-check as the branch arms, once per overflow; the merge fast path (no split) still pays the spine-order proof above, and a key that would extend its leaf past a spine neighbour enters the complete-frontier splice without any overflow (`MERGE_SPINE_ORDER_DELEGATED`, §4.5.1) |
 | complete-frontier splice | O(h · 32) child tables + at most one leaf copy for `K`'s boundary and one per side the block's bits cut through (≤ 32 parts), plus one more per child a recanonicalized boundary slice has to split (§4.5.4 case 9) |
@@ -1747,14 +1821,14 @@ chunks. The direct path below resolves a referenced base before mutation; a none
 updates both marker and side page, while an empty replacement tombstones the slot and removes the
 side reference.
 
-`removePostingBit` (`hot/AbstractHOTIndexWriter.java:2023-2074`):
+`removePostingBit` (`hot/AbstractHOTIndexWriter.java#removePostingBit`):
 
 1. read-only guarded descent first; if the key or bit is absent return false **without copy-on-write**
-   (`:2025-2028`, `:2077-2093`);
+   (`#removePostingBit`, `#preparePostingBitRemovalUnderGuard`);
 2. compute the new chunk: packed payloads in place in scratch, Roaring payloads by
-   deserialize-remove-serialize (`:2115-2144`);
+   deserialize-remove-serialize (`#preparePostingBitRemoval`);
 3. copy-on-write descent; an empty chunk becomes a tombstone (`deleteAt`); otherwise update in place,
-   or append a larger value, or tombstone and re-insert the payload (`:2039-2065`);
+   or append a larger value, or tombstone and re-insert the payload (`#removePostingBit` ("final HOTLeafPage writableLeaf = navResult.leaf();"));
 4. any failure makes the transaction rollback-only.
 
 Deletes never remove keys physically and never merge underfull pages; the only merging is the
@@ -1762,45 +1836,45 @@ insert-driven consolidation of §4.5.1.
 
 ### 4.7 Bulk build
 
-#### 4.7.1 `HOTBulkBuilder.build` (`hot/HOTBulkBuilder.java:127-600`)
+#### 4.7.1 `HOTBulkBuilder.build` (`hot/HOTBulkBuilder.java#build`)
 
 1. **Input**: entries strictly ascending, no duplicates; checked, else `IllegalArgumentException`
-   (`:137-154`).
+   (`#build`, its validation loop).
 2. **Phase 1**: build the binary Patricia trie R(S) by MSDB recursion over the sorted arrays
-   (`:201-237`, zero-padding bit semantics).
-3. **Phase 2** `bulk(r)` (`:282-298`): if the group has ≤ 512 entries and
-   `Σ(4 + keyLen + valueLen) ≤ 64 KiB`, emit a leaf (`:318-360`); a single entry that does not fit
+   (`#buildR`, `#msdb`, zero-padding bit semantics).
+3. **Phase 2** `bulk(r)` (`#BulkContext.bulk`): if the group has ≤ 512 entries and
+   `Σ(4 + keyLen + valueLen) ≤ 64 KiB`, emit a leaf (`#BulkContext.fitsLeafPage`, `#BulkContext.tryBuildLeaf`); a single entry that does not fit
    throws; otherwise `buildIndirect`.
-4. `buildIndirect` (`:382-600`): start the frontier with the root's two children; repeatedly expand
+4. `buildIndirect` (`#BulkContext.buildIndirect`): start the frontier with the root's two children; repeatedly expand
    the **largest** expandable frontier node (one whose group does not fit a leaf) until 32 children
    or nothing is expandable; D = union of the expanded BiNodes' bits; sparse partial keys from the
-   paths; recurse; height = 1 + max child height; choose `SINGLE_MASK` if D fits one 8-byte window,
-   else `MULTI_MASK`.
+   paths; recurse; assemble the frontier under the
+   [routing and assembly contracts](#26-partial-keys-and-routing).
 
-`MAX_FANOUT = 32`, `MAX_LEAF_ENTRIES = 512` (`:75`, `:78`). There is no fill-factor constant: a leaf is
+`MAX_FANOUT = 32`, `MAX_LEAF_ENTRIES = 512` (`#MAX_FANOUT`, `#MAX_LEAF_ENTRIES`). There is no fill-factor constant: a leaf is
 the highest subtree of R(S) that fits. The builder does no I/O; all keys, values, one record per R(S)
-node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md:78-83`).
+node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md#2-why-the-projection-slot-sink-accumulates-with-a-cap-not-one-splice-at-the-end`).
 
 #### 4.7.2 Loaders and when bulk is used
 
 - `AbstractHOTBulkIndexLoader` (sealed: `HOTBulkIndexLoader` for object keys,
   `HOTLongBulkIndexLoader` for PATH): `add` serializes `key ‖ chunkIdx` into 1 MiB blocks with index
-  arrays doubling from 1024 (`hot/AbstractHOTBulkIndexLoader.java:77-88`); `flush` sorts a permutation
+  arrays doubling from 1024 (`hot/AbstractHOTBulkIndexLoader.java#BLOCK_BYTES`, `#INITIAL_ENTRIES`); `flush` sorts a permutation
   by (key, nodeKey) with `IntArrays.parallelQuickSort`, groups equal keys, deduplicates, writes each run
-  with `serializeAscendingRun` (byte-identical to `serialize`, `hot/NodeReferencesSerializer.java:123-169`)
-  and calls `spliceBulkBuiltRoot` (`:223-320`). Memory ≈ n × (key bytes + 20); not streaming (`:57-61`).
+  with `serializeAscendingRun` (byte-identical to `serialize`, `hot/NodeReferencesSerializer.java#serializeAscendingRun`)
+  and calls `spliceBulkBuiltRoot` (`hot/AbstractHOTBulkIndexLoader.java#flush`, `#compareKeys`, `#toEntry` of the loader). Memory ≈ n × (key bytes + 20); not streaming (the loader's class Javadoc, "A bulk load is not streaming").
 - `HOTBulkSlotLoader` (projection, last writer wins): `tryAdd` returns false at the entry or arena cap
-  or for a payload > 65 535 bytes (`hot/HOTBulkSlotLoader.java:69`, `:130-159`); the projection storage
+  or for a payload > 65 535 bytes (`hot/HOTBulkSlotLoader.java#MAX_PAYLOAD_BYTES`, `#tryAdd`); the projection storage
   caps it at 8 000 000 entries and 512 MiB and continues entry by entry after a cap trip
-  (`proj/ProjectionIndexHOTStorage.java:134`, `:137`, `:219-260`).
-- `spliceBulkBuiltRoot` (`hot/AbstractHOTIndexWriter.java:1504-1554`): no-op for empty input;
+  (`proj/ProjectionIndexHOTStorage.java#BULK_SLOT_MAX_ENTRIES`, `#BULK_SLOT_MAX_ARENA_BYTES`, `#beginBulkSlotAccumulation`, `#finalizeBulkSlotAccumulation`).
+- `spliceBulkBuiltRoot` (`hot/AbstractHOTIndexWriter.java#spliceBulkBuiltRoot`): no-op for empty input;
   **requires an empty tree** (the root is an empty leaf) else `IllegalStateException`; builds, publishes
   with `rootReference.setPage`, registers the fresh subtree; a failure after publication makes the
   transaction rollback-only.
 - PATH, CAS and NAME index builders use a loader only when the tree is empty and fall back to
-  incremental inserts otherwise (`idx/cas/CASIndexBuilder.java:61-66`, `:144-148`, `:190-204`;
-  `idx/path/PathIndexBuilder.java:48-50`, `:85-89`, `:149-152`; `idx/name/NameIndexBuilder.java:42-44`,
-  `:92-106`). Change listeners (ongoing updates) are always incremental.
+  incremental inserts otherwise (`idx/cas/CASIndexBuilder.java#bulkLoader`, `#add`, `#indexNode`;
+  `idx/path/PathIndexBuilder.java#bulkLoader`, `#add`, `#processNode`; `idx/name/NameIndexBuilder.java#bulkLoader`,
+  `#addPosting`). Change listeners (ongoing updates) are always incremental.
 
 ### 4.8 Structural validation (the malformed-subtree detector)
 
@@ -1809,11 +1883,23 @@ node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md:
   by page key; closed or unresolvable pages are skipped; it performs no mutation and no I/O of its own
   (`HOTMalformedSubtreeDetector.walk` and `resolve`).
 - The detector's enforced invariants are listed in §2.8; it reports the first failure.
+- **Leaf lifetime.** The detector MUST hold a guard on a leaf for as long as it reads that leaf's
+  keys (the I5 key walk and the first and last key of a subtree), and releases it when the read ends,
+  so it pins at most one leaf at a time. A resolved leaf alone has no lifetime guarantee (§4.9.2): the
+  writer's traversal resolver hands out cache-backed leaves unguarded, and both the source resource
+  and its derived resource evict from one global cache. A leaf that is closed or being torn down when
+  the guard is asked for is resolved again, at most `MAX_LEAF_RETAIN_ATTEMPTS` (8) times per read;
+  after that it is skipped like an unresolvable page, so the detector under-reports and never judges
+  bytes it could not hold. Indirect pages need no guard: eviction only de-swizzles them
+  (`HOTMalformedSubtreeDetector.resolveRetained`; `HOTMalformedSubtreeDetectorTests`).
+  Before this rule the detector checked `isClosed()` once and read unguarded; an eviction during the
+  read made it report I5, I8 or I12 in a sound trie and end the transaction
+  (`docs/postmortems/2026-11-18-hot-validator-unguarded-leaf-read.md`).
 - **Only production call**: `validatePublishedStructuralScopeBounded` after a structural publication,
   when `VALIDATE_STRUCTURAL_MUTATIONS` (default on) and the scope fits the bounded budget; oversized
   scopes are counted in `STRUCTURAL_VALIDATION_OVERSIZE_SKIPPED` and not checked
-  (`hot/AbstractHOTIndexWriter.java:2319-2378`, `:5090`). The key's own route is always checked by
-  `validatePublishedStructuralPath` (`:5103-5177`): it proves every node on the route the transaction
+  (`hot/AbstractHOTIndexWriter.java#validatePublishedStructuralScope`, `#validatePublishedStructuralScopeBounded`, called from `#dispatchInsert`). The key's own route is always checked by
+  `validatePublishedStructuralPath` (`#validatePublishedStructuralPath`): it proves every node on the route the transaction
   log resolves well-formed and that route ending in a live leaf. Once per outermost mutation that
   published — the dispatch's own splice, and a periodic leaf consolidation that published a fresh
   parent — it also asks the terminal leaf for the key, never inside the dispatch `subInsertAt` runs,
@@ -1829,32 +1915,32 @@ node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md:
 #### 4.9.1 Snapshot isolation
 
 - A `NodeStorageEngineReader` is bound to one revision and optionally to a writer's intent log
-  (`trx/NodeStorageEngineReader.java:385-398`); it requires single-thread access (`:131-134`).
-- A HOT reader resolves its root from its own revision root (`hot/AbstractHOTIndexReader.java:555-590`),
+  (`trx/NodeStorageEngineReader.java#NodeStorageEngineReader`, the constructor taking the intent log); it requires single-thread access (its class Javadoc).
+- A HOT reader resolves its root from its own revision root (`hot/AbstractHOTIndexReader.java#getRootReference`),
   so it sees only pages reachable from that revision.
 - Immutability is the load-bearing assumption: "Content per PageReference is immutable, so a retry
-  re-derives the identical answer" (`hot/reader/HOTTrieReader.java:309-310`); "everything below a committed
-  PageReference is immutable (swizzle/evict cycles reload identical content)" (`:253-255`).
+  re-derives the identical answer" (`hot/reader/HOTTrieReader.java#get(PageReference, byte[])`); "everything below a committed
+  PageReference is immutable (swizzle/evict cycles reload identical content)" (`#HOTTrieReader`, the constructor).
 - There is no reader/writer lock on the HOT read path.
 
 #### 4.9.2 Writers: copy-on-write through the intent log
 
 1. The index container page is copied into the TIL and the root reference re-resolved from that copy,
-   so the previous revision's reference object is never mutated (`hot/AbstractHOTIndexWriter.java:824-830`,
-   `:874-875`, `:980-1008`).
+   so the previous revision's reference object is never mutated (`hot/AbstractHOTIndexWriter.java#prepareIndexPage`,
+   `#prepareLeafOfTree` ("the caller hands us a cached root reference"), `#prepareIndexPageRootReference`).
 2. Each indirect page on the path: reuse the TIL copy, else `new HOTIndirectPage(original)` and
-   `log.put(ref, PageContainer(copy, copy))` (`:1023-1031`).
+   `log.put(ref, PageContainer(copy, copy))` (`#prepareIndirectPage`).
 3. The leaf: reuse a modified TIL leaf; else acquire a guard on the source (spin 256, yield 512, park
-   1 µs to 100 µs, 5 s deadline, `:100-149`, `:1689-1730`), remove the source from the shared leaf cache,
+   1 µs to 100 µs, 5 s deadline, `#HOT_LEAF_GUARD_SPIN_ATTEMPTS`, `#HOT_LEAF_GUARD_YIELD_ATTEMPTS`, `#HOT_LEAF_GUARD_PARK_MIN_NANOS`, `#HOT_LEAF_GUARD_PARK_MAX_NANOS`, `#HOT_LEAF_GUARD_RETRY_DEADLINE_NANOS_DEFAULT`, `#backOffBeforeHOTLeafGuardRetry`), remove the source from the shared leaf cache,
    run `combineHOTLeafPagesForModification` (§3.5.3) and
-   `log.put(ref, PageContainer(source, modified))` (`:1591-1627`).
+   `log.put(ref, PageContainer(source, modified))` (`#cowHOTLeafForModification`, `#cowHOTLeafForModificationUnpoisoned`).
 4. Fresh structural pages get keys from the container's persistent counter and are registered
    post-order, stopping at references that already have a disk or log key (shared subtrees); fresh leaves
-   are marked `completeDump` (`:710-726`, `:6818-6905`).
+   are marked `completeDump` (`#registerFreshSubtree`, `#registerFreshPage` ("freshLeaf.setCompleteDump(true)")).
 5. Replaced leaves are retired with a forward pointer to their replacement; descents follow at most 16
-   forwards (`:280`, `:1165-1188`).
+   forwards (`#retireReplacedLeaf`, `#MAX_RELEASED_LEAF_FORWARDS`, `#resolveHOTPageForTraversal`).
 6. `TransactionIntentLog.put` resets the reference's disk key, so every staged page gets a new location
-   (`cache/TransactionIntentLog.java:794-823`).
+   (`cache/TransactionIntentLog.java#put(PageReference, PageContainer)`).
 7. Before recursion, a pending dirty HOT subtree is normalized according to §2.6 by
    `HOTCommitNormalizer`, using `InternalResourceSession.getHOTCommitScratch`. Commit then recurses
    `page.commit(writer)` (indirect → staged children; leaf → side-map overflow pages),
@@ -1905,18 +1991,18 @@ The [postmortem](postmortems/2026-11-hot-writer-unheld-leaf-reads.md) records th
 coverage and the writer's earlier failures.
 
 Readers inside a write transaction resolve TIL modified → TIL complete → swizzle → leaf cache → disk
-(`trx/NodeStorageEngineReader.java:4364-4434`; `trx/NodeStorageEngineWriter.java:5393-5423`), and three
+(`trx/NodeStorageEngineReader.java#getHOTLeafPage`; `trx/NodeStorageEngineWriter.java#getHOTLeafPage`, `#loadHOTPage`), and three
 memos are disabled for them: the lookup cache, the root memo and the first-key memo
-(`hot/AbstractHOTIndexReader.java:186-188`, `:549-551`; `hot/reader/HOTTrieReader.java:267`).
+(`hot/AbstractHOTIndexReader.java#usesTrxIntentLog`, `#getRootReference`; `hot/reader/HOTTrieReader.java#firstKeyCacheEnabled`).
 
 The old revision stays readable because its container page, indirect pages and leaf images are never
-mutated, new pages get new offsets, and leaf history is a fragment chain (`set/VersioningType.java:1440-1463`).
+mutated, new pages get new offsets, and leaf history is a fragment chain (`set/VersioningType.java#combineHOTLeafPages`, `#mergeHOTFragmentsByKey`).
 
 #### 4.9.3 Optimistic leaf reads (seqlock over frame-slot versions)
 
 Query readers optimistically read leaves without pins; the writer's neighbour comparison uses
 the separate validation described in §4.9.2. The query-read protocol
-(`hot/page/HOTLeafPage.java:4007-4105`):
+(`hot/page/HOTLeafPage.java#readStampBinding`, `#readStamp`, `#validateStamp`, `#slotCapacity`):
 
 ```
 binding = leaf.readStampBinding()     // even = stable binding; odd = rebind in flight or torn down
@@ -1930,49 +2016,49 @@ if !ok: re-resolve the PageReference and redo (slot indices stay valid: content 
 ```
 
 - The writer side publishes a new `slotMemory` only through `publishSlotMemory`: generation + 1 (odd),
-  `storeStoreFence`, swap, generation + 2 (even) (`:4156-4166`). Teardown sets the generation odd
-  permanently before releasing memory (`:4274`).
+  `storeStoreFence`, swap, generation + 2 (even) (`hot/page/HOTLeafPage.java#publishSlotMemory`). Teardown sets the generation odd
+  permanently before releasing memory (`hot/page/HOTLeafPage.java#releaseMemory`, "stampBindingGeneration |= 1L").
 - "A stamp is a per-SLOT sequence number and proves nothing without the slot it belongs to", hence the
-  binding (`hot/reader/HOTTrieReader.java:219-230`).
+  binding (`hot/reader/HOTTrieReader.java#currentLeafBinding`).
 - **Torn read vs. corruption**: every read batch is wrapped in a `catch (RuntimeException)`; if the stamp
   still validates the exception is corruption and rethrown, otherwise the batch is retried
-  (`hot/reader/HOTTrieReader.java:319-323`; `hot/reader/HOTRangeCursor.java:233-239`;
-  `hot/AbstractHOTIndexReader.java:467-472`; `hot/NodeReferencesSerializer.java:559-569`).
+  (`hot/reader/HOTTrieReader.java#get` ("genuine corruption, not a torn read"); `hot/reader/HOTRangeCursor.java#advanceToValid`;
+  `hot/AbstractHOTIndexReader.java#collectChunksViaLowerBoundWalk`; `hot/NodeReferencesSerializer.java#mergeChunksInPrefixRange`).
 
 #### 4.9.4 Guarded fallback and progress under eviction
 
 - After a failed validation, or an odd binding or stamp at load, the reader sets `guardReads` for the
-  rest of the walk (`hot/reader/HOTTrieReader.java:209-216`, `:1260-1266`, `:1334-1341`).
+  rest of the walk (`hot/reader/HOTTrieReader.java#guardReads`, `#loadPage`, `#validateCurrentLeaf`).
 - `loadGuardedPage` releases the previous guard, loads with `loadHOTPageAndGuard`, rejects an odd stamp
   as `IllegalStateException("Guarded HOT leaf has an invalid lifetime stamp")`, and adopts the leaf as
-  guarded: **at most one guarded leaf per reader** (`:1285-1310`, `:1461-1473`).
+  guarded: **at most one guarded leaf per reader** (`hot/reader/HOTTrieReader.java#loadGuardedPage`, `#clearCurrentLeaf`).
 - Guards: `acquireGuard` increments and re-checks closed/orphaned; `releaseGuard` frees an orphaned page
   at zero; `close()` orphans and frees only without guards; the clock sweeper skips guarded pages
-  (`hot/page/HOTLeafPage.java:4171-4263`; `cache/ClockSweeper.java:245-250`).
+  (`hot/page/HOTLeafPage.java#acquireGuard`, `#releaseGuard`, `#markOrphaned`, `#close`; `cache/ClockSweeper.java#sweep`, "page.getGuardCount() > 0").
 - This is what the commit "Guarantee HOT read progress with guarded recovery after eviction"
   (`5d76b53ac`) added: a reader under continuous eviction makes progress because it stops relying on
   validation once validation has failed.
 - **Ending a walk releases the guard.** `HOTTrieReader.endWalk()` clears the current leaf, drops
   `guardReads` and clears the path; `close()` is exactly `endWalk()`, and `HOTRangeCursor.close()` —
   idempotent, so a repeated close can never end a later walk on a reused reader — calls it
-  (`hot/reader/HOTTrieReader.java:1482-1505`; `hot/reader/HOTRangeCursor.java:559-575`). Before PR #1214 the cursor
+  (`hot/reader/HOTTrieReader.java#endWalk`, `#close`; `hot/reader/HOTRangeCursor.java#close`). Before PR #1214 the cursor
   only called `clearPath()` and its Javadoc claimed "neither the cursor nor the reader pins leaves",
   which was false in guarded mode: the guard survived until `HOTTrieReader.close()`. A cursor whose
-  `descendToFirstEntry` throws now closes itself before rethrowing (`hot/reader/HOTRangeCursor.java:148-153`).
+  `descendToFirstEntry` throws now closes itself before rethrowing (`hot/reader/HOTRangeCursor.java#HOTRangeCursor`, the constructor).
   A borrowed reader can therefore survive cursor close for reuse; the valid-time store's ownership
   contract is documented in [`HotOrderedStore`](../bundles/sirix-core/src/main/java/io/sirix/index/interval/HotOrderedStore.java).
 - `FrameReusedException` is not caught explicitly on the HOT read path; as a `RuntimeException` it falls
-  into the validate-then-retry-or-rethrow handling (`cache/FrameReusedException.java:6-14`).
+  into the validate-then-retry-or-rethrow handling (`cache/FrameReusedException.java`).
 
 #### 4.9.5 Shared structures
 
 | Structure | Sharing | Mechanism |
 |---|---|---|
-| `HOTTrieReader`, `HOTRangeCursor`, `ChunkAccumulator` | single-threaded | per walk state; "Not thread-safe; pool per reader or per iterator" (`hot/NodeReferencesSerializer.java:464`) |
-| `AbstractHOTIndexReader` walk state | pooled via `AtomicReference` "so concurrent lookups through the same reader instance stay correct" (`hot/AbstractHOTIndexReader.java:135-142`) | but the storage reader below is single-threaded (§7) |
+| `HOTTrieReader`, `HOTRangeCursor`, `ChunkAccumulator` | single-threaded | per walk state; "Not thread-safe; pool per reader or per iterator" (`hot/NodeReferencesSerializer.java#ChunkAccumulator`) |
+| `AbstractHOTIndexReader` walk state | pooled via `AtomicReference` "so concurrent lookups through the same reader instance stay correct" (`hot/AbstractHOTIndexReader.java#pooledWalkState`) | but the storage reader below is single-threaded (§7) |
 | `HOTLookupCache` | JVM-global | VarHandle acquire/release + generation handshake (§4.2.3) |
-| `HOTIndirectPage.childFirstKeyCache` | shared page | volatile `AtomicReferenceArray`; idempotent racing initializers (`hot/page/HOTIndirectPage.java:863-874`) |
-| `PageReference.setPage` | shared reference | volatile, idempotent for the prefetch race (`hot/reader/HOTTrieReader.java:1379-1381`) |
+| `HOTIndirectPage.childFirstKeyCache` | shared page | volatile `AtomicReferenceArray`; idempotent racing initializers (`hot/page/HOTIndirectPage.java#cacheChildFirstKey`, `#cachedChildFirstKey`) |
+| `PageReference.setPage` | shared reference | volatile, idempotent for the prefetch race (`hot/reader/HOTTrieReader.java#loadPage`, `#prefetchPage`) |
 | leaf and fragment caches | JVM-global | `ShardedPageCache` + guards |
 
 ### 4.10 Read path at a glance
@@ -2006,14 +2092,14 @@ flowchart TD
 
 | Source | Establishes | Method | Status against the merged tree |
 |---|---|---|---|
-| `docs/HOT_FORMAL_FOUNDATION.md` | Theorem 1: `bulkBuild(S)` (SMHP compression of R(S), leaves cut as complete subtrees, sparse-path partials) satisfies I1, I3-I8, I11 and is the unique canonical HOT; Theorem 2: I5 + valid sparse-path encoding ⇒ routing reaches the key's leaf (I6); Theorem 3: repairing one node's mask is not a contraction (`:224-366`) | proof sketches building on Binna's Lemmas 2-3 (`:157-222`) | theorems are code-independent and current; the commit-time "detect-and-rebuild" of its §8 is **not** implemented (the detector exists, the rebuild was removed); machine-checked proofs (V6) deferred (`:452-455`); open question Q1 (can a pathological key set force a leaf cut that reintroduces a straddle?) is answered only "Conjecture: no, … needs proof" (`:462-466`) |
-| `docs/HOT_INCREMENTAL_SPLIT_VERIFICATION.md` | Binna's split-and-integrate insert terminates in O(H) (Thm I), preserves I11 (Thm II), preserves I1, I4, I5, I7, I8 (Thm III, "sketch — this is Binna's split correctness"), grows height by ≤ 1 per insert and yields the canonical HOT (Thm IV) (`:136-237`) | proof sketches from the C++ reference and the thesis | design basis of `HOTIncrementalInsert` (cited at `hot/HOTIncrementalInsert.java:21-32`); covers single-entry-leaf reasoning and Binna's cases, **not** the SirixDB-specific branch, Direction-1, strand-migration, frontier-splice and consolidation handlers |
-| `docs/HOT_PAPER_IMPOSSIBILITY.md` | with multi-entry leaves, no localized single-slot primitive keeps PEXT routing correct in some configurations (Thm 1); unbounded touches may be needed (Thm 2); a scoped rebuild is Θ(n) and optimal (Thm 4) (`:247-975`) | formal proofs + empirical §7 | theorems stand; its mechanism (self-heal via `rebuildExistingSubtree`, `rebuildSubtree(insertDepth)`) and §7 figures describe an earlier writer. The current writer avoids rebuilds with the complete-frontier splice and fails closed (`hot/AbstractHOTIndexWriter.java:4960-4963`). No archive note; partially stale |
-| `docs/HOT_INVARIANTS_CATALOG.md` | catalogue of 16+ invariants with predicates (`:29-51`) | literature and code survey | archive; names still used by the test validator and detector |
+| `docs/HOT_FORMAL_FOUNDATION.md` | Theorem 1: `bulkBuild(S)` (SMHP compression of R(S), leaves cut as complete subtrees, sparse-path partials) satisfies I1, I3-I8, I11 and is the unique canonical HOT; Theorem 2: I5 + valid sparse-path encoding ⇒ routing reaches the key's leaf (I6); Theorem 3: repairing one node's mask is not a contraction (§4 to §7) | proof sketches building on Binna's Lemmas 2-3 (§3.1 and §3.2) | theorems are code-independent and current; the commit-time "detect-and-rebuild" of its §8 is **not** implemented (the detector exists, the rebuild was removed); machine-checked proofs (V6) deferred (§9, V6); open question Q1 (can a pathological key set force a leaf cut that reintroduces a straddle?) is answered only "Conjecture: no, … needs proof" (§10, Q1) |
+| `docs/HOT_INCREMENTAL_SPLIT_VERIFICATION.md` | Binna's split-and-integrate insert terminates in O(H) (Thm I), preserves I11 (Thm II), preserves I1, I4, I5, I7, I8 (Thm III, "sketch — this is Binna's split correctness"), grows height by ≤ 1 per insert and yields the canonical HOT (Thm IV) (§4 to §6) | proof sketches from the C++ reference and the thesis | design basis of `HOTIncrementalInsert` (cited at `hot/HOTIncrementalInsert.java`, class Javadoc); covers single-entry-leaf reasoning and Binna's cases, **not** the SirixDB-specific branch, Direction-1, strand-migration, frontier-splice and consolidation handlers |
+| `docs/HOT_PAPER_IMPOSSIBILITY.md` | with multi-entry leaves, no localized single-slot primitive keeps PEXT routing correct in some configurations (Thm 1); unbounded touches may be needed (Thm 2); a scoped rebuild is Θ(n) and optimal (Thm 4) (§6) | formal proofs + empirical §7 | theorems stand; its mechanism (self-heal via `rebuildExistingSubtree`, `rebuildSubtree(insertDepth)`) and §7 figures describe an earlier writer. The current writer avoids rebuilds with the complete-frontier splice and fails closed (`hot/AbstractHOTIndexWriter.java#spliceCompleteFrontierIncrementally`, `#dispatchInsert`). No archive note; partially stale |
+| `docs/HOT_INVARIANTS_CATALOG.md` | catalogue of 16+ invariants with predicates (§1) | literature and code survey | archive; names still used by the test validator and detector |
 | `docs/HOT_OPERATIONS_INVARIANTS_MATRIX.md` | 35 operations × 16 invariants of the removed `HOTTrieWriter` | static reading | historical; renumbers invariants (I1, I2, I9, I10, I12 differ from the catalog) |
-| `docs/HOT_EMPIRICAL_FAILURE_TABLE.md` | first-failure attribution under `-Dhot.strict.*` flags on the removed writer, e.g. "Total hits: **72** out of 50 000 (0.14 %)" (`:124-135`) | empirical | historical: writer, flags and reproducer (`diagnosticMicrobenchPatternReproducer`) are gone; not reproducible at HEAD |
-| `docs/HOT_CAMPAIGN_RESULTS.md` | strict-Binna campaign table: 50K microbench-pattern violations 127 → **1** (**99.2 %**); 100K CAS production workload 0 → **0**; 1M production workload 0 → **0** (`:39-41`) | empirical | historical; the reader-side masking of the last violation "is no longer accepted: current readers use the canonical PEXT route only" (`:43-46`) |
-| `docs/DEWEYID_HOT_INDEX_FORMAL_PROOF.md` | order preservation and bijection of the DeweyID byte encoding (Thms 4.1, 4.2); lookup and range correctness of a proposed DeweyID HOT index (Thms 4.3, 4.4) | proof sketches | encoding **implemented** (`bundles/sirix-core/src/main/java/io/sirix/node/DeweyIDEncoder.java`, `SirixDeweyID.java:409-481`) and tested; the index is **proposal only** (§1.1). Errors: the tier-3 bound is `270546943` in the document (`:323`, `:350`, `:752`) and `270549119` in the code (`DeweyIDEncoder.java:39`); Thm 4.4's byte-prefix claim does not hold when an ID ends in a 35-bit tier-4 division that does not end on a byte boundary (derived from `DeweyIDEncoder.java:46`, `:95-99`; not tested, and moot while no DeweyID range index exists) |
+| `docs/HOT_EMPIRICAL_FAILURE_TABLE.md` | first-failure attribution under `-Dhot.strict.*` flags on the removed writer, e.g. "Total hits: **72** out of 50 000 (0.14 %)" (§4) | empirical | historical: writer, flags and reproducer (`diagnosticMicrobenchPatternReproducer`) are gone; not reproducible at HEAD |
+| `docs/HOT_CAMPAIGN_RESULTS.md` | strict-Binna campaign table: 50K microbench-pattern violations 127 → **1** (**99.2 %**); 100K CAS production workload 0 → **0**; 1M production workload 0 → **0** (§1) | empirical | historical; the reader-side masking of the last violation "is no longer accepted: current readers use the canonical PEXT route only" (§1) |
+| `docs/DEWEYID_HOT_INDEX_FORMAL_PROOF.md` | order preservation and bijection of the DeweyID byte encoding (Thms 4.1, 4.2); lookup and range correctness of a proposed DeweyID HOT index (Thms 4.3, 4.4) | proof sketches | encoding **implemented** (`bundles/sirix-core/src/main/java/io/sirix/node/DeweyIDEncoder.java`, `bundles/sirix-core/src/main/java/io/sirix/node/SirixDeweyID.java#toBytes`, `#compareTo`, `#compare`) and tested; the index is **proposal only** (§1.1). Errors: the tier-3 bound is `270546943` in the document (§5.2.1 twice, and Appendix B, Tier Boundaries (After Fix)) and `270549119` in the code (`bundles/sirix-core/src/main/java/io/sirix/node/DeweyIDEncoder.java#TIER_3_MAX`); Thm 4.4's byte-prefix claim does not hold when an ID ends in a 35-bit tier-4 division that does not end on a byte boundary (derived from `bundles/sirix-core/src/main/java/io/sirix/node/DeweyIDEncoder.java#TIER_4_BITS`, `#encode` ("(totalBits + 7) >>> 3"); not tested, and moot while no DeweyID range index exists) |
 
 **Warning on invariant numbers.** The catalog, the operations matrix and the paper use three different
 numberings, and code tag strings differ again: "I12" is "disc-bit-monotone" in the catalog and matrix but
@@ -2026,17 +2112,17 @@ Test paths are under `test/` unless noted. Counts are `@Test`-style annotations,
 
 | Area | Suites | Establishes |
 |---|---|---|
-| Formal model | `index/hot/HOTFormalModelTest` (3) | clean-room model (64-bit keys, leaf capacity 4, fanout 4): `validate(bulkBuild(S))` empty over 6 generators × 8 sizes × 100 seeds = 4 800 key sets; in-order leaves sorted; every indirect subtree equals the bulk build of its keys (`:22-26`, `:351`, `:403-430`). Independent of production code |
+| Formal model | `index/hot/HOTFormalModelTest` (3) | clean-room model (64-bit keys, leaf capacity 4, fanout 4): `validate(bulkBuild(S))` empty over 6 generators × 8 sizes × 100 seeds = 4 800 key sets; in-order leaves sorted; every indirect subtree equals the bulk build of its keys (`HOTFormalModelTest` class Javadoc, `test/index/hot/HOTFormalModelTest.java#GENERATORS`, `#v1ConstructionSoundness`, `#v2LexOrder`, `#v3SubtreeRebuildIsCanonical`). Independent of production code |
 | Bulk builder | [`index/hot/HOTBulkBuilderTest`](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTBulkBuilderTest.java) | production `HOTBulkBuilder` against the test validator and a routing oracle: adversarial, variable-length, degenerate sizes, determinism, multi-mask, leaf count = fitting-subtree oracle, CAS/VALIDTIME key-length limits |
-| Workload verification | `index/hot/HOTFormalVerificationTest` (36, `@Tag("heavy")`) | NAME/CAS workloads, adversarial fuzz, 100K height bound, multi-revision isolation, 10K-200K sweeps, each followed by `HOTInvariantValidator.assertOk()` and a `TreeMap` oracle (`:35-45`); the 1M-entry case is `@Disabled` with a manual note "Verified manually: N=1M, observedHeight=3, violations=0" (`:442-444`) |
+| Workload verification | `index/hot/HOTFormalVerificationTest` (36, `@Tag("heavy")`) | NAME/CAS workloads, adversarial fuzz, 100K height bound, multi-revision isolation, 10K-200K sweeps, each followed by `HOTInvariantValidator.assertOk()` and a `TreeMap` oracle (`HOTFormalVerificationTest` class Javadoc); the 1M-entry case is `@Disabled` with a manual note "Verified manually: N=1M, observedHeight=3, violations=0" (`test/index/hot/HOTFormalVerificationTest.java#casIndexMillionEntryHeightBound`) |
 | Primitives | `HOTLeafPageSplitFaithfulTest` (3), `HOTIndirectPageSplitFaithfulTest` (15), `HOTDescentAnalysisTest` (4), `HOTIntegrateTest` (4) | MSDB leaf split into complete R(S) halves; `splitIndirect`/`addEntry` on canonical tries; β and d*; `integrate` including cascade to a new root |
 | Full-node branch split | `HOTBranchSplitOverlapTest` | seeds validated sparse paths and retained leaf endpoints, then reaches §4.5.4 case 4 through public writer puts in either split half under every `VersioningType`; checks rejection before publication, ordered exact physical scans, postings and structural invariants after inserts and commits, all historical revisions, and cold reopen |
 | Detector and validator | `HOTMalformedSubtreeDetectorTest` (11), `HOTIndirectCardinalityTest`, `HOTInvariantValidatorChecksTest` (6), [`HOTInvariantValidatorWorkTest`](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorWorkTest.java) | detector: no false positives on bulk tries, detects synthetic I3, I4, I5, I7, I8, I11 defects; cardinality: factory, decode, detector and writer-preflight enforcement of I10 in both layouts; validator: I1, I4, I6, I11, leaf-insert precondition and unreadable slots; reuse scope is specified in [Verification](VERIFICATION.md#running-the-layers) |
-| Versioning | `HOTVersionedLeafStressTest` (19; soak gated by `-Dhot.soak.run`, `:1200-1204`), `HOTMultiVersionInvariantsTest` (12), `HOTDifferentialVersioningFragmentChainTest` (2), `HOTMultiRevisionFragmentChainTest` (3), `index/hot/page/HOTCompleteDumpMergeTest` (5), `index/hot/page/HOTLeafPageCowTest` (15), `index/hot/page/HOTTombstoneEvictionTest` (3) | per-revision readability, fragment chains under all versioning types, complete-dump boundary, sparse images, tombstones across eviction and split, strict validation every revision for 3 seeds × 15 revisions × 2000 inserts (`:241-250`) |
+| Versioning | `HOTVersionedLeafStressTest` (19; soak gated by `-Dhot.soak.run`, `test/index/hot/HOTVersionedLeafStressTest.java#soakWithConcurrentReaders`), `HOTMultiVersionInvariantsTest` (12), `HOTDifferentialVersioningFragmentChainTest` (2), `HOTMultiRevisionFragmentChainTest` (3), `index/hot/page/HOTCompleteDumpMergeTest` (5), `index/hot/page/HOTLeafPageCowTest` (15), `index/hot/page/HOTTombstoneEvictionTest` (3) | per-revision readability, fragment chains under all versioning types, complete-dump boundary, sparse images, tombstones across eviction and split, strict validation every revision for 3 seeds × 15 revisions × 2000 inserts (`test/index/hot/HOTVersionedLeafStressTest.java#interleavedInsertDeleteScaleFuzz`) |
 | Writer mechanics | `HOTRebuildFootprintTest`, `HOTTwoLeafMigrationTest` (9), `HOTStructuralPublicationAtomicityTest` (1), `HOTDirectionOneSplitHalfAtomicityTest` (2), `HOTIncrementalHeightResolutionTest` (2), `HOTProjectionPropagationFallbackTest` (2), `HOTLoneHalfFoldPublicationTest` (5, 4 of them over every `VersioningType`), `HOTDeclinedOverflowFrontierRouteTest` (4), `HOTMergeOverflowPreIntegrateRollbackTest` (1), `HOTOrderingGuardTest` | bounded footprints, fail-closed refusal, poisoning after a failed publication; a key folded into a split's lone indirect half is readable and survives the commit under all four versioning types (§4.5.4 case 2), and a structural put the transaction log cannot produce is refused rather than committed (§4.8); a leaf overflow whose integrate cascade either merge entry's pre-check refuses is routed through the complete frontier instead of failing, each scenario pinning the counter of the entry it claims (§4.5.2 step 7), and a merge-path overflow failing *before* the integration still leaves the transaction unable to commit (§4.5.6); over constructed tries, a pair, a branch placement, a split-half sub-insert and a strand discharge whose new extreme would cross a neighbour decline to the complete frontier instead of publishing an unordered path, a boundary slice whose plain compression would drop a child's more significant bit is rebuilt as a canonical block, and a slice with no canonical block declines its candidate inside the retry loop rather than aborting the insert (§4.5.4) — most fixtures call the predicate or the handler directly and do not claim that an ordinary insertion reaches that candidate for these small tries |
 | Concurrency and lifetime | `HOTLeafWriterGuardTest` (10), `HOTLeafUseAfterCloseTest` (1), `HOTReaderEvictionProgressTest` (4), `HOTPostingDeleteEvictionTest` (1), `index/hot/page/HOTLeafPageStampTest` (10), `access/trx/page/HOTLeafCacheCanonicalizationTest` (11), `index/hot/cache/HOTLookupCache*Test` (34) | stamps, guards, eviction progress, cache canonicalization, lookup-cache key exactness and invalidation |
 | Reader | `HOTTrieReaderPextSeekTest` (5), `HOTRangeScanOrderTest` (2), `HOTTrieReaderBoundContractTest`, `HOTTrieReaderBoundPropertyTest`, `HOTTrieReaderCasRangeRegressionTest` | PEXT seek against an unsigned-lex oracle after cold reopen; each key in range exactly once, ascending; the lower- and upper-bound contract of §4.3.1: on hand-built tries for every probe of their key universe, including search keys routed below or above their leaf and keys no bit separates from a stored key; on bulk-built and writer-built tries against a sorted reference for fixed seeds (fresh seeds in `test/property/HotBoundSeekOracleRandomTest`); and end to end through CAS range filters with absent lower bounds. Each suite asserts that its probes reach the geometry it claims |
-| Index builds | `index/JsonCASIndexBuildTest`, `JsonPathAndNameIndexBuildTest`, `JsonIndexDropRecreateVersioningTest` | `STRUCTURAL_VALIDATION_FAILURE` stays zero during real index builds (`JsonCASIndexBuildTest.java:170-176`) |
+| Index builds | `index/JsonCASIndexBuildTest`, `JsonPathAndNameIndexBuildTest`, `JsonIndexDropRecreateVersioningTest` | `STRUCTURAL_VALIDATION_FAILURE` stays zero during real index builds (`test/index/JsonCASIndexBuildTest.java#buildingOverAnExistingRevisionRebuildsNoSubtree`) |
 | Query level (sirix-query) | `HOTIndexJsoniqDifferentialTest` (20), `HOTIndexMemoizationJsoniqTest` (21), `HOTIndexStressTest` (4, `@Tag("stress")`) | JSONiq results with and without indexes; memoization |
 
 Gating: `@Tag("heavy")` suites are excluded only with `-PexcludeHeavyTests`; the sirix-core test JVM sets
@@ -2053,10 +2139,10 @@ framing (`test/index/hot/CASKeyPrefixPropertyTest.java`).
    invariants or always find a valid frontier. Correctness rests on the pre-publication guard (which does
    not check I5), the bounded post-publication detector (skipped for oversized scopes) and the tests.
 2. **I5 for large scopes at runtime.** When the validation scope exceeds the budget, nothing checks I5
-   (`hot/AbstractHOTIndexWriter.java:2333-2343`, `:3198-3202`).
+   (`hot/AbstractHOTIndexWriter.java#validatePublishedStructuralScopeBounded`, `#nodeStructurallyMalformed`).
 3. **Incremental shape = bulk shape** (Split-Verification Thm IV corollary). `HOTInsertionOrderShapeProbe`
-   reports shape equality but asserts only semantic equivalence (`test/index/hot/HOTInsertionOrderShapeProbe.java:54-56`);
-   the paper says the structure is "not minimum-height" (`docs/HOT_PAPER_IMPOSSIBILITY.md:1540-1546`).
+   reports shape equality but asserts only semantic equivalence (`test/index/hot/HOTInsertionOrderShapeProbe.java`, class Javadoc);
+   the paper says the structure is "not minimum-height" (`docs/HOT_PAPER_IMPOSSIBILITY.md`, §8.4b).
 4. **Termination and height of the live writer.** Enforced only by caps (`MAX_PATH_DEPTH = 64`,
    16 released-leaf forwards, detector depth 64); the ≤ H + 1 pages-touched bound is not tested.
 5. **Delete, tombstone and consolidation paths.** No proof; tests only.
@@ -2080,12 +2166,12 @@ unless noted.
 
 | Property | Default | Effect | Cite |
 |---|---|---|---|
-| `sirix.hot.prefetch.window` | 16 | sibling window width for range-scan hints; also the size of the hint scratch array | `hot/reader/HOTTrieReader.java:100`, `:279` |
-| `sirix.hot.prefetch.parallelism` | 0 | permits for virtual-thread sibling prefetch on non-advisory backends; 0 disables | `hot/reader/HOTTrieReader.java:168-183` |
-| `sirix.hotLookupCache.maxEntries` | budget-derived, 1 024 to 65 536 before the heap-share bound | lookup-cache capacity; 0 disables; negative or invalid values warn and use the default; values above 2^24 are clamped. The [heap-envelope share](DERIVED_QUERY_CACHES.md#heap-envelope) further caps defaults and overrides; fewer than eight affordable entries disables retention | `cache/BufferManagerImpl.java:hotLookupCacheEntries` and constructor |
-| `hot.validate.structural.disable` | false (validation on) | skips post-publication detector and route validation | `hot/AbstractHOTIndexWriter.java:4946`, `:2296` |
-| `sirix.filechannel.prefetchBatch` | 32 (clamped 0..1024) | the batch size `FileChannelReader` advertises; 0 turns off the advisory route, so HOT falls back to the (disabled) virtual-thread route | `io/filechannel/FileChannelReader.java:117-118` |
-| `sirix.mm.prefetchBatch` / `sirix.mm.prefetchSpan` | 128 / 64 KiB | the same for the memory-mapped backend | `io/memorymapped/MMFileReader.java:248`, `:261` |
+| `sirix.hot.prefetch.window` | 16 | sibling window width for range-scan hints; also the size of the hint scratch array | `hot/reader/HOTTrieReader.java#PREFETCH_WINDOW`, `#spanScratch` |
+| `sirix.hot.prefetch.parallelism` | 0 | permits for virtual-thread sibling prefetch on non-advisory backends; 0 disables | `hot/reader/HOTTrieReader.java#PREFETCH_LIMIT`, `#initialPrefetchLimit` |
+| `sirix.hotLookupCache.maxEntries` | budget-derived, 1 024 to 65 536 before the heap-share bound | lookup-cache capacity; 0 disables; negative or invalid values warn and use the default; values above 2^24 are clamped. The [heap-envelope share](DERIVED_QUERY_CACHES.md#heap-envelope) further caps defaults and overrides; fewer than eight affordable entries disables retention | `cache/BufferManagerImpl.java#hotLookupCacheEntries` and constructor |
+| `hot.validate.structural.disable` | false (validation on) | skips post-publication detector and route validation | `hot/AbstractHOTIndexWriter.java#VALIDATE_STRUCTURAL_MUTATIONS`, `#dispatchInsert` |
+| `sirix.filechannel.prefetchBatch` | 32 (clamped 0..1024) | the batch size `FileChannelReader` advertises; 0 turns off the advisory route, so HOT falls back to the (disabled) virtual-thread route | `io/filechannel/FileChannelReader.java#PREFETCH_BATCH` |
+| `sirix.mm.prefetchBatch` / `sirix.mm.prefetchSpan` | 128 / 64 KiB | the same for the memory-mapped backend | `io/memorymapped/MMFileReader.java#PREFETCH_BATCH`, `#PREFETCH_SPAN_BYTES` |
 
 The resource configuration's `VersioningType` and `maxNumberOfRevisionsToRestore` (default
 SLIDING_SNAPSHOT, 3) govern leaf chains (§3.5). HOT cache budgets and their controls follow
@@ -2095,11 +2181,11 @@ SLIDING_SNAPSHOT, 3) govern leaf chains (§3.5). HOT cache budgets and their con
 
 | Property | Effect | Cite |
 |---|---|---|
-| `hot.diag.validationDump` | print each detected defect to stderr before failing (read per call) | `hot/AbstractHOTIndexWriter.java:2353-2360` |
-| `hot.diag.directionOneFallback` | dump the shape when a Direction-1 fallback is taken | `:4159-4162`, `:4310-4313` |
-| `hot.diag.branchFallback` | dump a malformed combo-add candidate | `:4172-4174` |
-| `hot.localize.i8`, `hot.localize.fromRev` (0) | after each dispatch, locate the first I4/I7/I8 violation from the root and report the handler (≤ 60 reports) | `:282-286`, `:1966-1985`, `:2149-2195` |
-| `sirix.hot.mergeDiag` | HOT work counters: [diagnostics inventory](SEGMENT_PROJECTION_INDEXES.md#a6-diagnostics-no-intended-effect-on-results); **on in the sirix-core and sirix-query test JVMs**; read-counter semantics: [Projection read performance](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads); posting-counter semantics below | `set/VersioningType.java`, `hot/page/HOTLeafPage.java`, `hot/HOTIndexWriter.java`, `hot/AbstractHOTIndexWriter.java` |
+| `hot.diag.validationDump` | print each detected defect to stderr before failing (read per call) | `hot/AbstractHOTIndexWriter.java#validatePublishedStructuralScopeBounded` |
+| `hot.diag.directionOneFallback` | dump the shape when a Direction-1 fallback is taken | `#tryBranchIncremental` (the "site1" and "site3" `dumpDirectionOneFallback` calls) |
+| `hot.diag.branchFallback` | dump a malformed combo-add candidate | `#tryBranchIncremental` (`dumpMalformedComboAdd`) |
+| `hot.localize.i8`, `hot.localize.fromRev` (0) | after each dispatch, locate the first I4/I7/I8 violation from the root and report the handler (≤ 60 reports) | `#LOCALIZE_I8`, `#doMutation`, `#dispatchInsert` |
+| `sirix.hot.mergeDiag` | HOT work counters: [diagnostics inventory](SEGMENT_PROJECTION_INDEXES.md#a6-diagnostics-no-intended-effect-on-results); **on in the sirix-core and sirix-query test JVMs**; read-counter semantics: [Projection read performance](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads); posting-counter semantics below | `set/VersioningType.java`, `hot/page/HOTLeafPage.java`, `hot/page/HOTIndirectPage.java`, `hot/HOTIndexWriter.java`, `hot/AbstractHOTIndexWriter.java` |
 
 **Posting counters** (enabled only by `-Dsirix.hot.mergeDiag=true`):
 `HOTIndexWriter.postingDeltaWrites()` counts single-posting delta slots, excluding the operation
@@ -2124,21 +2210,21 @@ owned side references, carried onto the key's fresh leaf, §4.5.2 step 7), `FRON
 canonical block, and one for which no block exists, §4.5.4 case 9),
 `MERGE_OVERFLOW_ROUTED_FROM_INTEGRATE_ARM` and `MERGE_OVERFLOW_ROUTED_FROM_FULL_PARENT` (§4.5.2 step
 7) and the per-(invariant, handler) tally
-(`hot/AbstractHOTIndexWriter.java:3472-3502`, `:4937-4958`, `:5006-5021`).
-`HOTIncrementalInsert` carries its own (`hot/HOTIncrementalInsert.java:38-64`):
+(`hot/AbstractHOTIndexWriter.java#BRANCH_SPINE_ORDER_DELEGATED`, `#MERGE_SPINE_ORDER_DELEGATED`, `#FRONTIER_SPLIT_CARRIED_OWNER_SIDE_REFERENCES`, `#FRONTIER_SPLIT_HALF_RECANONICALIZED`, `#MERGE_OVERFLOW_ROUTED_FROM_INTEGRATE_ARM`, `#STRUCTURAL_VALIDATION_TALLY`).
+`HOTIncrementalInsert` carries its own (`hot/HOTIncrementalInsert.java#SPLIT_SEGMENT_REF_CARRIES`, `#SPLIT_SEGMENT_REFS_ROUTED`, `#PREFIX_SHRINK_REFUSED_FOR_CAPACITY`, `#CONSOLIDATION_PAIR_DID_NOT_FIT`, `#FRESH_BIT_FOLD_NOT_ADJACENT`):
 `SPLIT_SEGMENT_REF_CARRIES` and `SPLIT_SEGMENT_REFS_ROUTED` for side maps re-homed by a split,
 `FRESH_BIT_FOLD_NOT_ADJACENT` for a fresh-bit fold declined because the split child's next sibling
 parts from it below the split bit (§4.5.3), and the writer's `DIRECTION_ONE_SPLIT_ABOVE_HALF` for a
 split-half sub-insert declined because the key and the affected child span the half's MSB (§4.5.4),
 `PREFIX_SHRINK_REFUSED_FOR_CAPACITY` for a leaf that refused a prefix shrink because the rebuilt
-residents plus the pending entry do not fit (§3.2.2, incremented in `hot/page/HOTLeafPage.java:2172`),
+residents plus the pending entry do not fit (§3.2.2, incremented in `hot/page/HOTLeafPage.java#rebuildForShorterPrefix`),
 and `CONSOLIDATION_PAIR_DID_NOT_FIT` for a consolidation pair left unmerged because the union did
-not fit, whatever the reason (`hot/HOTIncrementalInsert.java:1056`).
+not fit, whatever the reason (`hot/HOTIncrementalInsert.java#consolidateNodeLeaves`).
 
 ### 6.3 Properties that no longer exist
 
 Read by no `src/main` code, though documents or tests still mention them: `hot.strict.binna` (set by
-`test/index/hot/HOTMicrobenchmark.java:214-215`), `hot.strict.validate`, `hot.debug.constancy`,
+`test/index/hot/HOTMicrobenchmark.java#smallCombinedMicrobench`), `hot.strict.validate`, `hot.debug.constancy`,
 `hot.debug.postmutation`, `hot.diag.healDump`, `sirix.hot.routing.diag`. Test-only: `hot.debug.i6trace`,
 `hot.soak.run` and its `hot.soak.*` parameters.
 
@@ -2150,15 +2236,15 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 
 | Limit | Value | Source |
 |---|---|---|
-| entries per leaf | 512 | `hot/page/HOTLeafPage.java:165` |
-| key suffix, value | 65 535 bytes each; a value that does not fit a 64 KiB leaf with its key throws "single value exceeds page capacity" | `:184`; `hot/AbstractHOTIndexWriter.java:3986-3990` |
-| children per indirect page | 32 | `hot/page/HOTIndirectPage.java:111` |
+| entries per leaf | 512 | `hot/page/HOTLeafPage.java#MAX_ENTRIES` |
+| key suffix, value | 65 535 bytes each; a value that does not fit a 64 KiB leaf with its key throws "single value exceeds page capacity" | `hot/page/HOTLeafPage.java#MAX_KEY_VALUE_LENGTH`; `hot/AbstractHOTIndexWriter.java#splitLeafAndDischargeOverflow` |
+| children per indirect page | 32 | `hot/page/HOTIndirectPage.java#MAX_NODE_ENTRIES` |
 | discriminative bits per node | 32 (implied by int partial keys) | §2.6.3 |
-| tree height | 64 | `hot/reader/HOTTrieReader.java:93` |
-| fragments per child reference | 255 | `page/PageKind.java:6135-6156` |
-| node keys in posting indexes | < 2^48 | `hot/AbstractHOTIndexWriter.java:1477` |
+| tree height | 64 | `hot/reader/HOTTrieReader.java#MAX_TREE_HEIGHT` |
+| fragments per child reference | 255 | `page/PageKind.java#HOT_INDIRECT_PAGE` ("Too many page fragments to serialize") |
+| node keys in posting indexes | < 2^48 | `hot/AbstractHOTIndexWriter.java#MAX_NODE_KEY` |
 | CAS string bytes before framing | truncation and candidate re-checking as described in §2.4; stored framing in [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks) | `CASKeySerializer.MAX_STRING_VALUE_BYTES` |
-| cached posting list | 256 node keys | `hot/cache/HOTLookupCache.java:81` |
+| cached posting list | 256 node keys | `hot/cache/HOTLookupCache.java#MAX_CACHED_NODE_KEYS` |
 | bulk loader memory | ≈ n × (key bytes + 20), all in memory; bulk only into an empty tree | §4.7.2 |
 | deletes | never shrink the tree; tombstones stay until a split or complete dump drops their image from the window | §4.6, §3.5 |
 | stored HOT child references | not hashed; only the newest image of a chain is verifiable | §3.6 |
@@ -2169,18 +2255,17 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
    continuation bit occur, and what does the MSDB leaf split then do? CAS/VALIDTIME framing excludes
    this pair; their regression coverage is linked in §2.5.
 2. **Transaction state after a failed frontier splice**: `spliceCompleteFrontierIncrementally` throws
-   after intent-log copies exist, but the insert arm of `doMutation` has no catch that marks the
-   transaction rollback-only (`hot/AbstractHOTIndexWriter.java:1939-2012`, `:5401-5402`). Whether a
+   after intent-log copies exist, and marks the transaction rollback-only itself only once its splice is published, while the insert arm of `doMutation` has no catch that marks the
+   transaction rollback-only (`hot/AbstractHOTIndexWriter.java#doMutation`, `#spliceCompleteFrontierIncrementally`, `#trySpliceCompleteFrontier` ("if (published)")). Whether a
    higher layer does was not traced.
 3. **Thread-safety of one index reader** across threads: the walk-state pool suggests yes, the storage
    reader contract says no (§4.9.5).
 4. **Remaining excess height on skewed descending inserts**: see §2.6 for the normalization
-   contract, regression bounds and remaining frontier-shape follow-up under issue #1452.
+   contract, regression bounds and remaining frontier-shape follow-up under issue #1457.
 5. **I5 coverage for oversized mutation scopes** (§5.3 item 2).
-6. **`short` MSB index** for keys longer than 4 095 bytes (NAME keys are not bounded) (§2.6.1).
-7. **Integrity of HOT subtrees**: indirect children and leaf fragments are unhashed (§3.6), so a torn or
+6. **Integrity of HOT subtrees**: indirect children and leaf fragments are unhashed (§3.6), so a torn or
    misdirected write below the newest leaf image is detected only structurally, if at all.
-8. **Height optimality** under multi-entry leaves is not established; the paper states the structure is
+7. **Height optimality** under multi-entry leaves is not established; the paper states the structure is
    not minimum-height (§5.3 item 3).
 
 ---
@@ -2189,38 +2274,38 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 
 ### 8.1 Map
 
-The verdicts below record stale line references in the sibling documents; the same holds for **this**
-specification, whose `File.java:line` citations are equally hand-copied and age with every commit to
-the cited file. Several are already wrong (the §6.2 counter tally's
-`AbstractHOTIndexWriter.java:4937-4958` now lands on `branchFullNodeAtExistingBit`; §4.5.1 cites
-`dispatchInsert` at `:2252-2301`) — resolve any citation by the symbol it names, not by the line.
+The verdicts below record stale line references in the sibling documents. **This** specification used to
+cite code as hand-copied `File.java:line` ranges that aged with every commit to the cited file; it is
+now symbol-anchored (`File.java#member`, §0.1), so a citation survives edits to the file. Several of the sibling
+documents below still carry line citations and were not re-anchored here;
+resolve any of their citations by the symbol it names, not by the line.
 
 | Document | Covers | Verdict on the merged tree |
 |---|---|---|
 | `docs/DISK_FORMAT.md` | file layout, envelope, kind ids, index container pages, projection slot layout, CAS/VALIDTIME posting layout | owns posting key and marker formats; HOT page-body details and integrity limits remain in §3.6 |
 | `docs/HOT_BULK_BUILD.md` | canonicity verdict, memory arithmetic, bulk vs incremental shape | historical probe shapes; current height contract is in §2.6; "zero-self-heal witness" and "Stage-3c machinery" (now `propagateStructuralSpliceUpSpine`) remain stale |
-| `docs/HOT_FORMAL_FOUNDATION.md` | formal model, Theorems 1-3 | theorems current; §8 detect-and-rebuild not implemented; "right-padded keys" model (`:34-36`) differs from unsigned-prefix order (§2.5); line references stale (`findChildIndex` at `:71`) |
+| `docs/HOT_FORMAL_FOUNDATION.md` | formal model, Theorems 1-3 | theorems current; §8 detect-and-rebuild not implemented; "right-padded keys" model (its model section) differs from unsigned-prefix order (§2.5); line references stale (for example its citation of `findChildIndex`) |
 | `docs/HOT_INCREMENTAL_SPLIT_VERIFICATION.md` | Binna split proofs | archive note; design basis of `HOTIncrementalInsert`; does not cover SirixDB-specific handlers |
 | `docs/HOT_PAPER_IMPOSSIBILITY.md` | impossibility of local fixes | historical paper draft; self-heal mechanism and figures stale; current height contract is in §2.6 |
 | `docs/HOT_STRADDLE_GUARD_REMOVAL_PLAN.md` | removal of the straddle guard | historical design and review record; minimum-height arguments withdrawn; current height contract is in §2.6; rebuild descriptions and line references predate removal of `rebuildSubtree` |
-| `docs/HOT_BETAISDISCBIT_REBUILD_ELIMINATION_PLAN.md` | β ∈ D cases without rebuild | **implemented**; status line (`:3`) and line references (`:18-28`) stale |
-| `docs/HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md` | removal of rebuild fallbacks | implemented and exceeded; mentions `-Dhot.diag.healDump`, `detectAndHeal` and "heal machinery stays" (`:3-38`), all removed; `propagateRebuildUpSpine` is now `propagateStructuralSpliceUpSpine` |
+| `docs/HOT_BETAISDISCBIT_REBUILD_ELIMINATION_PLAN.md` | β ∈ D cases without rebuild | **implemented**; status line and line references stale |
+| `docs/HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md` | removal of rebuild fallbacks | implemented and exceeded; mentions `-Dhot.diag.healDump`, `detectAndHeal` and "heal machinery stays", all removed; `propagateRebuildUpSpine` is now `propagateStructuralSpliceUpSpine` |
 | `docs/HOT_ADDENTRY_STRADDLE_FIX.md` | straddle guard + `rebuildSubtree` | self-declared superseded; historical |
 | `docs/HOT_CAMPAIGN_RESULTS.md`, `HOT_EMPIRICAL_FAILURE_TABLE.md`, `HOT_INVARIANTS_CATALOG.md`, `HOT_OPERATIONS_INVARIANTS_MATRIX.md`, `HOT_EXISTING_CODE_AUDIT.md`, `HOT_FIX_DESIGN.md`, `HOT_FIX_DESIGN_V2.md`, `HOT_STRICT_BINNA_DESIGN.md`, `HOT_ROUTING_ENCODING_REWRITE.md`, `HOT_OPTION_B_PHASE_5_DESIGN.md`, `HOT_PHASE_4B_DIAGNOSIS.md`, `HOT_PHASE_7_DESIGN.md`, `HOT_PHASE_7Q_DESIGN.md`, `HOT_INCREMENTAL_PORT_PLAN.md` | the strict-Binna campaign on the removed `HOTTrieWriter` | historical (archive notes); `HOT_STRICT_BINNA_DESIGN.md` gates on `hot.debug.constancy`/`hot.strict.binna`, which nothing reads |
-| `docs/HOT_WRITER_GETRECORD_AUDIT.md` | writer-side `getRecord` callers | historical; refers to removed `RBTreeReader`/`RBTreeWriter` (`:29`) |
+| `docs/HOT_WRITER_GETRECORD_AUDIT.md` | writer-side `getRecord` callers | historical; refers to removed `RBTreeReader`/`RBTreeWriter` |
 | `docs/DEWEYID_HOT_INDEX_FORMAL_PROOF.md` | DeweyID encoding and a proposed DeweyID HOT index | encoding implemented; index not implemented; tier-3 constant wrong (§5.1) |
 | `docs/RECORD_PATH_DEPINNING.md` | stamp-validated optimistic reads for record pages, modelled on HOT | background for §4.9.3 |
-| `docs/KNOWN_LIMITATIONS.md` | disabled tests | stale for HOT: line numbers `HOTFormalVerificationTest.java:3123`/`:3198` (file now ~1 700 lines), `HOTIndexIntegrationTest.java:685` (the commented-out `@Disabled` is now at `:471`); cites a nonexistent `HOTSoakTest` (`:77`); lists `HOTMicrobenchmark` as disabled although the file has no `@Disabled` annotation, only the word in its Javadoc (`:34`); omits the fully qualified `@org.junit.jupiter.api.Disabled` of `HOTMergeSplitStressTest` at `:440` and `:719` and of `HOTFormalVerificationTest` at `:442` |
+| `docs/KNOWN_LIMITATIONS.md` | disabled tests | stale for HOT: its line numbers into `HOTFormalVerificationTest.java` (the file is now ~1 700 lines) and `HOTIndexIntegrationTest.java` (the commented-out `@Disabled` has moved) no longer match; it cites a nonexistent `HOTSoakTest`; lists `HOTMicrobenchmark` as disabled although the file has no `@Disabled` annotation, only the word in its Javadoc; omits the fully qualified `@org.junit.jupiter.api.Disabled` of `HOTMergeSplitStressTest` (two methods) and of `HOTFormalVerificationTest` |
 
 ### 8.2 Code comments that contradict the code
 
-- `hot/DiscriminativeBitComputer.java:55-57` "Branchless" vs early exits.
-- `hot/reader/HOTTrieReader.java:979-980`, `:1041-1042` mention an io_uring prefetch that has no implementation
+- `hot/DiscriminativeBitComputer.java` class Javadoc ("Branchless computation") vs early exits.
+- `hot/reader/HOTTrieReader.java#advanceToNextLeaf` and `#prefetchSiblingWindow` mention an io_uring prefetch that has no implementation
   in this repository.
 
 ### 8.3 Byte-order comments
 
-`hot/page/HOTLeafPage.java:267`, `:271` ("LE word layout") and `hot/page/HOTIndirectPage.java:231`, `:1388`,
-`:1425` ("LE order") describe masks whose words are assembled big-endian (`hot/page/HOTLeafPage.java:770-778`,
-`hot/page/HOTIndirectPage.java:776-789`). The masks are written to disk as little-endian `u64`s like every
-long; the big-endian statement of `docs/DISK_FORMAT.md:156-157` is the correct one.
+`hot/page/HOTLeafPage.java#discBitMask` and `#buildPextIndex` ("LE word layout") and `hot/page/HOTIndirectPage.java#extractionMasks` ("LE order"),
+`#createSpanNodeMultiMask` and `#createMultiNodeMultiMask` ("packed LE") describe masks whose words are assembled big-endian (`hot/page/HOTLeafPage.java#buildPextIndex`,
+`hot/page/HOTIndirectPage.java#computeMultiMaskPartialKey`). The masks are written to disk as little-endian `u64`s like every
+long; the big-endian statement of `docs/DISK_FORMAT.md#endianness` is the correct one.

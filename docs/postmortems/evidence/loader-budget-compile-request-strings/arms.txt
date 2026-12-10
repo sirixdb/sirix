@@ -1,0 +1,36 @@
+# Before/after arms. Fresh JVMs, GraalVM JDK 25.0.3, Linux x86-64, default collector unless a line says otherwise.
+# A line lists window:bytes for the twelve windows (0-5 measured, 6-11 per-operation control), then the result.
+# 'test of main' is BitemporalLoaderBudgetTest before this change; N = 40,000 operations.
+
+== A1 main test | C2 -Xbatch scaling 25 (three fresh JVMs)
+0:0 1:0 2:0 3:0 4:0 5:1808 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 RESULT fail warmed interval replacement/read/write must allocate nothing at 2N operations ==> expected: <0> but was: <1808>
+0:0 1:0 2:0 3:0 4:0 5:1808 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 RESULT fail warmed interval replacement/read/write must allocate nothing at 2N operations ==> expected: <0> but was: <1808>
+0:0 1:0 2:0 3:0 4:0 5:1808 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 RESULT fail warmed interval replacement/read/write must allocate nothing at 2N operations ==> expected: <0> but was: <1808>
+== A2 main test | C2 -Xbatch default thresholds
+0:0 1:0 2:0 3:0 4:0 5:0 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 RESULT pass
+== A3 main test | JVMCI -Xbatch scaling 25
+0:0 1:0 2:0 3:0 4:0 5:1808 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 RESULT fail warmed interval replacement/read/write must allocate nothing at 2N operations ==> expected: <0> but was: <1808>
+== A3b main test | C2 async (no -Xbatch) scaling 25
+0:0 1:0 2:0 3:0 4:0 5:1808 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 RESULT fail warmed interval replacement/read/write must allocate nothing at 2N operations ==> expected: <0> but was: <1808>
+== A4 fixed test | first tier, scaling 25
+0:0 1:0 2:0 3:0 4:0 5:0 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 single-object control operations=80000 bytes=16 RESULT pass
+
+# Planted allocations in a disposable copy of BitemporalIntervalStore.Intervals.replace
+== planted once-in-window3 | fixed test, first tier only
+0:0 1:0 2:0 3:24 4:0 5:0 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 single-object control operations=80000 bytes=16 RESULT fail interval replacement/read/write must allocate nothing at 2N operations ==> expected: <0> but was: <24>
+== planted once-in-window3 | main's test, main's lane flags (-Xbatch, C2)
+0:0 1:0 2:0 3:24 4:0 5:0 6:640000 7:1280000 8:640000 9:1280000 10:640000 11:1280000 RESULT pass
+== planted once-per-100k | fixed test, first tier only
+0:24 1:24 2:0 3:24 4:0 5:24 6:640000 7:1280024 8:640024 9:1280000 10:640024 11:1280024 single-object control operations=80000 bytes=16 RESULT fail interval replacement/read/write must allocate nothing at N operations ==> expected: <0> but was: <24>
+== planted once-per-100k | main's test, main's lane flags (-Xbatch, C2)
+0:24 1:24 2:0 3:24 4:0 5:24 6:640000 7:1280024 8:640024 9:1280000 10:640024 11:1280024 RESULT fail warmed interval replacement/read/write must allocate nothing at 2N operations ==> expected: <0> but was: <24>
+== planted every-operation | fixed test, first tier only
+0:960000 1:1920000 2:960000 3:1920000 4:960000 5:1920000 6:1600000 7:3200000 8:1600000 9:3200000 10:1600000 11:3200000 single-object control operations=80000 bytes=1920016 RESULT fail interval replacement/read/write must allocate nothing at N operations ==> expected: <0> but was: <960000>
+== planted every-operation | main's test, main's lane flags (-Xbatch, C2)
+0:960000 1:1920000 2:960000 3:1920000 4:960000 5:1920000 6:1600000 7:3200000 8:1600000 9:3200000 10:1600000 11:3200000 RESULT fail warmed interval replacement/read/write must allocate nothing at N operations ==> expected: <0> but was: <960000>
+
+# One new byte[1] planted in BitemporalEventReader.advance, in the third of the six parser passes
+== parser plant | fixed test, first tier
+parser pass=0 bytes=0;parser pass=1 bytes=24;RESULT fail canonical parsing must not allocate per event ==> expected: <0> but was: <24>;
+== parser plant | main's test, main's lane flags
+RESULT pass;

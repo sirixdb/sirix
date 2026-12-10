@@ -8,6 +8,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.DatabaseType;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.access.trx.node.json.JsonResourceSessionImpl;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
@@ -33,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -78,7 +80,7 @@ final class WriterConstructionFailureCleanupTest {
   }
 
   @Test
-  void rollbackRecoversAfterSuccessorFailsHalfwayThroughConstruction(@TempDir final Path directory) {
+  void durableCommitSurvivesSuccessorConstructionFailure(@TempDir final Path directory) {
     final Path databasePath = directory.resolve("database");
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
@@ -96,18 +98,25 @@ final class WriterConstructionFailureCleanupTest {
             throw failure;
           }
         };
-        assertSame(failure, assertThrows(OutOfMemoryError.class, trx::commit));
+        // TXN-307: a successor failure cannot change the durable commit result.
+        assertSame(trx, trx.commit());
         NodeStorageEngineWriter.asyncFlushFaultHook = null;
         final NodeStorageEngineWriter failed = partial.get();
         assertNotNull(failed);
         assertTrue(failed.delegate().isClosed(), "the failed constructor's reader must release its epoch ticket");
         assertEquals(0, failed.log.liveEntryCount(), "the factory must release the failed writer's intent log");
         assertEquals(1, session.getMostRecentRevisionNumber(), "the predecessor commit is already durable");
-        assertDoesNotThrow(trx::rollback, "rollback must recover without entering the already-closed predecessor");
-        assertTrue(trx.moveTo(valueKey));
-        assertEquals(1, trx.getNumberValue().intValue());
-        trx.setNumberValue(2);
-        trx.commit();
+        assertTrue(Files.isRegularFile(((InternalResourceSession<?, ?>) session).getCommitFile()));
+        assertThrows(IllegalStateException.class, trx::commit);
+        assertThrows(IllegalStateException.class, trx::rollback);
+        assertThrows(IllegalStateException.class, () -> trx.setNumberValue(2));
+        assertDoesNotThrow(trx::close);
+        try (final JsonNodeTrx recovered = session.beginNodeTrx()) {
+          assertTrue(recovered.moveTo(valueKey));
+          assertEquals(1, recovered.getNumberValue().intValue());
+          recovered.setNumberValue(2);
+          recovered.commit();
+        }
         try (final var reader = session.beginNodeReadOnlyTrx(1)) {
           assertTrue(reader.moveTo(valueKey));
           assertEquals(1, reader.getNumberValue().intValue());
@@ -123,20 +132,8 @@ final class WriterConstructionFailureCleanupTest {
 
   @ParameterizedTest
   @EnumSource(value = AfterCommitState.class, names = {"KEEP_OPEN", "KEEP_OPEN_ASYNC_COMMIT"})
-  void rollbackRetiresProjectionOwnersAfterSuccessorConstructionFailure(final AfterCommitState mode,
+  void terminalCloseRetiresProjectionOwnersAfterSuccessorConstructionFailure(final AfterCommitState mode,
       @TempDir final Path directory) {
-    assertProjectionFailureRecovery(mode, directory, false);
-  }
-
-  @ParameterizedTest
-  @EnumSource(value = AfterCommitState.class, names = {"KEEP_OPEN", "KEEP_OPEN_ASYNC_COMMIT"})
-  void closeRetiresProjectionOwnersAfterSuccessorConstructionFailure(final AfterCommitState mode,
-      @TempDir final Path directory) {
-    assertProjectionFailureRecovery(mode, directory, true);
-  }
-
-  private static void assertProjectionFailureRecovery(final AfterCommitState mode, final Path directory,
-      final boolean close) {
     final Path databasePath = directory.resolve("database");
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
@@ -175,7 +172,8 @@ final class WriterConstructionFailureCleanupTest {
           }
         };
         try {
-          assertSame(failure, assertThrows(OutOfMemoryError.class, trx::insertObjectAsFirstChild));
+          // TXN-307: rotation commits the array, then rejects the next mutation.
+          assertThrows(IllegalStateException.class, trx::insertObjectAsFirstChild);
         } finally {
           NodeStorageEngineWriter.asyncFlushFaultHook = null;
         }
@@ -184,21 +182,17 @@ final class WriterConstructionFailureCleanupTest {
         assertTrue(failed.delegate().isClosed());
         assertEquals(0, failed.log.liveEntryCount());
         assertEquals(1, session.getMostRecentRevisionNumber());
-        if (close) {
-          assertDoesNotThrow(trx::close);
-        } else {
-          assertDoesNotThrow(trx::rollback);
-        }
+        assertTrue(Files.isRegularFile(((InternalResourceSession<?, ?>) session).getCommitFile()));
+        assertThrows(IllegalStateException.class, trx::commit);
+        assertThrows(IllegalStateException.class, trx::rollback);
+        assertDoesNotThrow(trx::close);
         assertTrue(first.isFinished());
         assertTrue(second.isFinished());
         assertNull(ProjectionBulkLoad.active(resourceKey, 0, trx));
         assertNull(ProjectionBulkLoad.active(resourceKey, 1, trx));
         assertSame(unrelated, ProjectionBulkLoad.active(unrelatedKey, 0, unrelatedTrx));
         assertFalse(unrelated.isFinished());
-        final JsonNodeTrx recovered = close
-            ? session.beginNodeTrx()
-            : trx;
-        try {
+        try (final JsonNodeTrx recovered = session.beginNodeTrx()) {
           assertTrue(recovered.moveTo(arrayKey));
           final long objectKey = recovered.insertObjectAsFirstChild().getNodeKey();
           recovered.commit();
@@ -213,9 +207,6 @@ final class WriterConstructionFailureCleanupTest {
             assertFalse(reader.hasFirstChild());
           }
         } finally {
-          if (close) {
-            recovered.close();
-          }
           unrelatedTrx.rollback();
         }
         assertFalse(ProjectionBulkLoad.anyActive());
@@ -246,6 +237,7 @@ final class WriterConstructionFailureCleanupTest {
           trx.insertObjectAsLastChild();
           trx.insertObjectRecordAsFirstChild("value", new NumberValue(value));
           trx.awaitPendingAsyncCommit();
+          assertFalse(Files.exists(((InternalResourceSession<?, ?>) session).getCommitFile()));
           assertSame(owner, ProjectionBulkLoad.active(resourceKey, 0, trx));
           assertFalse(owner.isFinished());
         }

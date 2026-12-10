@@ -20,12 +20,15 @@ It explains the *why*. The authoritative detail lives in the documents it points
 | Document | What it owns |
 |---|---|
 | [spec/README.md](../spec/README.md) | The requirement chapters: format, transactions, versioning, configuration, APIs. |
-| [spec/CONV-conventions.md](../spec/CONV-conventions.md) | Requirement conventions, IDs, evidence rules, mutation dispositions (CONV-201 to CONV-204) and the official work budgets. |
+| [spec/CONV-conventions.md](../spec/CONV-conventions.md) | Requirement conventions, IDs, evidence rules, mutation policy (CONV-201 to CONV-206), the official work budgets and the timed acceptance rules (CONV-302 to CONV-304). |
 | [docs/VERIFICATION.md](VERIFICATION.md) | Every verification layer, the bug class it catches, how to run it, and the PR mutation lane. |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Build, branch and pull-request mechanics. |
 | [AGENTS.md](../AGENTS.md) | The HFT and low-latency hot-path rules every change must respect. |
 | [budget README](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md) | Work-budget rules and how to add one. |
+| [bench tools README](../bundles/sirix-query/bench/common/README.md) | How to record a timed run, judge a change and read the nightly trend. |
+| [docs/bench/CONDITIONS.md](bench/CONDITIONS.md) | The dated record of the measurement environment. |
 | [docs/postmortems/TEMPLATE.md](postmortems/TEMPLATE.md), [docs/LESSONS.md](LESSONS.md) | Bug write-ups and the lessons taken from them. |
+| [changelog.d/README.md](../changelog.d/README.md) | How a pull request adds a changelog or lesson entry, and how a release collects them. |
 | [docs/BENCHMARK_CAMPAIGNS.md](BENCHMARK_CAMPAIGNS.md) | The performance campaign record, its numbers and its measurement discipline. |
 
 ## 1. The specification is the source of truth
@@ -61,7 +64,9 @@ it has recorded the bug along with everything else. So:
 - **A bug fix carries a regression test that fails on `main` first.** The failing run is the only
   evidence that the test actually observes the bug. A test added beside a fix and never seen to fail
   may be checking something adjacent to the defect, and will keep passing the next time the defect
-  returns.
+  returns. [`fail_before.py`](../.github/scripts/fail_before.py) runs that proof mechanically and
+  records it ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)): see
+  [§8](#evidence-that-is-not-a-ci-check).
 - **Implementers never weaken a spec test.** If an implementation disagrees with a test derived from
   a requirement, either the implementation is wrong or the requirement is wrong. Changing the test's
   oracle to match the code turns a caught failure into a silent behaviour change. Change the
@@ -198,23 +203,112 @@ claim. ClickHouse's ClickBench and DuckDB's published comparisons set that expec
 class of system; [BENCHMARK_CAMPAIGNS.md](BENCHMARK_CAMPAIGNS.md) is our record, including the
 levers that were measured and rejected.
 
+Timing is asked only for what timing can resolve. A fixed bar of +1% failed identical code in about
+four of five ten-pair runs of a twelve-benchmark gate, because several of those benchmarks move by
+more than 1% between two runs of the same build; the same bar judged a benchmark whose paired
+difference moves by 1% and one where it moves by 8% with equal confidence. That control run, one
+build measured against itself, is kept as a
+[test fixture](../bundles/sirix-query/bench/common/testdata/aa-control-2026-11-23.tsv) of the rule
+that replaced the bar. Three tiers therefore share the work:
+
+- **Exact layers own the small effects**: work budgets and allocation checks today, a counter diff
+  between the two arms and instruction counts as they are built. They take no time measurement, so
+  they see one more page read or one more allocated byte on any machine.
+- **The per-change gate** judges a change before it merges and stops slowdowns above 4%.
+- **The nightly trend tier** compares each night's build with the nights before it and reports
+  cumulative drift of about 2% that no single change shows
+  ([CONV-304](../spec/CONV-conventions.md#conv-304--nightly-trend-tier)).
+
+The per-change gate runs under these rules:
+
 - **One timed campaign at a time, on a quiet machine.** Two campaigns on one box measure each other.
 - **Alternating fresh-process pairs**: old, new, old, new, each arm in its own process. Block
   measurement on a thermally throttling machine once faked a 1.7× regression, and within one process
   JIT and page-cache state carry from the first arm into the second.
-- **The plan is written down before the run**: what is compared, how many pairs, and the decision
-  rule. A bar chosen after seeing the numbers is not a bar, and extending a run until its interval
-  excludes zero invalidates the interval.
-- **The bar for accepting a change on a timed path**: the paired point estimate at most +1%, the
-  lower 95% bound at most 0, the median allocation delta at most 0 rounded to whole bytes, and cold
-  paths included in the comparison — a change that is free when warm and expensive on a fresh
-  process has not been measured until the cold arm is in the pairs.
+- **The plan is written down before the run**: what is compared, the decision rule, and the
+  minimum number of pairs when it is raised above the default below. A bar chosen after seeing the
+  numbers is not a bar.
+- **A regression needs two things at once**: the paired difference is above the 4% floor, and it is
+  above the benchmark's own noise threshold. The floor is policy — the smallest slowdown this gate
+  is asked to stop. The threshold is measurement — how far this benchmark's paired difference moves
+  when nothing changed, taken from the pairs of the same run. Cold paths are included in the
+  comparison: a change that is free when warm and expensive on a fresh process has not been
+  measured until the cold arm is in the pairs.
+- **The threshold is a randomization of the run's own pairs.** Each pair gives the log ratio of
+  candidate to baseline. After their mean is removed, the two arm labels are swapped within the
+  pairs in every possible way, and the threshold is the 0.99 quantile of the absolute mean
+  difference those relabelings produce
+  ([CONV-302](../spec/CONV-conventions.md#conv-302--timed-acceptance-verdict) has the exact
+  definition). Removing the mean first makes the threshold a statement about spread alone: it is
+  the same number whether the candidate is 10% slower, 10% faster or identical.
+- **A run stops on precision, never on its result.** It collects at least 10 accepted pairs, stops
+  as soon as every judged benchmark's threshold is at most 3%, and never exceeds 20. The stop reads
+  only thresholds, and a threshold cannot see the sign or the size of the difference, so stopping
+  early or late cannot favour an outcome. Extending a run until its difference clears a bar, or
+  adding pairs once a verdict exists, stays forbidden: that is a stop on the result.
+- **A benchmark too noisy to judge is reported as unstable, not judged.** When no regression is
+  shown and the threshold is still above the floor at the stop, the run could not have seen a
+  slowdown the size of the floor, and it says so instead of passing. Unstable is a defect of the
+  benchmark, never a property of the change. It obliges fixture work — more work per invocation, a
+  pinned source of spread, a cause found for a benchmark that lands on two plateaus — tracked in an
+  issue the pull request names. It is never answered with a wider floor, a higher pair limit, or a
+  benchmark left out of the report. The gate fails on a regression; an unstable benchmark does not
+  fail it and is not evidence for the change either.
+- **Allocation is judged exactly, apart from time.** The median allocation delta is at most 0,
+  rounded to whole bytes
+  ([CONV-302](../spec/CONV-conventions.md#conv-302--timed-acceptance-verdict) has the exact rule).
+  Each arm's figure comes from its own fresh process with the allocation profiler attached and no
+  time taken from it, so the profiler never sits inside a timed process.
 - **A disturbed run is rejected on evidence of outside load, never on its result.** Load from
   another process or a competing job justifies discarding a run and retrying it; a number that
   merely looks wrong does not, and neither does throttling that the measured workload caused
   itself. Re-running until the answer is agreeable is how a campaign fools itself.
 - **A failed gate is rerun whole**, never only its failing benchmarks, and never with more pairs
-  added after a failing result. Both shortcuts turn a fixed-sample decision into a search for a pass.
+  added after a verdict. Both shortcuts turn a decision fixed in advance into a search for a pass.
+- **Every run is written to the results ledger**, whatever its outcome: one row per fresh process,
+  with the commit, the kind of binary and a capture of the machine's state taken before the first
+  timed process. A change to the measurement environment — machine, firmware, kernel, runtime,
+  frequency policy, benchmark set — gets a dated entry in
+  [bench/CONDITIONS.md](bench/CONDITIONS.md), and results are compared across runs only within one
+  condition ([CONV-303](../spec/CONV-conventions.md#conv-303--results-ledger-and-conditions-record)).
+  A run that leaves no record cannot be compared with the next one, and a machine that changed
+  without a record turns a firmware or governor update into a regression nobody can explain.
+
+### The nightly tier
+
+The nightly tier is the third tier of the protocol, and a scheduled workflow
+([nightly-bench.yml](../.github/workflows/nightly-bench.yml)) runs it every evening on a GitHub-hosted
+runner. It builds `main`, runs a curated set of JMH benchmarks in 10 fresh processes, and records three
+figures per benchmark in the results ledger as a single-arm run of tier `nightly`. The same processes run
+whole JSONBench and ClickBench queries against stores loaded before the night and record the same three
+figures per query, each answer checked against a committed reference
+([CONV-305 Query legs](../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)):
+
+- **Allocation per operation** is judged. It does not depend on the CPU model, so its nights are
+  pooled over every CPU class GitHub's runner pool hands out into one series per benchmark.
+- **CPU time per operation** is recorded and shown per CPU class, informational: it differs between
+  classes and, on one class, moved by more than the 2 % bound from night to night.
+- **Wall-clock time** is recorded in the same processes and analysed, but not drawn on a hosted runner.
+  CPU and wall-clock time will be judged on a dedicated benchmark machine, a second runner kind with
+  its own conditions.
+
+The trend rule of [CONV-304](../spec/CONV-conventions.md#conv-304--nightly-trend-tier) is the judge.
+[Apache Otava](https://otava.apache.org/) (E-divisive means over the nights' levels) runs beside it
+and is advisory: when the two disagree the dashboard and the issue show both, and a change only Otava
+finds says so. Making Otava the judge would be a decision recorded in the specification, not a setting.
+
+The history is durable: the ledger is `ledger.jsonl` on the `nightly-data` branch, appended once a
+night, and the dashboard is a static site on `gh-pages` generated from it, with no script and no
+third-party request. A confirmed upward change of a judged series opens one issue, once, labelled
+`benchmark-regression`, with the commit range and both detectors' answers; it is the investigation
+CONV-304 asks `drift` to be answered with. Close it with the cause, never by widening a bound.
+
+Two rules are enforced in code and not by convention. Nothing public is committed, pushed, deployed or
+opened between 04:00 and 17:30 Europe/Berlin on a weekday: GitHub starts the evening cron 5 to 20 hours
+late, so the publishing code refuses inside the window, the run shows the deferral as a warning, and
+later runs merge the deferred night from its artifact and publish it within the day. And nothing is
+published from a fork, a pull request or a topic branch. The pieces, the files and how to run them by hand are in
+[bench/nightly/README.md](../bundles/sirix-query/bench/nightly/README.md).
 
 Machine-specific details — core assignment, load limits, lock paths — belong to the harness
 configuration, not to the protocol. The campaign document's
@@ -258,10 +352,75 @@ which requirement IDs it is about — and a maintainer applies the same intent r
 commitfest process is the precedent: a named reviewer reads a submission against what it claims to
 do, in rounds, before any committer takes it.
 
+### Evidence that is not a CI check
+
+A CI check is bound to the head it ran on. Evidence produced elsewhere - a timed gate's ledger rows,
+a scoped mutation re-proof, a clean-JVM allocation run, a command under *Validation* in the PR - is
+bound only by the prose that cites it, and a commit pushed afterwards (an automated fix, a rebase, a
+review fix) can change what was measured without anyone noticing. So such evidence goes into an
+**evidence manifest**, a JSON file under `.github/evidence/` that names, per entry, the command or
+the ledger run and the full commit it ran on
+([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)):
+
+```bash
+# a command, run in a clean tree at the head; add --rerun when it is cheap enough to repeat
+python3 .github/scripts/evidence_manifest.py record --manifest .github/evidence/<topic>.json \
+  --id core-alloc -- ./gradlew --no-daemon :sirix-core:zeroAllocationBudgetTest
+# a timed run, recorded by its ledger run ID and never run again by the check
+python3 .github/scripts/evidence_manifest.py record-ledger --manifest .github/evidence/<topic>.json \
+  --id leaf-gate --run <run ID> --arm candidate --commit <40-hex commit>
+# a bug fix's regression test: passes at the head, fails at the merge base with only the head's
+# test sources applied; set SIRIX_BUILD_LIMITER to the machine's build limiter, if it has one
+python3 .github/scripts/fail_before.py --base origin/main --manifest .github/evidence/<topic>.json \
+  --test :sirix-core:test io.sirix.SomeRegressionTest
+```
+
+Commit the manifest with the change. The `Evidence manifest` CI job then checks, on every push,
+that each entry was produced on the head or on a commit that differs from it only in documentation,
+changelog fragments, Markdown or Java and Python comments; anything else makes the entry stale and
+the check red, naming the paths. Before asking for review, and again before merge, run
+`python3 .github/scripts/evidence_manifest.py check --base-sha "$(git rev-parse origin/main)" --rerun`
+in a clean tree: it re-runs the commands marked cheap and compares their exit status; timed runs
+are compared by commit only. A stale entry is answered by recording the evidence again on the
+head, never by editing the commit in the manifest. A pull request without a manifest passes the
+check; the manifest proves where the evidence ran, not that it is enough.
+
 ## 9. Every bug leaves a lesson
 
 A bug fix is three artifacts, not one: a root-cause [write-up](postmortems/TEMPLATE.md), a
-regression test that fails before the fix, and an entry in [LESSONS.md](LESSONS.md).
+regression test that fails before the fix, and a lesson. The lesson arrives as one fragment file in
+[lessons.d/](lessons.d/README.md), which a release collects into [LESSONS.md](LESSONS.md); a
+changelog entry arrives the same way, in [changelog.d/](../changelog.d/README.md). Shared files that
+every branch appends to turn each merge into a rebase for every other open pull request, and a
+rebase costs a full revalidation — one file per entry costs nothing and conflicts with nothing.
+
+### Shared append-only files
+
+One shared log has no fragment directory: [`spec/CHANGELOG.md`](../spec/CHANGELOG.md), where each
+pull request prepends an independent paragraph under the same heading. `.gitattributes` marks it
+`merge=union`, git's built-in driver, so a local `git rebase` or `git merge` of two such pull
+requests keeps both paragraphs instead of stopping on a conflict, and the rebase then needs only CI,
+not a new review round. Two limits apply:
+
+- **GitHub ignores merge drivers.** Its mergeability check can still report a conflict on that file
+  until the branch is rebased locally; the local result is clean.
+- **The union is line-wise, not paragraph-wise.** Git hoists a line both sides share out of the
+  conflict, so the blank line between the two new paragraphs may disappear, and two entries that
+  share a non-blank line can interleave. Read the file after a union rebase.
+
+A file belongs in the union list only when its entries are independent and order-insensitive,
+nothing else edits it in place, and a union of two appended entries still parses. The measured
+hotspots (edits to `main` since 2026-10-15) that stay out, and why:
+
+| File | Why not |
+| --- | --- |
+| `CHANGELOG.md`, `docs/LESSONS.md` | Entries arrive as fragments; a union would let a direct entry bypass that check. |
+| `.github/mutation-dispositions.toml`, `.github/mutation-test-associations.toml` | The union keeps a repeated `[[mutant]]` or `[[association]]` header once and fuses two appended tables into one with duplicate keys: invalid TOML. |
+| `docs/VERIFICATION.md`, `README.md`, `docs/DISK_FORMAT.md` | Prose edited in place, not appended to. |
+| `docs/bench/CONDITIONS.md` | Entries are dated and kept in date order, and share their table lines. |
+
+`.github/scripts/tests/test_union_merge.py` builds two branches that each add an entry to every
+union file and asserts the merge and the rebase keep both, and that the other files stay out.
 
 The write-up's load-bearing field is *why tests missed it*. The root cause explains this bug; that
 field explains the hole that let it through, and it is the only part that prevents the next one.
@@ -285,7 +444,7 @@ and a conversion in the read path.
 
 1. Write or cite the requirement first. Open an issue that names its ID; cite the ID in the PR.
 2. Derive the tests from the requirement, before or independently of the implementation. For a bug,
-   watch the regression test fail on `main` first.
+   watch the regression test fail on `main` first, with `fail_before.py`.
 3. Assert behaviour only. No private state, no internal call counts, no line-targeted tests.
 4. Explore beyond the happy path, and pin every discovered failure with its seed.
 5. Mutation-test the changed logic. Kill each survivor with a behaviour test, record a reviewed
@@ -296,5 +455,6 @@ and a conversion in the read path.
 8. If it is a timed change, write the measurement plan down first, then measure it under the
    protocol in §6.
 9. Map every requirement to its tests and every test to its requirement.
-10. State the intent in the PR, and expect review against it rather than against the code.
+10. State the intent in the PR, and expect review against it rather than against the code. Bind
+    evidence that is not a CI check to its commit in an evidence manifest.
 11. For a bug: root-cause write-up, failing-first regression, lesson.

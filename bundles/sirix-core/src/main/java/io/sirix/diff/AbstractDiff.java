@@ -33,6 +33,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.diff.DiffFactory.Builder;
 import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffFactory.DiffType;
+import io.sirix.service.json.serialize.DiffReadWork;
 
 import static java.util.Objects.requireNonNull;
 
@@ -48,6 +49,13 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    * The old maximum depth.
    */
   private final long oldMaxDepth;
+
+  /**
+   * How many levels below the start node the cursors begin: 1 when the comparison starts at the
+   * document node, whose child, the root value, is where the cursors stand; 0 when it starts at a
+   * node, which is level 0 of its own subtree. The depth cap counts levels below the start node.
+   */
+  private final int firstLevel;
 
   /**
    * Determines transaction movement.
@@ -125,10 +133,6 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    */
   private final boolean oldRtxMoved;
 
-  /**
-   * Determines if the GUI uses the algorithm or not.
-   */
-  private final boolean isGUI;
 
   /**
    * Determines if it's the first diff-comparison.
@@ -150,6 +154,8 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    */
   private final boolean skipSubtrees;
 
+  private final DiffReadWork requestWork;
+
   /**
    * Constructor.
    *
@@ -160,23 +166,36 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     skipSubtrees = builder.skipSubtrees;
     diffKind = requireNonNull(builder).kind;
     oldMaxDepth = builder.oldMaxDepth;
-    synchronized (builder.session) {
-      newRtx = builder.session.beginNodeReadOnlyTrx(builder.newRev);
+    requestWork = builder.requestWork;
+    newRtx = builder.session.beginNodeReadOnlyTrx(builder.newRev);
+    readerOpened();
+    try {
       oldRtx = builder.session.beginNodeReadOnlyTrx(builder.oldRev);
-      // The resource decides: a resource created without hashes stores none, so the hash-based
-      // shortcut below would compare zeros and report every subtree unchanged. NONE on either side
-      // disables it — a caller may still force the full comparison on a hashed resource.
-      hashKind = builder.session.getResourceConfig().hashType == HashType.NONE
-          ? HashType.NONE
-          : builder.hashKind;
-    }
-    newRtxMoved = newRtx.moveTo(builder.newStartKey);
-    oldRtxMoved = oldRtx.moveTo(builder.oldStartKey);
-    if (newRtx.getKind() == documentNode()) {
-      newRtx.moveToFirstChild();
-    }
-    if (oldRtx.getKind() == documentNode()) {
-      oldRtx.moveToFirstChild();
+      readerOpened();
+      try {
+        // The resource decides: a resource created without hashes stores none, so the hash-based
+        // shortcut below would compare zeros and report every subtree unchanged.
+        hashKind = builder.session.getResourceConfig().hashType == HashType.NONE
+            ? HashType.NONE
+            : builder.hashKind;
+        newRtxMoved = moveTo(newRtx, builder.newStartKey);
+        oldRtxMoved = moveTo(oldRtx, builder.oldStartKey);
+        firstLevel = oldRtx.getKind() == documentNode()
+            ? 1
+            : 0;
+        if (newRtx.getKind() == documentNode()) {
+          moveToFirstChild(newRtx);
+        }
+        if (oldRtx.getKind() == documentNode()) {
+          moveToFirstChild(oldRtx);
+        }
+      } catch (final RuntimeException | Error failure) {
+        closeReader(oldRtx);
+        throw failure;
+      }
+    } catch (final RuntimeException | Error failure) {
+      closeReader(newRtx);
+      throw failure;
     }
     rootKey = builder.newStartKey;
     oldRootKey = builder.oldStartKey;
@@ -190,7 +209,6 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     diff = DiffType.SAME;
     diffKind = builder.kind;
     depth = new DepthCounter(builder.newDepth, builder.oldDepth);
-    isGUI = builder.isGUI;
     isFirst = true;
   }
 
@@ -198,26 +216,36 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    * Do the diff.
    */
   void diffMovement() {
+    try {
+      if (requestWork != null) {
+        requestWork.comparison();
+      }
+      compareMovement();
+    } finally {
+      try {
+        closeReader(newRtx);
+      } finally {
+        closeReader(oldRtx);
+      }
+    }
+    done();
+  }
+
+  private void compareMovement() {
     assert hashKind != null;
     assert newRtx != null;
     assert oldRtx != null;
     assert diff != null;
     assert diffKind != null;
 
-    if (!newRtxMoved) {
-      fireDeletes();
-      if (!isGUI || depth.getNewDepth() == 0) {
+    if (!newRtxMoved || !oldRtxMoved) {
+      // The start node exists in one revision at most, so its subtree was inserted or deleted as a
+      // whole. The other cursor stands where the failed move left it, outside that subtree.
+      if (newRtxMoved) {
         fireInserts();
-      }
-      done();
-      return;
-    }
-    if (!oldRtxMoved) {
-      fireInserts();
-      if (!isGUI || depth.getOldDepth() == 0) {
+      } else if (oldRtxMoved) {
         fireDeletes();
       }
-      done();
       return;
     }
 
@@ -266,7 +294,6 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       }
     }
 
-    diffDone();
   }
 
   private void emitDeleteDiff() {
@@ -276,15 +303,55 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     emitNonStructuralDiff(newRtx, oldRtx, diffDepth, diff);
   }
 
-  /**
-   * Done processing diffs. Fire remaining diffs and signal that the algorithm is done.
-   *
-   * @throws SirixException if sirix fails to close the transactions
-   */
-  private void diffDone() throws SirixException {
-    newRtx.close();
-    oldRtx.close();
-    done();
+  private boolean moveTo(final R reader, final long key) {
+    if (requestWork != null) {
+      requestWork.position(key, reader);
+    }
+    return reader.moveTo(key);
+  }
+
+  private boolean moveToFirstChild(final R reader) {
+    if (requestWork != null) {
+      requestWork.position(reader.getFirstChildKey(), reader);
+    }
+    return reader.moveToFirstChild();
+  }
+
+  private boolean moveToRightSibling(final R reader) {
+    if (requestWork != null) {
+      requestWork.position(reader.getRightSiblingKey(), reader);
+    }
+    return reader.moveToRightSibling();
+  }
+
+  private boolean moveToParent(final R reader) {
+    if (requestWork != null) {
+      requestWork.position(reader.getParentKey(), reader);
+    }
+    return reader.moveToParent();
+  }
+
+  private void moveToDocumentRoot(final R reader) {
+    if (requestWork != null) {
+      requestWork.position(0, reader);
+    }
+    reader.moveToDocumentRoot();
+  }
+
+  private void readerOpened() {
+    if (requestWork != null) {
+      requestWork.readerOpened();
+    }
+  }
+
+  private void closeReader(final R reader) {
+    try {
+      reader.close();
+    } finally {
+      if (requestWork != null) {
+        requestWork.readerClosed();
+      }
+    }
   }
 
   /**
@@ -373,14 +440,14 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       // legacy OBJECT_KEY). The pre-fusion exclusion of OBJECT_KEY from depth
       // tracking is therefore obsolete; no kind needs to be excluded here.
       if (rtx.getKind() != documentNode() && ((diffKind == DiffOptimized.HASHED && diff == DiffType.SAMEHASH)
-          || (oldMaxDepth > 0 && depth.getOldDepth() + 1 >= oldMaxDepth))) {
-        moved = rtx.moveToRightSibling();
+          || (oldMaxDepth > 0 && depth.getOldDepth() + firstLevel >= oldMaxDepth))) {
+        moved = moveToRightSibling(rtx);
 
         if (!moved) {
           moved = moveToFollowingNode(rtx, revision);
         }
       } else {
-        moved = rtx.moveToFirstChild();
+        moved = moveToFirstChild(rtx);
 
         if (moved) {
           switch (revision) {
@@ -394,9 +461,9 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       }
     } else if (rtx.hasRightSibling()) {
       if (rtx.getNodeKey() == rootKey) {
-        rtx.moveToDocumentRoot();
+        moveToDocumentRoot(rtx);
       } else {
-        moved = rtx.moveToRightSibling();
+        moved = moveToRightSibling(rtx);
       }
     } else {
       moved = moveToFollowingNode(rtx, revision);
@@ -414,7 +481,7 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   private boolean moveToFollowingNode(final R rtx, final Revision revision) {
     boolean moved;
     while (!rtx.hasRightSibling() && rtx.hasParent() && rtx.getNodeKey() != rootKey) {
-      moved = rtx.moveToParent();
+      moved = moveToParent(rtx);
       // iter#32: see moveToNext — OBJECT_NAMED_* records do not warrant a
       // depth-tracking exclusion under fusion; every parent-walk decrements once.
       if (moved) {
@@ -429,10 +496,10 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     }
 
     if (rtx.getNodeKey() == rootKey) {
-      rtx.moveToDocumentRoot();
+      moveToDocumentRoot(rtx);
     }
 
-    moved = rtx.moveToRightSibling();
+    moved = moveToRightSibling(rtx);
     return moved;
   }
 
@@ -528,12 +595,12 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       diff = DiffType.REPLACED;
     } else {
       final long oldKey = oldRtx.getNodeKey();
-      final boolean movedOld = oldRtx.moveTo(newRtx.getNodeKey());
-      oldRtx.moveTo(oldKey);
+      final boolean movedOld = moveTo(oldRtx, newRtx.getNodeKey());
+      moveTo(oldRtx, oldKey);
 
       final long newKey = newRtx.getNodeKey();
-      final boolean movedNew = newRtx.moveTo(oldRtx.getNodeKey());
-      newRtx.moveTo(newKey);
+      final boolean movedNew = moveTo(newRtx, oldRtx.getNodeKey());
+      moveTo(newRtx, newKey);
 
       if (!movedOld) {
         diff = DiffType.INSERTED;
@@ -543,13 +610,13 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
         // Determine if one of the right sibling matches.
         FoundMatchingNode found = FoundMatchingNode.FALSE;
 
-        while (oldRtx.hasRightSibling() && oldRtx.moveToRightSibling() && found == FoundMatchingNode.FALSE) {
+        while (oldRtx.hasRightSibling() && moveToRightSibling(oldRtx) && found == FoundMatchingNode.FALSE) {
           if (checkNodeNamesOrValuesAndNodeKeys(newRtx, oldRtx)) {
             found = FoundMatchingNode.TRUE;
           }
         }
 
-        oldRtx.moveTo(oldKey);
+        moveTo(oldRtx, oldKey);
         diff = found.kindOfDiff();
       }
 
@@ -636,21 +703,21 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     boolean replaced = false;
     if (newRtx.getNodeKey() != oldRtx.getNodeKey()) {
       final long newKey = newRtx.getNodeKey();
-      boolean movedNewRtx = newRtx.moveToRightSibling();
+      boolean movedNewRtx = moveToRightSibling(newRtx);
       final long oldKey = oldRtx.getNodeKey();
-      boolean movedOldRtx = oldRtx.moveToRightSibling();
+      boolean movedOldRtx = moveToRightSibling(oldRtx);
       if (movedNewRtx && movedOldRtx && newRtx.getNodeKey() == oldRtx.getNodeKey()) {
         replaced = true;
       } else if (!movedNewRtx && !movedOldRtx && (diff == DiffType.SAME || diff == DiffType.SAMEHASH)) {
-        movedNewRtx = newRtx.moveToParent();
-        movedOldRtx = oldRtx.moveToParent();
+        movedNewRtx = moveToParent(newRtx);
+        movedOldRtx = moveToParent(oldRtx);
 
         if (movedNewRtx && movedOldRtx && newRtx.getNodeKey() == oldRtx.getNodeKey()) {
           replaced = true;
         }
       }
-      newRtx.moveTo(newKey);
-      oldRtx.moveTo(oldKey);
+      moveTo(newRtx, newKey);
+      moveTo(oldRtx, oldKey);
 
       if (replaced) {
         if (skipSubtrees) {
@@ -686,8 +753,8 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
             adjustDepth(newRtx, newNodeKey, Revision.NEW);
           }
 
-          newRtx.moveTo(newNodeKey);
-          oldRtx.moveTo(oldNodeKey);
+          moveTo(newRtx, newNodeKey);
+          moveTo(oldRtx, oldNodeKey);
 
           diff = DiffType.REPLACED;
         }
@@ -718,7 +785,7 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       }
     } else {
       while (!rtx.hasRightSibling() && rtx.hasParent() && rtx.getNodeKey() != startNodeKey) {
-        rtx.moveToParent();
+        moveToParent(rtx);
         switch (revision) {
           case NEW -> depth.decrementNewDepth();
           case OLD -> depth.decrementOldDepth();
@@ -728,7 +795,7 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
         }
       }
     }
-    rtx.moveTo(nodeKey);
+    moveTo(rtx, nodeKey);
   }
 
   /**

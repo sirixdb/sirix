@@ -4,7 +4,6 @@ import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
-import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.DocumentException;
@@ -17,6 +16,7 @@ import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.jdm.type.AnyNodeType;
 import io.brackit.query.jdm.type.AtomicType;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.ElementType;
 import io.brackit.query.jdm.type.SequenceType;
@@ -25,14 +25,17 @@ import io.brackit.query.node.parser.NodeStreamSubtreeParser;
 import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.util.annotation.FunctionAnnotation;
+import io.sirix.access.MutationGate;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.function.FreeResourceName;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBStore;
+import io.sirix.query.node.XmlStoreOptions;
 
-import java.time.Instant;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -49,8 +52,14 @@ import org.jspecify.annotations.Nullable;
  */
 @FunctionAnnotation(
     description = "Store the given fragments in a collection. "
-        + "If explicitly required or if the collection does not exist, " + "a new collection will be created. ",
-    parameters = {"$coll", "$res", "$fragments", "$create-new"})
+        + "A missing collection is created. In an existing collection a new resource name is added "
+        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 " + "without writes. "
+        + "Several fragments are added under new automatic names. No call drops a collection or "
+        + "replaces a resource: use xn:replace-resource to replace one, xn:drop-resource to remove "
+        + "one, and xn:import to write into an existing resource. The fourth argument is the "
+        + "commit message or an options object with the members hashType, commitMessage and "
+        + "commitTimestamp, which apply to every resource the call creates.",
+    parameters = {"$coll", "$res", "$fragments", "$commit-message-or-options", "$commit-timestamp"})
 public final class Store extends AbstractFunction {
 
   /**
@@ -60,31 +69,45 @@ public final class Store extends AbstractFunction {
 
   private final DateTimeToInstant dateTimeToInstant = new DateTimeToInstant();
 
-  /**
-   * Constructor.
-   *
-   * @param createNew determines if a new collection has to be created or not
-   */
-  public Store(final boolean createNew) {
-    this(STORE, createNew);
+  /** Constructor for the three-argument form. */
+  public Store() {
+    this(STORE);
   }
 
   /**
-   * Constructor.
+   * Constructor for the three-argument form.
    *
    * @param name the function name
-   * @param createNew determines if a new collection has to be created or not
    */
-  public Store(final QNm name, final boolean createNew) {
-    super(name, createNew
-        ? new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany))
-        : new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One)),
-        true);
+  public Store(final QNm name) {
+    super(name, baseSignature(), true);
+  }
+
+  /** The three-argument signature: collection, resource and the nodes to add. */
+  public static Signature baseSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany));
+  }
+
+  /**
+   * The four-argument signature: a commit message or an options object as fourth argument, never a
+   * flag.
+   */
+  public static Signature commitMessageSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany),
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
+  }
+
+  /** The five-argument signature: commit message and commit timestamp. */
+  public static Signature commitTimestampSignature() {
+    return new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrMany),
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne),
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
   /**
@@ -106,57 +129,68 @@ public final class Store extends AbstractFunction {
       if (nodes == null) {
         throw new QueryException(new QNm("No sequence of nodes specified!"));
       }
-      final boolean createNew = args.length < 4 || args[3].booleanValue();
 
-      final String commitMessage = args.length >= 5
-          ? FunUtil.getString(args, 4, "commitMessage", null, null, false)
-          : null;
-
-      final DateTime dateTime = args.length == 6
-          ? (DateTime) args[5]
-          : null;
-      final Instant commitTimesstamp = args.length == 6
-          ? dateTimeToInstant.convert(dateTime)
-          : null;
+      // Validated in full here, before authorization, the store or any input is touched.
+      final XmlStoreOptions options = XmlStoreArguments.options(args, "xn:store", dateTimeToInstant);
 
       // Store is an ordinary function call, so authorize CREATE before touching the store, as
       // xn:load and jn:store do; the query-level updating-expression check does not cover it.
       MutationAuthorization.requireCreate(ctx, collName, resName);
 
+      // An existing database is never replaced (#1384). Only a missing one is created, under the
+      // exclusive database hold so a caller racing to create it is seen.
       final XmlDBStore store = (XmlDBStore) ctx.getNodeStore();
+      final Path databaseDirectory = store.databaseDirectory(collName);
       try (final Iter iterator = nodes.iterate()) {
         final ParserStream parsers = new ParserStream(iterator);
         final boolean singleton = parsers.readFirstParsers();
-        final XmlDBCollection coll = createNew
-            ? null
-            : store.lookup(collName);
-        if (singleton) {
-          final NodeSubtreeParser parser = parsers.next();
-          if (coll == null) {
-            store.create(collName, resName, parser, commitMessage, commitTimesstamp);
-          } else {
-            coll.add(resName == null
-                ? "resource"
-                : resName, parser, commitMessage, commitTimesstamp).getTrx().close();
+        XmlDBCollection coll = store.lookup(collName);
+        if (coll == null) {
+          try (var gate = databaseDirectory == null
+              ? null
+              : MutationGate.acquireDatabase(databaseDirectory)) {
+            coll = store.lookup(collName);
+            if (coll == null) {
+              if (singleton) {
+                store.create(collName, resName, parsers.next(), options);
+              } else {
+                store.create(collName, parsers, options);
+              }
+              return null;
+            }
           }
-        } else if (coll == null) {
-          store.create(collName, parsers);
+        }
+        if (singleton) {
+          // Cardinality, including sorted and lazy singletons, determines the named target.
+          final String target = resName == null
+              ? "resource"
+              : resName;
+          final var database = coll.getDatabase();
+          try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), target)) {
+            final NodeSubtreeParser input = parsers.next();
+            FreeResourceName.require(XMLFun.ERR_RESOURCE_EXISTS, collName, database, target);
+            coll.importResource(target, input, options);
+          }
         } else {
           final List<NodeSubtreeParser> inputs = new ArrayList<>();
           for (NodeSubtreeParser parser = parsers.next(); parser != null; parser = parsers.next()) {
             inputs.add(parser);
           }
-          coll.addAll(inputs);
+          coll.addAll(inputs, options);
         }
       }
 
       return null;
     } catch (final Exception e) {
+      if (e instanceof QueryException refusal && XMLFun.ERR_RESOURCE_EXISTS.equals(refusal.getCode())) {
+        throw refusal;
+      }
       throw new QueryException(e, new QNm(e.getMessage()));
     }
   }
 
-  private static class StoreParser implements NodeSubtreeParser {
+  /** Package-private so {@link ReplaceResource} parses a node exactly as a store does. */
+  static class StoreParser implements NodeSubtreeParser {
 
     private final NodeStreamSubtreeParser parser;
     private final boolean intercept;

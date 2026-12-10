@@ -4,12 +4,14 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.serialize.JsonSerializer;
+import io.sirix.service.json.serialize.DiffReadWork;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -47,14 +49,29 @@ public final class JsonDiffSerializer {
   private final int oldRevisionNumber;
   private final int newRevisionNumber;
   private final Collection<DiffTuple> diffs;
+  private final DiffReadWork requestWork;
 
   public JsonDiffSerializer(final String databaseName, JsonResourceSession resourceSession, int oldRevisionNumber,
       int newRevisionNumber, Collection<DiffTuple> diffs) {
+    this(databaseName, resourceSession, oldRevisionNumber, newRevisionNumber, diffs, null);
+  }
+
+  public JsonDiffSerializer(final String databaseName, final JsonResourceSession resourceSession,
+      final int oldRevisionNumber, final int newRevisionNumber, final Collection<DiffTuple> diffs,
+      final DiffReadWork requestWork) {
+    this.requestWork = requestWork;
     this.databaseName = databaseName;
     this.resourceSession = resourceSession;
     this.oldRevisionNumber = oldRevisionNumber;
     this.newRevisionNumber = newRevisionNumber;
     this.diffs = diffs;
+  }
+
+  private JsonNodeReadOnlyTrx beginRead(final int revision) {
+    final JsonNodeReadOnlyTrx reader = resourceSession.beginNodeReadOnlyTrx(revision);
+    return requestWork == null
+        ? reader
+        : requestWork.track(reader);
   }
 
   public String serialize(boolean emitFromDiffAlgorithm) {
@@ -127,9 +144,9 @@ public final class JsonDiffSerializer {
 
     final var jsonDiffs = json.getAsJsonArray("diffs");
 
-    try (final var oldRtx = resourceSession.beginNodeReadOnlyTrx(oldRevisionNumber);
+    try (final var oldRtx = beginRead(oldRevisionNumber);
         final var ownedNewRtx = frozen == null
-            ? resourceSession.beginNodeReadOnlyTrx(newRevisionNumber)
+            ? beginRead(newRevisionNumber)
             : null;
         final var oldArrayPositions = new ArrayPositionCache(null);
         final var newArrayPositions = new ArrayPositionCache(knownNewArrayPositions)) {
@@ -162,9 +179,9 @@ public final class JsonDiffSerializer {
     private final ArrayPositionCache newArrayPositions = new ArrayPositionCache(null);
 
     private OperationSerializer() {
-      oldRtx = resourceSession.beginNodeReadOnlyTrx(oldRevisionNumber);
+      oldRtx = beginRead(oldRevisionNumber);
       try {
-        newRtx = resourceSession.beginNodeReadOnlyTrx(newRevisionNumber);
+        newRtx = beginRead(newRevisionNumber);
       } catch (final RuntimeException | Error exception) {
         oldRtx.close();
         throw exception;
@@ -380,8 +397,14 @@ public final class JsonDiffSerializer {
     return anchor;
   }
 
-  private static String finish(final JsonObject document, final boolean includeIntegrityMetadata) {
+  private String finish(final JsonObject document, final boolean includeIntegrityMetadata) {
     if (includeIntegrityMetadata) {
+      // FMT-218: a sidecar's name identifies only a revision pair of this resource, and truncate
+      // reissues those numbers in a new incarnation. Stamp the incarnation these operations belong
+      // to. One 16-character string per published sidecar, so per commit that stores diffs, beside a
+      // document this method is about to serialize in full; nothing per operation.
+      document.addProperty(JsonDiffSidecar.INCARNATION_ID_FIELD,
+          ResourceConfiguration.formatIncarnationId(resourceSession.getResourceConfig().getIncarnationId()));
       JsonDiffIntegrity.add(document);
     }
     return document.toString();
@@ -420,7 +443,18 @@ public final class JsonDiffSerializer {
     if (newRtx.isArray() || newRtx.isObject() || newRtx.isObjectKey() || kind.isFusedAnyNamed()) {
       json.addProperty("type", "jsonFragment");
       if (emitFromDiffAlgorithm) {
-        serialize(newRevisionNumber, resourceSession, newRtx, json);
+        if (requestWork == null) {
+          serialize(newRevisionNumber, resourceSession, newRtx, json);
+        } else {
+          // Borrow the request's tracked cursor. The normal serializer
+          // does not need to know about diff cancellation.
+          try (final var writer = new StringWriter()) {
+            new JsonSerializer.Builder(newRtx, writer).startNodeKey(newRtx.getNodeKey()).build().call();
+            json.addProperty("data", writer.toString());
+          } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+          }
+        }
       }
     } else if (kind == NodeKind.BOOLEAN_VALUE) {
       json.addProperty("type", "boolean");

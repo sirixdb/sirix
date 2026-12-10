@@ -2,7 +2,8 @@
 
 Keep entries short and evidence-based: broken assumption, prevention, and fix/test evidence.
 For each new bug, add a [write-up](postmortems/TEMPLATE.md), a failing-before regression and a
-lesson here. Extend an existing lesson when the same failure mode recurs.
+lesson. A new lesson arrives as one fragment file in [lessons.d/](lessons.d/README.md), which the
+release collects into this file. Extend an existing lesson here when the same failure mode recurs.
 
 | Failure / broken assumption | Apply next time | Repository evidence |
 | --- | --- | --- |
@@ -11,7 +12,7 @@ lesson here. Extend an existing lesson when the same failure mode recurs.
 | A session-long query context treated only `QueryException` as query failure and had no failure path for pending updates or the writers an apply opened; the next query committed the failed query's changes or met a rollback-only writer. | When state outlives one unit of work, end every failed unit explicitly: discard its pending state and release what it opened, keeping caller-held resources. Test failures raised after side effects began, under each commit strategy, and assert the next unit's persisted result through the same retained query items. Rollback must invalidate their mutation-populated memos as well as restore storage; use a later failing operation for insert, replace and rename. Distinguish empty submissions from EOF at the shared input reader and test both interactive dispatches. Escape line terminators only when rendering reports; preserve diagnostic objects for debug logging and assert complete output lines. | [Shell failure write-up](postmortems/shell-query-failure-recovery.md), `MainTest.interactiveShellReturnsToThePromptAfterAnyQueryFailureWithoutApplyingItsUpdates`, `SirixQueryContextFailedApplyTest` |
 | A repository regression treated valid CONV-204 additions as forbidden inventory changes. | Validate the complete configuration through its consumer, then assert required historical mappings individually; do not close an extensible inventory by whole-map equality. | [Timestamp CI association regression](postmortems/commit-timestamp-ci-associations.md), `AssociationTest.test_repository_files_are_valid_and_keep_the_former_contract_pairs` |
 | A starvation test leaked its shortened JVM-wide retry deadline into a later retirement test. | Reset every static test override in common teardown, including failure paths; exercise the setter test before an existing default-behavior test in one JVM. | [Retry-deadline isolation](postmortems/2026-11-hot-writer-unheld-leaf-reads.md#review-follow-up-retry-deadline-test-isolation), `HOTIndexWriterLeafRetentionTest.restore`, `HOTLeafWriterGuardTest.abstractIndexWriterYieldsTheCoreToTheThreadRetiringTheLeaf` |
-| Disposition validators combined schema, field rules and verdict precedence in complex methods. | Extract complete validation stages, preserving diagnostic order and first-match verdicts; verify aggregate errors and overlapping rules through public outputs. | [CodeFactor disposition refactor](postmortems/pr-mutation-codefactor-complexity.md) |
+| Disposition validators combined validation stages in complex methods; a format-gate CodeFactor failure remained unidentified behind a blocked details page. | Retrieve the provider's embedded issue model and attribute its file/revision against main before editing; extract complete validation stages while preserving diagnostic order, first-match verdicts and counted work. | [CodeFactor disposition refactor](postmortems/pr-mutation-codefactor-complexity.md), [format-gate CI diagnosis](postmortems/format-baseline-ci.md#ci-follow-up-identify-codefactors-rule-and-preserve-the-rebase) |
 | Mutation review used helper counts, filenames, the first matching tier and only new-side patch paths as substitutes for behavioral contracts; later tests coupled empty selections and required pairs to the repository's changing configuration. | Assert emitted verdicts; share declaration-based ownership across validation and selection; exercise overlapping ranking tiers, literal-versus-declaration syntax, and both text and header-only Git patch effects at every consumer. Isolate CLI fixtures with an explicit root and assert required association pairs while permitting valid additions. Withdraw internal-only mutation kills. | [Disposition review write-up](postmortems/pr-mutation-disposition-review.md), [RAM CI fixture follow-up](postmortems/ram-storage-committed-revision-loss.md#ci-follow-up-mutation-tooling-fixture-isolation), focused reporter regressions |
 | A conditional-write draft used inconsistent definitions of insert context, semantic modification, incarnation, mutation scope and response identity. | Trace each predicate through every insert direction, hash mode, lifecycle reset, indirect mutation boundary and response shape, including XML's separately stored attribute/namespace membership and records. Shared semantics do not imply mandatory exposure in every binding; preserve the approved release scope and honest planned evidence. | [Specification boundary write-up](postmortems/conditional-write-spec-boundaries.md) |
 | Real-method static mocks can execute destructive lifecycle calls while registering a stub. | Default terminal-boundary mocks to no-op, opt in only test-owned resources to real calls, and assert shared resources still work after the mock closes. | [Native CI isolation regression](postmortems/native-ci-contracts.md#ci-follow-up-test-isolation-and-fixture-layout) |
@@ -39,14 +40,14 @@ lesson here. Extend an existing lesson when the same failure mode recurs.
 | A newly merged legacy-envelope byte oracle inherited default-on random salts and misreported a salt change as an extension rewrite failure. | Pin deterministic mode only at the byte-oracle configuration boundary; retain a default-salted companion that checks records, salt preservation and extension refusal together. | [Integration write-up](postmortems/record-page-salt-reader-integration.md), `LegacyEnvelopeImagesTest`, `PageKindTest.optionalExtensionsPreserveSaltAndRecordsWhileRequiredEntriesRefuse` and `ResourceConfigurationTest` |
 | RAM commits shared writer-owned pages; retirement, publication and cleanup depended on incomplete ownership or filesystem evidence. | Own independent stored payloads and caller-owned decoded pages; use reusable allocator scratch for hot reads. Check committed values and historical revisions after reopening writers, readers and sessions; publish timestamp metadata only at the committed beacon. Share ended-instance release and discard boundaries, consult remembered source/derived ownership, clear stores and known caches after quiescence, remove discarded IDs, and keep admission pending after incomplete discovery. Retain source proof until derived retirement, rename before deletion using bounded garbage names, report remaining paths, exclude garbage at shared tool preflight, and bind retries to exact old paths and proof UUIDs. Keep known paths until absence is proved; enumerate the parent after inconclusive lookups and test denied traversal plus actual derived siblings. Probe fixture filename limits before exercising retirement, retaining the original case where supported. | [RAM commit write-up](postmortems/ram-storage-committed-revision-loss.md), [retirement and read scratch](postmortems/ram-storage-committed-revision-loss.md#review-follow-up-retirement-and-read-scratch), [cleanup admission and proof](postmortems/ram-storage-committed-revision-loss.md#review-follow-up-failed-cleanup-admission-and-proof), [retained sessions and close retries](postmortems/ram-storage-committed-revision-loss.md#review-follow-up-retained-sessions-and-close-retries), [publication and inaccessible paths](postmortems/ram-storage-committed-revision-loss.md#review-follow-up-publication-and-inaccessible-known-paths), [remembered removal ownership](postmortems/ram-storage-committed-revision-loss.md#review-follow-up-remembered-ownership-on-removal), [long-name fixture](postmortems/ram-long-name-test-filesystem-limit.md), [derived-name cleanup](postmortems/ram-long-name-derived-cleanup.md); `RAMStorageCommittedRevisionTest`, `RAMStorageContractTest`, `DatabasesInMemoryLifetimeTest` (AC12), TXN-615 memory, permission, publication and retry regressions |
 | Revision zero was treated as proof that a resource held nothing, even after the root gained active feature metadata. | Before auto-reinitializing a store, prove both data and root metadata are disposable; distinguish unsupported features from corrupted beacons. | [write-up](postmortems/store-feature-recovery.md), `InterruptedFirstCommitRecoveryStoreFeaturesTest.bootstrapRecoveryCannotEraseActiveFeatures` and its guard-removal control |
-| Opening a reader was assumed to be side-effect free, and a derived-store runtime failure was assumed to justify rebuilding. | Check compatibility before preload can heal records; preserve unsupported-feature failures at every destructive recovery owner. Test cold caches, damaged but salvageable records, and indirect parent opens with byte-preservation assertions. | [write-up](postmortems/store-feature-recovery.md), `InterruptedFirstCommitRecoveryStoreFeaturesTest.readOnlySalvageDoesNotHealRevisionRecords`, `damagedRevisionToolRefusalPreservesBothFiles`, `parentOpenPreservesUnsupportedDerivedSibling` |
+| Opening a reader was assumed to be side-effect free, and a derived-store runtime failure was assumed to justify rebuilding. | Check compatibility before preload can heal records; preserve unsupported-feature and unsupported-format failures at every destructive recovery owner. Validate both file identities before interpreting records as safe-to-delete evidence. Validate a truncate target and its prospective bounded root window before publishing beacons or session state; distinguish absent recovery metadata from a present foreign identity. Missing beacons do not prove missing envelope evidence; checksums do not prove format compatibility. Probe readable settings versions by name when ordinary deserialization fails. Test cold caches, beaconless surviving pages, valid historical records, damaged salvageable records and indirect parent opens with whole-resource byte-preservation assertions. | [write-up](postmortems/store-feature-recovery.md), `InterruptedFirstCommitRecoveryStoreFeaturesTest.readOnlySalvageDoesNotHealRevisionRecords`, `damagedRevisionToolRefusalPreservesBothFiles`, `parentOpenPreservesUnsupportedDerivedSibling`, `FormatRepairBoundaryTest` (whole-resource preservation with foreign envelopes and repair triggers), [format baseline follow-up](postmortems/store-feature-recovery.md#format-baseline-refusals-through-repair-boundaries), [root-envelope repair follow-up](postmortems/store-feature-recovery.md#foreign-root-envelopes-at-repair-boundaries) |
 | Repair gates covered a reported writer and exception, while file creation, spill cleanup, unrelated derived failures and hidden tool inputs remained reachable. | Apply the [open-time compatibility contract](DISK_FORMAT.md#uberpage-store-feature-words) at every mutation owner, and assert file absence and orphan preservation as well as bytes. Execute the fault fixture and validate its precondition before interpreting mutation results. | [write-up](postmortems/store-feature-recovery.md#review-round-2-all-open-time-mutation-owners), `InterruptedFirstCommitRecoveryStoreFeaturesTest.unsupportedOpenPreservesMissingFilesAndSpills`, `unsupportedDerivedDamageNeverTriggersRebuild`, `toolsRefuseHiddenDerivedFeaturesBeforeOpeningParents` |
 | A compatibility inventory was added to every database-handle open, although its results were discarded. | Keep resource checks at the target resource boundary and full inventory checks in tools; assert zero resource I/O for cold and reused database handles, with an actual resource read as a positive control. | [write-up](postmortems/store-feature-recovery.md#review-round-3-database-handles-must-not-scan-resources), `InterruptedFirstCommitRecoveryStoreFeaturesTest.databaseHandlesDoNotReadResourceBeacons` |
 | Independent safety probes at every layer duplicated beacon reads and allocations during one resource open. | Establish and retain one opening uber-page snapshot, pass it through nested initialization, and count decoder work for both mapped and channel backends; keep explicit index refresh separate from initialization. | [write-up](postmortems/store-feature-recovery.md#review-round-4-reuse-the-opening-snapshot), `InterruptedFirstCommitRecoveryStoreFeaturesTest.resourceOpenReadsOneBeacon`, `standaloneToolOpenReadsOneBeacon`, `derivedOpenReadsOneBeacon`, `revisionIndexRefreshUsesCurrentBeacon` |
 | Future required metadata was classified as corruption, so redundant-copy selection silently opened an older compatible store root. | Give unsupported formats a distinct outcome and propagate it from either beacon; pair valid future-primary fixtures with a compatible secondary and retain a corrupt-primary recovery control. Run existing format-contract checks too when changing exception classification. | [write-up](postmortems/store-feature-recovery.md#review-round-6-unsupported-metadata-is-not-corruption), `InterruptedFirstCommitRecoveryStoreFeaturesTest.unsupportedBeaconNeverFallsBack`, `unsupportedDerivedBeaconRemainsUntouched`, `corruptPrimaryStillUsesCompatibleSecondary` |
 | End-to-end refusals masked independent writer/reader guards, while manual mutation controls did not satisfy the requested PIT evidence. | Run actual bounded PIT, exercise independently callable boundaries and pair refusal cases with successful cleanup controls; preserve every remaining mutation with its exact site, rationale and raw report. | [PIT evidence and individual catalog](postmortems/store-feature-pit-evidence.md), `InterruptedFirstCommitRecoveryStoreFeaturesTest.publishedReadOnlyFeaturesRefuseDirectPageWriters`, `rawReaderChecksFeaturesBeforeSalvageAndOnExplicitRefresh`, `readOnlyContextCannotRecreateADeletedDataFile` |
 | Open-time compatibility changed recovery ordering and test fixture contracts; static mock setup leaked a real database handle. | Cover missing/malformed settings alongside damaged binary state, reuse successful compatibility snapshots across rebuild checks, assert rebuilt persisted state rather than maintainer existence, use real value objects in lifecycle fixtures, and intercept static resource opens without executing them during stubbing. Run the existing global-cache replacement test after resource-boundary mocks. | [CI fixture/recovery write-up](postmortems/store-feature-ci.md), base cleanup/derived regressions and `InterruptedFirstCommitRecoveryStoreFeaturesTest` followed by `HOTStructuralChildEvictionTest` |
-| A bounded mutation run omitted lifecycle tests, and an allocation check assumed a shared JVM had finished warming. | Name integration suites for the existing source-to-test mapping; verify the changed-line verdict and measure zero-allocation paths in a clean, warmed JVM with allocating rejection controls. | [CI gate write-up](postmortems/store-feature-ci-gate.md), `InterruptedFirstCommitRecoveryStoreFeaturesTest`, `BitemporalLoaderBudgetTest` |
+| A bounded mutation run omitted lifecycle tests, and an allocation check assumed a shared JVM had finished warming. | Name integration suites for the existing source-to-test mapping and verify the changed-line verdict; for exact-zero allocation measurements, follow [CONV-306](../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets). | [CI gate write-up](postmortems/store-feature-ci-gate.md), `InterruptedFirstCommitRecoveryStoreFeaturesTest`, `BitemporalLoaderBudgetTest` |
 | Temporal functions assumed their `json-item()` argument was an object or array; stored numbers, strings, booleans, `null` and field names failed with a `ClassCastException`. The initial spec also generalized same-kind field replacement to type changes. | Test every admitted item class and constructed items; dispatch on node identity. Assert keys and literal histories separately for same-kind field updates, type changes and array replacements before promising history continuity. | [Write-up](postmortems/temporal-functions-value-items.md), [spec](TEMPORAL_FUNCTIONS_SPEC.md), `TemporalNavigationTest` |
 | Passing runtime tests and high coverage did not satisfy Sonar's maintainability gate for temporal items. | Inspect the failing gate metric and individual rules; isolate exception assertions and justify necessary covariance or marker inheritance at the narrow analyzer boundary without changing hot-path representation. | [CI follow-up](postmortems/temporal-functions-value-items.md#ci-follow-up-sonar-maintainability-gate), `TemporalNavigationTest`, `TemporalSirixJsonItemStreamTest` |
 | Storage-epoch replay lost a page's FSST binding, and epoch materialization judged raw string sizes, changing inline placement despite equal values. | A replay must reproduce the original read, not only its combine. Every route into a size-based placement decision must apply all canonical encoding passes in the same order before consuming append capacity. Pin geometry-changing settings (hash kind) in differential tests, and compare decisions and bindings, not only values. Pair isolated regressions with fast boundary tests selected by the actual PR mutation lane. | [FSST epoch carrier write-up](postmortems/2026-11-fsst-epoch-carrier-spill.md), `StorageEpochFsstInlineDecisionTest`, `StorageEpochStoreIdentityTest` under both hash kinds, `VersioningTypeFsstMetadataCopyTest`, `BulkAdoptionDiagnosticsTest` |
@@ -55,7 +56,7 @@ lesson here. Extend an existing lesson when the same failure mode recurs.
 | An interval test expected five rapid commits to have distinct millisecond timestamps; PIT exposed the then-valid last-tie result. | Use explicit ordering fixtures under the current [timestamp and lookup contracts](../spec/VER-versioning-bitemporal.md#ver-201--timestamp-precision-and-persistence), and assert exact revision IDs. | `OpenRevisionsTest`; [write-up and reproduction](postmortems/pr-fastpath-ci.md#follow-up-revision-interval-baseline-flake) |
 | A refusal wrapper covered only the sequential compiler while the parallel strategy admitted the same SPI. | Enumerate every physical compiler, function interception and public factory; test refusals and admitted controls through each, including outer count semantics and cold reopen. | `VectorizedReleaseCorrectnessTest`; [parallel grouping write-up](postmortems/parallel-grouping-refusal.md), [count-wrapped grouping write-up](postmortems/count-wrapped-grouping-refusal.md) |
 | Bounded PIT naming heuristics omitted a compiler/refusal contract; its parallel cases also omitted the non-grouping return. | Associate integration contracts at the shared selection boundary, preserve matches and caps, include ordinary-path controls, and verify real mutant outcomes. | `SelectionTest` release associations, `ordinaryPipelineRetainsRowsAcrossReopen`; [write-up](postmortems/pr-fastpath-mutation-selection.md) |
-| Long allocation-test loops warmed OSR but left normal helper entry cold; late VM string materialization contaminated zero-byte windows. | Warm the helper with repeated short calls before measurement; retain strict N/2N checks and an escaping-allocation control, and diagnose transient bursts with allocation stacks. | `BitemporalLoaderBudgetTest`; [warmup write-up](postmortems/bitemporal-allocation-warmup.md) |
+| Warm-up moved a top-tier compile request outside checked windows but left its string allocations possible; unchecked windows also hid real one-time allocations. | Attribute failing allocations with stacks before changing warm-up. Measure every exact-zero budget on the one instrument of [CONV-306](../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets). | `BitemporalLoaderBudgetTest`; [compile-request write-up](postmortems/2026-12-loader-budget-compile-request-strings.md), [warmup write-up](postmortems/bitemporal-allocation-warmup.md) |
 | A deferred accumulator's last type marker was mistaken for proof that every counted value was numeric; a later number erased an earlier string marker. | Test invalid values before, between and after valid ones, including cold reopen; refuse summary serving when persisted metadata cannot certify the required type invariant. | `VectorizedReleaseCorrectnessTest.mixedStringPlacementPreservesGenericError`; [purity write-up](postmortems/path-summary-numeric-purity.md) |
 | A seek returned the first entry of the leaf a key was routed to although the key sorted below that leaf: routing by discriminative bits says nothing about the leaves before it. The tests probed stored keys and leaf-boundary gaps only. | Compare every seek and range with an independent sorted reference over keys that are absent in every way: one bit of a stored key flipped, truncated and zero-padded forms, numeric neighbours. Assert that the probes reach each geometry (routed below, above, inside the leaf), and make a condition state exactly the case its comment argues for. | [Lower-bound postmortem](postmortems/2026-11-hot-lower-bound-below-leaf.md), `HOTTrieReaderBoundContractTest`, `HOTTrieReaderBoundPropertyTest`, `HOTTrieReaderCasRangeRegressionTest` |
 | HOT factories, readers and structural guards disagreed on the minimum indirect fanout. | Derive construction, decode and publication checks from I10; exercise invalid bounds in both layouts and keep budget fixtures within the legal fanout domain. When tightening a selector, check every caller and legacy test: deletion must handle removal/collapse before selecting a legal type. | [Cardinality write-up](postmortems/2026-11-hot-indirect-cardinality.md), `HOTIndirectCardinalityTest`, `NodeUpgradeManagerTest` |
@@ -65,7 +66,7 @@ lesson here. Extend an existing lesson when the same failure mode recurs.
 | Shared benchmark setup required optional absent-probe geometries unavailable in a one-entry leaf. | Apply each probe requirement only to its consuming stage and run a smallest-corpus smoke check through the real harness. | [Benchmark write-up](postmortems/2026-11-hot-benchmark-small-corpus.md), `:sirix-benchmarks:verifyHotSmallCorpus` |
 | HOT runtime regressions passed while large validation/seek methods and opaque assertion helpers failed Sonar's maintainability gate. | Extract cold validation stages without changing failure priority, work or allocation; never split a hot seek or per-insert kernel for the analyzer, keep its measured shape under a narrow reasoned S3776 suppression; isolate throwing operations and name delegated assertion helpers explicitly. Verify with the analyzer as well as behavioral oracles; count-source-only changes can expose the same inherited query traversal complexity. | [CI write-up](postmortems/2026-11-hot-sonar-maintainability.md), [query follow-up](postmortems/hash-default-consumers.md#ci-follow-up-unchanged-traversal-complexity), HOT cardinality/footprint/detector/bound suites and MCP integration tests |
 | A dangerous option was safe only because every caller happened to disable it: `DiffFactory.Builder.hashKind` hard-coded `ROLLING` regardless of the diffed resource, and the hash shortcut was avoided only because each caller separately derived `DiffOptimized` from the resource's hash kind. Changing the hash default would have made the unsafe combination the common case. | Put the gate on the state that makes the option valid, not on each caller's discipline: derive the default from the resource and refuse the shortcut when the resource stores no hashes. Test the direction a caller must not be able to force, not only the happy path. | [Write-up](postmortems/hash-default-consumers.md), `DiffFactoryHashKindTest`, `JsonDiffHashEquivalenceTest`, `XmlDiffHashEquivalenceTest` |
-| A field that exists only under one configuration was read as if it were always maintained: stored descendant counts are gated on `hashType != NONE`, and four planner size heuristics read `getDescendantCount()` as a document-size signal, so a hashless resource looked empty and lost its index route, its parallel axis and every cost-based annotation. | When a planner heuristic reads a stored statistic, check whether that statistic is configuration-gated and give it an unconditional fallback. Guard it with a test that asserts the decision input, since a plan change leaves results exact and no result test notices. | [Write-up](postmortems/hash-default-consumers.md), `DocumentNodeCountTest`, `DocumentNodeCount` |
+| A field that exists only under one configuration was read as if it were always maintained: stored descendant counts were then gated on `hashType != NONE`, and four planner size heuristics read `getDescendantCount()` as a document-size signal, so a hashless resource looked empty and lost its index route, its parallel axis and every cost-based annotation. | When a planner heuristic reads a stored statistic, check whether that statistic is configuration-gated and give it an unconditional fallback. Guard it with a test that asserts the decision input, since a plan change leaves results exact and no result test notices. | [Write-up](postmortems/hash-default-consumers.md), `DocumentNodeCountTest`, `DocumentNodeCount` |
 | Query/REST metadata concealed core Caffeine node constructors missing from a shared image. | Test the smallest supported classpath from C; distinguish node constructors from cache factory fields and exercise weighted/async variants. | [Core metadata write-up](postmortems/native-core-caffeine-metadata.md), `tests/native/run-smoke.sh` and constructor omissions |
 | A persisted serializer class name was loadable on the JVM but unreachable in a core-only native image. | Round-trip resource creation and reopen with only core metadata; keep built-in serializer/handler registrations in core. | [Resource configuration write-up](postmortems/native-core-resource-configuration.md), `CoreSmoke` |
 | Daemon status and interruption did not terminate custom snapshot workers during isolate teardown. | Use actual teardown laggard diagnostics; explicitly drain coordinators before their serialization pool, with running and queued dependency work in the regression. | [Snapshot executor write-up](postmortems/native-snapshot-executor-teardown.md), `SnapshotExecutorShutdownTest` and native shutdown omission |
@@ -223,3 +224,171 @@ neutral. Evidence: [input backslashes](postmortems/shell-input-backslashes.md).
   reader, then check the selector's emitted scope without widening its limits or excluding tests.
   Keep independent clock and history contracts separately executable, retaining both in ordinary tests.
   Evidence: [timestamp CI associations](postmortems/commit-timestamp-ci-associations.md#follow-up-focused-path-summary-timestamp-contract).
+| Async hardening's background path was safe while two inline ownership routes were not; `isClosed` was mistaken for recovered storage. | Derive failure tests for every ownership transfer, including paired construction/submission and hardening faults. Fence workers, release independent owners, and require marker recovery before offset reuse; test a second session with warm caches. | [write-up](postmortems/async-commit-ownership-recovery.md), `NodeTransactionAbortLifecycleTest`, `AsyncFlushFailurePathTest` |
+
+- Test worker ownership independently of operating-system I/O cancellation: inject a known cancellation failure at the storage boundary for fence/interrupt assertions and keep file-backed correctness comparisons separate. In multi-stage hardening, rethrow the accumulated first failure after retirement, outside finally. See [the CI postmortem](postmortems/lifecycle-ci-portability.md).
+
+- Establish who can perform an executor fence before adding it to close. The [hook contract](hooks.md) supersedes the callback-initiated teardown in the historical [self-join](postmortems/scheduler-close-self-join.md) and [lock-ordering](postmortems/scheduler-close-lock-ordering.md) fixes. Recheck open state under the ownership lock before recovery handling, and test external session close and rollback as well as transaction close, including RAM backends where a spurious marker blocks admission. Check embedded and keyed roots against the same committed contents; a valid inline page must not hide a broken storage key. After integrating a storage ownership change, avoid assuming page identity or identical redundant-beacon keys. See `NodeTransactionAbortLifecycleTest` and [the RAM beacon oracle postmortem](postmortems/lifecycle-ram-beacon-oracle.md).
+
+- Keep owner registrations alive until their final release obligation is discharged, not merely until payload close publishes CLOSED. Serialize registration removal and permit release at one boundary; test a second closer in the window after reader cleanup and fencing, while another user keeps the resource alive. See [the owner-registration postmortem](postmortems/node-owner-admission-release.md) and `lateConcurrentCloseRetainsOwnerUntilPermitRelease`.
+
+- Include setup in the lifecycle lock graph: never wait for a writer permit while retaining a monitor that the old owner's close needs. Revalidate closing/open state after acquiring admission, before allocating any reader or writer. Test same-session queued node/page admission with both owner close and session close. See [the admission-cycle postmortem](postmortems/writer-admission-monitor-cycle.md).
+
+- Guard lifecycle reentry at the database boundary, including nested callbacks and sibling handles/sessions. Use the [database notification contract](hooks.md) rather than the superseded writer-borrowing design in [the callback postmortem](postmortems/commit-callback-reentrancy.md).
+
+- Test async notification timing with held durability and delivery barriers, and assert identities and reported failures outside the dispatcher. The earlier final-close Error oracle is historical; see [the current error policy](hooks.md) and [callback completion postmortem](postmortems/callback-completion-reader-ownership.md).
+
+- Post-commit hooks must not share a mutable writer cursor with a lock-free successor. Open a separate read-only cursor pinned to the committed revision for each hook, close it at dispatch, and test navigation on B while the writer updates A. Do not add row locking to compensate for shared callback ownership; remove borrowing-only reservation checks and fence job lifetime at teardown. See [the revision-view postmortem](postmortems/post-commit-revision-views.md).
+
+- An identity ownership snapshot supplies membership, not teardown order. Fence every writer/callback source before closing any ordinary direct/shared reader, then refresh reader membership. Retain reader dependencies if a node owner refuses its fence; force and assert adverse initial reader-before-writer ordering in regressions, including interruption and cleanup errors. See [the session reader fence postmortem](postmortems/session-reader-fence-order.md).
+
+- Exercise cross-session readers and destructive history changes against the [current notification lifetime boundary](hooks.md). The resource-shared completion fence in [the earlier postmortem](postmortems/shared-callback-history-lifetime.md) is historical.
+
+- Check enclosing writer execution across sibling sessions before retirement waits, including raw page truncation. Cover both pre-publication hooks and post-publication readers; see [the current retirement contract](hooks.md) and [original regression](postmortems/resource-execution-prehook-lifetime.md).
+
+- Registration does not guarantee notification progress. Test raw page publication followed by sequential sibling-session cleanup, awaiting dispatcher results independently of the publishing call; see [the current delivery contract](hooks.md) and [historical idle publication defect](postmortems/idle-page-publication-dispatch.md).
+
+## Database notification ownership
+
+Reject lifecycle reentry before database-handle admission, not only inside resource/session cleanup.
+Keep synchronous pre-publication veto hooks separate from asynchronous after-durability notifications.
+Bound callback drain, drop only unopened queued work, and retain live reader/backend dependencies on
+close timeout. Recovery after truncation must select an existing durable revision, even if a node cursor still names discarded history. Resolve dispatcher read views from durable roots even while writer pending roots exist.
+Exercise the public wrapper and nested database scopes in deterministic interleavings; never treat
+cancellation or a deadline as proof that a callback released its readers.
+See [postmortem](postmortems/database-notification-dispatch.md) and [contract](hooks.md).
+
+## Resource bootstrap and notification drain
+
+A session close can hide inside resource bootstrap, removal or derived-resource repair. Establish
+notification quiescence before the outer handle/database monitor, including eager work behind session
+open. Never restrict already permitted callback metadata reads to compensate for reversed lock order.
+Keep registration serialized and move mutating initialization outside admission monitors.
+See [postmortem](postmortems/bootstrap-notification-monitor-order.md).
+
+## Mutation gates precede notification retirement
+
+Trace outer collection/store authorization gates before moving lifecycle waits. Any path needing
+both a mutation gate and notification retirement must acquire the gate first, then drain outside
+admission monitors. Reject callback mutation at gate entry itself; keep independent metadata reads
+ungated. Include held-outer-gate regressions alongside callback-drain tests.
+See [postmortem](postmortems/mutation-retirement-lock-order.md).
+
+## Separate quiescence from exclusive ownership
+
+Notification retirement pauses callback admission and drains existing readers; it must not serve as
+an exclusive lock between lifecycle owners. Trace execution/history ownership and worker joins in
+both directions. Destructive maintenance must fence hardening and append workers at the shared
+page boundary, including raw entry and captured predecessors. Test scheduled admission refusal
+separately from a user-hook veto so temporary maintenance cannot disable later ticks.
+See [the ownership postmortem](postmortems/storage-maintenance-retirement-ownership.md).
+
+## Deferred publications still own their history
+
+A deferred callback that opens its view later still depends on the original committed pages.
+Destructive admission must account for deferred as well as executing work; a reused revision number
+is not the same publication. Bound the combined active, queued and deferred retention budget, and
+check saturation with a latched consumer while proving durable commits finish. Never turn overflow
+into caller-thread delivery or claim replay that is not implemented.
+See [the deferred-publication postmortem](postmortems/deferred-notification-history.md).
+
+## Cancellation must allow its own cleanup
+
+A worker's interrupt status can make an otherwise correct retirement guard reject its cleanup.
+Consume cancellation before session retirement admission, including failures before writer
+construction; writer fences retain their own interrupt handling. Restore the public caller's status
+at its own boundary; terminal executor tasks need no extra interrupt bookkeeping. Keep user callback guards intact: inject failures at a
+valid lifecycle boundary. Registry assertions must use canonical path identity, including temporary
+path aliases. Mutation coverage must explicitly map dedicated ownership suites and retain every
+selected source across bounded partitions; partial reports and timeouts never prove assertion kills.
+See [the CI ownership postmortem](postmortems/lifecycle-ci-ownership-contracts.md).
+
+## Coordinate cancellation before releasing borrowed state
+
+When retirement may abort promptly on interruption, observe that result while the callback
+is still held, then prove its readers/history remain usable. A future's completion is not
+proof of destructive cleanup, and releasing the callback first races interruption against
+quiescence notification. Keep the successful retirement path's pending assertion before
+callback release. Executor mocks must assertion-fail impossible waits, so inverted termination
+loops are killed by assertions rather than process timeouts.
+See [the CI coordination postmortem](postmortems/lifecycle-ci-interrupt-coordination.md).
+After the final test edit, run the configured Spotless check as well as test compilation;
+an assertion-only repair can still block every downstream runtime and mutation job on formatting.
+
+## Assert exhaustion before explicit cleanup
+
+A set operation can finish while an unused operand still produces results. Hold that producer
+with latches and assert termination and owned-resource release immediately after the public
+exhaustion call, before test cleanup. Keep borrowed transactions usable. An explicit-close
+assertion cannot detect a missing natural-exhaustion fence. Always release and close the fixture
+in `finally` so a removed fence fails an assertion instead of a mutation timeout.
+See [the exhaustion-oracle postmortem](postmortems/concurrent-set-exhaustion-oracle.md).
+
+Inline fault injection changes shared runtime classes. Prefer interface delegates for real
+owners, and isolate suites requiring that instrumentation from normal hot-workload execution.
+Use the framework's class-ordering boundary, retaining every case and assertion. Diagnose with
+per-test A/B durations while preserving workloads and keeping elapsed-time assertions out of CI.
+
+## Separate source hygiene from behavioral verification
+
+Unused imports and misplaced package directories can pass runtime tests. Remove stale
+imports after fixture changes, keep standalone Java fixtures under their declared package,
+and verify their real build consumer. Do not add source-string tests as behavioral evidence.
+Failure-path fixtures must also obey return-value contracts: explicitly discard an intentionally
+unused result without adding an assertion that changes the failure oracle, and compile with the
+same Error Prone/NullAway configuration as hosted CI after the last test edit.
+See [the lifecycle CI hygiene postmortem](postmortems/lifecycle-ci-source-hygiene.md).
+
+## Retryable teardown must restore admission
+
+An open flag alone does not prove that an instance survived failed close. Rejoin it,
+read old revisions, commit new work with hooks, then retry close. Restore admission
+after backend failure once user sessions have drained; retain refusal while a user
+owner is still live. Defer irreversible shutdown until dependent teardown succeeds.
+Route repeated close through existing cleanup retry rather than returning
+early in a wrapper; exercise direct and facade callers and preserve newer instances.
+For CI tooling, use the declared contract for raw PIT detection versus assertion
+kills, and keep fixture signatures and serialized result consumers current.
+See [the close-retry postmortem](postmortems/lifecycle-ci-close-retry.md).
+
+### Own the operation before racing teardown
+
+A lock protecting derived state does not keep an idle transaction alive. A concurrency
+test must acquire the operation's execution ownership before releasing a competing
+closer, then exercise the operation within that scope. Nested maintenance uses its
+owned page boundary rather than reentering the node lifecycle guard. For thread-local
+diagnostics, distinguish retaining a callback/writer from retaining a null-valued map
+entry. Trace every `finally` and parent restoration before changing working scope logic.
+Behavioral guard tests verify nesting and exception cleanup; they do not prove removal
+of empty entries.
+See [the lifecycle CI postmortem](postmortems/lifecycle-ci-contexts.md).
+
+## Budget lifecycle work independently of lifecycle correctness
+
+Successful reopen and cleanup do not exclude a document scan or a repeated device barrier.
+Specify commit/close work bounds before measuring, cover each enclosing owner and document
+representation, supply a nonzero counter control, and verify persisted results as well as cost.
+Measure allocation primitives in the existing clean JVM. For one-key ownership, remove the
+key directly rather than searching unrelated owners; do not resurrect a private-state oracle
+to claim that a removed predicate was behaviorally killed.
+See [the lifecycle budget postmortem](postmortems/lifecycle-work-budgets.md).
+
+## Check lifecycle error precedence and identity reuse
+
+A downstream guard does not prove that an early guard is redundant: invalid arguments and
+closed owners may return different errors before reaching it. Derive those boundary cases
+from the lifecycle contract. Deletion/recreation with a fresh identity cannot prove release
+of an obligation keyed by the old identity; restore a clean backup at the same path and
+identity and observe persisted markers and committed values instead of private bookkeeping.
+Remove a wake with no predicate transition rather than claiming universal cost equivalence.
+See [the mutation closure postmortem](postmortems/lifecycle-ci-mutation-closure.md).
+
+## Check optional work before retirement and collect worker outcomes
+
+Quiescing shared callbacks is an ownership operation, even when the surrounding feature is
+optional. Decide whether initialization is needed before retirement, then revalidate after
+admission. Termination alone does not report a worker's outcome: cancellation, reset and exhaustion
+must all collect its first unreported failure before replacing the worker or closing descendants.
+Use first-close-only failures to distinguish worker error retention from a later close retry.
+Keep process-exit ordering with the embedding application through explicit shutdown.
+See [the cold-open and worker-failure postmortem](postmortems/lifecycle-cold-open-worker-failure.md).

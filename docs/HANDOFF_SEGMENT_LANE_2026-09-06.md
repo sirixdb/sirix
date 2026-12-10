@@ -73,7 +73,7 @@ the retained power audit.
 The calibration's **1.345-ln** minimum detectable effect is an 80%-power estimate from
 **ten A/A pairs**. It is neither the resolution of one pair nor a hardware floor transferable to
 §4's historical observations. The **3.023-ln** range instead describes the twenty individual legs.
-Neither figure qualifies a historical lever's single-pair delta. Firstmate owns that separate
+Neither figure qualifies a historical lever's single-pair delta. The campaign supervisor owns that separate
 requalification; retain repeated single-query diagnostics as mechanism evidence, with their stated
 limits. A suite score change alone cannot attribute a gain to one of several intervening levers.
 
@@ -253,7 +253,7 @@ sharing the bounded-budget predicate, an opt-in test seam that production never 
 updates); the measured default path is unchanged, the landed engine is no longer source-identical
 to `e8633fe92`, and the same twelve classes now pass 128 tests with no skips.
 **One profile and ten pairs were used. No additional 100M collection is prescribed, including
-pipeline verification; ask Firstmate before a new collection.** Two pairs of the twelve-pair
+pipeline verification; ask the campaign supervisor before a new collection.** Two pairs of the twelve-pair
 cap remain unspent, not a reason to extend a completed plan. Campaign CI runs no checks, so
 report delivery as pushed and locally validated, never CI green.
 
@@ -337,7 +337,7 @@ change SEG7T's head carries. The rig's
 [`README.md`](../bundles/sirix-query/bench/clickbench/rig/README.md) is the operating manual for
 the paired measurement command and every entry point below. `SEG7T` is already taken, and
 `mkleg.py` overwrites an existing `legs/query-<TAG>.json` without asking: check existing names and
-obtain a Firstmate window before any 100M work. A free lock is not authorization.
+obtain an authorized measurement window before any 100M work. A free lock is not authorization.
 
 Per lever, in this order — every step has been skipped once in this campaign and every skip cost
 more than the step:

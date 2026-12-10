@@ -40,7 +40,11 @@ public final class StorageProfile {
   private static final ConcurrentMap<String, AtomicLong[]> BY_KIND = new ConcurrentHashMap<>();
 
   static {
-    Runtime.getRuntime().addShutdownHook(new Thread(StorageProfile::dump, "sirix-storage-profile-dump"));
+    // Only a process that asked for the profile gets the exit report: an embedding application's
+    // standard output is not ours to write to.
+    if (ENABLED) {
+      Runtime.getRuntime().addShutdownHook(new Thread(StorageProfile::dump, "sirix-storage-profile-dump"));
+    }
   }
 
   private StorageProfile() {}

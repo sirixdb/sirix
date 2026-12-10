@@ -30,7 +30,8 @@ property, artifacts in `~/.m2` are not considered.
 
 - Java 25+ (with `--enable-preview`)
 - Gradle 9.1+ (or use the included wrapper)
-- GraalVM (optional, for native image builds)
+- For optional native image builds, use the
+  [native toolchain and builder-JDK setup](docs/NATIVE_IMAGE.md#toolchain).
 
 ### Common tasks
 
@@ -93,8 +94,45 @@ change. What it asks of every pull request:
   differential oracle. Record the cases, seeds and outcomes in the PR; promote any discovered
   failure to a deterministic regression.
 - Give every bug a root-cause [write-up](docs/postmortems/TEMPLATE.md), a regression test that fails
-  before the fix, and an actionable entry in [Lessons](docs/LESSONS.md). Link the evidence; explain
-  why the old tests missed it and how the new check would catch it.
+  before the fix, and an actionable lesson. Link the evidence; explain why the old tests missed it
+  and how the new check would catch it.
+- Add each changelog entry and each lesson as **one fragment file** — in
+  [`changelog.d/`](changelog.d/README.md) and [`docs/lessons.d/`](docs/lessons.d/README.md) — rather
+  than editing `CHANGELOG.md` or `docs/LESSONS.md`. A release collects the fragments into those
+  files. Two pull requests then never touch the same lines, so merging one no longer forces the
+  others to rebase and revalidate. A pull-request check enforces this; the convention, the collector
+  and what the check allows are documented in [`changelog.d/README.md`](changelog.d/README.md).
+- Keep private text out of what you add. A pull-request check refuses an added line that holds an
+  absolute user directory path, a new file under a top-level `data/` directory, or a term of
+  `.github/private-text-terms.txt` in any spelling, in the diff and in the pull request's own
+  title and body. It
+  reads only new content, so existing occurrences are not your problem; the rules, the allow-list
+  for a genuine false positive and the local command are in
+  [Verification](docs/VERIFICATION.md#private-text-gate).
+- `spec/CHANGELOG.md` is the one shared log that takes entries directly; `.gitattributes` unions it,
+  so a local rebase keeps both sides' entries. GitHub may still show a conflict there until you
+  rebase locally, and a union can drop the blank line between two entries. See
+  [Shared append-only files](docs/DEVELOPMENT.md#shared-append-only-files).
+
+## Sign your work
+
+Every commit in a pull request carries a sign-off: a last line
+`Signed-off-by: Your Name <your-email>` in its message, with the email the commit is authored with.
+It certifies the [Developer Certificate of Origin](DCO): that you wrote the change, or otherwise
+have the right to submit it under the project's open source license, and that a public record of
+the contribution, including the sign-off, is kept. `git commit -s` adds the line for you:
+
+```bash
+git commit -s -m "Explain what the change does"
+```
+
+The `DCO sign-off` check fails a pull request with a commit that lacks it, naming each such commit.
+To fix commits you already pushed, sign off the last one with `git commit --amend -s --no-edit`, or
+all of the pull request's commits with `git rebase --signoff <base>` (the check prints the base
+commit to use), then `git push --force-with-lease`. `git commit -s` signs off with your configured
+`user.email`, so set that to the address you commit with. A co-author signs off too: each person
+named in a `Co-authored-by:` trailer adds their own `Signed-off-by:` line. The check is described in
+[Verification](docs/VERIFICATION.md#dco-sign-off-check).
 
 ## Code Style
 

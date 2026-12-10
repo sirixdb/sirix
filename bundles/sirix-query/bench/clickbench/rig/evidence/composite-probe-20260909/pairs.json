@@ -333,7 +333,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -504,7 +504,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0001-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0001-baseline"
       }
     },
     "candidate": {
@@ -839,7 +839,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -1028,7 +1028,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0001-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0001-candidate"
       }
     }
   },
@@ -1366,7 +1366,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -1546,7 +1546,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0002-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0002-candidate"
       }
     },
     "baseline": {
@@ -1881,7 +1881,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -2052,7 +2052,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0002-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0002-baseline"
       }
     }
   },
@@ -2390,7 +2390,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -2561,7 +2561,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0003-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0003-candidate"
       }
     },
     "baseline": {
@@ -2896,7 +2896,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -3067,7 +3067,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0003-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0003-baseline"
       }
     }
   },
@@ -3405,7 +3405,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -3603,7 +3603,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0004-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0004-baseline"
       }
     },
     "candidate": {
@@ -3938,7 +3938,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -4154,7 +4154,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0004-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0004-candidate"
       }
     }
   },
@@ -4492,7 +4492,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -4644,7 +4644,7 @@
           },
           "changes": []
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0005-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0005-baseline"
       }
     },
     "candidate": {
@@ -4979,7 +4979,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -5141,7 +5141,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0005-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0005-candidate"
       }
     }
   },
@@ -5479,7 +5479,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -5686,7 +5686,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0006-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0006-candidate"
       }
     },
     "baseline": {
@@ -6021,7 +6021,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -6201,7 +6201,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0006-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0006-baseline"
       }
     }
   },
@@ -6539,7 +6539,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -6719,7 +6719,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0007-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0007-baseline"
       }
     },
     "candidate": {
@@ -7054,7 +7054,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -7234,7 +7234,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0007-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0007-candidate"
       }
     }
   },
@@ -7572,7 +7572,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -7752,7 +7752,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0008-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0008-candidate"
       }
     },
     "baseline": {
@@ -8087,7 +8087,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -8249,7 +8249,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0008-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0008-baseline"
       }
     }
   },
@@ -8587,7 +8587,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -8794,7 +8794,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0009-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0009-candidate"
       }
     },
     "baseline": {
@@ -9129,7 +9129,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -9281,7 +9281,7 @@
           },
           "changes": []
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0009-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0009-baseline"
       }
     }
   },
@@ -9619,7 +9619,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -9790,7 +9790,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0010-baseline"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0010-baseline"
       }
     },
     "candidate": {
@@ -10125,7 +10125,7 @@
             "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
             "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
           },
-          "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+          "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
           "database_device": 61,
           "database_inode": 36446235,
           "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -10296,7 +10296,7 @@
             }
           ]
         },
-        "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/composite-probe/comparison-01/pair-0010-candidate"
+        "output": "<sirix-worktree>/build/composite-probe/comparison-01/pair-0010-candidate"
       }
     }
   }

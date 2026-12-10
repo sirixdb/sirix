@@ -8,13 +8,15 @@ or frozen release artifact is claimed by this documentation change.
 
 | Chapter | Contract | Status |
 |---|---|---|
-| [CONV](CONV-conventions.md) | normative language, IDs, evidence, traceability rollout, official work budgets | P0 draft |
+| [CONV](CONV-conventions.md) | normative language, IDs, evidence, traceability rollout, official work budgets, timed acceptance verdict, results ledger, nightly trend tier and the measurement of every exact-zero allocation budget | P0 draft |
 | [FMT](FMT-disk-format.md) | persisted bytes, feature negotiation, strict readers, compatibility | P0 draft |
 | [TXN](TXN-transactions-durability.md) | isolation, durability, recovery, async commits, hooks and backup consistency | P0 draft |
 | [VER](VER-versioning-bitemporal.md) | revisions, timestamps, retention representation, versioning equivalence | P0 core draft |
 | [CONF](CONF-configuration.md) | persisted database/resource settings and format-affecting defaults | P0 persisted-settings draft |
 | [JAPI](JAPI-java-api.md) / [manifest](JAPI-stable-api-manifest.md) | Java ownership/errors/hooks/identity and explicit compatibility inventory | P0 draft; three-tier boundary decided |
-| [REST](REST-api.md) | OpenAPI baseline, revisions, preconditions, authorization, errors | P0 draft |
+| [REST](REST-api.md) | OpenAPI baseline, revisions, preconditions, authorization, errors; the diff-annotated resource read: change entries, aggregated tree, counts and sizes, budget and scope, change sources, work budgets, concurrency | P0 draft |
+| [MEM](MEM-memory-pool.md) | one evictable memory pool: frames return budget across size classes, one cache frame budget with priority eviction, compact-image pool reservation | P0 draft (decisions of 2026-11-26 folded in); steps 1 and 3 implemented (`partial`) |
+| [QRY](QRY-query-execution.md) | column-served predicated count/sum with nested array membership: claimed shapes, interpreter equality, scope and seam proofs, threads, revisions, work/allocation budgets; readers of stored descendant counts | P0 draft (maintainer decisions of 2026-11-28 folded in) |
 | [NATIVE](NATIVE-embedded-c-api.md) | JVM-free C/C++/Rust/Python embedding, stable ABI 1, JSON/XML parity | Design adopted for 1.0; runtime implementation pending |
 
 Requirement IDs are stable and never reused. Every numbered requirement has a test
@@ -26,8 +28,11 @@ See [changes](CHANGELOG.md) and [retired IDs](RETIRED.md).
 The P0 documentation slice intentionally leaves spec_trace.py, @Verifies, annotation
 migration, response validation, compiled API checking and the crash CI lane as planned
 work. This slice implements no product or CI behavior.
-Full MODEL/IDX/QRY/DIFF/LIM/SEC chapters and broader valid-time semantics remain P1;
+Full MODEL/IDX/DIFF/LIM/SEC chapters, query execution beyond the [QRY scope](QRY-query-execution.md#scope),
+and broader valid-time semantics remain P1;
 MCP/OPS and formal models remain later work. Required cross-cutting decisions already
 have stable owners here: HOT rules FMT-301–304, defaults CONF-106, budgets CONV-301,
 JSON replacement JAPI-301–302, derived backup TXN-613, conditional writes TXN-311 with
-REST-204/205 and JAPI-111.
+REST-204/205 and JAPI-111, descendant counts FMT-501, CONF-110 and TXN-901–908 with
+JAPI-112, REST-214/215 and QRY-701/702, hash-kind removal CONF-111 with JAPI-113 and REST-216,
+and the diff-annotated read REST-301–311.

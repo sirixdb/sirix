@@ -7,7 +7,6 @@ import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.authorization.RoleBasedAuthorization
 import io.vertx.ext.auth.oauth2.OAuth2Auth
-import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
@@ -27,9 +26,10 @@ import java.util.stream.Collectors
 class GetHandler(
     private val location: Path,
     private val keycloak: OAuth2Auth,
-    private val authz: AuthorizationProvider
+    private val authz: AuthorizationProvider,
+    private val diffAccumulationMaxOperations: Long = 0
 ) {
-    suspend fun handle(ctx: RoutingContext): Route {
+    suspend fun handle(ctx: RoutingContext) {
         val context = ctx.vertx().orCreateContext
         val databaseName: String? = ctx.pathParam("database")
         val resourceName: String? = ctx.pathParam("resource")
@@ -39,6 +39,21 @@ class GetHandler(
         }
         if (resourceName != null) {
             PathValidation.validatePathParam(resourceName, "resource")
+        }
+
+        if (databaseName != null && resourceName != null) {
+            val observer = DiffReadObservers.lookup(ctx)
+            try {
+                if (ctx.queryParam("diffAgainst").isNotEmpty()) {
+                    DiffReadHandler(location, diffAccumulationMaxOperations).handle(ctx, databaseName, resourceName, observer)
+                } else {
+                    DiffReadHandler.rejectWithoutDiff(ctx)
+                    dispatchByAcceptHeader(ctx.request().getHeader(HttpHeaders.ACCEPT) ?: "application/json", ctx)
+                }
+                return
+            } finally {
+                observer?.requestFinished()
+            }
         }
 
         val jsonBody = ctx.body().asJsonObject()
@@ -59,8 +74,6 @@ class GetHandler(
         } else {
             dispatchByAcceptHeader(acceptHeader, ctx)
         }
-
-        return ctx.currentRoute()!!
     }
 
     private suspend fun executeGlobalQuery(
@@ -70,11 +83,6 @@ class GetHandler(
         query: String,
         jsonBody: JsonObject?
     ) {
-        val startResultSeqIndex = ctx.queryParam("startResultSeqIndex").getOrNull(0)?.toLong()
-            ?: jsonBody?.getLong("startResultSeqIndex")
-        val endResultSeqIndex = ctx.queryParam("endResultSeqIndex").getOrNull(0)?.toLong()
-            ?: jsonBody?.getLong("endResultSeqIndex")
-
         val get = if (acceptHeader.contains("application/xml")) {
             XmlGet(location, keycloak, authz)
         } else {
@@ -82,8 +90,7 @@ class GetHandler(
         }
 
         val body = get.xquery(
-            null, null, null, null, query, ctx, context,
-            ctx.get("user") as User, startResultSeqIndex, endResultSeqIndex, jsonBody
+            null, null, null, null, query, ctx, context, ctx.get("user") as User, jsonBody
         )
 
         if (body != null) {

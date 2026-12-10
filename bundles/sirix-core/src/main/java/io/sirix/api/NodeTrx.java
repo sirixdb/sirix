@@ -15,7 +15,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
 
   /**
    * Commit all modifications of the exclusive write transaction. Even commit if there are no
-   * modification at all.
+   * modification at all. Durability is reported exactly as described for
+   * {@link #commit(String, Instant)}.
    *
    * @return NodeTrx return current instance
    * @throws SirixException if this revision couldn't be commited
@@ -26,7 +27,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
 
   /**
    * Commit all modifications of the exclusive write transaction. Even commit if there are no
-   * modification at all. The author assignes a commit message.
+   * modification at all. The author assignes a commit message. Durability is reported exactly as
+   * described for {@link #commit(String, Instant)}.
    *
    * @param commitMessage message of the commit
    * @return NodeTrx return current instance
@@ -36,10 +38,43 @@ public interface NodeTrx extends NodeReadOnlyTrx {
     return commit(commitMessage, null);
   }
 
+  /**
+   * Commit modifications. Lifecycle reentrancy from pre/post hooks or revision listeners for this
+   * database, including another user session, is rejected with IllegalStateException before acquiring
+   * execution locks.
+   *
+   * <p>
+   * For persistent storage, what a normal return and a thrown exception say about durability:
+   *
+   * <ul>
+   * <li><b>Normal return</b> — the new revision N is durable. This includes a commit whose cleanup
+   * after the commit point failed: the revision exists, so the commit is not reported as failed. The
+   * implementation attempts to log the failure and flag the resource for repair; this transaction is
+   * then terminal — further mutations and commits are rejected, it cannot be retried or rolled back
+   * into a usable state. {@code close()} is clean when no uncommitted successor edits remain;
+   * otherwise it refuses dirty close, and closing the resource session discards those edits after
+   * fencing the worker. {@code spec: TXN-307}</li>
+   * <li><b>Known pre-commit-point failure</b> — an exception for a failure known to precede the
+   * commit point means nothing was committed. No revision number is consumed and uncommitted work is
+   * retained. Recoverable pre-hook failures permit retry; late storage failures can leave the writer
+   * unsafe to reuse even after rollback, so close and reopen the resource session before retrying.
+   * See the current implementation gaps under TXN-305 in the transaction specification.</li>
+   * <li><b>Uncertain outcome</b> — a beacon-write error can throw even though revision N may be
+   * durable. Recovery on reopen determines whether N exists; the application must not assume its work
+   * was lost or retry the commit while the outcome is unknown. {@code spec: TXN-705}</li>
+   * </ul>
+   *
+   * @param commitMessage optional message
+   * @param commitTimeStamp optional configured custom timestamp
+   * @return this transaction
+   */
   NodeTrx commit(@Nullable String commitMessage, @Nullable Instant commitTimeStamp);
 
   /**
-   * Rollback all modifications of the exclusive write transaction.
+   * Rollback all modifications of the exclusive write transaction. A failed rollback keeps mutations
+   * and commits blocked until rollback successfully reconstructs the transaction. Calling rollback on
+   * a closed transaction is rejected before recovery handling. Lifecycle calls from this database's
+   * commit hooks/listeners are rejected with IllegalStateException before locking.
    *
    * @return NodeTrx return current instance
    * @throws SirixException if the changes in this revision couldn't be rollbacked
@@ -66,7 +101,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   NodeTrx revertTo(int revision);
 
   /**
-   * Add pre commit hook.
+   * Add a before-publication hook; see {@link PreCommitHook#preCommit(NodeReadOnlyTrx)} for veto
+   * timing and lifecycle restrictions.
    *
    * @param hook pre commit hook
    * @return NodeTrx return current instance
@@ -74,7 +110,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   NodeTrx addPreCommitHook(PreCommitHook hook);
 
   /**
-   * Add a post commit hook.
+   * Add an after-publication notification; see {@link PostCommitHook#postCommit(NodeReadOnlyTrx)} for
+   * cursor ownership, delivery timing, lifecycle restrictions and failure handling.
    *
    * @param hook post commit hook
    * @return NodeTrx return current instance
@@ -86,8 +123,10 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * mutators and commits against a delay-scheduled auto-commit. Read-side coordination that touches
    * transaction-owned state (e.g. wtx-visible index serving, which flushes pending index maintenance
    * and navigates the transaction) must run under it, or it races the auto-commit thread.
-   * Transactions configured without a lock (no auto-commit timer) are single-threaded by contract;
-   * the default simply runs {@code work}.
+   * Post-publication notifications run asynchronously with independent committed read views and do
+   * not borrow this execution scope. Close must be called after this scope returns, so it cannot join
+   * the scheduler under an enclosing lock. Transactions configured without a lock are single-threaded
+   * by contract; the default simply runs {@code work}.
    *
    * @param work the work to run under the transaction's lock
    */
@@ -117,7 +156,14 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   }
 
   /**
-   * Truncate to a revision.
+   * Truncate to a revision after fencing pending hardening and asynchronous flush work and
+   * establishing bounded quiescence of revision-pinned notification views. A callback timeout retains
+   * history and reports failure. Deferred notifications that require a removed revision cause
+   * rejection without changing history; retry after delivery. Notification delivery pauses while
+   * history is invalidated. Calls from commit hooks/listeners of the same database are rejected
+   * before locking, including through another user session. Invoke outside an enclosing
+   * {@link #runLocked(Runnable)} scope. The cursor still refers to the truncated revision afterwards;
+   * close or roll back the transaction without committing through it.
    *
    * @param revision the revision to truncate to
    * @return NodeTrx return current instance
@@ -134,8 +180,14 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   PathSummaryReader getPathSummary();
 
   /**
-   * Closing current WriteTransaction.
+   * Close the write transaction after fencing asynchronous storage work. Post notifications use
+   * independent session-owned views and are not awaited here. Writer-lock acquisition is bounded;
+   * timeout retains ownership for retry. Uncommitted modifications must first be committed or rolled
+   * back.
    *
+   * @throws IllegalStateException if invoked from a same-database commit callback (see
+   *         {@link PostCommitHook#postCommit(NodeReadOnlyTrx)}) or an enclosing execution scope (see
+   *         {@link #runLocked(Runnable)})
    * @throws SirixIOException if write transaction couldn't be closed
    */
   @Override

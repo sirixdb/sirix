@@ -118,5 +118,5 @@ checks passed. Every test-class result is in `verification.json`.
 All work-budget bounds stayed unchanged. No wall-clock assertions were added.
 The query budget meter now covers both string and byte value reads.
 
-The branch is committed for Firstmate handoff; no-mistakes publication/CI follows
+The branch is committed for supervisor handoff; no-mistakes publication/CI follows
 that handoff, and merging remains subject to explicit approval.

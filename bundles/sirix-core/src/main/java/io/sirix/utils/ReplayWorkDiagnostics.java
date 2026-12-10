@@ -1,5 +1,6 @@
 package io.sirix.utils;
 
+import io.sirix.index.IndexType;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -11,11 +12,13 @@ import java.util.concurrent.atomic.LongAdder;
 public final class ReplayWorkDiagnostics {
   public static final boolean ENABLED = Boolean.getBoolean("sirix.replay.workDiag");
   private static final LongAdder RECORD_VISITS = new LongAdder();
+  private static final LongAdder DOCUMENT_VISITS = new LongAdder();
   private static final LongAdder PATH_STEPS = new LongAdder();
   private static final LongAdder CREATED_IDENTITIES = new LongAdder();
   private static final LongAdder STAGED_RECORDS = new LongAdder();
   private static final LongAdder ANCESTOR_STEPS = new LongAdder();
   private static final LongAdder SIDECAR_READS = new LongAdder();
+  private static final LongAdder SIDECAR_IDENTITY_REFUSALS = new LongAdder();
   private static final LongAdder FALLBACK_PAGES = new LongAdder();
   private static final LongAdder BOOKKEEPING = new LongAdder();
   private static final LongAdder PROJECTION_IDENTITY_ROWS = new LongAdder();
@@ -26,9 +29,26 @@ public final class ReplayWorkDiagnostics {
 
   private ReplayWorkDiagnostics() {}
 
+  /** A document cursor move or a storage event already specialized to DOCUMENT. */
   public static void recordVisited() {
-    if (ENABLED)
+    if (ENABLED) {
       RECORD_VISITS.increment();
+      DOCUMENT_VISITS.increment();
+    }
+  }
+
+  /** Index-aware storage event; no type check survives when diagnostics are disabled. */
+  public static void recordVisited(final IndexType indexType) {
+    if (ENABLED) {
+      RECORD_VISITS.increment();
+      if (indexType == IndexType.DOCUMENT) {
+        DOCUMENT_VISITS.increment();
+      }
+    }
+  }
+
+  public static long documentVisits() {
+    return DOCUMENT_VISITS.sum();
   }
 
   public static void pathStep() {
@@ -54,6 +74,12 @@ public final class ReplayWorkDiagnostics {
   public static void sidecarRead() {
     if (ENABLED)
       SIDECAR_READS.increment();
+  }
+
+  /** A sidecar refused because its envelope named another resource incarnation (FMT-218). */
+  public static void sidecarIdentityRefused() {
+    if (ENABLED)
+      SIDECAR_IDENTITY_REFUSALS.increment();
   }
 
   public static void fallbackPage() {
@@ -113,6 +139,10 @@ public final class ReplayWorkDiagnostics {
 
   public static long sidecarReads() {
     return SIDECAR_READS.sum();
+  }
+
+  public static long sidecarIdentityRefusals() {
+    return SIDECAR_IDENTITY_REFUSALS.sum();
   }
 
   public static long fallbackPages() {

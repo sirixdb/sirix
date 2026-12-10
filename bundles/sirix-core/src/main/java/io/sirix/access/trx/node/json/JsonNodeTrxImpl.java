@@ -57,6 +57,7 @@ import io.sirix.diff.DiffDepth;
 import io.sirix.diff.DiffFactory;
 import io.sirix.diff.DiffTuple;
 import io.sirix.diff.JsonDiffSerializer;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
@@ -109,8 +110,6 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.math.BigInteger;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -127,12 +126,8 @@ import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.interval.json.JsonValidTimeIndexListener;
 import io.sirix.service.json.replay.JsonReplayTransitionValidator;
 import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.locks.Lock;
+import io.sirix.access.trx.node.TransactionExecutionLock;
 
-import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
-import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
-import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -218,11 +213,6 @@ final class JsonNodeTrxImpl extends
   private boolean isFusedSyntheticChildCursor() {
     return nodeReadOnlyTrx instanceof AbstractNodeReadOnlyTrx<?, ?, ?> anrt && anrt.isFusedSyntheticChild();
   }
-
-  /**
-   * {@code true}, if transaction is auto-committing, {@code false} if not.
-   */
-  private final boolean isAutoCommitting;
 
   /**
    * The revision number before bulk-inserting nodes.
@@ -312,9 +302,9 @@ final class JsonNodeTrxImpl extends
       final InternalResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx> resourceSession,
       final InternalJsonNodeReadOnlyTrx nodeReadTrx,
       @Nullable final PathSummaryWriter<JsonNodeReadOnlyTrx> pathSummaryWriter, final int maxNodeCount,
-      @Nullable final Lock transactionLock, final Duration afterCommitDelay, final JsonNodeHashing nodeHashing,
-      final JsonNodeFactory nodeFactory, final AfterCommitState afterCommitState,
-      final RecordToRevisionsIndex nodeToRevisionsIndex, final boolean isAutoCommitting) {
+      @Nullable final TransactionExecutionLock transactionLock, final Duration afterCommitDelay,
+      final JsonNodeHashing nodeHashing, final JsonNodeFactory nodeFactory, final AfterCommitState afterCommitState,
+      final RecordToRevisionsIndex nodeToRevisionsIndex) {
     super(new JsonNodeTrxThreadFactory(), resourceSession.getResourceConfig().hashType, nodeReadTrx, nodeReadTrx,
         resourceSession, afterCommitState, nodeHashing, pathSummaryWriter, nodeFactory, nodeToRevisionsIndex,
         transactionLock, afterCommitDelay, maxNodeCount);
@@ -325,9 +315,6 @@ final class JsonNodeTrxImpl extends
     ingestArrayPositionsConfigured =
         storeChildCount && buildPathSummary && resourceSession.getResourceConfig().storeDiffs();
     refreshIngestArrayPositionCapture();
-
-    // Only auto commit by node modifications if it is more than 0.
-    this.isAutoCommitting = isAutoCommitting;
 
     useTextCompression = resourceSession.getResourceConfig().useTextCompression;
 
@@ -582,13 +569,15 @@ final class JsonNodeTrxImpl extends
         checkAccessAndCommit();
         final boolean storeDiffs = resourceSession.getResourceConfig().storeDiffs();
         recordBulkInsertionBaseRevision(storeDiffs);
-        // Every auto-commit boundary must have valid hashes/counts. A deferred final repair
-        // cannot repair already-published intermediate revisions, even when explicitly requested.
-        final boolean perInsertHashAdaptation = isAutoCommitting;
+        // Maintained per insert where a revision can be published before the deferred repair below
+        // would run, even when that repair was explicitly requested (see maintainsPerInsert()).
+        final boolean perInsertHashAdaptation = maintainsPerInsert();
         final long oldFrontier = getMaxNodeKey();
         final JsonHashingMutation bulkHashes = ((JsonNodeHashing) nodeHashing).mutation();
-        final boolean repairForest = !perInsertHashAdaptation && bulkHashes.begin();
-        if (repairForest) {
+        final boolean repairHashes = !perInsertHashAdaptation && bulkHashes.begin();
+        // Without hashes the imported records are counted in one pass after the shredder.
+        final boolean repairForest = repairHashes || (!perInsertHashAdaptation && countMaintenance.isEnabled());
+        if (repairHashes) {
           bulkHashes.capturePath(getNodeKey());
           bulkHashes.capturePath(insertionBoundary(insertionPosition));
         }
@@ -602,7 +591,13 @@ final class JsonNodeTrxImpl extends
             ? insertionBoundary(insertionPosition)
             : Fixed.NULL_NODE_KEY.getStandardProperty();
 
-        shredderExecutor.execute(skipRootJsonToken, insertionPosition);
+        // The path nodes the import creates report their count deltas together (TXN-901).
+        beginCountedOperation();
+        try {
+          shredderExecutor.execute(skipRootJsonToken, insertionPosition);
+        } finally {
+          endCountedOperation();
+        }
 
         moveToInsertedSubtree(nodeKey, insertionPosition);
 
@@ -675,15 +670,26 @@ final class JsonNodeTrxImpl extends
     final boolean walkLeft =
         insertionPosition == InsertPosition.AS_LAST_CHILD || insertionPosition == InsertPosition.AS_LEFT_SIBLING;
     if (selectedRoot > oldFrontier) {
+      final boolean countsOnly = countMaintenance.isEnabled();
+      final long parentKey = getParentKey();
+      long counted = 0;
       do {
-        bulkHashes.addNewSubtree(getNodeKey());
+        if (countsOnly) {
+          counted += storeImportedSubtreeCounts();
+        } else {
+          bulkHashes.addNewSubtree(getNodeKey());
+        }
         if (skipRootJsonToken != SkipRootToken.YES) {
           break;
         }
       } while ((walkLeft
           ? moveToLeftSibling()
           : moveToRightSibling()) && getNodeKey() != siblingBoundary);
-      bulkHashes.finish();
+      if (countsOnly) {
+        countMaintenance.add(storageEngineWriter, parentKey, counted);
+      } else {
+        bulkHashes.finish();
+      }
     }
     moveTo(selectedRoot);
   }
@@ -2404,12 +2410,47 @@ final class JsonNodeTrxImpl extends
     if (hashes != null) {
       hashes.addNewLeaf(nodeKey);
       hashes.finish();
+    } else {
+      countInsertedRecord(parentKey);
     }
     // Restore cursor to new node only if hashing did not already do so (HashType.NONE path).
     if (nodeReadOnlyTrx.getNodeKey() != nodeKey) {
       moveToJustInsertedNode(nodeKey);
     }
     markFreshlyInsertedCursor(nodeKey);
+  }
+
+  /**
+   * Counts without hashes: one counted record (a leaf or an empty container) joined
+   * {@code parentKey}'s chain. A streaming import that does not hash per insert counts its records in
+   * one pass afterwards instead.
+   */
+  private void countInsertedRecord(final long parentKey) {
+    if (countsPerOperation()) {
+      countMaintenance.add(storageEngineWriter, parentKey, 1);
+    }
+  }
+
+  /**
+   * @return {@code true} if this operation maintains counts itself: no hash walk, no deferred pass
+   */
+  private boolean countsPerOperation() {
+    return countMaintenance.isEnabled() && (!nodeHashing.isBulkInsert() || nodeHashing.isAutoCommit());
+  }
+
+  /** Counts without hashes: a subtree of {@code size} counted records changed its parent. */
+  private void countMovedSubtree(final long oldParentKey, final long newParentKey, final long size) {
+    if (oldParentKey == newParentKey || !countsPerOperation()) {
+      return;
+    }
+    // Both chains at once: a common ancestor has a net delta of zero and is not modified.
+    beginCountedOperation();
+    try {
+      countMaintenance.add(storageEngineWriter, oldParentKey, -size);
+      countMaintenance.add(storageEngineWriter, newParentKey, size);
+    } finally {
+      endCountedOperation();
+    }
   }
 
   private @Nullable JsonHashingMutation beginInsertHashes(final long parent, final long left, final long right) {
@@ -2535,6 +2576,8 @@ final class JsonNodeTrxImpl extends
     if (hashes != null) {
       hashes.addNewLeaf(nodeKey);
       hashes.finish();
+    } else {
+      countInsertedRecord(parentKey);
     }
     if (nodeReadOnlyTrx.getNodeKey() != nodeKey) {
       moveToJustInsertedNode(nodeKey);
@@ -2937,6 +2980,10 @@ final class JsonNodeTrxImpl extends
           // Save original parent key before the move (toMove may be a flyweight singleton that gets
           // mutated during adaptForMove).
           final long originalParentKey = toMove.getParentKey();
+          final long movedSize = hashes == null && countsPerOperation()
+              ? toMove.getDescendantCount() + 1
+              : 0;
+          final long newParentKey = nodeAnchor.getNodeKey();
           // Capture position identity BEFORE the move for the update-operations tuples (#1074).
           final long movedNodeKey = toMove.getNodeKey();
           final SirixDeweyID oldDeweyID = storeDeweyIDs()
@@ -2978,6 +3025,8 @@ final class JsonNodeTrxImpl extends
           // an empty diff.
           if (hashes != null) {
             hashes.finish();
+          } else {
+            countMovedSubtree(originalParentKey, newParentKey, movedSize);
           }
           nodeReadOnlyTrx.moveTo(movedNodeKey);
           adaptUpdateOperationsForMove(oldDeweyID, storeDeweyIDs()
@@ -3051,6 +3100,10 @@ final class JsonNodeTrxImpl extends
           transferPathStatsForMovedSubtree(toMove, false);
           final long parentKey = nodeAnchor.getParentKey();
           final long originalParentKey = toMove.getParentKey();
+          final long movedSize = hashes == null && countsPerOperation()
+              ? toMove.getDescendantCount() + 1
+              : 0;
+          final long newParentKey = parentKey;
           // Capture position identity BEFORE the move for the update-operations tuples (#1074).
           final long movedNodeKey = toMove.getNodeKey();
           final SirixDeweyID oldDeweyID = storeDeweyIDs()
@@ -3092,6 +3145,8 @@ final class JsonNodeTrxImpl extends
           // an empty diff.
           if (hashes != null) {
             hashes.finish();
+          } else {
+            countMovedSubtree(originalParentKey, newParentKey, movedSize);
           }
           nodeReadOnlyTrx.moveTo(movedNodeKey);
           adaptUpdateOperationsForMove(oldDeweyID, storeDeweyIDs()
@@ -3413,6 +3468,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
 
+    boolean countedOperationStarted = false;
     try {
       // Inside the lock, like every other mutator: running the count/auto-commit check unlocked
       // raced against the delay-scheduled commit thread (#1062). Must also run BEFORE the page
@@ -3428,12 +3484,26 @@ final class JsonNodeTrxImpl extends
         final StructNode node = nodeReadOnlyTrx.getStructuralNode();
         validateRemoval(node);
 
+        // One count bracket for the whole removal: the removed subtree and every path node the
+        // removal drops are applied once per ancestor (TXN-901, TXN-902). It opens after the last
+        // refusal; a failure from here on leaves the removal half done and marks the transaction
+        // rollback-only, so the rollback it then requires discards the bracket and everything the
+        // half-removal collected.
+        beginCountedOperation();
+        countedOperationStarted = true;
         canRemoveValue = false;
         final JsonHashingMutation hashes = ((JsonNodeHashing) nodeHashing).mutation();
         final boolean updateHashes = (!nodeHashing.isBulkInsert() || nodeHashing.isAutoCommit()) && hashes.begin();
         if (updateHashes) {
           hashes.captureNeighborhood(node.getNodeKey());
         }
+        // Counts without hashes: the stored count of the removed root is the whole delta; read it
+        // before its descendants go.
+        final boolean updateCounts = !updateHashes && countsPerOperation();
+        final long removedParentKey = node.getParentKey();
+        final long removedSize = updateCounts
+            ? node.getDescendantCount() + 1
+            : 0;
 
         // iter#32: Legacy `parentNodeKind != OBJECT_KEY` was meant to skip the DELETE
         // diff entry when callers asked to remove the inner value-record of an
@@ -3468,7 +3538,17 @@ final class JsonNodeTrxImpl extends
         adaptForRemove(node);
         if (updateHashes) {
           hashes.finish();
+        } else if (updateCounts) {
+          countMaintenance.add(storageEngineWriter, removedParentKey, -removedSize);
         }
+        // When this removal is the outermost counted operation the counts are stored here, before
+        // the cursor is placed: a count that changes its width moves its record, and the removal
+        // can leave the cursor on the parent, so the cursor must bind to the record where it is
+        // after the store. Inside a compound operation (replaceObjectRecordValue, or any
+        // beginCompoundOperation/endCompoundOperation bracket) the counts are stored when the outer
+        // bracket closes, after this cursor placement; there the cursor ends on a sibling of the
+        // removed node or on the new node, never on a record the outer close stores.
+        endCountedOperation();
         nodeReadOnlyTrx.setCurrentNode(jsonNode);
 
         if (storeNodeHistory) {
@@ -3488,6 +3568,11 @@ final class JsonNodeTrxImpl extends
         // Release the guard on the node's page
         nodePageGuard.close();
       }
+    } catch (final RuntimeException | Error failure) {
+      if (countedOperationStarted) {
+        markRollbackOnly(failure);
+      }
+      throw failure;
     } finally {
       if (lock != null) {
         lock.unlock();
@@ -3917,12 +4002,15 @@ final class JsonNodeTrxImpl extends
 
       final int newNameKey = storageEngineWriter.createNameKey(key, nameNamespaceKind);
 
+      // Install the stable cursor record in the modified page before touching its fields.
+      // On a sparse page it can still be bound to the complete page. setRecord detaches that
+      // read binding and retains this instance across the path-summary traversal below.
+      persistUpdatedRecord(node);
       nameNode.setLocalNameKey(newNameKey);
       nameNode.setName(renamed);
       nameNode.setPreviousRevision(storageEngineWriter.getRevisionToRepresent());
       if (container) {
         nodeReadOnlyTrx.setCurrentNode(node);
-        persistUpdatedRecord((DataRecord) node);
       }
 
       // Adapt path summary.
@@ -4522,21 +4610,9 @@ final class JsonNodeTrxImpl extends
   }
 
   private static void publishUpdateDiff(final Path diff, final String jsonDiff) {
-    final Path diffTmp = diff.resolveSibling(
-        diff.getFileName() + ".tmp" + Long.toUnsignedString(ThreadLocalRandom.current().nextLong()));
     try {
-      Files.writeString(diffTmp, jsonDiff, CREATE_NEW);
-      try {
-        Files.move(diffTmp, diff, ATOMIC_MOVE, REPLACE_EXISTING);
-      } catch (final AtomicMoveNotSupportedException e) {
-        Files.move(diffTmp, diff, REPLACE_EXISTING);
-      }
+      JsonDiffSidecar.writeAtomically(diff, jsonDiff);
     } catch (final IOException e) {
-      try {
-        Files.deleteIfExists(diffTmp);
-      } catch (final IOException removeTmpFileException) {
-        e.addSuppressed(removeTmpFileException);
-      }
       throw new UncheckedIOException(e);
     }
   }
@@ -4548,25 +4624,17 @@ final class JsonNodeTrxImpl extends
   }
 
   @Override
-  public synchronized JsonNodeTrx rollback() {
-    runLocked(() -> {
-      super.rollback();
-      beforeBulkInsertionRevisionNumber = -1;
-      suppressUpdateDiffs = false;
-    });
-    return this;
+  protected void afterRollback() {
+    beforeBulkInsertionRevisionNumber = -1;
+    suppressUpdateDiffs = false;
   }
 
   @Override
-  public JsonNodeTrx revertTo(final int revision) {
-    runLocked(() -> {
-      super.revertTo(revision);
-      replaySourceResource = null;
-      replaySourceIdentity = null;
-      beforeBulkInsertionRevisionNumber = -1;
-      suppressUpdateDiffs = resourceSession.getResourceConfig().storeDiffs();
-    });
-    return this;
+  protected void afterRevert() {
+    replaySourceResource = null;
+    replaySourceIdentity = null;
+    beforeBulkInsertionRevisionNumber = -1;
+    suppressUpdateDiffs = resourceSession.getResourceConfig().storeDiffs();
   }
 
   @Override
@@ -4973,8 +5041,22 @@ final class JsonNodeTrxImpl extends
       rtx.moveToFirstChild();
     }
 
+    // One publication scope and one count bracket: the copy inserts its records one at a time, and
+    // a count-based auto-commit between two of them would publish half of the copied subtree and
+    // split its count deltas, which are applied once per ancestor (TXN-902). Storage epochs publish
+    // nothing and stay due, so a large copy keeps its memory bound.
     try {
-      copyNode(rtx, insert);
+      beginAtomicOperation();
+      try {
+        beginCountedOperation();
+        try {
+          copyNode(rtx, insert);
+        } finally {
+          endCountedOperation();
+        }
+      } finally {
+        endAtomicOperation();
+      }
     } finally {
       rtx.close();
     }

@@ -117,6 +117,12 @@ class FrameSlotAllocatorTest {
     }
 
     final int boundary = versions.chunkLength(0);
+    // MEM-109: chunks are materialized when a slot in their range is minted, not up front.
+    assertFalse(versions.isMaterialized(boundary), "never-minted capacity has no chunk");
+    versions.ensureChunk(boundary - 1);
+    versions.ensureChunk(boundary);
+    versions.ensureChunk(length - 1);
+    assertTrue(versions.isMaterialized(boundary));
     versions.setRelease(boundary - 1, 10L);
     versions.setRelease(boundary, 20L);
     assertEquals(10L, versions.getAcquire(boundary - 1));

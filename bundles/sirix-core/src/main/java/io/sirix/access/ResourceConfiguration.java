@@ -28,21 +28,29 @@
 
 package io.sirix.access;
 
+import io.sirix.exception.UnsupportedFormatVersionException;
 import io.sirix.utils.ToStringHelper;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
 import io.sirix.BinaryEncodingVersion;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.io.DurableFiles;
 import io.sirix.io.HashAlgorithm;
 import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerKind;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.FFILz4Compressor;
+import io.sirix.io.bytepipe.Encryptor;
+import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.node.NodeSerializerImpl;
 import io.sirix.node.interfaces.RecordSerializer;
 import io.sirix.settings.RegionCompressionType;
@@ -50,15 +58,23 @@ import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.utils.ChildCounts;
 import net.openhft.hashing.LongHashFunction;
+import org.jspecify.annotations.Nullable;
 
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -191,8 +207,9 @@ public final class ResourceConfiguration {
   /**
    * Default node-hash kind for a newly created resource: {@link HashType#NONE}. Hashing is an
    * explicit choice — call {@link Builder#hashKind(HashType)} to maintain an incremental Merkle-tree
-   * hash ({@link HashType#ROLLING}) or a postorder hash. Override the default for a whole JVM with
-   * {@code -Dsirix.hashType=ROLLING}.
+   * hash ({@link HashType#ROLLING}), the only other supported kind (CONF-111). Override the default
+   * for a whole JVM with {@code -Dsirix.hashType=ROLLING}; an unsupported value fails this class's
+   * initialization, so no resource is created with a substituted default.
    *
    * <p>
    * An <em>existing</em> resource is unaffected: its hash kind is persisted in the resource settings
@@ -211,7 +228,8 @@ public final class ResourceConfiguration {
    *
    * @param property the property's value, or {@code null} when it is unset
    * @return {@link HashType#NONE} when the property is unset, else the named hash type
-   * @throws IllegalArgumentException if the property names no hash type
+   * @throws IllegalArgumentException if the property names no supported hash type; the message names
+   *         the rejected value and the supported kinds
    */
   static HashType defaultHashType(final String property) {
     return property == null
@@ -258,7 +276,7 @@ public final class ResourceConfiguration {
   public final VersioningType versioningType;
 
   /**
-   * Kind of integrity hash (rolling, postorder).
+   * Kind of node hash: {@link HashType#NONE} or {@link HashType#ROLLING} (CONF-111).
    */
   public final HashType hashType;
 
@@ -354,6 +372,12 @@ public final class ResourceConfiguration {
   private final boolean storeChildCount;
 
   /**
+   * Whether container records and path-summary nodes store their descendant count (CONF-110,
+   * FMT-501). Fixed at creation; {@link HashType#ROLLING} requires it.
+   */
+  private final boolean descendantCounts;
+
+  /**
    * Determines if diffs are going to be stored or not.
    */
   private final boolean storeDiffs;
@@ -432,12 +456,31 @@ public final class ResourceConfiguration {
    * Per-resource identity UUID, generated at resource creation and written into both files'
    * superblocks (reserved bytes [40, 56)). Cross-links the binary files to this settings file:
    * opening a data file with a different resource's settings — the classic "restored the JSON from
-   * the wrong backup" corruption — fails fast instead of misreading. {@code null} for resources
-   * created before the field existed (their superblock UUID is zero, accepted as legacy).
+   * the wrong backup" corruption — fails fast instead of misreading. Never {@code null} and never the
+   * all-zero UUID: 1.0 settings must identify their resource (FMT-102).
    */
   public final UUID resourceUuid;
 
+  /**
+   * The resource incarnation id (FMT-209): an independent uniform unsigned 64-bit draw from a
+   * cryptographically secure RNG, persisted in the settings as {@code incarnationId}, 16 lowercase
+   * hexadecimal digits (CONF-102). It identifies the incarnation and timeline the revision numbers
+   * belong to, so it changes only where that timeline ends: resource creation (including recreation),
+   * truncate (TXN-404), whole-resource replacement (REST-210, which creates a new resource) and
+   * backup restore (TXN-613/614). Ordinary commits, reopen and settings rewrites keep it. Read at
+   * open and settings level only, never per record.
+   */
+  private volatile long incarnationId;
+
   // END MEMBERS FOR FIXED FIELDS
+
+  /** One shared generator; {@link SecureRandom} is thread-safe and the draws are rare. */
+  private static final SecureRandom INCARNATION_ID_RANDOM = new SecureRandom();
+
+  /** CONF-102: the encoded length of an incarnation id. */
+  private static final int INCARNATION_ID_DIGITS = 16;
+
+  private static final HexFormat INCARNATION_ID_FORMAT = HexFormat.of();
 
   /**
    * Get a new builder instance.
@@ -480,6 +523,7 @@ public final class ResourceConfiguration {
     resourceName = builder.resource;
     nodeHashFunction = builder.hashFunction;
     storeChildCount = builder.storeChildCount;
+    descendantCounts = builder.descendantCounts;
     storeDiffs = builder.storeDiffs;
     customCommitTimestamps = builder.customCommitTimestamps;
     storeNodeHistory = builder.storeNodeHistory;
@@ -492,6 +536,168 @@ public final class ResourceConfiguration {
     hashAlgorithm = builder.hashAlgorithm;
     validTimeConfig = builder.validTimeConfig;
     resourceUuid = builder.resourceUuid;
+    // Never a sentinel (FMT-209): even a configuration that is never persisted carries a real draw.
+    incarnationId = drawIncarnationId();
+  }
+
+  /**
+   * The resource incarnation id (FMT-209), an unsigned 64-bit value.
+   *
+   * @return the id as a signed {@code long} carrying the unsigned bits
+   */
+  public long getIncarnationId() {
+    return incarnationId;
+  }
+
+  /**
+   * Encodes an incarnation id as CONF-102 persists it.
+   *
+   * @param incarnationId the unsigned 64-bit id
+   * @return exactly 16 lowercase hexadecimal digits
+   */
+  public static String formatIncarnationId(final long incarnationId) {
+    return INCARNATION_ID_FORMAT.toHexDigits(incarnationId);
+  }
+
+  private static long drawIncarnationId() {
+    return INCARNATION_ID_RANDOM.nextLong();
+  }
+
+  /**
+   * Draws the id of a newly created resource (FMT-209: creation, including recreation). Runs before
+   * the first settings write, so a configuration object reused for several creations never hands one
+   * incarnation id to two resources.
+   */
+  void drawIncarnationIdForCreation() {
+    incarnationId = drawIncarnationId();
+  }
+
+  /**
+   * Draws a fresh incarnation id for this persisted resource and durably publishes it in its settings
+   * (FMT-209, TXN-404; durable on return through TXN-616's {@code DurableFiles}). A failure before
+   * the rename leaves both the settings and this configuration unchanged. After the rename this
+   * configuration adopts the installed id even if the directory barrier fails; the failure still
+   * propagates.
+   *
+   * @throws SirixIOException if the settings cannot be read or durably rewritten
+   */
+  public void publishFreshIncarnationId() {
+    final long fresh = drawIncarnationId();
+    writeIncarnationId(resourcePath, fresh, this);
+  }
+
+  /**
+   * Draws a fresh incarnation id for the persisted resource in {@code resourceDirectory} and durably
+   * publishes it in its settings (FMT-209: backup restore draws per restored resource before exposing
+   * it; durable on return through TXN-616's {@code DurableFiles}). Only the {@code incarnationId}
+   * member changes; every other setting is kept as written. A failure before the rename leaves the
+   * settings unchanged; a failure after it leaves the new id installed and still propagates.
+   *
+   * @param resourceDirectory the resource directory holding {@code ressetting.obj}
+   * @throws SirixIOException if the settings are not a valid 1.0 settings document or cannot be
+   *         durably rewritten
+   */
+  public static void publishFreshIncarnationId(final Path resourceDirectory) {
+    writeIncarnationId(requireNonNull(resourceDirectory), drawIncarnationId(), null);
+  }
+
+  /**
+   * Replaces the persisted {@code incarnationId} member with {@code incarnationId}: write a sibling
+   * temporary file, force it and replace the settings with it through {@code DurableFiles} (TXN-616),
+   * so a crash leaves the old or the new document in full, and the new one durably once this returns,
+   * on every platform.
+   */
+  private static void writeIncarnationId(final Path resourceDirectory, final long incarnationId,
+      final @Nullable ResourceConfiguration configuration) {
+    final Path configFile = resourceDirectory.resolve(ResourcePaths.CONFIG_BINARY.getPath());
+    final JsonObject settings;
+    try {
+      settings = JsonParser.parseString(Files.readString(configFile, StandardCharsets.UTF_8)).getAsJsonObject();
+    } catch (final IOException | RuntimeException e) {
+      throw new SirixIOException(configFile + ": cannot read the resource settings", e);
+    }
+    // The member already exists, so the replacement keeps its position in the document.
+    validateIncarnationId(settings.get(INCARNATION_ID_NAME), configFile);
+    settings.addProperty(INCARNATION_ID_NAME, formatIncarnationId(incarnationId));
+    Path tmpFile = null;
+    try {
+      tmpFile = Files.createTempFile(resourceDirectory, "ressetting", ".tmp");
+      try (final FileChannel channel = FileChannel.open(tmpFile, StandardOpenOption.WRITE)) {
+        final ByteBuffer bytes = ByteBuffer.wrap(settings.toString().getBytes(StandardCharsets.UTF_8));
+        while (bytes.hasRemaining()) {
+          channel.write(bytes);
+        }
+      }
+      // TXN-616: the one content force the crash model and every platform recognise.
+      DurableFiles.forceFile(tmpFile);
+      try {
+        // TXN-616: atomic and durable on return on every platform, Windows included.
+        DatabaseConfiguration.moveIntoPlace(tmpFile, configFile);
+      } catch (final SirixIOException notDurable) {
+        // The replacement happened but its directory entry could not be made durable: the file
+        // already holds the new id, so the live configuration adopts it before the failure propagates.
+        tmpFile = null;
+        adopt(configuration, incarnationId);
+        throw notDurable;
+      }
+      tmpFile = null;
+      adopt(configuration, incarnationId);
+    } catch (final IOException e) {
+      throw new SirixIOException(configFile + ": cannot publish a new incarnation id", e);
+    } finally {
+      if (tmpFile != null) {
+        try {
+          Files.deleteIfExists(tmpFile);
+        } catch (final IOException _) {
+          // Best effort: a leftover temporary file is not a settings document.
+        }
+      }
+    }
+  }
+
+  private static void adopt(final @Nullable ResourceConfiguration configuration, final long incarnationId) {
+    if (configuration != null) {
+      configuration.incarnationId = incarnationId;
+    }
+  }
+
+  /**
+   * Validates a persisted {@code incarnationId} member (CONF-102): a JSON string of exactly 16
+   * lowercase hexadecimal digits. Absence, any other JSON type and any other spelling are refused;
+   * nothing defaults to a sentinel (FMT-209).
+   */
+  private static void validateIncarnationId(final @Nullable JsonElement member, final Path configFile) {
+    if (member == null) {
+      throw missingIncarnationId(configFile);
+    }
+    if (!member.isJsonPrimitive() || !member.getAsJsonPrimitive().isString()) {
+      throw new SirixIOException(configFile + ": settings field '" + INCARNATION_ID_NAME
+          + "' must be a string of 16 lowercase hexadecimal digits");
+    }
+    parseIncarnationId(member.getAsString(), configFile);
+  }
+
+  private static long parseIncarnationId(final String value, final Path configFile) {
+    if (value.length() != INCARNATION_ID_DIGITS) {
+      throw malformedIncarnationId(configFile);
+    }
+    for (int i = 0; i < INCARNATION_ID_DIGITS; i++) {
+      final char c = value.charAt(i);
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+        throw malformedIncarnationId(configFile);
+      }
+    }
+    return Long.parseUnsignedLong(value, 16);
+  }
+
+  private static SirixIOException malformedIncarnationId(final Path configFile) {
+    return new SirixIOException(configFile + ": settings field '" + INCARNATION_ID_NAME
+        + "' must be exactly 16 lowercase hexadecimal digits (CONF-102)");
+  }
+
+  private static SirixIOException missingIncarnationId(final Path configFile) {
+    return new SirixIOException(configFile + ": the resource settings lack the required '" + INCARNATION_ID_NAME
+        + "' member (FMT-209); every 1.0 resource carries one and none is assumed");
   }
 
   public BinaryEncodingVersion getBinaryEncodingVersion() {
@@ -629,6 +835,22 @@ public final class ResourceConfiguration {
     return storeChildCount;
   }
 
+  /**
+   * Whether this resource stores descendant counts (CONF-110): the persisted {@code descendantCounts}
+   * setting, fixed when the resource is created.
+   *
+   * <p>
+   * With counts, {@code getDescendantCount()} of a transaction returns the exact number of counted
+   * records below the current node. Without counts it refuses with
+   * {@link UnsupportedOperationException}; code that can work without a count tests this method
+   * first.
+   *
+   * @return {@code true} if container records and path-summary nodes store their descendant count
+   */
+  public boolean hasDescendantCounts() {
+    return descendantCounts;
+  }
+
   /** Whether this internal resource runs the aggregate kernel directly. */
   public boolean aggregateKernel() {
     return aggregateKernel;
@@ -664,16 +886,34 @@ public final class ResourceConfiguration {
       "pathSummary", "resourceID", "deweyIDsStored", "persistenter", "storeDiffs", "customCommitTimestamps",
       "storeNodeHistory", "storeChildCount", "stringCompressionType", "deweyIdSiblingDistance", "verifyChecksumsOnRead",
       "hashAlgorithm", "validTimeConfig", "validFromPath", "validToPath", "pathStatistics", "repairBulkInsertHashes",
-      "resourceUuid", "regionCompression", "aggregateKernel", "saltRecordPages"};
+      "resourceUuid", "regionCompression", "aggregateKernel", "saltRecordPages", "incarnationId", "descendantCounts"};
+
+  /** CONF-102 / FMT-209 member name. */
+  private static final String INCARNATION_ID_NAME = JSONNAMES[30];
+
+  /** The required boolean member of CONF-110, written immediately after the incarnation id. */
+  private static final String DESCENDANT_COUNTS_NAME = JSONNAMES[31];
 
   /**
-   * Serialize the configuration.
+   * Serialize the configuration, preserving the installed resource incarnation.
    *
    * @param config configuration to serialize
-   * @throws SirixIOException if an I/O error occurs
+   * @throws SirixIOException if an I/O error occurs or existing nonempty settings are invalid
    */
   public static void serialize(final ResourceConfiguration config) throws SirixIOException {
     final Path configFile = config.getConfigFile();
+    final long incarnationId;
+    // A retained configuration may predate a truncate or restore performed through another instance.
+    try {
+      if (Files.exists(configFile) && Files.size(configFile) > 0) {
+        incarnationId = deserialize(config.getResource()).getIncarnationId();
+      } else {
+        incarnationId = config.getIncarnationId();
+      }
+    } catch (final IOException e) {
+      throw new SirixIOException(e);
+    }
+    config.incarnationId = incarnationId;
     try (final FileWriter fileWriter = new FileWriter(configFile.toFile());
         final JsonWriter jsonWriter = new JsonWriter(fileWriter)) {
       jsonWriter.beginObject();
@@ -736,18 +976,23 @@ public final class ResourceConfiguration {
       jsonWriter.name(JSONNAMES[24]).value(config.withPathStatistics);
       // Retained bulk-loader tuning request.
       jsonWriter.name(JSONNAMES[25]).value(config.repairBulkInsertHashes);
-      // Resource identity UUID (cross-linked to both superblocks).
-      if (config.resourceUuid != null) {
-        jsonWriter.name(JSONNAMES[26]).value(config.resourceUuid.toString());
-      }
+      // Resource identity UUID (cross-linked to both superblocks); always written (FMT-102).
+      jsonWriter.name(JSONNAMES[26]).value(config.resourceUuid.toString());
       // Region wire compression (speed/size dial).
       jsonWriter.name(JSONNAMES[27]).value(config.regionCompressionType.name());
       jsonWriter.name(JSONNAMES[28]).value(config.aggregateKernel);
       jsonWriter.name(JSONNAMES[29]).value(config.saltRecordPages);
+      // Resource incarnation id (FMT-209), a string: JSON numbers cannot hold every u64 (CONF-102).
+      jsonWriter.name(INCARNATION_ID_NAME).value(formatIncarnationId(incarnationId));
+      // Always written, also when false: the reader has no default for it (CONF-110).
+      jsonWriter.name(DESCENDANT_COUNTS_NAME).value(config.descendantCounts);
       jsonWriter.endObject();
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
+    // Contents only: the settings file's name is made durable by the resource creation that wrote
+    // it, together with the rest of the resource directory (TXN-616).
+    DurableFiles.forceFile(configFile);
 
     // Database config.
     DatabaseConfiguration.serialize(config.databaseConfig);
@@ -756,8 +1001,8 @@ public final class ResourceConfiguration {
   /**
    * Reads the next field name and fails fast when it is not the expected one. The resource settings
    * are format identity: required fields must not be silently misparsed (this used to be an
-   * {@code assert}, a no-op in production). Optional tail fields are dispatched separately by name;
-   * see {@code docs/DISK_FORMAT.md} for the settings contract.
+   * {@code assert}, a no-op in production). Tail fields are dispatched separately by name; see
+   * {@code spec/CONF-configuration.md} for the settings contract.
    */
   private static void expectField(final JsonReader jsonReader, final String expected, final Path configFile)
       throws IOException {
@@ -774,16 +1019,25 @@ public final class ResourceConfiguration {
    *
    * @param file where the resource lies in.
    * @return a complete {@link ResourceConfiguration} instance
-   * @throws SirixIOException if an I/O error occurs
+   * @throws SirixIOException if an I/O error occurs or the resource identity is missing or zero
+   * @throws UnsupportedFormatVersionException if the persisted binary encoding is not supported
    */
   public static ResourceConfiguration deserialize(final Path file) throws SirixIOException {
+    return deserialize(file, false);
+  }
+
+  public static ResourceConfiguration deserializeForTool(final Path file) {
+    return deserialize(file, true);
+  }
+
+  private static ResourceConfiguration deserialize(final Path file, final boolean forTool) {
     final Path configFile = file.resolve(ResourcePaths.CONFIG_BINARY.getPath());
     try (final FileReader fileReader = new FileReader(configFile.toFile());
         final JsonReader jsonReader = new JsonReader(fileReader)) {
       jsonReader.beginObject();
       // Binary encoding version.
       expectField(jsonReader, JSONNAMES[0], configFile);
-      final BinaryEncodingVersion binaryEncodingVersion = BinaryEncodingVersion.valueOf(jsonReader.nextString());
+      final BinaryEncodingVersion binaryEncodingVersion = readBinaryEncodingVersion(jsonReader, configFile);
       // Versioning.
       expectField(jsonReader, JSONNAMES[1], configFile);
       jsonReader.beginObject();
@@ -803,7 +1057,29 @@ public final class ResourceConfiguration {
         jsonReader.beginObject();
         @SuppressWarnings("unchecked")
         final Class<ByteHandler> clazzName = (Class<ByteHandler>) Class.forName(jsonReader.nextName());
-        handlerList.add(ByteHandlerKind.getKind(clazzName).deserialize(jsonReader));
+        final ByteHandler handler = ByteHandlerKind.getKind(clazzName).deserialize(jsonReader);
+        if (handler instanceof Encryptor encryptor) {
+          final String resourceName = file.getFileName().toString();
+          final Path keyResource = DerivedIndexMaintainer.isDerivedResourceName(resourceName)
+              ? file.resolveSibling(
+                  resourceName.substring(0, resourceName.length() - DerivedIndexMaintainer.SUFFIX.length()))
+              : file;
+          final Path originalPath = encryptor.getResourcePath().toAbsolutePath().normalize();
+          final String originalName = originalPath.getFileName().toString();
+          final String currentName = keyResource.getFileName().toString();
+          if (!ReplacementNames.isReplacementName(originalName) && !ReplacementNames.isReplacementName(currentName)) {
+            handlerList.add(handler);
+          } else {
+            final boolean sameDatabase =
+                originalPath.getParent().toRealPath().equals(keyResource.toAbsolutePath().getParent().toRealPath());
+            handlerList.add(sameDatabase
+                && ReplacementNames.familyIdentity(originalName).equals(ReplacementNames.familyIdentity(currentName))
+                    ? new Encryptor(keyResource)
+                    : handler);
+          }
+        } else {
+          handlerList.add(handler);
+        }
         jsonReader.endObject();
       }
       jsonReader.endArray();
@@ -813,7 +1089,7 @@ public final class ResourceConfiguration {
       final StorageType storage = StorageType.valueOf(jsonReader.nextString());
       // Hashing type.
       expectField(jsonReader, JSONNAMES[6], configFile);
-      final HashType hashing = HashType.valueOf(jsonReader.nextString());
+      final HashType hashing = parseHashKind(jsonReader.nextString(), configFile);
       // Hashing function identity — validated so a future function change is detectable. Legacy
       // configs stored LongHashFunction.xx3().toString(); both spellings mean XXH3.
       expectField(jsonReader, JSONNAMES[7], configFile);
@@ -847,23 +1123,25 @@ public final class ResourceConfiguration {
       expectField(jsonReader, JSONNAMES[16], configFile);
       final boolean storeChildCount = jsonReader.nextBoolean();
 
-      // Optional settings are dispatched by name, so an omitted legacy field cannot desynchronize
-      // the reader. Unknown names are refused; only the extensions object is safe to skip.
+      // Tail fields use names so omissions cannot shift decoding; CONF-102 owns required members
+      // and read defaults. Unknown names are refused; only the extensions object is safe to skip.
       StringCompressionType stringCompressionType = StringCompressionType.NONE;
       int deweyIdSiblingDistance = 16;
       boolean verifyChecksumsOnRead = true;
       HashAlgorithm hashAlgorithm = HashAlgorithm.XXH3;
       String name;
 
-      // Valid time configuration (optional for backward compatibility with older configs)
       ValidTimeConfig validTimeConfig = null;
-      // Path statistics flag (optional for backward compatibility with older configs)
       boolean pathStatistics = false;
       boolean repairBulkInsertHashes = false;
       UUID resourceUuid = null;
       RegionCompressionType regionCompressionType = RegionCompressionType.LZ77;
       boolean aggregateKernel = false;
       boolean saltRecordPages = true;
+      boolean hasIncarnationId = false;
+      long incarnationId = 0L;
+      boolean hasDescendantCounts = false;
+      boolean descendantCounts = false;
       while (jsonReader.hasNext()) {
         name = jsonReader.nextName();
         if (name.equals(JSONNAMES[17])) {
@@ -904,6 +1182,28 @@ public final class ResourceConfiguration {
           aggregateKernel = jsonReader.nextBoolean();
         } else if (name.equals(JSONNAMES[29])) {
           saltRecordPages = jsonReader.nextBoolean();
+        } else if (name.equals(INCARNATION_ID_NAME)) {
+          if (hasIncarnationId) {
+            throw new SirixIOException(configFile + ": duplicate settings field '" + INCARNATION_ID_NAME + "'");
+          }
+          // peek first: nextString() would silently accept a JSON number.
+          if (jsonReader.peek() != JsonToken.STRING) {
+            throw new SirixIOException(configFile + ": settings field '" + INCARNATION_ID_NAME
+                + "' must be a string of 16 lowercase hexadecimal digits");
+          }
+          incarnationId = parseIncarnationId(jsonReader.nextString(), configFile);
+          hasIncarnationId = true;
+        } else if (name.equals(DESCENDANT_COUNTS_NAME)) {
+          if (hasDescendantCounts) {
+            throw new SirixIOException(configFile + ": duplicate settings field '" + DESCENDANT_COUNTS_NAME + "'");
+          }
+          // peek first: nextBoolean() would accept the strings "true" and "false".
+          if (jsonReader.peek() != JsonToken.BOOLEAN) {
+            throw new SirixIOException(
+                configFile + ": settings field '" + DESCENDANT_COUNTS_NAME + "' must be the boolean true or false");
+          }
+          descendantCounts = jsonReader.nextBoolean();
+          hasDescendantCounts = true;
         } else if (name.equals("extensions")) {
           if (jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
             throw new SirixIOException(configFile + ": settings field 'extensions' must be an object");
@@ -915,9 +1215,25 @@ public final class ResourceConfiguration {
       }
 
       jsonReader.endObject();
+      if (!hasIncarnationId) {
+        throw missingIncarnationId(configFile);
+      }
+      if (!hasDescendantCounts) {
+        throw new SirixIOException(configFile + ": missing required resource settings field '" + DESCENDANT_COUNTS_NAME
+            + "'; 1.0 has no reader for settings written without it");
+      }
+      final String refusedCombination = DescendantCountSupport.refusedCombination(hashing, descendantCounts);
+      if (refusedCombination != null) {
+        throw new SirixIOException(configFile + ": " + refusedCombination);
+      }
+
+      requireResourceIdentity(resourceUuid, configFile);
 
       // Deserialize database config.
-      final DatabaseConfiguration dbConfig = DatabaseConfiguration.deserialize(file.getParent().getParent());
+      final Path database = file.getParent().getParent();
+      final DatabaseConfiguration dbConfig = forTool
+          ? DatabaseConfiguration.deserializeForTool(database)
+          : DatabaseConfiguration.deserialize(database);
 
       // Builder.
       final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(file.getFileName().toString());
@@ -933,6 +1249,7 @@ public final class ResourceConfiguration {
              .useDeweyIDs(deweyIDsStored)
              .storeDiffs(storeDiffs)
              .storeChildCount(storeChildCount)
+             .descendantCounts(descendantCounts)
              .customCommitTimestamps(customCommitTimestamps)
              .storeNodeHistory(storeNodeHistory)
              .stringCompressionType(stringCompressionType)
@@ -949,11 +1266,78 @@ public final class ResourceConfiguration {
 
       // Deserialized instance.
       final ResourceConfiguration config = new ResourceConfiguration(builder);
+      config.incarnationId = incarnationId;
       config.setDatabaseConfiguration(dbConfig);
       return config.setID(ID);
     } catch (IOException | ClassNotFoundException | IllegalArgumentException | InstantiationException
         | IllegalAccessException | InvocationTargetException e) {
       throw new SirixIOException(e);
+    }
+  }
+
+  /**
+   * Resolves the persisted hash kind. Its domain is exactly NONE and ROLLING (CONF-111): any other
+   * value, including a kind an earlier build wrote, is refused by name instead of being replaced by a
+   * default, and the document is left as it is.
+   */
+  private static HashType parseHashKind(final String name, final Path configFile) {
+    if (HashType.NONE.name().equals(name)) {
+      return HashType.NONE;
+    }
+    if (HashType.ROLLING.name().equals(name)) {
+      return HashType.ROLLING;
+    }
+    throw new SirixIOException(configFile + ": unsupported " + JSONNAMES[6] + " '" + name
+        + "' in the resource settings; the supported kinds are NONE and ROLLING");
+  }
+
+  public static void requireSupportedBinaryEncoding(final Path resource) {
+    final Path configFile = resource.resolve(ResourcePaths.CONFIG_BINARY.getPath());
+    try (final FileReader fileReader = new FileReader(configFile.toFile(), Charset.defaultCharset());
+        final JsonReader reader = new JsonReader(fileReader)) {
+      reader.beginObject();
+      while (reader.hasNext()) {
+        final String name = reader.nextName();
+        if (name.equals(JSONNAMES[0])) {
+          readBinaryEncodingVersion(reader, configFile);
+        } else {
+          reader.skipValue();
+        }
+      }
+    } catch (final IOException | IllegalStateException unreadable) {
+      return;
+    }
+  }
+
+  private static BinaryEncodingVersion readBinaryEncodingVersion(final JsonReader reader, final Path configFile)
+      throws IOException {
+    final JsonToken token = reader.peek();
+    if (token != JsonToken.STRING && token != JsonToken.NUMBER) {
+      throw new UnsupportedFormatVersionException(configFile + ": unsupported format version '" + token + "'");
+    }
+    return parseBinaryEncodingVersion(reader.nextString(), configFile);
+  }
+
+  /**
+   * Resolves the persisted format version. 1.0 is the only on-disk format (FMT-401), so any other
+   * name is refused with a plain message instead of the raw enum lookup failure.
+   */
+  private static BinaryEncodingVersion parseBinaryEncodingVersion(final String name, final Path configFile) {
+    for (final BinaryEncodingVersion version : BinaryEncodingVersion.values()) {
+      if (version.name().equals(name)) {
+        return version;
+      }
+    }
+    throw new UnsupportedFormatVersionException(configFile + ": unsupported format version '" + name + "'");
+  }
+
+  /** 1.0 settings MUST identify their resource with a nonzero UUID (FMT-102); there is no default. */
+  private static void requireResourceIdentity(final UUID resourceUuid, final Path configFile) {
+    if (resourceUuid == null) {
+      throw new SirixIOException(configFile + ": missing required resource settings field '" + JSONNAMES[26] + "'");
+    }
+    if (resourceUuid.getMostSignificantBits() == 0 && resourceUuid.getLeastSignificantBits() == 0) {
+      throw new SirixIOException(configFile + ": zero resource UUID in settings field '" + JSONNAMES[26] + "'");
     }
   }
 
@@ -1049,6 +1433,9 @@ public final class ResourceConfiguration {
      */
     private boolean storeChildCount;
 
+    /** Descendant counts are on unless the creator switches them off (CONF-110). */
+    private boolean descendantCounts = true;
+
     /**
      * Determines if custom commit timestamps should be stored or not.
      */
@@ -1095,8 +1482,7 @@ public final class ResourceConfiguration {
 
     /**
      * Per-resource identity UUID. A fresh random UUID for new resources; overwritten with the persisted
-     * value when deserializing an existing configuration ({@code null} = legacy config without the
-     * field).
+     * value when deserializing an existing configuration, which must carry a nonzero one (FMT-102).
      */
     private UUID resourceUuid = UUID.randomUUID();
 
@@ -1188,6 +1574,25 @@ public final class ResourceConfiguration {
      */
     public Builder hashKind(final HashType hashKind) {
       this.hashType = requireNonNull(hashKind);
+      return this;
+    }
+
+    /**
+     * Set whether the resource stores descendant counts (CONF-110). The default is {@code true}: every
+     * container record and path-summary node then stores the exact number of counted records below it,
+     * maintained on inserts and removals, whatever the hash kind. The value is fixed when the resource
+     * is created.
+     *
+     * <p>
+     * {@code false} saves the count field and its maintenance; {@code getDescendantCount()} then
+     * refuses instead of answering. {@link HashType#ROLLING} requires counts: {@link #build()} refuses
+     * that kind together with {@code false}.
+     *
+     * @param descendantCounts {@code true} to store descendant counts
+     * @return reference to the builder object
+     */
+    public Builder descendantCounts(final boolean descendantCounts) {
+      this.descendantCounts = descendantCounts;
       return this;
     }
 
@@ -1463,14 +1868,18 @@ public final class ResourceConfiguration {
     }
 
     /**
-     * Sets the resource identity UUID. Deserialization passes the persisted value ({@code null} for
-     * legacy configs, which disables the superblock cross-check); new resources keep the generated
-     * random default.
+     * Sets the resource identity UUID. Deserialization passes the persisted value; new resources keep
+     * the generated random default. The all-zero UUID is not an identity (FMT-102).
      *
-     * @param resourceUuid the persisted UUID, or {@code null} for a legacy configuration
+     * @param resourceUuid the persisted nonzero UUID
      * @return reference to the builder object
+     * @throws NullPointerException if {@code resourceUuid} is {@code null}
+     * @throws IllegalArgumentException if {@code resourceUuid} is the all-zero UUID
      */
     public Builder resourceUuid(final UUID resourceUuid) {
+      requireNonNull(resourceUuid);
+      checkArgument(resourceUuid.getMostSignificantBits() != 0 || resourceUuid.getLeastSignificantBits() != 0,
+          "The resource identity UUID must not be the all-zero UUID.");
       this.resourceUuid = resourceUuid;
       return this;
     }
@@ -1545,6 +1954,10 @@ public final class ResourceConfiguration {
      * @return a new {@link ResourceConfiguration} instance
      */
     public ResourceConfiguration build() {
+      final String refusedCombination = DescendantCountSupport.refusedCombination(hashType, descendantCounts);
+      if (refusedCombination != null) {
+        throw new IllegalArgumentException(refusedCombination);
+      }
       return new ResourceConfiguration(this);
     }
   }

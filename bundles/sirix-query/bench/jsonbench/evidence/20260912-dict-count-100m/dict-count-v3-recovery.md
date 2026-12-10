@@ -1,6 +1,6 @@
 # Dictionary-count v3: operational recovery
 
-Firstmate inbox034 authorized exactly one maintenance-only execution of the existing immutable base-archive deduplication at a temporary 65 GiB floor, retaining all telemetry and no-swap 24 GiB scope protections. Inbox035 repeated that decision without authorizing a second execution. The recovery ran once, passed with two samples and changed no benchmark input or executable. The failed native and initial maintenance guard attempts remain untouched.
+Supervisor instruction 034 authorized exactly one maintenance-only execution of the existing immutable base-archive deduplication at a temporary 65 GiB floor, retaining all telemetry and no-swap 24 GiB scope protections. Supervisor instruction 035 repeated that decision without authorizing a second execution. The recovery ran once, passed with two samples and changed no benchmark input or executable. The failed native and initial maintenance guard attempts remain untouched.
 
 Immediate prechecks showed three distinct inodes, identical SHA-256 `beae4d882ded4273b3bb58897223b9b578a6e789189f4baccf9fc5e44ee8b828`, logical size 110,781,821 bytes, mode 664 and 216,400 allocated 512-byte blocks per copy. Postchecks show all three logical paths sharing inode 35815384 with unchanged bytes and modes. Two duplicate allocations of 110,796,800 bytes were removed; the recorded net filesystem free-space increase was 221,589,504 bytes. These hardlinked archives are immutable and must never be written in place.
 

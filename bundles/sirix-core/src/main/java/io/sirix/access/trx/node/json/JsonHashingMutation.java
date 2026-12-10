@@ -34,12 +34,15 @@ final class JsonHashingMutation {
   private final InternalJsonNodeReadOnlyTrx cursor;
   private final HashType hashType;
   private final BytesOut<?> bytes;
+  /** The owning hash maintenance, which refuses a negative count for the transaction (TXN-902). */
+  private final JsonNodeHashing hashing;
   private final Long2IntOpenHashMap offsets = new Long2IntOpenHashMap(16);
   private final LongArrayList states = new LongArrayList(16 * WIDTH);
   private final LongArrayList ready = new LongArrayList(16);
 
   JsonHashingMutation(final StorageEngineWriter writer, final InternalJsonNodeReadOnlyTrx cursor,
-      final HashType hashType, final BytesOut<?> bytes) {
+      final HashType hashType, final BytesOut<?> bytes, final JsonNodeHashing hashing) {
+    this.hashing = hashing;
     this.writer = writer;
     this.cursor = cursor;
     this.hashType = hashType;
@@ -179,16 +182,12 @@ final class JsonHashingMutation {
       final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
       final long descendants = states.getLong(offset + OLD_COUNT) + states.getLong(offset + COUNT_DELTA);
       if (descendants < 0) {
-        throw new IllegalStateException("Negative descendant count after structural mutation at " + key);
+        throw hashing.negativeCount(key, states.getLong(offset + OLD_COUNT), states.getLong(offset + COUNT_DELTA));
       }
       node.setDescendantCount(descendants);
-      if (hashType == HashType.ROLLING) {
-        node.setHash(states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)
-            + states.getLong(offset + HASH_DELTA) * PRIME + node.computeHash(bytes));
-        writer.persistRecord(node, IndexType.DOCUMENT, -1);
-      } else {
-        recompute(key);
-      }
+      node.setHash(states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)
+          + states.getLong(offset + HASH_DELTA) * PRIME + node.computeHash(bytes));
+      writer.persistRecord(node, IndexType.DOCUMENT, -1);
       final StructNode finished = writer.getRecord(key, IndexType.DOCUMENT, -1);
       final long parent = states.getLong(offset + NEW_PARENT);
       contribute(parent, finished.getHash(), descendants + 1);
@@ -206,27 +205,21 @@ final class JsonHashingMutation {
     }
   }
 
-  /** Rebuild one new node after its children, or one POSTORDER boundary/ancestor. */
+  /** Rebuild one new node after its children. */
   private void recompute(final long key) {
     final StructNode original = writer.getRecord(key, IndexType.DOCUMENT, -1);
     long child = original.getFirstChildKey();
     long descendants = 0;
     long aggregate = 0;
-    long factor = 1;
     while (child >= 0) {
       final StructNode node = writer.getRecord(child, IndexType.DOCUMENT, -1);
       descendants += node.getDescendantCount() + 1;
-      if (hashType == HashType.ROLLING) {
-        aggregate += node.getHash() * PRIME;
-      } else {
-        aggregate = aggregate * PRIME + node.getHash();
-        factor *= PRIME;
-      }
+      aggregate += node.getHash() * PRIME;
       child = node.getRightSiblingKey();
     }
     final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
     node.setDescendantCount(descendants);
-    node.setHash(node.computeHash(bytes) * factor + aggregate);
+    node.setHash(node.computeHash(bytes) + aggregate);
     writer.persistRecord(node, IndexType.DOCUMENT, -1);
   }
 }

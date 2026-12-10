@@ -197,8 +197,8 @@ the two arm medians.
 
 ### Historical JSONBench replay
 
-The supplied local evidence is retained under
-`/home/johannes/.treehouse/sirix-cdde48/10/sirix/build/pr6/jsonbench/`:
+The supplied local evidence is retained under the measurement worktree's
+`build/pr6/jsonbench/`:
 `verification-summary.txt`, `paired-analysis.json` (full-precision metrics and all per-pair values),
 `artifact-provenance.json`, per-arm facts, commands, logs and exact comparisons under
 `pairs/01-main` through `pairs/08-candidate`, plus scripts and original/adapted driver sources.

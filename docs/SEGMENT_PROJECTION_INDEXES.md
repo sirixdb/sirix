@@ -1332,32 +1332,19 @@ loaders now read all cache misses together (`trx/NodeStorageEngineReader.java`):
   `gcc -O3 … -fPIC -shared` (opt out `-Psirix.nativeLz77.skip`; skipped without gcc)
   (see [`buildNativeLz77` in the core build](../bundles/sirix-core/build.gradle)).
   **The resulting `libsirix_lz77.so` is a build output, ignored by git** (`bundles/sirix-core/.gitignore:7`).
-  Java binds it with an unbound constant downcall and `Linker.Option.critical(true)` (heap arrays pinned), extracts the
-  library to a content-addressed name under `${java.io.tmpdir}/sirix-native-${user.name}`, and falls back to the Java
+  Java binds it with an unbound constant downcall and `Linker.Option.critical(true)` (heap arrays pinned).
+  Shared library loading and staging are specified in [Operations](operations.md#libsirix_lz77so).
+  LZ77 falls back to the Java
   decoder with `-Dsirix.lz77Codec.native.disable=true` or when slack requirements fail (16 input bytes, output
   capacity + 64) (`core/page/SirixLZ77NativeDecoder.java:66-287`; `core/page/SirixLZ77Codec.java:482-574`). Overflow
   payload decode destinations are specified by
   [`PageKind.OVERFLOW_DECODE_NATIVE`](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java).
-- **Native-image registration** (all changed by PR #1214; see
-  [NATIVE_IMAGE.md](NATIVE_IMAGE.md)). `.../sirix-core/reachability-metadata.json:4-17` registers the LZ77 downcall
-  `jint(void*, jint, void*, jint)` with `critical: {allowHeapAccess: true}`, `:18-26` **the `posix_fadvise`
-  signature `jint(jint, jlong, jlong, jint)`** — added by this PR, so the open question of whether the hints
-  silently turn off in a native image no longer arises from a missing registration — and `:95-102` the resource glob
-  `native/**/libsirix_lz77.so`.
-- **FFM downcall initialization.** `.../sirix-core/native-image.properties:5` build-time-initializes **only**
-  `io.sirix.node.LE` and `io.sirix.node.SegmentAccess`. The two downcall-handle holders
-  `SirixLZ77NativeDecoder$DecodeCall` and `PosixFadvise$AdviceCall` are **run-time initialized by default**: the
-  GraalVM 25.0.x LTS line that CI resolves aborts image analysis with `linkToNative` when a downcall handle is
-  created at build time, so listing them there made every native image fail to build. An optimized image can opt in
-  with `-Pnative.preinitializeDowncalls=true`, which adds
-  `--initialize-at-build-time=io.sirix.page.SirixLZ77NativeDecoder$DecodeCall,io.sirix.io.filechannel.PosixFadvise$AdviceCall`
-  to the **main binary only** — not the smoke-test or test binaries, not the shared properties file, and nothing
-  selects it by version string, toolchain autodetection or workload
-  (`bundles/sirix-query/build.gradle:203-212`, `:814`). It needs a GraalVM 25 **innovation** release 25.1.3 or later
-  (upstream [oracle/graal#13309](https://github.com/oracle/graal/pull/13309)); on 25.0.x it fails with
-  `linkToNative`. Measured on identical bytecode, an unchanged database and unchanged PGO profiles with only that
-  setting changed, run-time adapters cost roughly **160 ms per Q3 query and 90-120 ms per Q2 query** — ongoing
-  call-path cost, not the 0.6-0.9 ms of one-time adapter construction (PR #1214, "Follow-up 2").
+- **Native-image registration:** the authoritative downcall signatures (including LZ77 and
+  `posix_fadvise`) and resource conditions are in
+  [`reachability-metadata.json`](../bundles/sirix-core/src/main/resources/META-INF/native-image/io.sirix/sirix-core/reachability-metadata.json).
+- **FFM downcall initialization.** The portable default, optimized-build opt-in, toolchain
+  constraints and measured Q2/Q3 call-path cost are documented in
+  [Optional constant FFM adapters for optimized builds](NATIVE_IMAGE.md#optional-constant-ffm-adapters-for-optimized-builds).
 - The §9.4 native-binary measurements show higher cold read concurrency with tier A (in-flight maxima 50-61 against
   21-47), which already suggested the `posix_fadvise` hints reach the kernel; that was never confirmed by a native
   smoke test, and still is not.
@@ -2069,11 +2056,13 @@ the [budget README](../bundles/sirix-core/src/test/java/io/sirix/budget/README.m
 same reason.
 
 **Gated HOT work counters.** The fragment-merge, requested-slot and carry-forward counters in `VersioningType`,
-and `HOTLeafPage.suffixProbeReads()` / `sideReferenceReads()`, stay gated behind
+`HOTLeafPage.suffixProbeReads()` / `sideReferenceReads()`, and `HOTIndirectPage.indirectRoutingSteps()` stay gated behind
 `sirix.hot.mergeDiag`, which the `sirix-core` and `sirix-query` test JVMs switch on.
 Suffix-probe counter units and comparator coverage are specified by
 [`HOTLeafPage.suffixProbeReads()`](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java).
 `sideReferenceReads()` counts overflow-reference map probes, including misses.
+Routing-step units and capture scope are specified by
+[`HOTIndirectPage.indirectRoutingSteps()`](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java).
 These are process-wide running totals, captured as differences just like the always-on counters.
 
 The [budget README's counter catalogue](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md#the-counters)
@@ -2081,6 +2070,8 @@ owns `EngineWorkCounters.TEMPORAL_READS` and its dictionary-admission work bound
 
 **Gated identity replay work counters.** The [budget README's counter catalogue](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md#the-counters)
 owns the `sirix.replay.workDiag` counters, their units and guarded maintenance work.
+That catalogue also defines the document-only lifecycle refinement;
+[CONV-301](../spec/CONV-conventions.md#conv-301--official-work-budgets) owns its commit/close bounds.
 The retained-order proof is documented at
 [`ProjectionIndexChangeListener.collectIdentityOrderChanges`](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java).
 

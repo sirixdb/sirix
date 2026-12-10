@@ -20,14 +20,19 @@ states what is and is not settled.
 | Kotlin CLI (`create-resource`, `create`) | `NONE` |
 | REST (`?hashType=`) | `NONE` (unchanged — the REST server never defaulted to hashes) |
 
-Hashing stays available as an explicit, per-resource choice: `hashKind(HashType.ROLLING)` or
-`POSTORDER`, the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
+Hashing stays available as an explicit, per-resource choice: `hashKind(HashType.ROLLING)`,
+the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
 `-Dsirix.hashType=ROLLING` to restore the old Java default for a whole JVM. The query stores
 also accept the legacy `-DhashType` override, which takes precedence over `sirix.hashType` there.
 REST still defaults to `NONE` unless its creation request explicitly supplies `hashType`.
 
-An **existing** resource is not affected and needs no migration. The hash kind is persisted in the
-resource settings and read back on open, so a store created with rolling hashes keeps them and keeps
+POSTORDER is removed for 1.0, by the maintainer's decision of 2026-11-28: the supported kinds are
+NONE and ROLLING. Every creation surface refuses any other value before it creates or changes
+anything, and resource settings that carry one are refused on read
+([CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds)).
+
+An **existing** resource with NONE or ROLLING is not affected and needs no migration. The hash kind
+is persisted in the resource settings and read back on open, so a store created with rolling hashes keeps them and keeps
 maintaining them.
 
 ## Why off is the default
@@ -44,8 +49,9 @@ enumerate. This was reproduced against the engine — five guesses to confirm a 
 the 1.0 erasure/format design review.
 
 Hashes off is the only default under which a value removed from a store leaves no such confirmable
-residue. It also removes the stored hash and descendant count of every container record and the hash
-maintenance work on every commit.
+residue. It also removes the stored hash of every container record and the hash maintenance work on
+every commit. For the current count behavior and the proposed independent choice, see
+[Descendant counts](#descendant-counts).
 
 **Stored versus derived.** What `HashType.NONE` removes is the *stored* hash. A container
 (`ObjectNode`, `ArrayNode`) then reads back `0`. A primitive leaf, and an XML element, instead
@@ -62,12 +68,39 @@ to erase. It buys:
 
 * `sdb:hash` as a subtree aggregate, and with it hash-based change detection across
   `jn:all-times`;
-* stored descendant counts, and with them `sdb:descendant-count`, which answers `0` on a resource
-  that keeps no hashes (the count shares the hash field's storage gate);
 * the hash-optimized diff route, which can skip a subtree whose stored hash is unchanged.
+
+A resource with hashes also stores descendant counts. A container's own hash covers its count, so
+hashes cannot be kept without counts.
 
 For the current REST precondition mechanism and its planned replacement, see the
 [README](../README.md#bitemporal-queries).
+
+## Descendant counts
+
+Stored descendant counts do not depend on node hashes. A resource stores them when it is created
+with `descendantCounts` true, which is the default, with or without hashes; created with
+`descendantCounts` false it stores none, and a count read is refused instead of answered with 0.
+Hashes still require counts. Choose the value at creation: `descendantCounts(false)` on the
+resource builder, the `descendantCounts` store option, `?descendantCounts=false` on REST resource
+creation, or `--descendant-counts false` on the CLI create commands. It cannot be changed
+afterwards. The streaming-import part of the maintenance
+([TXN-903 to TXN-905](../spec/TXN-transactions-durability.md#txn-903--close-time-computation-during-streaming-imports))
+and the write-path measurement gate (TXN-908) are still to come.
+The creation option and its default belong to
+[CONF-110](../spec/CONF-configuration.md#conf-110--descendant-count-setting), the record layout to
+[FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records), and the
+counted-record definition and maintenance to
+[TXN-901 to TXN-908](../spec/TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness).
+Reader behavior when counts are disabled belongs to
+[JAPI-112](../spec/JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal),
+[REST-215](../spec/REST-api.md#rest-215--descendant-counts-in-serialized-metadata) and
+[QRY-701](../spec/QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses).
+
+A count is computed from the shape of the tree alone, never from a value, so it gives no oracle for
+confirming a guessed value. It is still a residue of a different kind: every ancestor of a removed
+subtree records, in each revision in which the subtree existed, how many records it held. A future
+eraser has to rewrite those ancestor counts as well as the records it removes.
 
 Without hashes the diff compares nodes. The existing differential fixtures
 (`JsonDiffHashEquivalenceTest`, `XmlDiffHashEquivalenceTest`) require byte-identical diffs
@@ -93,6 +126,7 @@ Hashes off removes one residue. It is not erasure, and the following are **not**
   salts by default; destroying those salts during a future erasure is separate from disabling node
   hashes, and no eraser exists yet.
 * **Other copies** — REST multipart uploads, backups and replicas are outside this page.
+* **Descendant-count residue** — the ancestor counts described above. No eraser rewrites them yet.
 
 Until those exist, the honest statement is: a value written to a SirixDB store stays recoverable from
 that store's history. Choosing `HashType.NONE` means a *future* erasure of it will not be defeated by

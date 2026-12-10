@@ -26,7 +26,7 @@ as a simultaneous direct A/B experiment.
 was rechecked at revision `e6c7c98dc766394d51f7d506a3dd2b5d51165d70`; it remains unchanged.
 The upstream 100M Bluesky tier exists, although its dashboard default is **1B**, hot,
 retains-structure=yes. Its 100M hot leader is ClickHouse 25.11; its cold leader is StarRocks 4.0.1.
-The captain authorized local ClickHouse **26.7.3.19** for this informal leader-engine comparison.
+The maintainer authorized local ClickHouse **26.7.3.19** for this informal leader-engine comparison.
 
 Both engines used the same cleaned corpus: **99,999,968 accepted rows**, 32 rejected input lines,
 logical SHA-256 `f063d7db1d71009122ad4e99feb956423f52df3aa3f1d090a602cd44e121e538`.

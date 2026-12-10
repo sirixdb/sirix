@@ -1,7 +1,11 @@
 package io.sirix.rest.crud.json
 
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.parsetools.JsonParser
+import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.vertx.kotlin.coroutines.dispatcher
@@ -10,28 +14,32 @@ import kotlinx.coroutines.withContext
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
-import io.sirix.access.User
+import io.sirix.access.ReplacementNames
 import io.sirix.access.ValidTimeConfig
-import io.sirix.access.trx.node.HashType
+import io.sirix.access.User
 import io.sirix.api.Database
+import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.query.json.ValidTimeIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
+import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
+import io.sirix.service.json.JsonNumber
 import io.sirix.service.json.serialize.JsonSerializer
-import io.sirix.service.json.shredder.JsonShredder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 
 
 
 class JsonCreate(
-    location: Path,
-    createMultipleResources: Boolean = false
-) : AbstractCreateHandler<JsonResourceSession>(location, createMultipleResources) {
+    location: Path
+) : AbstractCreateHandler<JsonResourceSession>(location) {
     
     companion object {
         /**
@@ -70,13 +78,14 @@ class JsonCreate(
 
         withContext(Dispatchers.IO) {
             var body: Buffer? = null
+            var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
             val database = Databases.openJsonDatabase(dbFile, sirixDBUser)
-            val dispatcher = ctx.vertx().dispatcher()
 
             database.use {
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
-                val hashType = ctx.queryParam("hashType").getOrNull(0) ?: "NONE"
+                val hashKind = requestedHashKind(ctx)
+                val descendantCounts = requestedDescendantCounts(ctx)
                 val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
 
                 // Valid time configuration for bitemporal queries
@@ -90,39 +99,80 @@ class JsonCreate(
                     else -> null
                 }
 
-                val resConfigBuilder = ResourceConfiguration.Builder(resPathName)
-                    .useDeweyIDs(useDeweyIDs)
-                    .hashKind(HashType.valueOf(hashType.uppercase()))
-                    .customCommitTimestamps(commitTimestampAsString != null)
+                // One configuration per target name: a replacement writes under its staging name
+                // and is published over the target atomically (TXN-405).
+                val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                    val resConfigBuilder = ResourceConfiguration.Builder(name)
+                        .useDeweyIDs(useDeweyIDs)
+                        .hashKind(hashKind)
+                        .descendantCounts(descendantCounts)
+                        .customCommitTimestamps(commitTimestampAsString != null)
 
-                if (validTimeConfig != null) {
-                    resConfigBuilder.validTimeConfig(validTimeConfig)
+                    if (validTimeConfig != null) {
+                        resConfigBuilder.validTimeConfig(validTimeConfig)
+                    }
+                    resConfigBuilder.build()
                 }
 
-                val resConfig = resConfigBuilder.build()
-
-                createOrRemoveAndCreateResource(database, resConfig, resPathName, dispatcher)
-
-                withCleanupOnFailedShred(database, resPathName, dispatcher) {
-                    val manager = database.beginResourceSession(resPathName)
+                val preconditions = CreatePreconditions.of(ctx)
+                createAndWriteResource(
+                    database,
+                    resConfigOf,
+                    resPathName,
+                    ctx.get<VertxUser>("user")!!,
+                    ctx.pathParam("database")!!,
+                    preconditions,
+                    { isCreation -> created = isCreation }
+                ) { target ->
+                    val manager = database.beginResourceSession(target)
 
                     manager.use {
                         val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile?.fileName?.toString())
 
-                        if (maxNodeKey < MAX_NODES_TO_SERIALIZE) {
+                        if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                             body = serializeResource(manager, ctx)
-                        } else {
-                            ctx.response().setStatusCode(200)
                         }
                     }
                 }
             }
 
+            // RFC 9110: a PUT that creates answers 201, one that replaces 200 (REST-217). The
+            // status is set here because the serializer sets 200 for the body it writes.
+            ctx.response().setStatusCode(if (created) 201 else 200)
             if (body != null) {
                 ctx.response().end(body)
             } else {
                 ctx.response().end()
             }
+        }
+    }
+
+    override fun openDatabase(dbFile: Path, user: User): Database<JsonResourceSession> =
+        Databases.openJsonDatabase(dbFile, user)
+
+    /**
+     * Imports one staged upload of `POST /{database}`. The reader streams the file, so an upload is
+     * never held in memory as a whole.
+     */
+    override fun insertUploadedResource(manager: JsonResourceSession, file: Path) {
+        manager.beginNodeTrx().use { wtx ->
+            JsonReader(Files.newBufferedReader(file)).use { reader ->
+                reader.setStrictness(Strictness.STRICT)
+                when (reader.peek()) {
+                    JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY ->
+                        wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO)
+                    JsonToken.STRING -> wtx.insertStringValueAsFirstChild(reader.nextString())
+                    JsonToken.NUMBER -> wtx.insertNumberValueAsFirstChild(JsonNumber.stringToNumber(reader.nextString()))
+                    JsonToken.BOOLEAN -> wtx.insertBooleanValueAsFirstChild(reader.nextBoolean())
+                    JsonToken.NULL -> {
+                        reader.nextNull()
+                        wtx.insertNullValueAsFirstChild()
+                    }
+                    else -> throw IllegalArgumentException("Upload must contain one complete JSON document")
+                }
+                require(reader.peek() == JsonToken.END_DOCUMENT) { "Upload must contain one complete JSON document" }
+            }
+            wtx.commit()
         }
     }
 
@@ -163,7 +213,11 @@ class JsonCreate(
         // Smaller values cause frequent commits which trigger cache eviction blocking
         val maxNodes = ctx.queryParam("maxNodes").getOrNull(0)?.toIntOrNull() ?: ((262_144 shl 4) + 262_144)
 
-        val wtx = manager.beginNodeTrx(maxNodes)
+        val wtx = if (ReplacementNames.isStagedName(manager.resourceConfig.name)) {
+            manager.beginNodeTrx()
+        } else {
+            manager.beginNodeTrx(maxNodes)
+        }
         return wtx.use {
             // #region debug trace
             debugLog("insertJsonSubtreeAsFirstChild_entry") { mapOf("maxNodes" to maxNodes) }
@@ -196,25 +250,6 @@ class JsonCreate(
             wtx.commit(commitMessage, commitTimestamp)
             return@use wtx.maxNodeKey
         }
-    }
-
-    override fun insertResourceSubtreeAsFirstChild(
-        manager: JsonResourceSession,
-        filePath: Path,
-        ctx: RoutingContext
-    ): Long {
-        val wtx = manager.beginNodeTrx()
-        return wtx.use {
-            val eventReader = JsonShredder.createFileReader(filePath)
-            eventReader.use {
-                wtx.insertSubtreeAsFirstChild(eventReader)
-            }
-            wtx.maxNodeKey
-        }
-    }
-
-    override suspend fun openDatabase(dbFile: Path, sirixDBUser: User): Database<JsonResourceSession> {
-        return Databases.openJsonDatabase(dbFile, sirixDBUser)
     }
 
     override fun createDatabase(dbConfig: DatabaseConfiguration?) {

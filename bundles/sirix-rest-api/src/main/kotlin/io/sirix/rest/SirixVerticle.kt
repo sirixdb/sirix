@@ -31,6 +31,7 @@ import io.vertx.kotlin.ext.auth.oauth2.oAuth2OptionsOf
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import io.sirix.access.DatabasesInternals
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
 import io.sirix.rest.crud.CreateMultipleResources
 import io.sirix.rest.crud.DeleteHandler
 import io.sirix.rest.crud.RevertHandler
@@ -56,6 +57,15 @@ class SirixVerticle : CoroutineVerticle() {
 
         /** Maximum time in milliseconds to wait for the HTTP server to close during shutdown. */
         private const val SHUTDOWN_TIMEOUT_MS = 30_000L
+
+        /**
+         * Response headers a cross-origin browser may read (`Access-Control-Expose-Headers`,
+         * REST-220). Without this list a script sees only the CORS-safelisted response headers, so
+         * the ETag and every Sirix-specific header would be unreadable to a web client on another
+         * origin. Every response header `openapi.yaml` declares must be listed here: a new one is
+         * added in the same change that documents it.
+         */
+        private val EXPOSED_RESPONSE_HEADERS: Set<String> = setOf(HttpHeaders.ETAG.toString(), "Sirix-Diff-Source")
     }
 
     /** User home directory. */
@@ -66,6 +76,8 @@ class SirixVerticle : CoroutineVerticle() {
 
     /** Reference to the HTTP server for graceful shutdown. */
     private var httpServer: HttpServer? = null
+
+    private var diffAccumulationMaxOperations = 0L
 
     override suspend fun start() {
         // Auto-load config from sirix-docker-conf.json when no config is passed
@@ -78,6 +90,13 @@ class SirixVerticle : CoroutineVerticle() {
                 fileConfig.forEach { (key, value) -> config.put(key, value) }
             }
         }
+
+        val accumulationLimit = config.getValue("diffAccumulationMaxOperations", 0)
+        require(accumulationLimit is Int || accumulationLimit is Long) {
+            "diffAccumulationMaxOperations must be a non-negative integer"
+        }
+        diffAccumulationMaxOperations = (accumulationLimit as Number).toLong()
+        require(diffAccumulationMaxOperations >= 0) { "diffAccumulationMaxOperations must be non-negative" }
 
         val router = createRouter()
 
@@ -234,6 +253,8 @@ class SirixVerticle : CoroutineVerticle() {
         allowedHeaders.add("X-PINGARUNER")
         allowedHeaders.add("Authorization")
         allowedHeaders.add("ETag")
+        allowedHeaders.add(HttpHeaders.IF_MATCH.toString())
+        allowedHeaders.add(HttpHeaders.IF_NONE_MATCH.toString())
 
         val allowedMethods = HashSet<HttpMethod>()
         allowedMethods.add(HttpMethod.GET)
@@ -266,6 +287,7 @@ class SirixVerticle : CoroutineVerticle() {
                 .addOriginWithRegex(allowedOriginPattern)
                 .allowedHeaders(allowedHeaders)
                 .allowedMethods(allowedMethods)
+                .exposedHeaders(EXPOSED_RESPONSE_HEADERS)
                 .allowCredentials(allowCredentials)
         )
 
@@ -375,14 +397,14 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.VIEW).handle(it)
                 it.next()
             }.coroutineHandler {
-                GetHandler(location, keycloak, authz).handle(it)
+                GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
             }
 
         get("/").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz).handle(it)
+            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
         }
 
         delete("/").coroutineHandler {
@@ -393,9 +415,15 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         // "/:database"
+        // The staged upload files are the request's only body: release them when the response
+        // ends, whether the bulk creation succeeded, failed or was refused (REST-210).
+        val multipartBodyHandler = BodyHandler.create().setDeleteUploadedFilesOnEnd(true)
         post("/:database")
             .consumes("multipart/form-data")
-            .handler(BodyHandler.create())
+            .handler {
+                requestedDescendantCounts(it)
+                multipartBodyHandler.handle(it)
+            }
             .coroutineHandler {
                 Auth(keycloak, authz, AuthRole.CREATE).handle(it)
                 it.next()
@@ -407,7 +435,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz).handle(it)
+            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
         }
 
         put("/:database")
@@ -417,13 +445,13 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.CREATE).handle(it)
                 it.next()
             }.coroutineHandler {
-                XmlCreate(location, false).handle(it)
+                XmlCreate(location).handle(it)
             }
         put("/:database").consumes("application/json").coroutineHandler {
             Auth(keycloak, authz, AuthRole.CREATE).handle(it)
             it.next()
         }.coroutineHandler {
-            JsonCreate(location, true).handle(it)
+            JsonCreate(location).handle(it)
         }
 
         delete("/:database").coroutineHandler {
@@ -475,27 +503,27 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.VIEW).handle(it)
                 it.next()
             }.coroutineHandler {
-                GetHandler(location, keycloak, authz).handle(it)
+                GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
             }
 
         get("/:database/:resource").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz).handle(it)
+            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
         }
 
         put("/:database/:resource").consumes("application/xml").coroutineHandler {
             Auth(keycloak, authz, AuthRole.CREATE).handle(it)
             it.next()
         }.coroutineHandler {
-            XmlCreate(location, false).handle(it)
+            XmlCreate(location).handle(it)
         }
         put("/:database/:resource").consumes("application/json").coroutineHandler {
             Auth(keycloak, authz, AuthRole.CREATE).handle(it)
             it.next()
         }.coroutineHandler {
-            JsonCreate(location, false).handle(it)
+            JsonCreate(location).handle(it)
         }
 
         delete("/:database/:resource").coroutineHandler {

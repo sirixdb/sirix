@@ -67,6 +67,21 @@ Builds remain sequential with two builder threads and a maximum 4 GiB heap.
 Each omission must be killed by the specific failure oracle above; an unrelated
 build failure or watchdog is not a constructor-mutation success.
 
+For the pinned 25i5 toolchain, each shutdown omission must finish its data work
+with 42, enter isolate teardown, and report `Teardown is taking too long` with a
+`sirix-snapshot-append-` worker in a native thread record. The external
+watchdog sends SIGKILL directly (exit 137); it must not depend on a hung runtime's
+SIGTERM handling. GraalVM can instead abort while dumping the laggard (SIGABRT,
+exit 134). Either signal outcome counts only with the same data, teardown-entry
+and snapshot-worker diagnostics. Other exit statuses, missing worker diagnostics,
+or a failed core/query result must reject the control. For each profile, the normal caller
+still requires unforced exit zero before its omission control runs.
+
+`python3 -m unittest discover -s tests/native -p test_teardown.py` exercises this
+log/status contract through the executable checker. The oracle is the completed
+data value 42 and Graal's teardown-laggard record, including the abort observed in
+[run 46725868765](https://github.com/sirixdb/sirix/actions/runs/46725868765).
+
 The job uploads build and loader logs, process traces, thread/teardown diagnostics
 and omission reports even when a preceding check fails. Each invocation uses a
 separate output directory so controls cannot overwrite normal-run evidence.

@@ -53,8 +53,7 @@ Commands ran through the required shared wrapper:
 - Fresh diagnostic JVMs and `javap` ran inside `heavy.sh`; failed fixture/classpath
   setup attempts are retained and were not used to select latency results.
 
-The wrapper is
-`/home/johannes/IdeaProjects/firstmate/data/tools/heavy.sh`.
+The wrapper is the memory-gated `heavy.sh` kept outside the repository.
 No pipeline control, push, PR edit, merge or external cleanup occurred.
 
 ## Timing provenance

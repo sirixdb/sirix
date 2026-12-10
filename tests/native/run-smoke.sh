@@ -155,17 +155,10 @@ PY
       "$root/tests/native/smoke.c" -L "$stage" "-Wl,-rpath,\$ORIGIN" -lsirix_smoke -o "$stage/smoke-no-shutdown"
     run=$(mktemp -d "$stage/no-shutdown-XXXXXX")
     status=0
-    env -i PATH=/nonexistent /usr/bin/timeout --signal=TERM --kill-after=5 60 \
+    # The deliberately hung runtime cannot be relied on to handle SIGTERM.
+    env -i PATH=/nonexistent /usr/bin/timeout --signal=KILL 60 \
       "$stage/smoke-no-shutdown" "$run/db" >"$run/stdout.log" 2>"$run/stderr.log" || status=$?
-    if [[ "$status" != 124 ]] || ! grep -qx 'core_answer=42' "$run/stdout.log" ||
-        ! grep -q 'laggard.*sirix-snapshot-append-' "$run/stderr.log"; then
-      echo "Missing shutdown hook did not reproduce snapshot-worker non-return: $run (status=$status)" >&2
-      exit 1
-    fi
-    if [[ "$selected" == query ]] && ! grep -qx 'query_answer=42' "$run/stdout.log"; then
-      echo 'Query failed before the teardown mutation' >&2; exit 1
-    fi
-    echo 'KILLED: omitted snapshot shutdown hook (native watchdog and laggard stack)'
+    bash "$root/tests/native/check-teardown.sh" "$selected" "$status" "$run"
   fi
   [[ -n "$mutation" ]] || echo "PASS: $selected JVM-free C shared-image smoke"
 done

@@ -2,20 +2,23 @@ package io.sirix.rest.crud.xml
 
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.file.OpenOptions
+import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
-import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.User
-import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
+import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -24,77 +27,87 @@ import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.*
+import java.util.UUID
 
 
 class XmlCreate(
-    location: Path,
-    createMultipleResources: Boolean = false
-) : AbstractCreateHandler<XmlResourceSession>(location, createMultipleResources) {
+    location: Path
+) : AbstractCreateHandler<XmlResourceSession>(location) {
     override suspend fun insertResource(
         dbFile: Path?, resPathName: String,
         ctx: RoutingContext
     ) {
-        val dispatcher = ctx.vertx().dispatcher()
         ctx.request().pause()
-
-        val tempFilePath = withContext(Dispatchers.IO) {
-            Files.createTempFile(UUID.randomUUID().toString(), null)
-        }
-
-        val file = ctx.vertx().fileSystem().open(
-            tempFilePath.toString(),
-            OpenOptions()
-        ).coAwait()
-        ctx.request().resume()
-        ctx.request().pipeTo(file).coAwait()
-
+        val requestContext = currentCoroutineContext()
         withContext(Dispatchers.IO) {
             var body: Buffer? = null
+            var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
-            val database = Databases.openXmlDatabase(dbFile, sirixDBUser)
-
-            database.use {
-                val hashType = ctx.queryParam("hashType").getOrNull(0) ?: "NONE"
+            Databases.openXmlDatabase(dbFile, sirixDBUser).use { database ->
+                val hashKind = requestedHashKind(ctx)
+                val descendantCounts = requestedDescendantCounts(ctx)
                 val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
-                val resConfig =
-                    ResourceConfiguration.Builder(resPathName).hashKind(
-                        HashType.valueOf(hashType.uppercase())
-                    )
+                val resConfigOf: (String) -> ResourceConfiguration = { name ->
+                    ResourceConfiguration.Builder(name)
+                        .hashKind(hashKind)
+                        .descendantCounts(descendantCounts)
                         .useDeweyIDs(useDeweyIDs)
                         .customCommitTimestamps(commitTimestampAsString != null).build()
-                createOrRemoveAndCreateResource(database, resConfig, resPathName, dispatcher)
-                try {
-                    withCleanupOnFailedShred(database, resPathName, dispatcher) {
-                        val manager = database.beginResourceSession(resPathName)
-
-                        manager.use {
-                            val maxNodeKey =
-                                insertResourceSubtreeAsFirstChild(manager, tempFilePath.toAbsolutePath(), ctx)
-
-                            if (maxNodeKey < MAX_NODES_TO_SERIALIZE) {
-                                body = serializeResource(manager, ctx)
-                            } else {
-                                ctx.response().setStatusCode(200)
+                }
+                createAndWriteResource(
+                    database, resConfigOf, resPathName, ctx.get<VertxUser>("user")!!,
+                    ctx.pathParam("database")!!, CreatePreconditions.of(ctx),
+                    { isCreation -> created = isCreation }
+                ) { target ->
+                    val tempFilePath = Files.createTempFile(UUID.randomUUID().toString(), null)
+                    try {
+                        withContext(requestContext) {
+                            val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
+                            ctx.request().pipeTo(file).coAwait()
+                            withContext(Dispatchers.IO) {
+                                database.beginResourceSession(target).use { manager ->
+                                    val maxNodeKey = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
+                                    if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
+                                        body = serializeResource(manager, ctx)
+                                    }
+                                }
                             }
                         }
-                    }
-                } finally {
-                    // Delete the temp upload file on success AND failure (previously success-only,
-                    // leaking a temp file per failed upload).
-                    try {
-                        ctx.vertx().fileSystem().delete(tempFilePath.toString()).coAwait()
-                    } catch (ignored: Exception) {
+                    } finally {
+                        Files.deleteIfExists(tempFilePath)
                     }
                 }
             }
-
+            ctx.response().setStatusCode(if (created) 201 else 200)
             if (body != null) {
                 ctx.response().end(body)
             } else {
                 ctx.response().end()
             }
+        }
+    }
+
+    override fun openDatabase(dbFile: Path, user: User): Database<XmlResourceSession> =
+        Databases.openXmlDatabase(dbFile, user)
+
+    /**
+     * Imports one staged upload of `POST /{database}`. The event reader streams the file, so an
+     * upload is never held in memory as a whole.
+     */
+    override fun insertUploadedResource(manager: XmlResourceSession, file: Path) {
+        manager.beginNodeTrx().use { wtx ->
+            FileInputStream(file.toFile()).use { input ->
+                val eventStream = XmlShredder.createFileReader(input)
+                try {
+                    wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                    while (!eventStream.nextEvent().isEndDocument) {
+                    }
+                } finally {
+                    eventStream.close()
+                }
+            }
+            wtx.commit()
         }
     }
 
@@ -113,7 +126,7 @@ class XmlCreate(
     }
 
 
-    override fun insertResourceSubtreeAsFirstChild(
+    fun insertResourceSubtreeAsFirstChild(
         manager: XmlResourceSession,
         filePath: Path,
         ctx: RoutingContext
@@ -137,10 +150,6 @@ class XmlCreate(
                 wtx.maxNodeKey
             }
         }
-    }
-
-    override suspend fun openDatabase(dbFile: Path, sirixDBUser: User): Database<XmlResourceSession> {
-        return Databases.openXmlDatabase(dbFile, sirixDBUser)
     }
 
     override fun createDatabase(dbConfig: DatabaseConfiguration?) {

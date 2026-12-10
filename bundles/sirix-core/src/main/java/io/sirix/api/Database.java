@@ -25,6 +25,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixUsageException;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -94,6 +95,22 @@ public interface Database<T extends ResourceSession<? extends NodeReadOnlyTrx, ?
   T beginResourceSession(String resourceName);
 
   /**
+   * Begin an atomic replacement of one resource (TXN-405): the new content is written under the
+   * returned handle's staging name and becomes {@code resourceName} when the handle publishes it.
+   *
+   * <p>
+   * The handle holds the resource's mutation hold and must be closed. Publication, failure recovery
+   * and staging cleanup follow the {@link ResourceReplacement} contract.
+   * </p>
+   *
+   * @param resourceName the resource to replace
+   * @return the staged replacement
+   * @throws SirixUsageException if the resource does not exist, is internal or in-memory, or is held
+   *         by an open resource session
+   */
+  ResourceReplacement beginResourceReplacement(String resourceName);
+
+  /**
    * Truncating a resource. This includes the removal of all data stored within this resource.
    *
    * @param resourceName resource name
@@ -104,9 +121,11 @@ public interface Database<T extends ResourceSession<? extends NodeReadOnlyTrx, ?
   /**
    * Close this handle and its resource sessions. Other handles at the same canonical database path
    * retain their sessions and committed view. The last handle closes the shared database and releases
-   * the operating-system ownership lock; the persistent lock file remains in place.
+   * the operating-system ownership lock; the persistent lock file remains in place. A failed close
+   * retains unfinished ownership for retry. See {@link ResourceSession#close()} for session cleanup
+   * and {@link PostCommitHook#postCommit(NodeReadOnlyTrx)} for notification drain and timeout rules.
    *
-   * @throws SirixException if anything happens within sirix.
+   * @throws IllegalStateException if invoked from a callback of this database
    */
   @Override
   void close();

@@ -9,6 +9,7 @@ buildscript {
 }
 
 test {
+    systemProperty 'sirix.replay.workDiag', System.getProperty('sirix.replay.workDiag', 'true')
   useJUnitPlatform()
 }
 
@@ -44,6 +45,7 @@ dependencies {
     testImplementation testLibraries.junitPlatformLauncher
     testImplementation testLibraries.vertxJunit5
     testImplementation testLibraries.jsonassert
+    testImplementation 'org.yaml:snakeyaml:2.7'
     testImplementation testLibraries.mockitoCore
 
 }
@@ -113,6 +115,7 @@ dockerCompose {
 // REST session stores). These need neither Docker nor Keycloak, so unlike the main `test` task
 // they do not depend on composeUp and can run in isolation.
 tasks.register('offlineTest', Test) {
+    systemProperty 'sirix.replay.workDiag', System.getProperty('sirix.replay.workDiag', 'true')
     description = 'Run offline unit tests that need neither Docker nor Keycloak'
     group = 'verification'
     testClassesDirs = sourceSets.test.output.classesDirs
@@ -254,4 +257,10 @@ graalvmNative {
         }
     }
     toolchainDetection = false
+}
+
+// Upload-leak witnesses must not count Docker or other JVMs' shared temporary files.
+// Give every REST test runner its own task directory, including offline tests.
+tasks.withType(Test).configureEach {
+    systemProperty 'java.io.tmpdir', temporaryDir.absolutePath
 }

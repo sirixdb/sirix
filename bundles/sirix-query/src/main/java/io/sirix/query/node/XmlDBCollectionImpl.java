@@ -28,8 +28,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -156,51 +154,45 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   }
 
   private XmlDBNode getDocumentInternal(final String resName, final Instant pointInTime) {
-    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(resName, pointInTime), (unused) -> {
-      // Borrowed-session ownership is defined by Database.beginResourceSession: close only our trx.
-      final XmlResourceSession resource = database.beginResourceSession(resName);
-      XmlNodeReadOnlyTrx trx = null;
-      try {
-        trx = resource.beginNodeReadOnlyTrx(pointInTime);
+    final XmlDBNode cached = instantDocumentDataToXmlDBNodes.get(new InstantDocumentData(resName, pointInTime));
+    if (cached != null) {
+      return cached;
+    }
+    final XmlResourceSession resource = database.beginResourceSession(resName);
+    final String canonicalName = resource.getResourceConfig().getName();
+    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(canonicalName, pointInTime),
+        unused -> {
+          XmlNodeReadOnlyTrx trx = null;
+          try {
+            trx = resource.beginNodeReadOnlyTrx(pointInTime);
 
-        if (trx.getRevisionNumber() == 0) {
-          // Revision 0 is the internal empty state, before the first committed document.
-          trx.close();
-          return null;
-        }
+            if (trx.getRevisionNumber() == 0) {
+              // Revision 0 is the internal empty state, before the first committed document.
+              trx.close();
+              return null;
+            }
 
-        if (trx.getRevisionTimestamp().isAfter(pointInTime)) {
-          final int revision = trx.getRevisionNumber();
-
-          if (revision > 1) {
-            trx.close();
-
-            trx = resource.beginNodeReadOnlyTrx(revision - 1);
-          } else {
-            // Even the earliest revision was committed after the requested point
-            // in time, i.e. the resource did not exist yet. Return the empty
-            // sequence instead of anachronistically yielding the first revision.
-            // (Returning null from computeIfAbsent leaves the cache untouched.)
-            trx.close();
-            return null;
+            return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
+          } catch (final Exception e) {
+            if (trx != null) {
+              trx.close();
+            }
+            throw e;
           }
-        }
-
-        return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
-      } catch (final Exception e) {
-        if (trx != null && !trx.isClosed()) {
-          trx.close();
-        }
-        throw e;
-      }
-    });
+        });
   }
 
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
-    return revision == -1
-        ? createXmlDBNode(revision, resName)
-        : documentDataToXmlDBNodes.computeIfAbsent(new DocumentData(resName, revision),
-            (unused) -> createXmlDBNode(revision, resName));
+    if (revision == -1) {
+      return createXmlDBNode(revision, database.beginResourceSession(resName));
+    }
+    final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
+    if (cached != null) {
+      return cached;
+    }
+    final XmlResourceSession resource = database.beginResourceSession(resName);
+    return documentDataToXmlDBNodes.computeIfAbsent(new DocumentData(resource.getResourceConfig().getName(), revision),
+        unused -> createXmlDBNode(revision, resource));
   }
 
   @Override
@@ -219,20 +211,22 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     if (documentID >= 0) {
       final String resourceName = database.getResourceName((int) documentID);
       if (resourceName != null) {
+        releaseResourceSession(resourceName);
         database.removeResource(resourceName);
-
-        removeFromDocumentDataToXmlDBNodes(resourceName);
-        removeFromInstantDocumentDataToXmlDBNode(resourceName);
       }
     }
   }
 
-  private void removeFromInstantDocumentDataToXmlDBNode(String resourceName) {
-    instantDocumentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(resourceName));
+  @Override
+  public void releaseResourceSession(final String resourceName) {
+    closeResourceSession(database.beginResourceSession(requireNonNull(resourceName)));
   }
 
-  private void removeFromDocumentDataToXmlDBNodes(String resourceName) {
-    documentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(resourceName));
+  private void closeResourceSession(final XmlResourceSession resource) {
+    final String canonicalName = resource.getResourceConfig().getName();
+    documentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
+    instantDocumentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
+    resource.close();
   }
 
   @Override
@@ -249,8 +243,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
   }
 
-  private XmlDBNode createXmlDBNode(int revision, String resourceName) {
-    final XmlResourceSession resourceSession = database.beginResourceSession(resourceName);
+  private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
     try {
       final int version = revision == -1
           ? resourceSession.getMostRecentRevisionNumber()
@@ -258,86 +251,115 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final XmlNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(version);
       return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(rtx), this);
     } catch (final Exception e) {
-      resourceSession.close();
+      closeResourceSession(resourceSession);
       throw e;
     }
   }
 
   public XmlDBNode add(final String resourceName, NodeSubtreeParser parser) {
-    try {
-      return createResource(parser, resourceName, null, null);
-    } catch (final SirixException e) {
-      LOG_WRAPPER.error(e.getMessage(), e);
-      return null;
-    }
+    return add(resourceName, parser, null, null);
   }
 
   public XmlDBNode add(final String resourceName, final NodeSubtreeParser parser, final String commitMessage,
       final Instant commitTimestamp) {
     try {
-      return createResource(parser, resourceName, commitMessage, commitTimestamp);
+      return createResource(parser, resourceName, resourceOptions, commitMessage, commitTimestamp, false);
     } catch (final SirixException e) {
       LOG_WRAPPER.error(e.getMessage(), e);
       return null;
     }
+  }
+
+  @Override
+  public void importResource(final String resourceName, final NodeSubtreeParser parser, final String commitMessage,
+      final Instant commitTimestamp) {
+    importResource(resourceName, parser, XmlStoreOptions.ofCommit(commitMessage, commitTimestamp));
+  }
+
+  @Override
+  public void importResource(final String resourceName, final NodeSubtreeParser parser, final XmlStoreOptions options) {
+    createResource(requireNonNull(parser), resourceName, resourceOptions.with(options), options.commitMessage(),
+        options.commitTimestamp(), true).getTrx().close();
   }
 
   @Override
   public XmlDBNode add(NodeSubtreeParser parser) throws DocumentException {
     try {
-      final String resourceName = "resource" + (database.listResources().size() + 1);
-      return createResource(parser, resourceName, null, null);
+      return writeUnderFreeName(new int[] {database.listResources().size() + 1}, parser, resourceOptions, false);
     } catch (final SirixException e) {
       LOG_WRAPPER.error(e.getMessage(), e);
       return null;
     }
   }
 
+  /** Store each parser's document as a new resource under the next free automatic name (#1478). */
   @Override
   public void addAll(final List<NodeSubtreeParser> parsers) {
+    addAll(parsers, XmlStoreOptions.none());
+  }
+
+  @Override
+  public void addAll(final List<NodeSubtreeParser> parsers, final XmlStoreOptions options) {
     requireNonNull(parsers);
-    final String[] names = new String[parsers.size()];
-    synchronized (database.getDatabaseConfig()) {
-      final Set<String> resources = new HashSet<>();
-      for (final Path resource : database.listResources()) {
-        resources.add(resource.getFileName().toString());
-      }
-      for (int i = 0; i < names.length; i++) {
-        requireNonNull(parsers.get(i));
-        final String resourceName = "resource" + (resources.size() + 1);
-        MutationAuthorization.requireStore(getName(), resourceName, resources.contains(resourceName));
-        names[i] = resourceName;
-        resources.add(resourceName);
-      }
+    for (final NodeSubtreeParser parser : parsers) {
+      requireNonNull(parser);
     }
-    for (int i = 0; i < names.length; i++) {
-      createResource(parsers.get(i), names[i], null, null).getTrx().close();
+    final XmlResourceOptions created = resourceOptions.with(options);
+    final int[] next = {database.listResources().size() + 1};
+    for (final NodeSubtreeParser parser : parsers) {
+      writeUnderFreeName(next, parser, created, true).getTrx().close();
     }
   }
 
-  private void prepareResource(final String resourceName, final Instant commitTimestamp) {
+  /**
+   * Store {@code parser}'s document as a new resource named {@code resource<n>} for the first free
+   * {@code n >= next[0]}, advancing {@code next[0]} past it (#1478). A name is claimed by creating
+   * it, which fails for a name that already exists - even one another caller created a moment ago -
+   * so an automatic name never writes into an existing resource.
+   */
+  private XmlDBNode writeUnderFreeName(final int[] next, final NodeSubtreeParser parser,
+      final XmlResourceOptions created, final boolean bulkImport) {
+    while (true) {
+      final String candidate = "resource" + next[0]++;
+      try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), candidate)) {
+        MutationAuthorization.requireStore(getName(), candidate, false);
+        if (database.createResource(created.create(candidate, null))) {
+          return writeResource(parser, candidate, null, null, bulkImport);
+        }
+        if (!database.existsResource(candidate)) {
+          throw new DocumentException("Could not create resource '%s'", candidate);
+        }
+      }
+    }
+  }
+
+  private void prepareResource(final String resourceName, final XmlResourceOptions created,
+      final Instant commitTimestamp) {
     MutationAuthorization.requireStore(getName(), resourceName, database.existsResource(resourceName));
-    if (!database.createResource(resourceOptions.create(resourceName, commitTimestamp))) {
+    if (!database.createResource(created.create(resourceName, commitTimestamp))) {
       MutationAuthorization.requireStore(getName(), resourceName, true);
     }
   }
 
   private XmlDBNode createResource(final NodeSubtreeParser parser, final String resourceName,
-      final String commitMessage, final Instant commitTimestamp) {
+      final XmlResourceOptions created, final String commitMessage, final Instant commitTimestamp,
+      final boolean bulkImport) {
     try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resourceName)) {
-      prepareResource(resourceName, commitTimestamp);
-      return writeResource(parser, resourceName, commitMessage, commitTimestamp);
+      prepareResource(resourceName, created, commitTimestamp);
+      return writeResource(parser, resourceName, commitMessage, commitTimestamp, bulkImport);
     }
   }
 
   private XmlDBNode writeResource(NodeSubtreeParser parser, final String resourceName, final String commitMessage,
-      final Instant commitTimestamp) {
+      final Instant commitTimestamp, final boolean bulkImport) {
     final XmlResourceSession resource = database.beginResourceSession(resourceName);
     final XmlNodeTrx wtx;
     try {
-      wtx = resource.beginNodeTrx();
+      wtx = bulkImport
+          ? resourceOptions.beginImportTrx(resource)
+          : resource.beginNodeTrx();
     } catch (final Exception e) {
-      resource.close();
+      closeResourceSession(resource);
       throw e;
     }
 
@@ -358,7 +380,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       return new XmlDBNode(wtx, this);
     } catch (final Exception e) {
       wtx.close();
-      resource.close();
+      closeResourceSession(resource);
       throw e;
     }
   }
@@ -400,10 +422,10 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         final XmlNodeReadOnlyTrx trx = resource.beginNodeReadOnlyTrx();
         documents.add(new XmlDBNode(trx, this));
       } catch (final SirixException e) {
-        resource.close();
+        closeResourceSession(resource);
         throw new DocumentException(e.getCause());
       } catch (final Exception e) {
-        resource.close();
+        closeResourceSession(resource);
         throw e;
       }
     });

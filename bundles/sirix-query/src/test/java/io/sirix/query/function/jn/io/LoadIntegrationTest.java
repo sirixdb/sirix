@@ -56,8 +56,7 @@ public final class LoadIntegrationTest {
 
       // Use Query to load a JSON file into the store with a commit message.
       final var str = jsonArray.toAbsolutePath().toString();
-      final String query =
-          "jn:load('json-path1','mydoc.jn','" + str + "',true(),{\"commitMessage\": \"commitMessage\"})";
+      final String query = "jn:load('json-path1','mydoc.jn','" + str + "', {\"commitMessage\": \"commitMessage\"})";
       new Query(chain, query).evaluate(ctx);
     }
   }
@@ -72,7 +71,7 @@ public final class LoadIntegrationTest {
       // Use Query to load a JSON file into the store with commit message and timestamp.
       final var str = jsonArray.toAbsolutePath().toString();
       final String query = "jn:load('json-path1','mydoc.jn','" + str
-          + "',true(),{\"commitMessage\": \"commitMessage\",\"commitTimestamp\": \"2021-05-01T00:00:00\"})";
+          + "',{\"commitMessage\": \"commitMessage\",\"commitTimestamp\": \"2021-05-01T00:00:00\"})";
       new Query(chain, query).evaluate(ctx);
     }
   }
@@ -91,11 +90,11 @@ public final class LoadIntegrationTest {
       new Query(chain, query).evaluate(ctx);
 
       // Use Query to add a JSON file to the collection.
-      final String queryAdd = "jn:load('json-path1',(),'" + array + "',false())";
+      final String queryAdd = "jn:load('json-path1',(),'" + array + "')";
       new Query(chain, queryAdd).evaluate(ctx);
 
       // Use Query to add JSON files to the collection.
-      final String queryAddStrings = "jn:load('json-path1',(),('" + array + "','" + object + "'),false())";
+      final String queryAddStrings = "jn:load('json-path1',(),('" + array + "','" + object + "'))";
       new Query(chain, queryAddStrings).evaluate(ctx);
     }
   }

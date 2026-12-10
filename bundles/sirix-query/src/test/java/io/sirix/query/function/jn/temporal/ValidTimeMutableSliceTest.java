@@ -234,7 +234,7 @@ final class ValidTimeMutableSliceTest {
     final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store);
     final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
     new Query(chain,
-        "jn:store('mutable','rows','" + rows + "',true(),"
+        "jn:store('mutable','rows','" + rows + "', "
             + "{\"validFromPath\":\"vf\",\"validToPath\":\"vt\",\"autoCreateValidTimeIndex\":true()})").evaluate(
                 context);
     final JsonDBCollection collection = store.lookup("mutable");

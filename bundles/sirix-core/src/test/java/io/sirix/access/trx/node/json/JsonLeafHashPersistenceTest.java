@@ -45,9 +45,7 @@ final class JsonLeafHashPersistenceTest {
   Path directory;
 
   static Stream<Arguments> configurations() {
-    return Stream.of(VersioningType.values())
-                 .flatMap(versioning -> Stream.of(HashType.ROLLING, HashType.POSTORDER)
-                                              .map(hash -> Arguments.of(versioning, hash)));
+    return Stream.of(VersioningType.values()).map(versioning -> Arguments.of(versioning, HashType.ROLLING));
   }
 
   @ParameterizedTest

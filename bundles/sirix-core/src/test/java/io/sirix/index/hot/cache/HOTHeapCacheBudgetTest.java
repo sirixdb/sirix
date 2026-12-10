@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -49,6 +50,13 @@ final class HOTHeapCacheBudgetTest {
   private static final long OFF_HEAP_FRAGMENT_SHARE = HOT_BUDGET / 4;
 
   private static final long CEILING = 8L << 20;
+
+  /**
+   * The unit the compact-image pool grows its account in, as documented for
+   * {@code sirix.hotHeapCache.maxBytes} in {@code docs/PROJECTION_READ_PERFORMANCE.md} and by
+   * MEM-302: a ceiling below one of these can hold no pool block, so it can retain no compact image.
+   */
+  private static final long SLAB_UNIT = 256L * 1024L;
 
   private HeapCacheBudget allocation = new HeapCacheBudget(Runtime.getRuntime().maxMemory(), ignored -> null);
 
@@ -126,6 +134,46 @@ final class HOTHeapCacheBudgetTest {
     loaded.releaseGuard();
     assertTrue(image.isClosed(), "the final reader releases the uncached image");
     disabled.clear();
+  }
+
+  /**
+   * The pool's slab granularity is the pool's own business: every cache funded by the same ceiling
+   * that owns no pool block - resolved slots, verified payloads, heap-resident images - keeps the
+   * budget it had before the pool existed, whether or not the ceiling can fund a slab. Only a ceiling
+   * of zero, the documented way to switch retention off, disables the half. What the pool itself can
+   * carve out of a sub-slab share is pinned by {@code CompactImagePoolTest}, and that a compact
+   * decode it refuses is read through scratch and never retained by
+   * {@code CompactImageOwnershipTest}.
+   */
+  @Test
+  void aCeilingBelowOneSlabUnitStillFundsTheCachesThatOwnNoPoolBlock() {
+    withCeiling(Long.toString(SLAB_UNIT / 2), () -> {
+      try (BufferManagerImpl manager = manager()) {
+        assertEquals(SLAB_UNIT / 2, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
+            "the compact half's ceiling is the configured share, whatever the pool can carve out of it");
+        assertEquals(SLAB_UNIT / 2, manager.getHOTMiniPageCacheMaxWeightBytes(),
+            "resolved slots hold heap bytes and no pool block, so the slab unit must not shrink them");
+        assertEquals(SLAB_UNIT / 4, manager.getProjectionBlobCache().getMaxWeightBytes(),
+            "nor the verified payloads whose share comes out of the mini-page budget");
+        final PageReference key = new PageReference().setKey(11).setDatabaseId(1).setResourceId(3);
+        final Cache<PageReference, HOTLeafPage> fragments = manager.getHOTLeafFragmentCache();
+        fragments.put(key, sparseDeltaFragment(1));
+        assertNotNull(fragments.get(key), "a heap-resident image is retained as it was before the pool");
+        assertTrue(manager.getHeapHOTLeafFragmentCacheCurrentWeightBytes() > 0);
+      }
+    });
+    withCeiling(Long.toString(SLAB_UNIT), () -> {
+      try (BufferManagerImpl manager = manager()) {
+        assertEquals(SLAB_UNIT, manager.getHeapHOTLeafFragmentCacheMaxWeightBytes(),
+            "a ceiling of exactly one slab unit is passed through whole as well");
+        final PageReference key = new PageReference().setKey(12).setDatabaseId(1).setResourceId(3);
+        final Cache<PageReference, HOTLeafPage> fragments = manager.getHOTLeafFragmentCache();
+        fragments.put(key, sparseDeltaFragment(2));
+        assertNotNull(fragments.get(key), "and retains a heap-resident image as the smaller one does");
+        assertTrue(manager.getHeapHOTLeafFragmentCacheCurrentWeightBytes() > 0,
+            "and charges the retained image to the compact half");
+      }
+    });
   }
 
   /**
@@ -247,11 +295,11 @@ final class HOTHeapCacheBudgetTest {
    */
   private static HOTLeafPage sparseDeltaFragment(final int ordinal) {
     final int entries = 3;
-    final int[] offsets = new int[entries];
+    final char[] offsets = new char[entries];
     final byte[] packed = new byte[entries * 8];
     for (int entry = 0; entry < entries; entry++) {
       final int offset = entry * 8;
-      offsets[entry] = offset;
+      offsets[entry] = (char) offset;
       packed[offset] = 2; // suffix length, little endian
       packed[offset + 2] = (byte) ordinal;
       packed[offset + 3] = (byte) entry;

@@ -3,6 +3,11 @@ plugins {
 }
 
 dependencies {
+    implementation 'org.openjdk.jmh:jmh-core:1.37'
+    testImplementation testLibraries.junitJupiterApi
+    testRuntimeOnly testLibraries.junitJupiterEngine
+    testRuntimeOnly testLibraries.junitPlatformLauncher
+    testImplementation testLibraries.mockitoCore
     // JMH dependencies
     jmhImplementation project(':sirix-core')
     jmhImplementation project(':sirix-query')
@@ -17,6 +22,10 @@ dependencies {
 }
 
 description = 'JMH benchmarks for SirixDB performance testing'
+
+test {
+    useJUnitPlatform()
+}
 
 // The root build wires --enable-preview and the vector incubator module into compileJava /
 // compileTestJava only; the jmh source set has its own compile task, and the Vector-API
@@ -313,5 +322,14 @@ tasks.register('verifyHotSmallCorpus', JavaExec) {
     dependsOn 'jmhClasses'
     classpath = sourceSets.jmh.runtimeClasspath
     mainClass = 'io.sirix.benchmark.HotInMemoryReadBenchmarkSmoke'
+    jvmArgs = ['--enable-preview', '--add-modules=jdk.incubator.vector', '--enable-native-access=ALL-UNNAMED']
+}
+
+tasks.register('verifyNightlyReadBenchmarks', JavaExec) {
+    group = 'verification'
+    description = 'Run the read methods added to the nightly set once each on small fixtures, without timing.'
+    dependsOn 'jmhClasses'
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'io.sirix.benchmark.NightlyReadBenchmarksSmoke'
     jvmArgs = ['--enable-preview', '--add-modules=jdk.incubator.vector', '--enable-native-access=ALL-UNNAMED']
 }

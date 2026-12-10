@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks and backup consistency. Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter.
+Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, and the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
 
 ## Requirements
 
@@ -115,7 +115,7 @@ Committing, rollback, revert and recovery MUST leave every retained reachable hi
 - **Code:** [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java):`commit`; [UberPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/UberPage.java):`getRevisionNumber`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`
 - **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose`; [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java) **Planned:** RevisionOutcomeAllocationConformance: empty commits, known pre-point failure plus rollback/retry, known durable cleanup failure and unknown outcome resolved both present and absent; assert revision numbers and no duplicate retry.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Captain decision 17 November 2026 replaces the prior durable-failure exception design. Current success/exception paths do not consistently distinguish the three outcomes.
+- **Gap/note:** Maintainer decision 17 November 2026 replaces the prior durable-failure exception design. Current success/exception paths do not consistently distinguish the three outcomes.
 
 Bootstrap MUST be revision 0. A successful commit, including an empty commit, MUST append the next revision number N. A failure known to precede the commit point MUST mean nothing committed and MUST NOT consume a committed revision number; rollback/retry remains available. A known durable N follows TXN-307 and MUST NOT be retried as failed. An unknown outcome follows TXN-705: writes stop until reopen/recovery determines whether N exists completely or not at all.
 
@@ -163,7 +163,7 @@ A persistent commit MUST establish recovery responsibility before append and mak
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`markRollbackOnly`
 - **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose`; [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** KnownPrePointFailureConformance: pre-hook, serialization and known-not-durable publication failures, retained edits, rollback then retry, and an uncertainty control that must instead stop resource writes.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Existing pre-hook retry tests cover part of this contract. The broad commitInternal catch currently restores RUNNING even when the storage error occurred after durability or during an uncertain hardening operation.
+- **Gap/note:** Existing pre-hook retry tests cover part of this contract. The broad commitInternal catch no longer restores RUNNING for a known-durable cleanup failure (TXN-307 owns that case), but it still does so for an uncertain hardening operation, which TXN-705 must claim. A second gap is measured rather than inferred: after a storage failure between page serialization and the beacon write, the writer reports RUNNING and refuses a dirty close as required, but neither immediate reuse nor reuse after `rollback()` is safe — the next mutation fails inside the retired epoch's page cache instead of being refused. The clause that a rollback path be preserved rather than unsafe immediate reuse permitted is therefore unmet for that failure site.
 
 A failure known to precede the commit point MUST mean nothing committed and MUST throw its ordinary failure; the transaction MUST support rollback and retry. Recoverable pre-hook/serialization failures MUST retain modifications and a usable writer; dirty close remains refused. If a partially applied mutation requires rollback first, the API MUST preserve that rollback path rather than permit unsafe immediate reuse. A durability error whose outcome is uncertain MUST NOT be classified as this recoverable case; TXN-705 applies.
 
@@ -175,19 +175,19 @@ A failure known to precede the commit point MUST mean nothing committed and MUST
 - **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`serializeIndexDefinitions`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`initializeIndexController`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`invalidateIndexCataloguesAfter`
 - **Verified by:** [WriterCatalogueRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/WriterCatalogueRecoveryTest.java); [IndexCatalogueUnchangedCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/IndexCatalogueUnchangedCommitTest.java)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Current catalogue ordering is before the beacon write. Reconciliation with the decided durable-record point is part of TXN-304; earlier directory writes cannot be mistaken for the new commit point.
+- **Gap/note:** Current catalogue ordering is before the beacon write. Reconciliation with the decided durable-record point is part of TXN-304; earlier directory writes cannot be mistaken for the new commit point. Its contents are forced and, since TXN-616, its name in `indexes/` too, before the beacon ([DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java):`catalogueOfACommittedRevisionSurvivesACrash`).
 
 Changed index catalogue `{N}.xml` MUST be durable before N reaches the revision-record commit point, not merely before success is returned. Reading revision r MUST use the most recent catalogue at or below r; an explicitly empty catalogue MUST override older definitions. Recovery MUST invalidate catalogues beyond the resolved durable frontier.
 
 ### TXN-307 — Known durable commit survives cleanup failure
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`hardenCommit`
-- **Verified by:** [FaultInjectingWriterTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/fault/FaultInjectingWriterTest.java) **Planned:** PostDurableCleanupConformance: inject each intent-log clear, marker deletion, guard cleanup and rebind failure after proven record durability; assert normal result N, logged cause, immediate repair flag, closed writer, preserved N and repair on reopen; combine cleanup failures without masking success.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** This captain decision supersedes the earlier distinct post-durability exception. hardenCommit currently throws from log.clear/marker deletion; commitInternal restores RUNNING on storage failure and rethrows rebind failures. No complete repair-flag/clean-close success path exists. Current Java commit signatures return a writer, so the revision-N success receipt must be finalized before API freeze.
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`hardenAndPublish`, `awaitPendingAsyncCommit`, `assertNotTerminal`, `completeCommitAfterPostDurableCleanupFailure`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`hardenCommit`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`recordPostDurableCleanupFailure`
+- **Verified by:** [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java), including `postBeaconReportingFailurePreservesDurableSuccess` and `predecessorAcknowledgementFailureRejectsTheWaitingOperation`; [PostDurableStorageCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/PostDurableStorageCleanupTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`failedMarkerDeletionPreservesPublishedRevisionAndBlocksFalseCleanAdmission`, `pendingRootCleanupRetainsFirstFailure`; [FaultInjectingWriterTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/fault/FaultInjectingWriterTest.java) **Planned:** PostDurableCleanupConformance: inject each intent-log clear, marker deletion, guard cleanup and rebind failure after proven record durability; assert normal result N, logged cause, immediate repair flag, closed writer, preserved N and repair on reopen; combine cleanup failures without masking success.
+- **Evidence class:** code+test (source inspection and focused execution: 42 durability cases plus 147 abort-lifecycle cases; async ordering and sidecar controls passed in the preceding review round)
+- **Gap/note:** This maintainer decision supersedes the earlier distinct post-durability exception. Both commit orchestration paths preserve known durability across publication, sidecar publication, successor rebinding and retirement. A separate irreversible terminal condition rejects mutation, commit, rollback, revert and history maintenance, including after automatic rotation and predecessor waits. Storage cleanup failures run independent cleanup steps and retain the first cause by reference, without exception wrapping or suppressed-exception allocation. Post-beacon debug/error reporting is guarded; repair is attempted before error logging, and secondary diagnostic failures are best-effort. Known durable failures flag repair and attempt logging even when reporting itself fails. Async orchestration consumes recorded post-durable causes directly, including original checked marker errors, instead of rethrowing them through an unchecked-failure catch. A pipelined successor may already hold speculative edits when its predecessor fails cleanup: those edits remain uncommitted, dirty close is refused, and internal abort fences the worker and discards only that successor. `PostDurableCleanupFailureTest` maps lifecycle admission, all three rotation accounting paths, synchronous predecessor close/successor open, inline hardening after successor/submission failure, async publication/pending-root cleanup/retirement/catalogue acknowledgement/sidecar publication, and ordinary successful continuation. `postBeaconReportingFailurePreservesDurableSuccess` additionally injects runtime and out-of-memory failures in cleanup-error reporting, marker-deletion reporting and phase-two debug reporting in both commit modes; all 12 additional cases passed focused execution. Direct storage hardening now has ownership checks for captured heap records, durable cursor pages, cursor guards and intent-log entries, including an intent-log page-close error and combined spill/marker failures; cold reopen verifies revision N independently of node orchestration. Remaining planned fault injection includes failures originating inside private snapshot, read-page and guard cleanup. `AFTER_UBER_PAGE_REFERENCE_WRITE` remains TXN-705 uncertainty, not a post-durable injection. Current Java commit signatures return a writer; a revision-N success receipt and the durable-record protocol remain unfinished.
 
 After the commit point is known crossed, commit() MUST return revision N normally. Intent-log clear, marker deletion, rebind and other post-durable cleanup failures MUST NOT be reported as commit failures. They MUST be logged, the resource MUST immediately be flagged for repair to run immediately or on next open, and the affected writer MUST be closed cleanly. It MUST never return to RUNNING with dirty work. Cleanup MUST preserve the committed N and unresolved repair responsibility; it MUST NOT convert a known success into CommitOutcomeUnknownException. Safe worker ownership fences still apply during close.
 
@@ -197,8 +197,8 @@ After the commit point is known crossed, commit() MUST return revision N normall
 - **Status:** gap
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`assertNotRollbackOnly`
-- **Verified by:** No existing test mapped. **Planned:** AtomicCommitGuardConformance: attempt sync/async commits inside nested scopes, inject post-publication failure, assert rejection then successful rollback recovery.
-- **Evidence class:** code-only (implementation inspected)
+- **Verified by:** [AbstractNodeTrxImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractNodeTrxImplTest.java):`onlyARollbackLetsAWriterWorkAfterAFailedRemoval` for "A rollback-only writer MUST refuse mutation/commit until successful rollback reconstructs a safe lineage": after a removal that failed half-way a revert returns, a mutation and a commit are refused, and only the rollback lets the writer work again; [XmlImportFailureRollbackTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/XmlImportFailureRollbackTest.java):`anImportThatFailsPartWayCommitsNothing` carries the same sentence for an XML subtree import that fails part-way, where the commit and a further mutation are refused and the rollback leaves the writer able to insert and to import again; the single insert it makes before that import is what shows the failed import left no bulk mode behind, since an import switches that mode on itself. **Planned:** AtomicCommitGuardConformance: attempt sync/async commits inside nested scopes, inject post-publication failure, assert rejection then successful rollback recovery.
+- **Evidence class:** code+test for the rollback-only sentence; code-only (implementation inspected) for the atomic-scope sentence
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
 Commit inside an atomic publication scope MUST fail with `SirixUsageException`. A rollback-only writer MUST refuse mutation/commit until successful rollback reconstructs a safe lineage.
@@ -223,7 +223,7 @@ Count-based auto-commit MUST NOT split a compound node move or replacement into 
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`setCommitTimestamp`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`setCommitMessageAndTimestampIfRequired`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`
 - **Verified by:** [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java):`aTieAndABackwardsClockStepAreAdjustedToOneMicrosecondAfterThePredecessor`, `revertUsesTheLatestCommittedTimestamp` (JSON/XML, both persistent backends, warm and cold), `wallClockCommitsStrictlyIncreaseAndKeepMicrosecondPrecision`, `retryUsesItsTimestampAfterSyncOrAsyncPhaseOneFailure`, `retryAfterAutomaticAsyncPhaseOneFailureUsesExplicitTimestamp`; [CommitTimestampLateFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampLateFailureTest.java) (post-root final-flush failures, warm index, history and lookup before cold reopen, both persistent backends and synchronous/asynchronous phase one); [RevisionIndexIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexIntegrationTest.java); [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java) **Planned:** StrictCommitTimestampConformance: controlled repeating/regressing live clocks and max(previous+1us,clock) oracle; import equal/decreasing/increasing source sequences with conditional adjustment oracle; original metadata queryability, preserved order, first and unchanged timestamps, live commit after import, sync/async and JSON/XML reopen/recovery without wall-clock timing assertions.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Live commits now assign `max(supplied or wall clock, predecessor + 1 microsecond)` once per commit attempt in `RevisionRootPage.assignCommitTimestampMicros`, with the predecessor seeded from the last committed revision of the timeline rather than from the revision a reverting writer represents, and the microsecond unit of VER-201 makes that increment representable. The history-import adjustment and original-metadata path are still absent. Captain decisions 002 and 010 define the separate live-clock and historical-import assignments under the same strict-order invariant.
+- **Gap/note:** Live commits now assign `max(supplied or wall clock, predecessor + 1 microsecond)` once per commit attempt in `RevisionRootPage.assignCommitTimestampMicros`, with the predecessor seeded from the last committed revision of the timeline rather than from the revision a reverting writer represents, and the microsecond unit of VER-201 makes that increment representable. Historical-import evidence and remaining gaps are owned by [FMT-402](FMT-disk-format.md#fmt-402--history-preserving-export-and-import). Maintainer decisions 002 and 010 define the separate live-clock and historical-import assignments under the same strict-order invariant.
 
 A failed attempt before publication MUST NOT become a timestamp predecessor: a retry MUST recompute its effective timestamp from the retry input (or current wall clock) and the original committed predecessor. Repeated serialization within one attempt MUST preserve identical timestamp bytes. Before retrying logical revision R, the in-memory revision index MUST discard abandoned entries at or above R while retaining the original predecessor prefix. The retry MUST write its reassigned timestamp into a new root image even if the failed attempt completed the prior root reference. A successful retry MUST occupy exactly slot R: warm history and exact timestamp lookup MUST expose the retry timestamp without an abandoned timestamp or a revision number above the published head, including failure after the root write in the final phase-one flush on either persistent backend.
 
@@ -237,7 +237,7 @@ For each new live commit on a resource timeline, its commit timestamp MUST equal
 - **Code:** [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [NodeDelegate.java](../bundles/sirix-core/src/main/java/io/sirix/node/delegates/NodeDelegate.java):`getLastModifiedRevisionNumber`; [WriteLocksRegistry.java](../bundles/sirix-core/src/main/java/io/sirix/access/WriteLocksRegistry.java)
 - **Verified by:** No existing test mapped. **Planned:** ConditionalWritePreconditionConformance: for each target kind in the table below, a token taken before an interleaved foreign commit that does and does not touch the target, a concurrent reorder and a same-depth move that leave ancestor hashes unchanged, a deleted target, XML attribute and namespace insertion/removal on a non-root element followed by a stale conditional replacement, retained attribute/namespace value or name edits within an XML subtree, XML context-element membership changes at insertion points, unchanged first/last-child insertion points, before-first/after-last sibling inserts after disjoint opposite-end edits, empty-container inserts, opposite-side context-link changes, an anchor-container descendant update under ROLLING and NONE, a reused node key after revert, a token from before a truncate, resource replacement, database recreation and backup restore with coincident revision numbers, a token above the head, a pruned token revision, a document-root target, an empty foreign commit, and a rejected check followed by a successful retry; assert the rejection, the unchanged head and the committed result of the accepted write. Run each case with hashing enabled and disabled and assert the same verdicts. **Planned:** ConditionalWritePreconditionBudgetTest: record-read counters for a scalar target, a deep subtree and an insertion point (CONV-301).
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** No conditional check exists at this baseline; REST's node-hash comparison (REST-204) is the only optimistic guard, it is unavailable with the 1.0 default `HashType.NONE` (CONF-104), and the rationale below records why it is not sound even when hashing is on. The predicate depends on VER-206 stamping and on the incarnation id and last-revert metadata of FMT-209, all decided targets with recorded implementation mismatches.
+- **Gap/note:** No conditional check exists at this baseline; REST's node-hash comparison (REST-204) is the only optimistic guard, it is unavailable with the 1.0 default `HashType.NONE` (CONF-104), and the rationale below records why it is not sound even when hashing is on. The predicate depends on VER-206 stamping and on the [FMT-209 metadata](FMT-disk-format.md#fmt-209--conditional-write-resource-metadata); that requirement owns the metadata implementation evidence and remaining gaps.
 
 A write transaction MUST offer a conditional check that takes a token and a target and fails the write when the target changed since the token. The token MUST consist of the resource's incarnation id and a revision number `R` in the history identified by that id, on every resource; it MUST NOT carry a node hash, and a stored node hash MUST NOT decide any precondition, for the reason given in the rationale below. The check MUST be evaluated by the single admitted writer (TXN-102) against the head revision its pending revision is based on, after writer admission and before the mutation it guards; because one writer exists per resource, no concurrent commit can intervene between the check and the guarded mutation, so there is no time-of-check/time-of-use window. A failed check MUST leave the transaction, the resource, its metadata and its visible history unchanged, MUST NOT consume a revision number, and MUST report the resource's current incarnation id and head revision so the caller can re-read and retry. The conflict predicates in the table below are incorporated into this requirement. The following gates MUST precede them for every target kind: the check MUST fail when the token's incarnation id differs from the resource's current incarnation id (FMT-209), which is how truncate, resource replacement and backup restore invalidate tokens issued against the history they ended, subject to the 2^-64 reproduction bound of FMT-209, and it MUST fail when `R` is greater than the head revision of that history. It MUST also fail, for every target kind, when `R` is less than the resource's last-revert revision (FMT-209), because a revert republishes older records with their older stamps and restores the older node-key frontier, so node keys allocated afterwards may denote different nodes. The predicates MUST be identical on resources with and without node hashing; derived hash, descendant-count and child-count updates alone MUST NOT affect stamps (VER-206). The check MUST NOT require revision `R` itself to be readable: a pruned token revision (VER-303) MUST still be evaluable, failing only where the predicates say so. The check MUST be sound — it MUST NOT accept a write whose target changed since the token — and MAY be conservative where it cannot distinguish a change from a non-change, provided each conservative case is documented. Its work MUST be bounded by the target: at most the records of the target subtree in the head revision plus a constant, O(1) records for a record-sized target and for an insertion point, with no scan proportional to resource size, revision count or the distance between `R` and the head; that bound is an official work budget under CONV-301. An implementation MAY use any cheaper equivalent evidence that yields the identical verdict.
 
@@ -259,9 +259,9 @@ Successful rollback MUST discard uncommitted node changes, diff tuples, pending 
 - **Status:** designed
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`
-- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** RollbackMarkerConformance: failure at every reconstruction stage, closed rollback while a new writer owns the resource, marker and permit assertions.
+- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`closedRollbackCannotMarkAnotherWritersResourceForRecovery`, `failedRollbackRejectsMutationUntilReconstructionSucceeds` **Planned:** RollbackMarkerConformance: failure at every reconstruction stage, closed rollback while a new writer owns the resource, marker and permit assertions.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current rollback clears the marker before all reconstruction completes; complete failure/closed-writer fencing remains pending.
+- **Gap/note:** Rollback now retains recovery responsibility through reconstruction and rejects closed writers before recovery handling. See NodeTransactionAbortLifecycleTest; complete outcome classification remains part of TXN-705.
 
 Successful rollback MUST clear the recovery marker only after safe reconstruction. Failed rollback MUST preserve the first failure, keep the writer rollback-only and preserve recovery responsibility. Calling rollback on an already closed transaction MUST NOT touch a subsequent writer’s marker.
 
@@ -273,7 +273,7 @@ Successful rollback MUST clear the recovery marker only after safe reconstructio
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`revertTo`; [RevertHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/RevertHandler.kt):`handle`; [ToolHandlers.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ToolHandlers.java)
 - **Verified by:** [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [JsonIdentityHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonIdentityHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`optionalHeadAndMessageAndRevertToHeadAppendARevision`; [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`prunedTargetFailsWithoutAppendingOrReplacingTheTarget` **Planned:** RevertParityConformance: Java/REST/MCP, JSON/XML, current head/old head/pruned target, unchanged history after cold reopen.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Captain call 9 is decided. REST implements current-head append; inspect MCP guard as a known cross-interface implementation gap, not authorization for a no-op.
+- **Gap/note:** Maintainer call 9 is decided. REST implements current-head append; inspect MCP guard as a known cross-interface implementation gap, not authorization for a no-op.
 
 revertTo(r) MUST stage the content of retained revision r and require commit. That commit MUST append head+1, even when r is the current head; intermediate historical revisions MUST remain unchanged. Pruned targets MUST fail with `SirixRevisionPrunedException`, with no substitution. REST and MCP whole-resource revert MUST follow the same append rule. A commit that publishes a revert MUST record its own revision number as the resource's last-revert revision (FMT-209), because reverted records are republished with the stamps they carried in r and the restored revision root reinstates r's node-key frontier; both make a revert invisible to the per-record evidence TXN-311 otherwise relies on.
 
@@ -282,12 +282,98 @@ revertTo(r) MUST stage the content of retained revision r and require commit. Th
 - **Level:** MUST
 - **Status:** designed
 - **Since:** 1.0
-- **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`nodeTrxMap`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`beginNodeReadOnlyTrx`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`truncateTo`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`truncateTo`
-- **Verified by:** [ExplicitRollbackCrashSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ExplicitRollbackCrashSimulationTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java); [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java) **Planned:** TruncateReaderFenceConformance: open readers below/at/above target across handles, dispatcher views and independent page-read paths; blocked set named in immediate error, unchanged bytes/history/state, no wait; reader-admission race; close conflicting readers then successful truncate, JSON/XML and supported backends.
+- **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`nodeTrxMap`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`beginNodeReadOnlyTrx`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`truncateTo`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`truncateTo`; [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`removeAbove`
+- **Verified by:** [ExplicitRollbackCrashSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ExplicitRollbackCrashSimulationTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java); [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [JsonDiffSidecarIdentityTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarIdentityTest.java) **Planned:** TruncateReaderFenceConformance: open readers below/at/above target across handles, dispatcher views and independent page-read paths; blocked set named in immediate error, unchanged bytes/history/state, no wait; reader-admission race; close conflicting readers then successful truncate, JSON/XML and supported backends.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Captain chose fail-fast reader protection. The current truncate path checks backend support but does not enumerate/atomically fence all readers of removed revisions or report them. Existing crash tests are not proof of that admission contract. The incarnation-id generation is likewise unimplemented: the current path rewinds the uber-page counter and the next commit reissues a removed number, which is permitted (VER-101) only because the incarnation id, not the revision number, carries token identity across a truncate.
+- **Gap/note:** The maintainer chose fail-fast reader protection. The current truncate path checks backend support but does not enumerate/atomically fence all readers of removed revisions or report them. Existing crash tests are not proof of that admission contract. The incarnation-id generation is implemented: after validation and before the beacons are downgraded, truncate draws a new id and publishes it by a forced, atomic settings replace ([IncarnationIdConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/IncarnationIdConformanceTest.java), [IncarnationIdTruncateCrashOrderTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/IncarnationIdTruncateCrashOrderTest.java)). The next commit still reissues a removed revision number, which is permitted (VER-101) only because the incarnation id, not the revision number, carries token identity across a truncate. The settings replace that publishes the new id is durable on return on every platform through TXN-616 (`DurableFiles`), before the beacons are downgraded. Update-diff cache maintenance follows [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity). Crash recovery (TXN-604) needs no such removal: a sidecar is published only after its own revision has been acknowledged, so the recovery frontier never lies below a published sidecar's new revision.
 
-truncateTo(r) MUST generate and durably publish a new resource incarnation id (FMT-209) before removing any data, so that conditional-write tokens issued against a removed revision fail under TXN-311 even though later commits reissue its revision number, subject to the 2^-64 reproduction bound of FMT-209. Publishing the incarnation id before the removal is required rather than convenient: a crash between the two leaves the new incarnation id with the old data, which only rejects tokens that would otherwise have been accepted, whereas the opposite order could accept a token from a destroyed timeline. truncateTo(r) MUST validate that r is retained. If any open reader holds a revision that truncation would remove, it MUST fail immediately with an error identifying those readers and their revisions, without waiting for them and without changing transaction state, metadata, files or visible history. Reader admission and the eligibility check MUST be coordinated so a new reader cannot enter the removed range between validation and mutation. Readers at or below r MUST NOT be rejected solely for being open. When eligible, truncate MUST durably publish the retained frontier before removing later data/directory records; a crash MUST leave the old head or r, never a partly readable history. Unsupported backends MUST reject before mutation.
+truncateTo(r) MUST generate and durably publish a new resource incarnation id (FMT-209) before removing any data, so that conditional-write tokens issued against a removed revision fail under TXN-311 even though later commits reissue its revision number, subject to the 2^-64 reproduction bound of FMT-209. Publishing the incarnation id before the removal is required rather than convenient: a crash between the two leaves the new incarnation id with the old data, which only rejects tokens that would otherwise have been accepted, whereas the opposite order could accept a token from a destroyed timeline. truncateTo(r) MUST validate that r is retained. If any open reader holds a revision that truncation would remove, it MUST fail immediately with an error identifying those readers and their revisions, without waiting for them and without changing transaction state, metadata, files or visible history. Reader admission and the eligibility check MUST be coordinated so a new reader cannot enter the removed range between validation and mutation. Readers at or below r MUST NOT be rejected solely for being open. When eligible, truncate MUST durably publish the retained frontier before removing later data/directory records; a crash MUST leave the old head or r, never a partly readable history. Unsupported backends MUST reject before mutation. truncateTo(r) MUST apply the update-diff cache lifecycle specified by [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity).
+
+### TXN-405 — Atomic resource replacement
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`createResource`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`removeResource`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`listResources`; [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt):`createAndWriteResource`
+- **Verified by:** [ResourceReplacementForkedJvmTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceReplacementForkedJvmTest.java) (small-common-pool progress); [ResourceReplacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceReplacementTest.java); [JSON ReplaceResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/ReplaceResourceTest.java); [XML ReplaceResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/ReplaceResourceTest.java); [CreateOrReplacePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CreateOrReplacePreconditionTest.kt) **Planned:** ResourceReplacementAtomicityConformance: injected failure before, during and after the staged write and between the publish steps, plus a simulated crash at each of them, each followed by cold reopen asserting the old resource's revisions, content, configuration, indexes and derived state are complete and that no staged resource is listed, openable or counted; a replacement refused while a reader or writer session holds the target, naming the holders and changing nothing; concurrent replacements of one name, which serialise on the target so that the database ends with one complete resource and no leftover, whichever of them published last; a published replacement whose history starts at revision 1 with a new incarnation id, after which a token from the replaced resource fails under TXN-311; the replaced resource's buffer-manager, revision-index, projection and superblock state not being served to the new incarnation; and a reopen that removes leftovers of an interrupted publish without touching either resource.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** The staged name, the publish decision record, the two renames and the reopen cleanup are implemented in `LocalDatabase` behind `Database.beginResourceReplacement`, which the query replace functions and REST PUT both call; the interrupted publishes are specified against on-disk state built between two database instances rather than against a real crash, because this repository runs no crash harness in CI. Its classification in the stable-API manifest is still to be added. A resource's logical name is derived from its directory rather than a serialized name field; path-bound encryption handlers follow the ownership rule below. The incarnation-id clause is met by construction now that FMT-209 is implemented (#1507): the staged resource is a newly created resource, so its settings carry a fresh `incarnationId` and `resourceUuid` written durably before the replaced resource is touched. Token invalidation across the replacement is still unimplemented, for the same reason as in REST-210: no engine issues or checks the conditional-write token (TXN-311, REST-204). An IN_MEMORY resource is refused: its committed state lives in the process keyed by its path and does not move with the directory (TXN-615).
+
+Replacing a resource MUST publish a complete new history or change nothing observable. The new
+content MUST be written under an internal staged name in the same database, and MUST become the
+target name through one atomic publish step; a crash, failure or abort at any point MUST leave
+either the replaced resource or the published replacement complete and readable, never a name
+holding partial content, no content, or revisions of both histories. The replacement MUST be
+refused before anything is written while any other session holds the target resource, with an
+error naming that resource and without changing state, which is the same fail-fast protection
+TXN-404 gives truncate. A staged resource MUST NOT be listed as a resource of its database, MUST
+NOT be openable as a user session, and MUST NOT be left behind. Every rename and removal the
+publish performs MUST be durable before the step that follows it (TXN-616), so the state a crash
+leaves is always one of the states below.
+
+Concurrent replacement MUST make progress even when its callers occupy every worker of the
+ForkJoin common pool (including parallelism 1 and 2). A synchronously resolved revision cache
+MUST NOT require work scheduled on that pool while the caller holds resource or mutation locks.
+
+Internal staged and superseded names MUST have bounded length independent of the target name:
+`$replace-<sha256-target>-<random>` and `$replaced-<sha256-target>-<random>`, respectively,
+using the 64 lowercase hexadecimal digits of SHA-256 over the exact UTF-8 target and 16 random
+hexadecimal digits. Appending `$derived` MUST also fit within the supported component limit.
+Every resource name accepted for creation MUST remain replaceable. The exact target MUST come
+from a durable record inside the staged or superseded source, never by decoding its directory
+name; the digest MUST agree with the recorded name. Before moving the old target aside, its
+record MUST be installed atomically and durably too. A record left in an unmoved target is
+cleanup only and does not decide a replacement. There is one naming format, with no pre-1.0
+compatibility reader.
+
+An interrupted publish MUST be resolved when the database is next opened, from what is on disk
+alone. Exactly these states are legal, and each MUST yield one complete resource under the target
+name with no staged resource, no superseded resource and no publish record left:
+
+| On disk | Resolution |
+|---|---|
+| a staged resource, no publish record | the publish was never decided: discard the staged resource, keep the target |
+| a staged resource with a publish record, target present | complete the publish: the target becomes the staged content |
+| a staged resource with a publish record, target absent, superseded resource with its target record present | complete the publish and remove the superseded resource |
+| no staged resource, target present, superseded resource with its target record present | the publish got through: remove the superseded resource |
+| no staged resource, target absent, superseded resource with its target record present | nothing was published: restore the superseded resource under the target name |
+| a publish or superseded-target record inside the target | preserve the complete target and remove the record |
+
+A publish decision MUST appear atomically as a complete record; an interrupted temporary record
+MUST be treated as no decision. Each complete replacement record MUST be a UTF-8 JSON object
+with `target` (the exact target string) and `companion` (that source's companion resource UUID
+string, or JSON null for explicit absence). The companion identity is
+captured before either member moves and MUST NOT be re-inferred from an absent directory during
+replay. A new live publication captures current ownership after quiescence, replacing any completed
+publication's leftover target record before installing the staged publish decision; replay retains
+its existing snapshot. Recovery MUST reattach displaced companions by that recorded UUID before publishing or
+restoring a source, including when old and new configurations differ in companion presence. A
+recorded companion required for publication or restoration that cannot be located MUST fail
+recovery rather than be rebuilt or attributed to another source. Superseded history being discarded
+may already have lost its companion through completed cleanup; it MUST NOT be restored for deletion. Record removal follows complete source/companion relocation. A partially moved
+pair is the same table state as its source's location, with the companion at either rename endpoint;
+its recorded identity determines the owner, including during rollback and restoration. Every recovery directory scan MUST succeed
+before a database handle is admitted. Notification callbacks MUST quiesce before publication or
+discard acquires the database monitor, so supported callback metadata reads can finish.
+
+Staging MUST use persistent storage. Resource-owned encryption key resolution MUST follow a
+resource and its derived companion through publication and recovery. Only keys owned by the same
+resource family in the same database may be rebound; explicit external key paths MUST be preserved.
+Decision records MUST preserve the exact target name and agree with the digest in each internal source name before any relocation. Resource listings and name/id lookups
+MUST observe a complete publication. A live relocation failure MUST restore the old resource before
+admitting more operations; if restoration fails, the database MUST refuse further access until reopen.
+
+A reader MUST NOT be able to observe an unresolved state: resolution happens before the database
+serves a resource. The published
+replacement MUST draw and durably publish a new incarnation id (FMT-209) before any part of the
+replaced resource is removed, so tokens from the replaced history fail under TXN-311 even when the
+new history reissues their revision numbers, subject to the 2^-64 reproduction bound. The replaced
+resource's files, and the derived resource paired with it, MUST be removed only after the publish,
+and every cached state keyed by the replaced resource's path or id — page buffers, revision index,
+superblock validation, derived and projection state — MUST be discarded so no part of the old
+incarnation is served to the new one. A reader MUST NOT observe a resource paired with the other
+incarnation's derived state. Replacement MUST NOT be represented as a transaction spanning the two
+resources: it publishes one new resource and retires one old one, in that order.
 
 ### TXN-501 — Dirty transaction close
 
@@ -307,33 +393,45 @@ Public NodeTrx.close with uncommitted modifications MUST throw `SirixUsageExcept
 - **Status:** designed
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`close`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`awaitPendingAsyncCommit`
-- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** AsyncCloseOutcomeConformance: known pre-point failure, durable cleanup failure, uncertain force, dirty successor and repeated close; verify result classification, repair flag, no fsync retry and safe ownership.
+- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`terminalHardeningFailureAbortsDirtySuccessorAfterTheWorkerFence`, `inlineDoubleFailureReleasesSlotAndRetainsPrimary` **Planned:** AsyncCloseOutcomeConformance: known pre-point failure, durable cleanup failure, uncertain force, dirty successor and repeated close; verify result classification, repair flag, no fsync retry and safe ownership.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current close can log away async failure and delete the marker; the three-way outcome/repair contract is not implemented.
+- **Gap/note:** Close fences async workers, preserves the first failure and retains recovery responsibility. Known durable cleanup failures follow TXN-307, including its dirty-successor limitation; the unknown-outcome contract in TXN-705 remains unimplemented.
 
 Close MUST fence in-flight hardening before freeing its owners and MUST preserve its outcome classification. A known durable N with cleanup failure follows TXN-307: log, flag repair and close cleanly without reporting a commit failure. An unknown outcome MUST remain CommitOutcomeUnknownException with resource writes stopped and recovery responsibility intact; close MUST NOT retry fsync or reinterpret it as a known failure/success. Independent teardown is attempted with safe ownership. Listener shutdown follows TXN-803.
 
 ### TXN-503 — Independent cleanup
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`close`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`close`
-- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java); [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java) **Planned:** TeardownConformance: inject failures in reader, log, backend, pool and session children; verify each cleanup is attempted without freeing live-worker state.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Page-writer cleanup has coverage; resource-session close can still stop at an earlier failing child on this baseline.
+- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java); [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java); [BufferManagerTeardownTest.java](../bundles/sirix-core/src/test/java/io/sirix/cache/BufferManagerTeardownTest.java) **Planned:** TeardownConformance: inject failures in reader, log, backend, pool and session children; verify each cleanup is attempted without freeing live-worker state.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Resource-session and buffer-manager cleanup now accumulate independent failures. See AbstractResourceSessionWriteFailureCleanupTest and BufferManagerTeardownTest; dependency ownership must still be retained when a child cannot terminate.
 
 Transaction/session teardown MUST attempt each independent owner even when another cleanup fails, preserve the first failure with later failures suppressed, and be idempotent after success. A retry after failed teardown MUST complete only the remaining safe work.
+
+Concurrent traversal close, reset and exhaustion MUST report a terminated worker's unreported
+failure, even when a subsequent close succeeds. Reset MUST NOT reuse a producer after failed
+cleanup. An interrupted consumer MUST retain interruption as the primary error, suppress worker
+cleanup failures and restore its interrupt status after termination. Repeated close after a
+reported failure MUST NOT report that same worker failure again.
+Requested cancellation MAY discard the traversal interruption used to stop a nested producer,
+but MUST retain its suppressed failures and all independent cleanup failures, including cleanup
+that itself reports interruption. Unrequested worker interruption MUST still fail traversal.
+Regression mapping: `ConcurrentAxisLifecycleTest.txn503CancellationPreservesFirstCloseFailure`
+and `setExhaustionFencesUnusedProducerAndReleasesOwnedReader` cover JSON/XML cancellation,
+reset, interrupted consumption and set exhaustion with first-close-only reader failure.
 
 ### TXN-504 — Worker ownership fence
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`close`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`awaitPendingAsyncFlush`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`close`
-- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** WorkerOwnershipConformance: stalled worker, interrupted wait, failed cleanup and retry; assert no successor admission or use-after-free before exit.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current node close releases writer ownership before checking scheduler termination and ignores its timeout result.
+- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`stalledFlushRetainsNodeOwnershipUntilWorkerExitAndRetry`, `lateConcurrentCloseRetainsOwnerUntilPermitRelease` **Planned:** WorkerOwnershipConformance: stalled worker, interrupted wait, failed cleanup and retry; assert no successor admission or use-after-free before exit.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Node close now fences scheduler/storage work before exactly-once admission release, retaining unfinished owners for retry. See NodeTransactionAbortLifecycleTest; this does not establish the future outcome API in TXN-705.
 
 A writer MUST NOT release its write permit or free worker-accessible memory until its mutation/flush/hardening workers have terminated. If termination is not established, ownership MUST remain fenced for retry. A listener dispatcher MUST NOT own a mutable writer or block this fence.
 
@@ -343,21 +441,21 @@ A writer MUST NOT release its write permit or free worker-accessible memory unti
 - **Status:** designed
 - **Since:** 1.0
 - **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`close`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`
-- **Verified by:** [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java); [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java) **Planned:** SessionAbortConformance: JSON/XML known-uncommitted dirty work, known durable cleanup failure, uncertain async durability and rollback failure; assert each preserved outcome and no repeated fsync on close/reopen.
+- **Verified by:** [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java); [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`terminalHardeningFailureAbortsDirtySuccessorAfterTheWorkerFence` **Planned:** SessionAbortConformance: JSON/XML known-uncommitted dirty work, known durable cleanup failure, uncertain async durability and rollback failure; assert each preserved outcome and no repeated fsync on close/reopen.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current session close attempts rollback of dirty JSON/XML writers; failure-resistant abort and recovery fences are not complete. The sample’s older claim that no session rollback exists does not describe this baseline.
+- **Gap/note:** Session close uses internal abort for dirty JSON/XML writers, fences workers and retains unfinished dependencies for retry. See NodeTransactionAbortLifecycleTest. The future three-way durability outcome contract remains incomplete.
 
 Session close MUST safely discard known uncommitted dirty work without committing it, using rollback or an internal abort path. It MUST preserve known committed N under TXN-307 and MUST NOT roll back, retry fsync or claim absence for an unknown candidate under TXN-705. Uncommitted tails, unknown outcomes and incomplete repair MUST retain recovery responsibility; worker fences MUST precede owner release.
 
 ### TXN-601 — Marker identity
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`getCommitFile`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`commitWritePages`
-- **Verified by:** [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java) **Planned:** MarkerIdentityConformance: empty/nonempty regular file, directory, creation failure and deletion failure.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Location exists; strict non-regular-path checks and persistent failure handling remain lifecycle work.
+- **Verified by:** [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`failedMarkerCreationSurvivesSessionClose` **Planned:** MarkerIdentityConformance: empty/nonempty regular file, directory, creation failure and deletion failure.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Recovery admission now rejects a non-regular marker path and preserves failed marker obligations. See NodeTransactionAbortLifecycleTest; marker-loss requirements and remaining verification gaps are owned by TXN-602.
 
 The persistent recovery marker MUST be the regular file `<resource>/log/.commit`; its contents are irrelevant. A non-regular entry at that path MUST fail recovery admission explicitly. Ordinary database `.lock` process ownership is a different mechanism.
 
@@ -367,21 +465,21 @@ The persistent recovery marker MUST be the regular file `<resource>/log/.commit`
 - **Status:** designed
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`commitWritePages`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`awaitPendingAsyncFlush`
-- **Verified by:** [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java); [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`tornWriteWithoutMarker_lastCommittedRevisionStillReadable` **Planned:** MarkerLossCrashConformance: first append before marker persistence, lost directory entry, stale-forward SECONDARY then second crash.
+- **Verified by:** [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java); [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`tornWriteWithoutMarker_lastCommittedRevisionStillReadable`; [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java):`lostRecoveryMarkerLeavesCommittedStateAndWriterAdmissionIntact` **Planned:** MarkerLossCrashConformance: stale-forward SECONDARY then second crash.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current marker creation has no explicit parent-directory force and the crash recorder assumes marker presence. Selecting the marker-directory durability mechanism is deferred implementation work; correct recovery under the stated failures remains required.
+- **Gap/note:** Maintainer decision of 26 November 2026 (TXN-616, D1): the marker's directory entry is not forced, because a barrier would add one directory force to every persistent commit. Recovery under marker loss is therefore required here. [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java):`lostRecoveryMarkerLeavesCommittedStateAndWriterAdmissionIntact` crashes at the catalogue barrier of an uncommitted revision with the marker lost, the appended pages and the stale catalogue kept, on both persistent backends. `PowerLossRecorder` still assumes marker presence, and the stale-forward SECONDARY second crash remains planned.
 
-Persistent writers MUST establish recovery responsibility before appending uncommitted pages, including asynchronous prewrites. Failure to establish the signal MUST NOT be silently treated as a clean write. The crash oracle MUST model marker-directory-entry loss independently of page durability.
+Persistent writers MUST establish recovery responsibility before appending uncommitted pages, including asynchronous prewrites. Failure to establish the signal MUST NOT be silently treated as a clean write. The marker's directory entry need not be durable (TXN-616): a crash that loses it MUST still leave every committed revision readable and a writer admissible, because the writer derives its frontier from validated committed metadata (TXN-610) and a catalogue named for an uncommitted revision is rewritten before that number commits (TXN-306). The crash oracle MUST model marker-directory-entry loss independently of page durability.
 
 ### TXN-603 — Marker removal
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`hardenCommit`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`close`
-- **Verified by:** [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java) **Planned:** MarkerLifecycleConformance: enumerate success and every failure exit, then reopen and recover.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current close deletes the marker; intended failure-preserving rule is not implemented throughout.
+- **Verified by:** [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`failedMarkerDeletionPreservesPublishedRevisionAndBlocksFalseCleanAdmission` **Planned:** MarkerLifecycleConformance: enumerate success and every failure exit, then reopen and recover.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Close now preserves unresolved markers; rollback removes them only after successful reconstruction. NodeTransactionAbortLifecycleTest covers failed marker deletion, rollback reconstruction and recovery admission.
 
 A persistent marker MUST be removed only after successful commit cleanup or successful rollback. Close, commit failure, failed rollback and teardown failure MUST NOT remove unresolved recovery responsibility. A successful recovery admission may leave the marker until the following successful commit/rollback.
 
@@ -391,9 +489,9 @@ A persistent marker MUST be removed only after successful commit cleanup or succ
 - **Status:** designed
 - **Since:** 1.0
 - **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`truncateTo`
-- **Verified by:** [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java); [CrashRecoveryOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryOrderingTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) **Planned:** RecoveryOutcomeConformance: complete durable N with stale beacon/session, staged incomplete record, unknown N both present and absent, sibling cache preservation, repeat recovery and crash during recovery; verify reported outcome before writer admission.
+- **Verified by:** [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java); [CrashRecoveryOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryOrderingTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`postBeaconCleanupFailureRecoversPublishedRevision` **Planned:** RecoveryOutcomeConformance: complete durable N with stale beacon/session, staged incomplete record, unknown N both present and absent, sibling cache preservation, repeat recovery and crash during recovery; verify reported outcome before writer admission.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current recovery supplies the in-memory lastCommittedRev and uses beacon-based truncation. Record-point authority and an outcome-reporting API are missing; the physical durable-record evidence protocol remains engineering work, not permission to discard a known commit.
+- **Gap/note:** Recovery now reads the verified durable uber beacon before truncation and resource-local cache/catalogue invalidation. Record-point authority and an outcome-reporting API are still missing under TXN-302/705; the physical durable-record evidence protocol remains engineering work.
 
 Recovery MUST determine the complete committed frontier from durable revision records and validated referenced data under TXN-302, reconcile beacons, and resolve an unknown candidate N as wholly present or absent. It MUST preserve every known committed N even if a beacon or session head is stale, and MUST NOT promote a merely staged record with incomplete durability evidence. It MUST truncate only uncommitted tails, invalidate later index catalogues, clear only this resource’s stale cache entries and publish the resolved frontier before admitting a new writer. The API MUST report whether the unknown candidate N committed after recovery.
 
@@ -415,35 +513,35 @@ The explicitly constructed in-process successor based on a pending uber page MUS
 - **Status:** designed
 - **Since:** 1.0
 - **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`createPageTransaction`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists`
-- **Verified by:** [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java) **Planned:** RecoveryFailureConformance: backend open, root discovery, truncate, catalogue/cache and marker failures; fresh reopen revalidates durable evidence, preserves error/stage and never repeats a failed force to infer success.
+- **Verified by:** [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`recoveryFailureRejectsAdmissionAndCanBeRetried`, `recoveryBackendOpenFailureNamesMarkerAndReleasesAdmission` **Planned:** RecoveryFailureConformance: backend open, root discovery, truncate, catalogue/cache and marker failures; fresh reopen revalidates durable evidence, preserves error/stage and never repeats a failed force to infer success.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current createPageTransaction does not cover every temporary-writer failure exit. Existing writer-binding cleanup tests do not establish full recovery-stage cleanup.
+- **Gap/note:** Recovery admission now closes temporary backend ownership on failure and retains recovery responsibility. NodeTransactionAbortLifecycleTest covers marker/open/truncate failure and retry; the future unknown-outcome API remains incomplete.
 
 Failure at any recovery stage MUST refuse writer admission, identify the marker path and stage, close temporary backend ownership, release the admission permit only when no worker still owns it, and preserve recovery responsibility. A later eligible reopen MUST resume recovery idempotently from fresh durable evidence. This MUST NOT retry a failed fsync/force in the poisoned resource instance or bypass TXN-705; ordinary writer admission remains stopped while durability is unknown.
 
 ### TXN-607 — In-memory resources never write markers
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`commitWritePages`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists`; [RAMStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/ram/RAMStorage.java)
-- **Verified by:** [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java) **Planned:** InMemoryMarkerConformance: inject commit/rollback/close failures and reopen admission; assert no marker creation and no recovery wedge.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Captain call 2: never write the marker. Current commitWritePages creates it unconditionally and session recovery skips unsupported truncate; neither is the target contract.
+- **Verified by:** [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`inMemoryCommitFailureNeverCreatesRecoveryMarkersOrBlocksTheNextWriter`, `inMemoryRecoveryRequestNeverCreatesAMarkerOrPoisonsAdmission` **Planned:** InMemoryMarkerConformance: inject commit/rollback/close failures and reopen admission; assert no marker creation and no recovery wedge.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Commit, recovery and failure teardown now exclude non-durable storage from marker/guard creation. NodeTransactionAbortLifecycleTest covers failed in-memory commits and fresh writer admission; durable backends still reject unsupported recovery.
 
 IN_MEMORY resources MUST NOT create the filesystem commit marker on commit, preflush, rollback, abort or teardown failure. No persistent-recovery obligation may make an in-memory resource permanently unwritable. This exemption MUST NOT permit a persistent backend to skip required recovery.
 
 ### TXN-608 — Marker creation failure obligation
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`createPageTransaction`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`resourceUuid`
-- **Verified by:** No existing test mapped. **Planned:** RecoveryIdentityConformance: marker creation failure, session close/reopen, same-path resource recreation and persisted identity mismatch.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** No process-local recovery-obligation registry is present on this baseline. The obligation is not itself durable across process exit.
+- **Verified by:** [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`failedMarkerCreationSurvivesSessionClose`, `removedResourceCannotPoisonRecreatedResourceAtTheSamePath`; [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`restoredBackupDoesNotInheritDeletedRecovery`
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** AbstractResourceSession now retains a process-local recovery obligation keyed by marker path and persisted resource identity. NodeTransactionAbortLifecycleTest covers failed marker creation/retry; DatabaseNotificationLifecycleTest covers deletion retirement. The obligation is not itself durable across process exit.
 
-For a persistent resource, failed marker creation MUST retain a process-local recovery obligation tied to the resource’s persisted identity and path. The next admission MUST re-establish the marker and recover. Deleting/recreating the resource MUST NOT transfer the old obligation to its new identity.
+For a persistent resource, failed marker creation MUST retain a process-local recovery obligation tied to the resource’s persisted identity and path. The next admission MUST re-establish the marker and recover. Deleting/recreating the resource MUST NOT transfer the old obligation to its new identity. Successful removal through `Database.removeResource` MUST release its process-local obligation: restoring a clean backup at the same path, even with the same persisted identity, MUST admit a writer without recreating the deleted resource's recovery marker and MUST preserve the backed-up committed values.
 
 ### TXN-609 — Read admission does not perform tail recovery
 
@@ -496,14 +594,15 @@ A derived resource MUST recover its own durable state and source-revision mappin
 ### TXN-613 — Backups include derived resources
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`backupDatabase`; [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`restoreDatabase`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`listResources`
-- **Verified by:** [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java) **Planned:** DerivedBackupConformance: source/derived revisions advancing during copy, backup start barrier, copy hidden resources at pinned heads, restore elsewhere and compare history/mappings/queries before and after catch-up; interrupted copy rejects partial target.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current backup iterates listResources(), which hides $derived, and reads each current head only when its per-resource writer lock is acquired. It lacks the decided common start resource/revision pin set.
+- **Code:** [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`backupDatabase`, `quiesceDerivedResource`, `copyDerivedResource`, `restoreDatabase`, `verifyDerivedResource`; [DerivedIndexMaintainer.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/DerivedIndexMaintainer.java):`tryLockHistory`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`listResources`
+- **Verified by:** [BackupDerivedResourceTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupDerivedResourceTest.java):`backupCopiesAndRestoreVerifiesTheDerivedResource`, `restoreRefusesATruncatedDerivedResource`, `restoreRefusesDerivedStoresWithZeroedBeacons`, `backupRefusesWhileDerivedMaintenanceCannotQuiesce`, `backupReservesIdsForRebuiltDerivedResources`, `backupRefusesAPendingDerivedRewind`, `restoreRefusesDerivedMappingsBeyondTheSourceHead`, `restoreRefusesDamagedDerivedRestartMetadata`, `restoreRefusesIncompleteDerivedStructure`, `backupRetriesACleanedTargetAfterHistoryReissue`, `interruptedBackupPreservesInterruptionAndCanBeRetried`, `interruptedCopyReleasesOwnershipEvenWhenTargetCleanupFails`, `completedCopyPreservesInterruption`; [BackupRestoreTemporalAggregateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/BackupRestoreTemporalAggregateTest.java):`aRestoredBackupStillServesTheTemporalAggregateIndex`; [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java) **Planned:** DerivedBackupConformance: source/derived revisions advancing during copy, backup start barrier, copy hidden resources at pinned heads, restore elsewhere and compare history/mappings/queries before and after catch-up.
+- **CI regressions:** [BackupPressureHandlerTest.java](../bundles/sirix-core/src/test/java/io/sirix/cache/BackupPressureHandlerTest.java) checks pressure eviction after backup, restore and failed restore, and while verification caches are open. CLI `BackupTest.reportsEveryDerivedResource` checks the reported derived resources in quiet and verbose modes. [StorageEngineReaderContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/StorageEngineReaderContractTest.java) checks JSON/XML reader bounds and reclamation after close. [ToolReaderOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ToolReaderOwnershipTest.java) checks actual file-handle ownership on Linux after acquisition, handler-factory and revision-validation failures. `DerivedRevisionMappingTest.backupValidationBoundsEveryMappingIncludingThoseBeyondTheFrontier` checks empty views and mapping/source-head boundaries. `DerivedRevisionMappingTest.backupValidationRefusesAFrontierWithoutItsDurableMapping` checks an orphaned restart frontier; `ResourceConfigurationTest.toolResourceReadDoesNotSeedDatabaseMetadataForAReplacementCopy` checks replacement metadata with unchanged file attributes.
+- **Evidence class:** code+test (source inspection); the pinned start snapshot this clause references remains unimplemented
+- **Gap/note:** Implemented: each backed-up resource's hidden `$derived` sibling is copied with it, under the maintainer's history lock rather than its (permanently held) writer semaphore, and a store whose maintenance does not quiesce within the writer-lock timeout is refused instead of copied mid-build. Restore verifies the derived resources first — a visible resource's open installs the maintainer, which rebuilds a derived store it cannot read — and reports them in `BackupSummary.derivedResources()`. Still missing: the decided common start resource/revision pin set of TXN-614; the backup reads each resource's current head when it acquires that resource's lock, so two resources can be copied at heads minted at different times. The source head is held by its writer lock while both halves are copied; backup refuses a pending derived rewind and validates the durable derived frontier and mappings against that head. Restore repeats these checks through a non-rebuilding tool open before any source session opens.
 
-For resources included under TXN-615 clause 10, backup MUST copy hidden `$derived` resources as well as visible resources from the pinned start snapshot in TXN-614, including settings, catalogues, revision files and source-revision mapping through each pinned head. It MUST omit transient lock/log/temp files. The copied derived source-frontier mapping MUST NOT refer beyond the pinned copied source head. Restore MUST preserve the copied derived state and permit normal catch-up; silently omitting derived resources or copying a later head is not conforming.
+For resources included under TXN-615 clause 10, backup MUST copy hidden `$derived` resources as well as visible resources from the pinned start snapshot in TXN-614, including settings, catalogues, revision files and source-revision mapping through each pinned head. It MUST omit transient lock/log/temp files. The copied derived source-frontier mapping MUST NOT refer beyond the pinned copied source head. The target database's next resource ID MUST exceed every copied resource ID, including hidden siblings created or rebuilt after database metadata was copied. Backup MUST refuse a pending derived rewind under the source writer lock and derived history lock. A refused or interrupted backup MUST release its acquired source and derived locks so maintenance and a later backup can proceed. Interruption while awaiting derived quiescence MUST remain deferred through writer, session, database and partial-target cleanup, even when cleanup fails, and MUST be restored once at the outer backup boundary. The backup MUST release its database handle so closing the remaining application handles releases database ownership. Restore MUST validate derived directory structure and durable frontier/mapping metadata through a non-rebuilding open before opening any source session, and MUST reject mappings beyond the copied source head. Verification MUST require a committed beacon for an existing nonempty store; readable revision-0 records and pages MUST NOT make a bootstrap probe acceptable when the committed beacon slots are missing. A verification open MUST read only the current on-disk bytes at the copied path, with private revision metadata and page caches, and MUST leave no path- or database-identity-keyed verification state behind on success or failure. Reusing a cleaned target for a later copy MUST NOT reuse an earlier copy's revision offsets, hashes, revision index or superblock-validation result. Temporary verification caches MUST remain isolated from live caches and MUST NOT replace the process-wide allocator-pressure handler during construction, use or close, including verification failure. Restore MUST preserve the copied derived state and permit normal catch-up; silently omitting derived resources or copying a later head is not conforming.
 
 ### TXN-614 — Backup start snapshot and fail-fast resource drop
 
@@ -527,13 +626,15 @@ At backup start, subject to TXN-615 clause 10, backup MUST pin the set of resour
 - **CI regressions:** `DatabasesInMemoryLifetimeTest.repeatedCloseFinishesOnlyTheEndedInstancesCleanup` checks direct/facade retries and newer-instance isolation; `RAMStorageContractTest` checks retained-provider discard, unknown-key boundaries and a budget of 8 KiB allocated per small revision across staging/publication; `InMemoryResourcesTest` checks unknown and tombstone classification; CLI `BackupTest` checks omitted-resource output in quiet and verbose modes.
 - **Review regressions:** TXN-615 clauses 3 and 5 cover filesystem-valid resource names up to 220 characters, on close and removal, in `LocalDatabaseInMemoryLifetimeTest.longResourceNamesAreRetiredAndReusable`; clause 7 covers a successful rename followed by failed deletion in `DatabasesInMemoryLifetimeTest.failedTombstoneDeletionStillEndsTheInstance`; clause 10 covers incomplete tombstones in backup and restore in `BackupManagerInMemoryResourcesTest.incompleteTombstonesDoNotBlockBackupOrRestore`. The existing RAM storage contract and committed-revision tests cover caller ownership across scratch reuse.
 - **Evidence class:** code+test (source inspection). AC10 and AC13 run forked JVMs; AC12 needs POSIX permissions and a non-root user and is skipped elsewhere, which is not evidence (CONV-102).
-- **Gap/note:** Captain decisions of 20 November 2026: lifetime; ownership option 1 of the IN_MEMORY design comparison; backups exclude IN_MEMORY resources (call B, option 1).
+- **Gap/note:** Maintainer decisions of 20 November 2026: lifetime; ownership option 1 of the IN_MEMORY design comparison; backups exclude IN_MEMORY resources (call B, option 1).
   - Implemented: committed state lives in the open instance and its final close discards it.
   - Leftovers are removed at close and at the next open. A resource directory is retired by renaming it to `$retired-<uuid>` before deleting it, so a failure never leaves an unprovable half-deleted directory. The tombstone length is independent of the original name. A successful rename frees the name even if deletion fails; final close still reports the remaining tombstone. Resource names containing `$retired-` are therefore reserved.
   - A failed session teardown keeps the instance for a retry; a failure only in removing leftovers ends it.
   - Backups skip IN_MEMORY resources and list them.
-  - A failed initial directory scan remains pending. Resource admission retries it before opening,
-    listing, existence checks or creation; no new RAM state is admitted before the scan succeeds.
+  - A failed initial directory scan remains pending. TXN-405 recovery must also scan that directory,
+    so database opening fails before returning a handle while it is unreadable. Reopening retries
+    discovery and recovery before opening, listing, existence checks or creation can be admitted;
+    no new RAM state is admitted before the scan succeeds.
   - Source settings remain proof until the derived sibling leaves its original name, including
     removal and hidden-name creation retries. Retaining settings never retains cached source content.
   - Review regressions: `failedForcedRemovalReleasesAdmission` covers AC9/AC12's ended-instance
@@ -712,6 +813,8 @@ Acceptance criteria, each observable through the public API, for JSON and XML:
 - AC15 (failed teardown; clause 7): make session teardown fail once at the final close.
   - The close throws, and the handle stays open.
   - An open that rejoins the instance sees every committed revision.
+  - After user sessions drain, a failed backend teardown leaves the rejoined instance able
+    to admit writers and deliver their pre/post-commit hooks (TXN-801, TXN-802, TXN-803).
   - A retried close succeeds, and the next reopen holds no former IN_MEMORY resource.
 - AC13 (memory released at close; forked JVM with a small heap): in a child JVM whose heap
   cannot hold the IN_MEMORY state of many databases at once, repeatedly open a database, create
@@ -726,6 +829,51 @@ Acceptance criteria, each observable through the public API, for JSON and XML:
   - The backup's result lists the IN_MEMORY resource as not backed up.
   - The restored FILE_CHANNEL resource is complete: every revision reads as in the source.
   - The IN_MEMORY name is absent there, as in AC4.
+
+### TXN-616 — Directory-entry durability
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [DurableFiles.java](../bundles/sirix-core/src/main/java/io/sirix/io/DurableFiles.java); [WindowsDirectoryBarriers.java](../bundles/sirix-core/src/main/java/io/sirix/io/WindowsDirectoryBarriers.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`serializeIndexDefinitions`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`serialize`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`createResource`, `removeResource`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createDatabase`, `removeDatabase`; [FileChannelStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelStorage.java); [MMStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/memorymapped/MMStorage.java); [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`backupDatabase`, `restoreDatabase`
+- **Verified by:** [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java) (crash survival and failed-publication retries, both persistent backends where a resource is involved, through [DirectoryCrashModel.java](../bundles/sirix-core/src/test/java/io/sirix/crash/DirectoryCrashModel.java)); [DurableFilesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/DurableFilesTest.java) (the platform barrier and its failure contract, run on the Linux, macOS and Windows lanes); [PosixDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/PosixDirectoryBarriersTest.java) (clause 1: the force of a read-only directory channel, and of the shared directory of a sibling rename); [WindowsDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/WindowsDirectoryBarriersTest.java) (clause 3 through a fake kernel32, on every platform)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Maintainer decisions of 26 November 2026 (D1 to D5 of the design review) chose the table below: the marker, its removal, IN_MEMORY tombstone renames, diff sidecars and catalogue deletions need no barrier, removal goes through a durable tombstone, backups and restores are durable on return, and a rejected barrier fails. All thirteen crash cases failed on the baseline before the fix. The crash model needs file keys, so it skips on Windows; there the platform test is the evidence, and the Windows downcalls are registered for the native image without a Windows native-image lane. The model also governs the contents of settings, keysets, catalogues and backup copies, which keep only what their last force wrote; the storage files are forced through their own channels and stay outside it. One directory barrier measured about 0.5 ms on the reference NVMe ext4 host, the same order as one data force, so the table keeps barriers off every commit that does not write a catalogue. The FMT-209 settings publisher, not yet merged, carries a private directory force that skips Windows; it switches to `DurableFiles`. Status stays `partial` until the default lanes record a pass (CONV-102).
+
+A guarantee that an operation makes a file durable MUST include the file's name in its directory. Creating, renaming over or removing a name that recovery or a later open relies on MUST be followed by a directory barrier on the parent directory before the durability point the table below states for that site. A content force of the file alone MUST NOT be treated as making a new or renamed name durable.
+
+The directory barrier per platform:
+
+1. Linux and other POSIX systems: force the parent directory (fsync of a directory descriptor).
+2. macOS: the full-device flush (`F_FULLFSYNC`) on the parent directory, the same flush data forces use.
+3. Windows: a rename MUST be issued as `MoveFileExW` with `MOVEFILE_WRITE_THROUGH` (and `MOVEFILE_REPLACE_EXISTING` when it replaces a name); a create or delete MUST be followed by `FlushFileBuffers` on a handle to the parent directory opened with `FILE_FLAG_BACKUP_SEMANTICS`.
+
+One operation MAY batch its barriers: one barrier per distinct parent directory, issued after the operation's last entry change in that directory and before its durability point. A barrier covers every earlier entry change in its directory. The barrier MUST NOT be silently skipped: a platform or filesystem that rejects it MUST fail the operation with a `SirixIOException` that names the directory. A failed barrier on the commit path is an uncertain durability outcome and follows TXN-705; it MUST NOT be retried to turn that outcome into success.
+
+Creation MUST establish the parent-entry durability of an accepted existing target directory as well as a newly created one. After a failed creation or removal barrier, a later successful attempt MUST establish the same durability guarantee: an existing name or an already absent name MUST NOT bypass the required barrier. Storage-file creation MUST remove the just-created file if its barrier fails, so a retry recreates and durably publishes it without adding barriers to ordinary storage opens. Durable rename and replacement helpers accept only sibling names; a cross-directory request MUST fail with `IllegalArgumentException` before changing either name.
+
+Failed resource creation MUST retire its partial directory through the durable tombstone path before returning failure or rethrowing, including failures during keyset or settings publication, bootstrap, and final parent publication. Neither a source nor a derived resource left by that attempt may admit a later session or commit. Cleanup of reserved tombstones MUST establish the durability of their names in `resources/` before deleting any contents; if that barrier fails, the tombstones and their contents MUST remain pending for a later cleanup attempt. A cleanup pass over existing tombstones uses one barrier on `resources/`, shared by all tombstones in that pass. This cleanup rule also applies to tombstones left by IN_MEMORY retirement, whose rename itself still needs no barrier.
+
+| Site | Entry changes | Required before | Directory barriers (shared across rows where applicable) |
+|---|---|---|---|
+| Index catalogue `indexes/{N}.xml` (TXN-306) | create | N's revision-record commit point | 1 on `indexes/`, only in a commit that writes a catalogue |
+| Recovery marker `log/.commit` (TXN-602) | create | not required: recovery MUST be correct when a crash loses the entry | 0 |
+| Recovery marker removal (TXN-603) | delete | not required: a surviving marker only causes an idempotent recovery | 0 |
+| Database settings `dbsetting.obj` (CONF-103) | temporary file, rename | `DatabaseConfiguration.serialize` returns | 1 rename barrier on the database directory |
+| Resource settings `ressetting.obj` (CONF-101, FMT-209) | create at resource creation; temporary file and rename on rewrite | creation returns; a rewrite returns, and for truncate before data is removed (TXN-404) | 1 on the resource directory |
+| Database creation | the database directory, its subdirectories and files | `createDatabase` returns | on each newly created ancestor's parent and on the target parent, including an existing target; the settings replacement covers entries inside the database directory |
+| Resource creation, including `$derived` resources | the resource directory, its subdirectories, settings, encryption keyset | `createResource` returns | on the resource directory before bootstrap and on `resources/` after bootstrap; settings contents forced first, plus the settings and storage barriers in this table; an encryption keyset also requires a content force and a barrier on `encryption/` |
+| Storage files `data/sirix.data`, `data/sirix.revisions` | create, including missing-file rebuild | first use, including the bootstrap commit point of revision 0 | 1 on `data/` per newly created file; none for an existing file |
+| Persistent resource removal | rename to a reserved tombstone name, then delete | `removeResource` returns: the resource MUST NOT reappear after a crash; a crash during removal leaves either the intact resource or a tombstone that is never listed and is deleted at the next open | 1 on `resources/` after the rename |
+| Deferred reserved tombstone cleanup | publish reserved names before deleting their contents | cleanup deletes any content; a rejected barrier keeps all tombstones in that pass pending | 1 on `resources/` per cleanup pass |
+| Database removal | delete `dbsetting.obj` first, then the rest | `removeDatabase` returns: the database MUST NOT open again after a crash | 1 on the database directory after deleting `dbsetting.obj` |
+| Backup target and restore (TXN-613, TXN-614) | copied files and directories | backup or restore returns | content force per copied file, barriers on copied directories and the target parent, including an existing target; settings reconciliation and resource-directory publication can add barriers |
+| IN_MEMORY retirement tombstone (TXN-615) | rename | not required: IN_MEMORY state never survives a crash and a reappearing leftover is retired at the next open | 0 |
+| Update-diff sidecar `update-operations/diffFrom…json` | temporary file, rename | not required: the sidecar is a rebuildable cache and a missing or invalid one is recomputed | 0 |
+| Update-diff sidecar deletion beyond a truncate frontier, and of a restored resource | delete | not required: a sidecar the ending incarnation owns is refused by its incarnation id and recomputed (FMT-218) | 0 |
+| Catalogue deletion beyond a truncate or recovery frontier | delete | not required: a catalogue above the frontier is never consulted and is rewritten when its number is reissued (TXN-306) | 0 |
+
+An ordinary commit that writes no catalogue MUST NOT add a directory barrier. Transient files that no open or recovery relies on (the database `.lock`, write-spill and projection-spill files, native-library extraction, serializer exports, temporary files) are outside this requirement.
 
 ### TXN-701 — Async flush semantics
 
@@ -742,24 +890,24 @@ KEEP_OPEN_ASYNC_FLUSH intermediate thresholds MUST write pages without publishin
 ### TXN-702 — Abandoned prewrites
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`close`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`createPageTransaction`
 - **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java):`unboundCloseBlocksSuccessorUntilAbortedTrieTailIsSafeToReuse` **Planned:** AsyncTailRecoveryConformance: abort after page append, warm and cold reopen, sibling resource active, assert no stale page.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current teardown uses cache invalidation/permit retention; admission-driven marker repair is the decided target.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Teardown now retains a marker or identity-bound recovery obligation; the next admission repairs the durable tail before cache reuse. AsyncFlushFailurePathTest covers stale-page removal and successor reads.
 
 An abandoned persistent async-flush tail MUST become unreachable and be repaired at the next writer admission before offsets are safely reused. Teardown MUST retain a recovery signal rather than relying on unsafe cache reuse.
 
 ### TXN-703 — Depth-one async commit pipeline
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`asyncCommitInternal`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`hardenAndPublish`
-- **Verified by:** [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java); [AsyncCommitFrontierOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AsyncCommitFrontierOrderingTest.java) **Planned:** AsyncPipelineConformance: barrier-observed successor overlap; successor-construction plus inline-hardening double failure; submission rejection; assert balanced slot and original cause.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Normal overlap exists. Combined failure paths need lifecycle fixes; listener delivery must not destroy this overlap.
+- **Verified by:** [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java); [AsyncCommitFrontierOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AsyncCommitFrontierOrderingTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`inlineDoubleFailureReleasesSlotAndRetainsPrimary` **Planned:** AsyncPipelineConformance: barrier-observed successor overlap; successor-construction plus inline-hardening double failure; submission rejection; assert balanced slot and original cause.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Successor setup/submission fallbacks now fence and retire the predecessor while preserving the first failure and releasing the async slot once. NodeTransactionAbortLifecycleTest covers double failures; DatabaseNotificationLifecycleTest covers delivery without blocking successor mutation.
 
 KEEP_OPEN_ASYNC_COMMIT MUST have at most one hardening in flight. Its successor MUST be based on completed phase-one bytes and may overlap independent work with hardening. Commit/rollback/close MUST fence the predecessor before depending on its durable frontier. Every submission, rejection and inline fallback path MUST release the async slot exactly once.
 
@@ -783,81 +931,480 @@ Async durability uncertainty MUST latch the writer and resource against further 
 - **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`hardenCommit`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`hardenAndPublish`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`asyncCommitInternal`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`writeUberPageReference`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists`
 - **Verified by:** No existing test mapped. **Planned:** UnknownCommitOutcomeConformance: force/DSYNC faults with both persisted and lost storage outcomes, assert exactly one attempt at the failed durability operation, resource-wide rejection across handles and async fallback/close/rollback, then cold recovery and explicit N-present/N-absent result.
 - **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** CommitOutcomeUnknownException and the resolved-outcome API do not exist at this baseline. Current hardening/cleanup errors share catches, and async fallback paths require explicit no-retry audit. Existing beacon-centric recovery must be aligned with the durable-record commit point.
+- **Gap/note:** CommitOutcomeUnknownException and the resolved-outcome API do not exist at this baseline. Known post-durable cleanup errors are classified separately; beacon-write errors remain uncertain. NodeTrx commit documentation now names that uncertainty without introducing an exception API. Async fallback paths still require an explicit no-retry audit for uncertain durability failures. Existing beacon-centric recovery must be aligned with the durable-record commit point.
 
 If durability cannot be determined, including an I/O error during harden/fsync, the API MUST throw CommitOutcomeUnknownException and MUST stop accepting writes on that resource. It MUST NOT retry the failed fsync/force, whether directly, through async fallback, rollback, close or another handle. The application MUST NOT retry the commit while its outcome is unknown. Reopen MUST run recovery; afterwards candidate revision N MUST exist completely or not at all, and the API MUST report which outcome occurred. A proven pre-point failure is an ordinary failure (TXN-305); a known durable commit is success despite cleanup failure (TXN-307).
 
 ### TXN-801 — Pre-commit hooks
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [DatabaseHandle.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseHandle.java):`close`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`close`
-- **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java) **Planned:** HookLifecycleConformance: each lifecycle entry point from a pre-hook, JSON/XML, sync/async modes; assert immediate exception, no state change, retained dirty data and reusable ownership.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** The synchronous call exists; complete callback-context lifecycle rejection does not. Decision dated 16 November supersedes older synchronous post-hook/fence proposals.
+- **Verified by:** [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`preHookVetoRemainsSynchronousAndRetryable`, `allLifecycleEntryPointsRejectCallbackReentry`, `timedCommitResumesAfterTemporaryAdmissionRefusal`
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Synchronous veto, callback guards and skipped scheduled ticks have source-mapped regressions. Full default-CI conformance is not asserted here.
 
-Pre-commit hooks MUST run synchronously inside the writer transaction before durability; their permitted mutations participate in that commit. A hook MUST NOT end that transaction. Reentrant commit, rollback, truncate or close of the same transaction, resource session, database or database handle from a hook MUST immediately throw `IllegalStateException` before taking a lock or waiting. A pre-hook failure before durability follows TXN-305.
+Pre-commit hooks MUST run synchronously inside the writer transaction before durability; their permitted mutations participate in that commit. A hook MUST NOT end a transaction of the same database. Reentrant commit, rollback, truncate or close, including through another resource session or database handle, MUST immediately throw `IllegalStateException` before taking a lock or waiting. A pre-hook failure before durability follows TXN-305. Temporary notification retirement MAY reject hook admission before publication; a scheduled commit MUST preserve later ticks after this transient refusal.
 
 ### TXN-802 — Post-commit dispatcher and view
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java):`postCommit`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`asyncCommitInternal`
-- **Verified by:** No existing test mapped. **Planned:** PostCommitDispatcherConformance: stalled listener for N while N+1 commits, thread separation, resource ordering and token identity, exact revision content, read-only ownership; deterministic work/lock counters show no listener wait or replay work on commit.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** Baseline still directly invokes postCommit(this). Dispatcher basics are being developed separately; this source snapshot does not contain the required durable-history replay, resume-token and callback-view lifecycle implementation.
+- **Verified by:** [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`asyncDurabilityAndBlockedDeliveryDoNotBlockSuccessorOrWriterClose`, `notificationViewUsesDurableRootWhilePendingCleanupIsBlocked`; [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The dispatcher and independent committed views are implemented. Delivery is best effort under TXN-805; durable replay/resume remains follow-up work.
 
-Post-commit notifications MUST be asynchronous on a dedicated per-database dispatcher, ordered per resource, with at least one delivery invocation per retained committed revision while open under the replay contract in TXN-805. Every notification MUST carry its revision number as a resume token, scoped to its resource. The dispatcher MUST supply a read-only view of exactly that committed revision. Commit MUST NOT wait for, be backpressured by, or be slowed by listener delivery/replay; listener failure MUST NOT roll back an acknowledged commit or poison its successor. No mutable successor transaction may be passed as the view. Explicit listener exceptions and close follow TXN-803/806.
+Post-commit notifications MUST be asynchronous on a dedicated per-database dispatcher, ordered per resource. Every notification MUST carry its resource-local committed revision number. The dispatcher MUST supply a fresh read-only view of exactly that committed revision, initially at the document root. Commit MUST NOT wait for listener delivery or execute callbacks on the committing thread. Listener failure MUST NOT roll back durable data or poison its successor. No mutable successor transaction may be passed as the view. Delivery and overflow follow TXN-805; explicit listener exceptions and close follow TXN-803/806.
+
+Opening a resource that needs no derived initialization MUST NOT retire notification admission,
+including a cold JSON open with valid-time paths but no declared derived index. Direct and handle
+opens MUST preserve subsequent pre-hook and notification delivery while an unrelated listener is
+active. Actual initialization MUST revalidate its need after quiescence and before changing state.
+Regression mapping: `DatabaseNotificationLifecycleTest.sessionOpenWithoutDerivedDeclarationsPreservesAdmission`
+covers cold/warm direct/handle opens; `eagerDerivedRebuildQuiescesOutsideSessionAdmission`
+covers actual initialization.
 
 ### TXN-803 — Bounded listener shutdown
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [DatabaseHandle.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseHandle.java):`close`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`close`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`close`
-- **Verified by:** No existing test mapped. **Planned:** BoundedListenerCloseConformance: controlled clock/scheduler with default 5-second and custom bounds, never-returning listener, queued replay work, logged abandonment, safe view lifetime and later resume; JSON/XML and close-from-callback rejection.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** Default and ownership are decided. The current baseline has no dispatcher timeout configuration or safe timed-out callback/view retirement implementation; exact configuration key/range and cancellation mechanics remain engineering details.
+- **Verified by:** [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`unreturnedDeliveryRetainsReadersDropsQueueAndAllowsRetry`, `blockedPreHookCannotPinAnExternalCloserForever`
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Bounded retirement retains active callback dependencies for retry instead of freeing them. Timeout configuration is owned by CONF-201; this mapping does not certify every boundary value.
 
-Close MUST stop admitting new notifications and MUST wait at most the configured timeout for in-flight delivery, default 5 seconds. At the bound it MUST abandon remaining delivery/queued work with a logged warning and return without waiting forever for a listener. Queue abandonment MUST NOT erase committed history: a later listener may resume after its token under TXN-805. Dispatcher-owned read views MUST be safely closed/retired without allowing a still-running callback to access freed backing memory; a listener cannot extend the close bound by retaining its view. Mutable writer teardown and listener shutdown remain separate.
+Database, handle and session close MUST stop notification admission and wait at most the configured timeout for admitted delivery. At the bound they MUST abandon remaining queued work with a logged warning. If an active callback still owns readers, close MUST report timeout and retain those readers and their storage/registration dependencies for retry; it MUST NOT free state under that callback. Overlapping retirement scopes MUST keep admission paused until the final scope leaves. Publications from other still-open sessions MAY be deferred during retirement, subject to TXN-805; final database close discards them. Writer close MUST fence its physical workers but MUST NOT wait for independent post-notification views. Configuration is owned by CONF-201.
 
 ### TXN-804 — Close from every callback context
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [DatabaseHandle.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseHandle.java):`close`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`close`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java); [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`close`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`truncateTo`
-- **Verified by:** No existing test mapped. **Planned:** CallbackEntryPointConformance: one deterministic regression per public/forwarded lifecycle entry point, pre-hook/listener and JSON/XML; include shutdown forwarding, nested handles and cross-thread blocked callback.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** Required structural guard is pending. Lock-order/fence implementation is not prescribed; immediate rejection is the observable contract.
+- **Verified by:** [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`allLifecycleEntryPointsRejectCallbackReentry`, `closedHandleCreationRejectsCallbackReentry`, `closingHandleRejectsCallbackBeforeItsClosingWait`, `callbackRejectsBeforeWaitingOnAnOuterMutationGate`, `callbackScopeRestoresItsCallerAfterSuccessOrFailure`
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Same-database guards cover handle, session, writer, page, mutation-gate and manager/shutdown forwarding. Source-mapped regressions are not a claim of complete default-CI conformance.
 
-Close invoked from inside any pre-commit hook or post-commit listener for its own transaction/session/database MUST immediately throw `IllegalStateException`, before lock acquisition or waiting, including DatabaseHandle, database-manager and shutdown-path forwarding. A dispatcher MUST NOT wait for itself. Page-writer truncation and other lifecycle forwarding MUST NOT bypass the same hook guard.
+Lifecycle calls from any pre-commit hook or post-commit listener targeting the same database, including another handle, session or writer, MUST immediately throw `IllegalStateException` before lock acquisition or waiting. This includes an already-closing handle, mutation-gate entry, page-writer truncation, database-manager and shutdown forwarding. Callback rejection takes precedence over resource-creation argument validation and an already-closed target handle, and its diagnostic MUST identify the callback restriction. A dispatcher MUST NOT wait for itself. Independent read-only work and lifecycle operations on a different database remain permitted.
 
 ### TXN-805 — Revision-token replay and bounded queue
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java):`getHistory`; [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java):`beginNodeReadOnlyTrx`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`getRevisionNumber`; [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java)
-- **Verified by:** No existing test mapped. **Planned:** ListenerResumeConformance: stop at X, commit X+1..N, restart and compare ordered tokens/content with retained history; tiny queue overflow and default 10,000 capacity; two resources with equal revision numbers; retained versus pruned needed revisions, no false HistoryLostException and no commit-thread replay work.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** No resume API, HistoryLostException or bounded notification queue exists at this baseline. History/pruned-revision APIs are building blocks only. Registration/token method signatures and explicit-truncate interaction need engineering/API completion; the replay/overflow policy is decided.
+- **Code:** [DatabaseNotifications.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseNotifications.java):`submit`, `retireHistory`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`setLastCommittedUberPage`
+- **Verified by:** [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`saturatedNotificationsDoNotBlockDurableCommits`, `capacityCoversMixedBacklogsAndAbandonment`, `deferredPublicationPreventsHistoryReuse`, `deferredHistoryAdmissionIsScopedToRemovedRevisions`
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The later bounded, non-blocking queue decision supersedes mandatory replay in this change. Resume registration, durable replay and HistoryLostException are deferred; revision reuse after truncation requires a future timeline-aware token.
 
-A listener that falls behind or restarts MUST be able to resume after revision X of its resource; delivery MUST replay the retained committed revisions greater than X in order. The bounded in-memory queue, default 10,000 notifications per database, MUST be only a fast path. Overflow MUST cause the affected listener to resume/replay from its last delivered revision instead of losing events, failing commits or applying writer backpressure. The dispatcher MUST raise HistoryLostException only when revisions required for that resume have been pruned; overflow, restart and listener exceptions alone MUST NOT be reported as history loss. A revision token identifies a resource-local timeline position, not a global database revision number.
+The dispatcher MUST bound retained notification work across the active job, executor queue and retirement-deferred jobs together. Overflow MUST drop the new job with a warning, without waiting for consumers, running callbacks on the committing thread or vetoing durable publication. Each admitted job runs at most once; source closure, submission failure, timeout or shutdown MAY prevent delivery. Publication can be observed more than once, so handlers SHOULD be idempotent. Hooks expose the committed revision through their view; revision listeners receive it directly. Revision numbers can be reissued after truncation and MUST NOT be presented as durable replay cursors. Destructive history maintenance MUST refuse before invalidating a revision required by a deferred job for that resource, preserving history and work for retry after delivery. Replay/resume is outside this change. Capacity configuration is owned by CONF-201.
 
 ### TXN-806 — Listener failure and callback view ownership
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java):`postCommit`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java):`close`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`beginNodeReadOnlyTrx`
-- **Verified by:** No existing test mapped. **Planned:** ListenerFailureAndViewConformance: throwing callback invokes once and logs; next token proceeds; explicit consumer resume redelivers from its saved checkpoint; exact-revision view closes after normal/throwing callback, retained access fails safely, timed-out callback cannot read freed memory.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** Current direct postCommit(this) passes the writer and provides neither dispatcher-owned view scope nor explicit resume semantics. No automatic retry policy implementation is present.
+- **Verified by:** [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`notificationErrorCannotVetoDurabilityOrSkipTheNextView`, `unreturnedDeliveryRetainsReadersDropsQueueAndAllowsRetry`; [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Dispatcher-owned revision views and logged failure isolation are implemented. No automatic callback retry or explicit resume API is provided.
 
-A listener exception MUST be logged and MUST NOT trigger automatic retry of that failed delivery. A delivery means a callback invocation, not an acknowledgement of successful application processing; the listener MAY explicitly resume from its own saved revision token. The dispatcher MUST open and close the read-only revision view; it MUST be valid only during that callback and MUST NOT be retained or used afterwards. Retained references MUST fail safely rather than read a mutable successor or freed storage. The listener MUST NOT own or prolong the lifetime of the view. TXN-803 bounds close even when the callback never returns.
+A listener exception MUST be logged and MUST NOT trigger automatic retry of that failed delivery. A delivery means a callback invocation, not an acknowledgement of successful application processing. The dispatcher MUST open and close the read-only revision view; it MUST be valid only during that callback and MUST NOT be retained or used afterwards. Retained references MUST fail safely rather than read a mutable successor or freed storage. A callback still running at the close deadline retains backing ownership under TXN-803 until a later retirement attempt can complete.
+
+### TXN-901 — Descendant count definition and exactness
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java); [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`getDescendantCount`; [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java); [DescendantCountMaintenance.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/DescendantCountMaintenance.java):`forDocument`, `forPathSummary`
+- **Verified by:** [DescendantCountExactnessConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/DescendantCountExactnessConformanceTest.java):`randomSequencesKeepCountsExact`, enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). Also carrying this requirement since step 2: `rowKeepsCountsExact` of [DescendantCountMaintenanceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/DescendantCountMaintenanceConformanceTest.java), `returnsExactCountsWithCounts` and `rootAndEmptyContainerCounts` of [DescendantCountApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/DescendantCountApiConformanceTest.java), and `fullMetadataEmitsCountsExactlyWithCounts` of [RestDescendantCountMetadataConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestDescendantCountMetadataConformanceTest.kt). Always running: [BulkImportDescendantCountTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/BulkImportDescendantCountTest.java):`bulkImportStoresExactCounts`, `bulkImportWithoutCountsStoresNone` (the bulk page assembler and the parallel importer store exact counts, and none on a resource without counts); [JsonNodeTrxImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonNodeTrxImplTest.java):`cursorInsertsInSwitchedBulkModeAreMaintained` (cursor inserts under externally switched bulk insertion); [XmlAutoCommitMoveAndImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlAutoCommitMoveAndImportTest.java):`moveToFirstChildAcrossAnAutoCommit`, `moveToRightSiblingAcrossAnAutoCommit`, `autoCommittingImportPublishesExactRevisions` (XML moves and subtree imports across an automatic commit); [RestReplacementCountsAndHashesTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestReplacementCountsAndHashesTest.kt):`replacementStoresCountsAndHashes` (a resource replaced through PUT). [JsonStructuralFuzzTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonStructuralFuzzTest.java) checks counts only on hashed resources. Still planned for step 3: `everyIntermediateRevisionIsExact` of [ImportCommitBoundaryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/ImportCommitBoundaryConformanceTest.java), `corpusImportEqualsOneAtATimeInsertion` and `additionalStreamingInputsEqualTheReference` of [StreamingImportEquivalenceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/StreamingImportEquivalenceConformanceTest.java), and `creationEqualsTheReference` of [RestStreamingImportEquivalenceConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestStreamingImportEquivalenceConformanceTest.kt); they check exactness under the close-time computation of TXN-903. The exactness test is a property test for JSON and XML on resources with counts on and `hashKind` NONE and ROLLING. It generates random sequences of every mutation kind in the TXN-902 table, mixed with subtree imports, explicit commits, auto-commits, rollbacks and reverts. After every operation, the writer's view is checked. After the sequence, each committed revision is checked through a read-only transaction after cold reopen. The check compares every container's count with an independent oracle. The oracle counts the records of the subtree by walking first-child and right-sibling links under the definition below, and expects 0 for every leaf. The same sequence run with hashing on and off holds identical counts in every revision. The same oracle checks every path-summary node against the path summary's own tree, in the writer's view after every operation and in every committed revision.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q1 A, Q2 A; JSON and XML follow the same rule). Since descendant-count step 2 counts are stored and maintained exactly when `descendantCounts` is true, under both hash kinds: with `hashKind` NONE `DescendantCountMaintenance.forDocument` maintains the document counts, with ROLLING the hash maintenance carries them, and `forPathSummary` maintains the path-summary counts whenever counts are on. On a resource without counts no count is modified, including by the XML remove that merges text nodes. A JSON or XML subtree import outside an auto-committing transaction counts its records in one pass after the import, which step 3 (TXN-903) replaces with close-time computation. Inside an auto-committing transaction, and inside a bulk mode the caller switched on, imports maintain counts per insert, so every published revision is exact. The bulk page assembler and the parallel importer store counts at each container's close. The supported hash kinds are defined by [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds). TXN-902 forbids count modifications when counts are off and requires the exact removal/merge delta when counts are on, under every hash kind; counts may never be negative. Known gap: an XML import asked for a sibling position whose text starts with a comment or a processing instruction is placed below the cursor instead of beside it, a defect present before descendant counts; with `hashKind` NONE its counts are exact for the tree as stored ([SubtreeImportPositionCountTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SubtreeImportPositionCountTest.java)), with ROLLING its counts and its ancestors' hashes are wrong until the placement is fixed ([write-up](../docs/postmortems/xml-import-leading-records-uncounted.md)).
+
+On a resource whose `descendantCounts` is true (CONF-110), the descendant count of a container
+record (FMT-501) is the number of counted records in its subtree, excluding the record itself.
+Every JSON document record is counted, and a fused object member counts once, because its key and
+its value are one record. The XML `ELEMENT`, `TEXT`, `COMMENT` and `PROCESSING_INSTRUCTION`
+records are counted. XML `ATTRIBUTE` and `NAMESPACE` records are not counted, at any depth. The
+document root's count is therefore the number of counted records in the revision. A leaf's count
+is 0.
+
+Every committed revision, including an intermediate revision published by an auto-commit during an
+import, MUST store the exact count in every container. No committed revision MAY expose a partial,
+stale or zero stand-in. Counts MUST NOT depend on the hash kind: the same content MUST hold the same
+counts with hashing on and off. Within a write transaction, counts MUST be exact as TXN-902
+(ordinary operations) and TXN-903 (streaming imports) state. A count-only change MUST NOT stamp
+either revision field of a record (VER-206).
+
+On such a resource, each path-summary node also stores a descendant count (FMT-501). It is the
+number of path nodes below it in that revision's path summary, excluding itself. Path nodes are not
+counted in any document record's count, and document records are not counted in a path node's.
+Whenever a path node is created, removed or moved to another parent, the writer MUST apply the
+delta to each of its path-summary ancestors in the same operation, with at most one count
+modification per path-summary ancestor whose count changes. Every committed revision MUST store
+the exact count in every path node. On a resource without counts, path nodes store none.
+
+### TXN-902 — Per-operation maintenance in ordinary transactions
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java):`adaptHashesWithAdd`, `adaptHashesWithRemove`, `adaptHashedWithUpdate`, `rollingAdd`, `rollingRemove`; [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java):`capturePath`, `finish`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`moveSubtreeToFirstChild`, `copySubtreeAsFirstChild`; [DescendantCountMaintenance.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/DescendantCountMaintenance.java):`begin`, `add`, `end`, `applyCollected`, `discard`
+- **Verified by:** [DescendantCountMaintenanceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/DescendantCountMaintenanceConformanceTest.java):`rowKeepsCountsExact`, `countsOffMergingRemoveModifiesNoCount`, enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java); `randomSequencesKeepCountsExact` of [DescendantCountExactnessConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/DescendantCountExactnessConformanceTest.java) also carries this requirement. The maintenance test is table-driven, with one row per mutation kind in the table below, for JSON and XML. Each row runs at anchor depths 1, 2 and 8, with counts on and `hashKind` NONE and ROLLING. After each operation returns, the test compares every container in the writer's view with the TXN-901 oracle. With NONE, a record-modification counter shows that exactly the containers whose count changes were modified for counts, each once. Rows with zero net delta on every ancestor show no container modification. A rollback right after each row restores the previous counts. XML normalization rows cover copying text into adjacent text (no new record), replacing `x` in `<r>a<x/>b</r>` with text (two records removed), `setValue("")` on text (one record removed), and moving `x` into `dst` in `<r>a<x/>b<dst/></r>` (`r` changes from 4 descendants to 3, and `dst` from 0 to 1). The move modifies the common ancestor `r` for counts. A counts-off regression under `hashKind` NONE removes a node between two text nodes: the texts merge and no count is modified. The same removal runs with counts on under NONE and ROLLING and subtracts the counted subtree size plus the merged-away text record from every ancestor. XML attribute and namespace insertions and removals at each tested depth leave every document descendant count unchanged and make zero document count modifications. No count becomes negative in any row. [NegativeDescendantCountRefusalTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NegativeDescendantCountRefusalTest.java):`removalBelowAnInconsistentCountCommitsNothing` always runs. No public operation produces a negative delta on an exact resource, so it first makes one stored count inconsistent through a test-only write. The removal below that container then fails with `IllegalStateException`, the transaction is rollback-only and its commit is refused, and after rollback and cold reopen the resource shows the state from before the transaction: the same revisions, counts and hashes. It runs with and without node hashes, for JSON and XML, with the inconsistent count on the removed leaf's parent and on its grandparent. `aRefusedApplicationMarksTheTransactionRollbackOnly` of [DescendantCountMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/DescendantCountMaintenanceTest.java) carries the rollback-only sentence where no operation wraps the application, as at the close of a compound operation's count bracket: one of two collected chains is stored before the other's delta is refused, and the commit of that transaction is then refused. The numeric work bounds belong to TXN-907.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q1 A): per-operation maintenance, as for hashes today, so counts are exact at all times while the touched pages are still in memory. A delta table applied on page flush, read or commit (option Q1 B) returns only if TXN-908's gate fails for this design. Bundling the work at commit (Q1 C) was dropped, because a long transaction's pages may already have been flushed. Implemented since descendant-count step 2: with `hashKind` NONE `DescendantCountMaintenance` applies each operation's net delta along the affected ancestor chains, and with ROLLING the hash maintenance carries the document counts. A JSON or XML subtree import outside an auto-committing transaction still counts its records in one pass after the import, which step 3 (TXN-903) replaces; inside an auto-committing transaction and inside a bulk mode the caller switched on, imports maintain counts per insert. Negative counts: an operation whose delta would make a count negative fails with `IllegalStateException`, never stores the value and marks the transaction rollback-only. The failure is raised when the count walk reaches that container, after the operation's own structural change, under both hash kinds. The requirement said "MUST fail before it changes any record" until 2026-12-05, when it was clarified to the present sentence. A check before the first change needs a walk of the whole ancestor chain before every removing or moving operation, which exceeds TXN-907 clause 1's read bound for chains deeper than *c*. The observable guarantee is unchanged: a negative count is never stored and nothing the transaction changed can commit. Decided by the maintainer on 2026-12-05: the guarantee is that a negative count is never stored and nothing the transaction changed can commit; checking every ancestor before the change would break TXN-907 clause 1. With exact stored counts the case cannot occur; it needs counts that are already inconsistent.
+
+In a transaction that is not running a streaming import (TXN-903), every operation that changes a
+container's count MUST leave every container's stored count exact when the operation returns. The
+writer's own reads, and a commit at any point, therefore see exact counts. Maintenance MUST happen
+per operation, while the affected records are still in the transaction's intent log. It MUST NOT
+be deferred to commit.
+
+Each operation MUST apply its net delta only along the affected ancestor chains, with at most one
+count modification per container whose count changes. The delta for each container MUST equal the
+number of counted records actually added to its subtree minus those actually removed, after XML
+normalization. This includes adjacent-text merges and removal of text whose value becomes empty.
+Count maintenance MUST NOT read a sibling or descendant record solely to compute the delta; it
+MUST use the stored subtree count and the record additions and removals already known to the
+mutation. For a subtree rooted at a counted record (TXN-901), its counted size is its root's
+stored count plus one (a counted leaf's count is derived as 0). XML attributes and namespaces
+contribute zero, at any depth, and their insertion or removal MUST make zero document count
+modifications. The *s* + 1 shortcuts below apply only to subtrees rooted at counted records.
+The deltas in this table are incorporated into the requirement (*s* is the stored count of the
+counted subtree root concerned):
+
+| Operation | Count delta | Containers modified for counts |
+|---|---|---|
+| insert a counted leaf or an empty container | actual counted records added minus removed after normalization; +1 without normalization | every ancestor whose net count changes |
+| insert or copy a subtree rooted at a counted record outside a streaming import | actual counted records added minus removed after normalization; +(*s* + 1) without normalization | every ancestor whose net count changes; counts inside the new subtree are computed while it is written |
+| remove a counted record or a subtree rooted at one | −(*s* + 1), minus any additional counted records removed by normalization | every ancestor whose net count changes |
+| move a subtree rooted at a counted record | −(*s* + 1) on the old position's chain, +(*s* + 1) on the new position's chain, plus each chain's net normalization delta | every ancestor whose net count changes, including common ancestors when text merges remove records; a common ancestor with zero net delta MUST NOT be modified for counts |
+| replace a subtree rooted at a counted record, or change a JSON value's type (JAPI-301) | actual counted records added minus removed after normalization; (*s*new + 1) − (*s*old + 1) without normalization | every ancestor whose net count changes, including common ancestors of the replaced records and merged text |
+| XML remove that merges the two adjacent text nodes | −(*s* + 1) − 1 | every ancestor of the removed root |
+| XML text insert or copy merged into an adjacent text node, removing no existing record | 0 | none |
+| value update or same-kind scalar replacement that adds or removes no counted record; name change; XML attribute or namespace insert, remove or value change | 0 | none |
+| XML text value set to empty, removing its record | −1, minus any additional counted records removed by normalization | every ancestor whose net count changes |
+
+An operation MUST NOT modify any ancestor whose net count delta is zero. With node hashing on, hash
+maintenance still modifies ancestors for these operations, as it does today. This requirement
+constrains only the count work.
+
+On a resource without counts, no operation MAY modify a count, including the XML remove that merges
+text nodes. On every resource, a count MUST never become negative. An operation whose delta would
+drive a container's count below zero MUST fail without storing the negative value and MUST mark
+the transaction rollback-only, so nothing the transaction changed is committed.
+
+### TXN-903 — Close-time computation during streaming imports
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`setBulkInsertion`, `adaptHashesInPostorderTraversal`, `postOrderTraversalHashes`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`insertSubtree`, `postOrderTraversalHashes`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`insertSubtreeInternal`, `repairBulkInsertHashes`; [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java):`addNewSubtree`; [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java); [KotlinJsonStreamingShredder.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/KotlinJsonStreamingShredder.kt); [BulkJsonTreeAssembler.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonTreeAssembler.java):`closeContainer`, `refuseUnsupportedShape`; [ParallelBulkJsonImporter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/ParallelBulkJsonImporter.java):`refuseUnsupportedShape`
+- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 3 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [StreamingImportEquivalenceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/StreamingImportEquivalenceConformanceTest.java); [RestStreamingImportEquivalenceConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestStreamingImportEquivalenceConformanceTest.kt). No enabled test is mapped yet. [BulkAssemblyEquivalenceOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/BulkAssemblyEquivalenceOracleTest.java) is the precedent for comparing an import path with the cursor path. **Planned:** StreamingImportEquivalenceConformance. Corpora: a flat array of 100,000 scalars; 10,000 objects nested to depth 64; a mixed JSON document; an XML document with attributes, namespaces and mixed text. Each corpus is imported through every streaming path: `insertSubtreeAs*` in every position under a non-root anchor at depth 3, the REST streaming shredder, the bulk page assembler, and the parallel importer with 1 and 4 workers. Child-mode cases also insert into an existing empty container `P`: importing `[1]` into a JSON array increases `P`'s count by 2, and importing `<x/>` into an XML element increases it by 1. Forest cases cover automatic root skipping when importing `{"a":1,"b":2}` into an existing object `P`, and explicit `SkipRootToken.YES` with arrays of scalars and mixed scalar/container roots in every supported child and sibling position. The object import increases `P`'s count by 2, with no imported wrapper. Empty skipped objects and arrays add zero records. A modification counter must show one combined ancestor update per import boundary, with no count modification for zero net deltas. The test compares the stored counts record by record with the TXN-901 oracle. With ROLLING, it compares the stored hashes with those of the same records inserted one at a time in document order in an ordinary transaction (TXN-902). XML cases include `<r a="v"/>`, `<p:r xmlns:p="urn:r"/>`, and nested elements with both attributes and namespaces. The empty elements' descendant counts must be 0 while their hashes include their attribute and namespace contributions. Vary attribute values and namespace URIs and compare each result with its per-operation reference. Frontier cases include `{"a":{},"b":{}}`, adjacent fused primitive members of every primitive kind, arrays and mixed container/scalar siblings, with and without skipped roots. Insert before and after existing boundary siblings in every supported position. The TXN-904 C/D fixture closes a large imported object C before D's insertion preflight auto-commits and reinstantiates the writer. C remains the left neighbour at the current insertion position; compare counts and ROLLING hashes after D relinks it and after cold reopen, with zero re-reads when the reservation fits. Compare hashes after a sibling closes, after its next sibling changes its links, at every commit boundary and after cold reopen. Interpose storage epochs and use both a full and a tiny pin reservation (TXN-904). The per-operation reference must reject a stale own hash or a parent/forest sum retaining the old contribution. It also runs, on JSON and XML, a non-streamed edit inside bulk mode between two imports. The bulk page assembler and the parallel importer must accept a resource with counts on and hashing off. A parse error part-way through leaves the transaction rollback-only and the previous revision's counts intact.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q1b A). Today a bulk import computes hashes and counts after the fact. XML runs a postorder traversal over the inserted subtree (`adaptHashesInPostorderTraversal`). JSON outside auto-commit runs a repair walk (`JsonHashingMutation.addNewSubtree`, which builds a `PostOrderAxis`). JSON with auto-commit maintains them per insert. Both walks read back pages that a storage-only epoch may already have flushed. The JSON repair walk computes a container's own hash from the finished record, while the per-operation path takes it when the record is created, so today the two can store different hashes for the same content. The bulk page assembler and the parallel importer refuse any resource with hashing on. Since descendant-count step 2 both already store each container's count at its single close-time fixup, from a running count of the records created (the parallel importer adds each adopted chunk's total); `BulkImportDescendantCountTest` checks them against the oracle. The rest of this requirement is step 3.
+
+A *streaming import* is an insertion in which the writer creates a subtree or a forest of sibling
+roots in document order from a token stream. A skipped input wrapper creates no record and
+contributes no count or hash. Streaming imports are the JSON and XML subtree insertions
+(`insertSubtreeAs*`), any shredder that enables bulk insertion through `setBulkInsertion(true)`,
+the bulk page assembler and the parallel bulk importer. During a streaming import the writer MUST
+compute counts, and hashes when hashing is on, at each container's close:
+
+1. For each open container, the writer MUST keep a running count of the counted records (TXN-901)
+   created since that container opened. With ROLLING it MUST also keep the container's own hash
+   plus 77081 times the sum of the current hashes of its closed children. A container's own hash
+   MUST use the same record fields as the ordinary insertion path. An own hash captured at opening
+   MUST NOT be assumed final when those fields change. For an XML element, the sum MUST also
+   include the hashes of its attribute and namespace records, exactly once as those records
+   are inserted, as in the per-operation path. Those records MUST contribute zero
+   to its count. ROLLING is the only enabled hash kind in 1.0 (CONF-111).
+2. When a container closes, the writer MUST store its count and, with ROLLING, its current hash,
+   including any XML attribute and namespace contributions. Its own hash MUST be computed from
+   the fields used by the ordinary path at that point. If its parent is an open container
+   created by this import, it MUST add the closed container's count + 1 and its current hash to
+   that parent's running values, with the hash addition only under ROLLING. Contributions from
+   imported roots, including scalar roots, MUST be combined for the import boundary in item 4;
+   closing a root MUST NOT separately update the pre-existing ancestor chain.
+3. A count MUST NOT be derived from node-key arithmetic: XML attribute and namespace records, and
+   other allocations, share the key space.
+4. The *insertion parent* is the existing container receiving the imported roots. It is determined
+   by the insertion position even for an empty forest: in child modes it is the insertion
+   container itself; in sibling modes it is the anchor sibling's parent. The affected chain runs
+   from the insertion parent through the document root, inclusive. An *import boundary* is the
+   end of the whole import or a commit boundary during it (TXN-905). At each boundary, the writer
+   MUST apply the combined net count delta of all imported roots present so far along that chain.
+   With ROLLING it MUST update the hashes along that chain from the corrected root hash
+   contributions and changes to pre-existing boundary siblings, as in the per-operation path.
+   A correction to an earlier root MUST replace its previous contribution in the forest aggregate,
+   including when that root appeared in an earlier committed prefix. Each delta is since the
+   previous boundary, or since import began if none occurred, and includes normalization under
+   TXN-902. Each container whose count or hash changes MUST be modified exactly once at the boundary, not once per imported
+   root or record. An unchanged count MUST NOT be modified for counts. This MUST hold for one
+   root, a skipped-root forest, and an empty forest, without requiring an imported outer
+   container's close event.
+
+With ROLLING, changing a closed child's sibling links at the streaming frontier MUST refresh its
+own hash from the updated record fields, as the ordinary insertion path does through
+`JsonHashingMutation`. This applies to left and right links, container records, scalar records and
+fused primitive members, including imported roots and pre-existing boundary siblings. For a
+container, the writer MUST replace the old own-hash component while preserving its accumulated
+child, attribute and namespace contributions, and MUST store the corrected aggregate in the record.
+For a leaf it MUST refresh the derived hash. It MUST replace the old contribution in the parent's running sum or the forest aggregate before that
+aggregate is used again. It MUST NOT add the corrected contribution a second time or traverse an
+unchanged child prefix. A hash correction alone MUST NOT modify a count. Pages needed by these
+frontier writes follow TXN-904's definition, record lifetime, reservation and exhaustion rules.
+This includes a closed imported sibling awaiting relinking after a commit boundary and writer
+reinstantiation.
+
+The result at each import boundary MUST equal what TXN-902 produces when the same records are
+inserted one at a time in document order: identical counts on every container and, with ROLLING,
+identical hashes from the fields of that boundary's content, including corrected sibling links.
+A resource's hashes and counts therefore do not depend on how its content arrived. The import MUST
+NOT run a separate pass over the imported content after it ends. In particular, close-time
+computation replaces the postorder traversal (`adaptHashesInPostorderTraversal`,
+`postOrderTraversalHashes`) and the JSON repair walk (`JsonHashingMutation.addNewSubtree`). A
+record page the import wrote MUST NOT be read back for structural, count or hash work while its
+live pages fit within the reservation of TXN-904. If that reservation is exhausted, the additional
+reads follow TXN-904 and MUST be counted and reported under TXN-907.
+
+A mutation in bulk mode that does not append at the streaming frontier MUST use TXN-902, for
+example an edit elsewhere in the document between two imports. Every streaming path MUST maintain
+counts. A path MAY refuse a resource with hashing on before it writes anything, as the bulk page
+assembler and the parallel importer do today. No path MAY refuse a resource only because its
+counts are on. The bulk page assembler MUST store each container's count at that container's
+single close-time fixup. The parallel bulk importer MUST compute each chunk's counts within the
+chunk, and MUST add each adopted chunk's total to the coordinator's open containers in document
+order. Both MUST accept a resource with counts on and hashing off, which is the 1.0 default. A container
+that is still open MAY show a partial count to the importing transaction itself. It MUST be exact
+when it closes and at every commit boundary (TXN-905).
+
+### TXN-904 — Import pin reservation and exhaustion
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`flushIntermediateAsyncEpoch`, `supportsStorageEpochRotation`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`asyncFlushStorageEpoch`, `asyncFlush`, `isStorageEpochLogBoundaryReached`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java); [PageContainer.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageContainer.java); [TransactionIntentLog.java](../bundles/sirix-core/src/main/java/io/sirix/cache/TransactionIntentLog.java):`pinUnflushableEntries`, `pinnedEntries`, `pinnedRefs`, `forwardedEntries`, `PINNED_GENERATION`; [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java)
+- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 3 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [ImportPinReservationConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/ImportPinReservationConformanceTest.java); [ImportReservationExhaustionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/ImportReservationExhaustionConformanceTest.java); [ImportPinRegionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/ImportPinRegionConformanceTest.java). No enabled test is mapped yet. **Planned:** ImportPinReservationConformance. JSON and XML imports write at least eight times a small storage-epoch intent-log bound, in plain transactions and KEEP_OPEN_ASYNC_FLUSH. Corpora include a top-level array of 100,000 objects and a chain within the configured nesting limit, with more than one page of leaves between nested openings. With the full reservation, counters must show zero re-reads for structural, count or hash work, no background/epoch write or release of pinned pages, spilling of other pages, and pin bytes within the reservation. Exercise the configured nesting limit and refusal beyond it; raising the limit must grow the reservation by the corresponding record-page frames. The reservation must use the active-path definition and sizing below, including the pre-existing depth of the insertion point. A dedicated ImportReservationExhaustionConformance uses a tiny reservation, legal nesting and distinct pages for parent and child containers. It forces eviction before inserting another child, before inserting a sibling after a nested close, before frontier hash correction, and before close and commit stamping. It also runs parallel imports and a raised nesting limit. The import must succeed, with counts against the TXN-901 oracle and ROLLING hashes against one-at-a-time insertion, in every intermediate revision and after cold reopen. Every exhaustion re-read must appear in the work counter and the one WARN summary, with the exhaustion depth. No read schedule or numeric reread bound is asserted. A fitting import must show zero re-reads and no exhaustion warning. ImportPinRegionConformance checks the intent-log mechanics. At a background or storage-epoch flush, pages holding records on the active-path frontier defined below must join the pinned region (`PINNED_GENERATION`) and survive the flush unwritten. A skipped-root forest is inserted before an existing array leaf B on a page with no open container. Its first imported root spans several storage epochs. B's page must stay pinned across those flushes until its final relink is complete, and the fitting import must make zero re-reads under NONE and ROLLING. Another skipped-root forest is imported into an existing array P. A large object C closes on its own page as the auto-commit threshold is reached, with object D next. D's insertion preflight commits and reinstantiates the writer before restoring C's cursor and updating C.rightSiblingKey. C's page must remain resident through that transition, pinned at intervening flushes, with zero re-reads under NONE and ROLLING; stored counts and hashes must equal the TXN-903 reference. A large forest is also imported into an existing container P with counts on, hashKind NONE and several intermediate commits. A pre-existing ancestor A above P occupies a separate page and has no link or hash updates. Its page must stay pinned across flushes and commit boundaries while the import continues, with exact counts in every revision and zero re-reads. Supported child and sibling insertion modes for JSON and XML must retain the complete active-path frontier, in either direction. Containers that open and close between flushes must never cause a pin unless their page still holds a frontier record. Pin and unpin event counts must be O(flushes × maximum depth). Once a pinned page no longer holds any frontier record, it must leave the region under a new identity in the generation-scoped log. A page reference taken before the unpin must still resolve, through the forwarding link, to the same page contents. Before a later flush writes the page and durably publishes its disk location, its tombstoned slot and forwarding entry must remain intact. Under the required retirement policy, after that publication the test must establish that no unresolved handle carries the old identity, the slot and forwarding entry are retired, and slot reuse cannot alias an old reference. References taken before unpin must still resolve to the same page after retirement. A shallow array whose objects each span several record pages runs with one final commit, both with no intervening flush and with repeated background or storage-epoch flushes. Pinned-region bookkeeping must stay O(maximum depth), independent of object count; if the implementation PR justifies the explicit fallback below, it must instead stay O(flushes × maximum depth). Structural pages (IndirectPages, HOT pages, overflow-blocked KeyValueLeafPages) pinned in the same transaction must not count against the import-frontier cap.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the maintainer on 2026-11-28. This reservation decision replaces the earlier R2 reread schedule and all its follow-ups. Pins have their own reservation outside the storage-epoch intent-log bound. When that reservation is exhausted, ordinary page-cache reads are permitted whenever needed and are counted and reported. The comment in `flushIntermediateAsyncEpoch` records why epoch rotation cannot freeze count or hash maintenance. The maintainer's precision of 2026-11-28 places the reservation in the intent log's existing pinned region. At this baseline that region is one-way: `pinUnflushableEntries` moves an entry into it and nothing moves an entry back before the final commit. Unpinning when a page no longer holds any frontier record is new; it reuses the forwarding pattern of the existing promotions (`forwardedEntries`). The maintainer approved lazy pinning and bounded identity retirement on 2026-11-28 ("Ok"). The subsequent active-path decision replaces the per-case eligibility rules. The frontier is every ancestor of the current insertion position through the document root, pre-existing and imported alike, plus the neighbour records at the current insertion position, left and right, whether pre-existing or imported. These are exactly the records the import can still write before it ends. Pages holding frontier records join the pinned region at background or storage-epoch flushes. The reservation is (pre-existing depth of the insertion point + import nesting limit + 2) × record-page frame. The +2 covers the left and right neighbours. Restricting neighbours to pre-existing records incorrectly excluded imported C before its pending sibling-link write; this is a correction to the enumeration, not an additional frontier rule. The earlier eligibility rules omitted count-only ancestors because they enumerated mutation kinds instead of the complete active path. Planned checks retain the neighbour-relink fixture and add repeated count-only ancestor stamping across flushes and intermediate commits. Released slots and forwarding entries retire after a later flush writes the page and durably publishes its disk location, with no unresolved handle carrying the old identity. The required bookkeeping bound is O(maximum depth). If safe retirement cannot be proven, the implementation PR must justify the explicit O(flushes × maximum depth) alternative, never a term in record count. The previous epoch-long tombstone retention conflicted with TXN-907 because shallow imports could accumulate one slot per completed container; prior planned checks covered simultaneous pins and reference resolution, not cumulative identity retention. Reservation admission, nesting-limit enforcement, lazy pinning, safe retirement and the exhaustion path remain unimplemented.
+
+Every streaming import MUST enforce an explicit finite nesting limit. JSON imports MUST use the
+Gson `JsonReader` nesting limit (255 at this decision's baseline); XML imports MUST use the parser's
+depth limit. Every streaming path, including alternate JSON parsers, the bulk page assembler and
+parallel importer, MUST enforce the applicable limit. Raising the limit MUST grow the pin
+reservation accordingly.
+
+The import frontier is the active path: every ancestor of the current insertion position through
+and including the document root, pre-existing and imported alike, plus the neighbour records at
+the current insertion position, left and right, whether pre-existing or imported. These are exactly
+the records the import can still write before it ends. A record MUST stay in the frontier until
+the import's last pending write to it, including writes after a commit boundary and writer
+reinstantiation. This definition applies to every streaming path and supported insertion mode for
+JSON and XML, independently of the hash kind.
+
+Pins MUST have a separate reservation outside the storage-epoch intent-log bound. It MUST be sized
+as (pre-existing depth of the insertion point + import nesting limit + 2) × record-page frame.
+The +2 covers the left and right neighbours. The depth used for the bookkeeping bounds below
+includes the pre-existing active path and the imported nesting. A pinned page is a KeyValueLeafPage in its PageContainer. Pages holding frontier
+records MUST stay resident and modifiable within the reservation. This residency MUST survive
+commit boundaries while the import continues. A page MUST be unpinned when it no longer holds any
+frontier record under the lifetime defined above.
+
+The pins MUST live in the transaction intent log's existing pinned region: the `pinnedEntries` and
+`pinnedRefs` arrays addressed through the `PINNED_GENERATION` index space, which
+`pinUnflushableEntries` fills and background snapshot flushes never write. Pages holding frontier
+records, under the definition and lifetime above, MUST join that region only at a background or
+storage-epoch flush. Containers that open and close between flushes MUST NOT cause a pin unless
+their page still holds a frontier record.
+Pin and unpin events MUST be O(flushes × maximum depth). Unpinning is a new step, not a property of
+the current region, which keeps an entry pinned until the final commit. When a page leaves the
+region, it MUST return to the generation-scoped, flushable log under a new identity. The old pinned
+identity MUST forward to the new one, as the existing promotions do through `forwardedEntries`, so a reference
+taken before the unpin still resolves to the same page until its disk location is durably published.
+The vacated pinned slot MUST remain a tombstone until a later flush writes that page and durably
+publishes its disk location. For the required O(maximum depth) bookkeeping bound, the writer MUST
+ensure that no unresolved handle carries the old identity at that boundary. The released slot and
+its forwarding entry MUST then be retired, permitting slot reuse without aliasing an old reference.
+References taken before unpin MUST still resolve to the same page after retirement. If the
+implementation PR cannot prove this retirement safe, it MUST
+justify the explicit alternative bound of O(flushes × maximum depth) for those slots and entries.
+Neither bound MAY contain a term in record count. The reservation MUST be enforced
+as a cap on pages holding active-path frontier records in the pinned region at any one time.
+Structural pages that the intent log pins for other reasons, such as IndirectPages, HOT pages and
+overflow-blocked KeyValueLeafPages, MUST stay outside that cap.
+
+Background and storage-epoch flushes, including KEEP_OPEN_ASYNC_FLUSH, MUST NOT write out, release
+or retire pinned pages. Before selecting flushable pages, they MUST pin pages holding active-path
+frontier records within the reservation, using the definition and lifetime above. They MAY write
+every other page. While the live pages fit within the reservation, the import MUST make zero re-reads for structural, count or hash work,
+including at commit boundaries.
+
+A small off-heap budget, parallel imports or a raised nesting limit can exhaust the available
+reservation. Frontier records beyond it MUST use ordinary records in the page cache. Their pages
+MAY flush and MUST be read back whenever needed, including for child links,
+sibling links, frontier hash correction, close and commit stamping. There is no promised reread
+schedule or numeric bound in this case. Exhausting the reservation MUST NOT fail the import.
+Counts and hashes MUST remain exact under TXN-903 and TXN-905: the in-memory per-open-container
+counts and running child-hash sums remain authoritative; the record page stores the result.
+Flushing or reading that page MUST NOT reset or freeze those running values.
+
+Every re-read caused by reservation exhaustion MUST be counted under TXN-907, including structural
+writes as well as count and hash work. An import that exhausts its reservation MUST log one WARN
+summary when it ends: "reservation exhausted at depth N, M pages re-read", where N is the first
+exhaustion depth and M counts every such re-read. An import that fits within the reservation MUST
+make zero such re-reads and emit no exhaustion warning.
+
+### TXN-905 — Commit boundaries inside an import
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`reInstantiate`, `checkAccessAndCommitForInsert`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`insertSubtreeInternal` (`perInsertHashAdaptation`)
+- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 3 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [ImportCommitBoundaryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/ImportCommitBoundaryConformanceTest.java). No enabled test is mapped yet. **Planned:** ImportCommitBoundaryConformance. JSON and XML imports auto-commit every 1,000 and every 7 records, and also run under KEEP_OPEN_ASYNC_COMMIT, with `hashKind` NONE and ROLLING. After the import, and again after a cold reopen, the test opens every intermediate revision read-only. It compares each container's count with the oracle on that revision's content. With ROLLING it compares each container's hash with a per-operation reference that inserted the same prefix and committed. A record-modification counter must show at most one modification per open container and per container on the affected chain of TXN-903 at each boundary. XML cases publish a boundary after attribute or namespace insertion, before any structural child closes; the reference hash must include those records, while they add zero to the count. Child-mode cases insert into an existing empty container; sibling-mode cases run in both directions. Skipped-root forests cover scalar and container roots, a commit between roots, a commit while a root is still open, and an empty forest. Counts at each boundary reflect every imported root present in that revision, with no wrapper counted and no earlier delta applied twice at finalization. Frontier cases commit after a child closes and again after its next sibling changes its links, including fused primitive members and roots in a forest; every stored container hash must match the corresponding per-operation prefix. The count-only-ancestor and C/D fixtures of TXN-904 check active-path residency and zero re-reads across these boundaries and writer reinstantiation, including with NONE. The tiny-reservation fixture also checks these boundaries and counts every needed re-read.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** This follows from TXN-901 (every committed revision is exact) together with TXN-903. Today an auto-committing JSON import keeps exact intermediate revisions by maintaining hashes per insert, for the reason given in `insertSubtreeInternal`: a final repair cannot fix revisions already published.
+
+A revision can be published while a streaming import is still running: by an auto-commit after
+`maxNodeCount` modifications, by a KEEP_OPEN_ASYNC_COMMIT epoch, or by any other commit that does
+not end the import. In that revision, every container that is open at that point and every
+container on the affected chain from the insertion parent through the document root, inclusive,
+MUST carry the exact count of the content the revision contains, and with ROLLING the exact hash,
+as TXN-901 requires of every committed revision. For an XML element, the stamped hash MUST
+include its attribute and namespace records present in that revision, in addition to its child
+contributions, under TXN-903's formula. Those records MUST contribute zero to the count. Each
+boundary MUST combine the deltas of all imported roots present so far, including still-open
+roots in a forest, under TXN-903. It MUST cost at most one record modification per open container
+and per container on that chain, with no traversal of imported content. Before stamping, the
+writer MUST incorporate TXN-903's frontier corrections, including replacements of contributions
+from earlier forest roots, and compute container own hashes from the ordinary path's record
+fields. Every page holding an active-path frontier record under TXN-904 MUST remain resident
+across these boundaries and writer reinstantiation while the reservation fits, under TXN-904's
+record lifetime. This covers both neighbour records at the current insertion position, whether
+pre-existing or imported, and the complete pre-existing ancestor chain when hashing is off. With
+a fitting reservation, stamping MUST make zero re-reads.
+If the reservation is exhausted, pages outside it MAY be read whenever needed under TXN-904;
+every such read MUST be counted and reported, and exact metadata MUST be stamped before
+publication. The import then
+continues in the successor transaction with its running values intact, and later closes overwrite
+the stamped values in the later revision.
+Storage-only epochs and asynchronous flushes publish nothing and need no stamping. An
+auto-committing import therefore uses close-time computation, not per-insert ancestor maintenance.
+
+### TXN-906 — Rollback, crash and revert carry counts with their records
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`, `revertTo`
+- **Verified by:** [DescendantCountRecoveryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/DescendantCountRecoveryConformanceTest.java):`rollbackAfterSpilledImportRestoresCounts`, `revertRepublishesCountsAndMutationsStayExact`, `crashLeavesTheLastCommittedRevisionExact`, enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java); still planned for step 3: `rollbackAfterExhaustedReservationPublishesNothing`, `crashAfterExhaustedReservationLeavesTheLastCommittedRevisionExact`. The test rolls back part-way through an import after pages have spilled; the rollback after each TXN-902 operation is checked by `rowKeepsCountsExact` of [DescendantCountMaintenanceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/DescendantCountMaintenanceConformanceTest.java) (TXN-902). The previous revision and the writer's view then equal the oracle, and a following import in the same writer starts clean. Committing after the rolled-back import publishes exact counts. The crash case is opt-in like the crash harnesses (`sirix.crash.run=true`) and is skipped otherwise: it kills a forked writer part-way through an import after epochs have spilled, and at a random time in its import-and-commit loop; after recovery, every acknowledged commit is present and every committed revision holds exact document and path-summary counts. A revert to an earlier revision republishes that revision's counts, and following mutations keep exact counts. Planned for step 3: for JSON and XML, flush ordinary page-cache records after exhausting the TXN-904 reservation, then roll back or crash before the commit point; after cold reopen, unpublished counts must not appear.
+- **Evidence class:** code+test (source inspection); step 3 parts have unverified implementation gaps
+- **Gap/note:** Accepted default of 2026-11-28: no extra mechanism, because counts live in the data records. Since descendant-count step 2 the rollback, revert and crash cases without reservation exhaustion run. The cases after an exhausted TXN-904 reservation are step 3.
+
+Count state MUST NOT be persisted anywhere except inside document and path-summary records.
+Rollback, an abandoned transaction, crash recovery (TXN-604) and revert (TXN-403) MUST therefore
+need no count-specific mechanism. A revision's counts MUST NOT be exposed as committed data before
+its commit point (TXN-302). Count-bearing record pages MAY be staged, spilled or made durable before
+that point under TXN-302/304, including storage-epoch spills and page-cache flushes on TXN-904
+reservation exhaustion. Those bytes MUST follow the existing recovery protocol, so an unpublished
+transaction's counts MUST NOT be visible after rollback or recovery. A recovered resource exposes the last committed revision with the counts it
+was committed with. A revert to revision *k* republishes *k*'s counts with *k*'s records.
+
+TXN-903's in-memory running values are the only count state outside the records. They MUST NOT be
+persisted as separate bookkeeping. Discarding a transaction, including rollback, MUST discard
+those running values, so a later import in the same writer starts clean.
+
+### TXN-907 — Count maintenance work and allocation budgets
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [DescendantCountDiagnostics.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/DescendantCountDiagnostics.java):`containerCountModified`, `pathCountModified`, `containerCountModifications`, `pathCountModifications`; [EngineWorkCounters.java](../bundles/sirix-core/src/test/java/io/sirix/budget/EngineWorkCounters.java); [README.md](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md)
+- **Verified by:** [DescendantCountWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/DescendantCountWorkBudgetTest.java):`leafInsertAndRemoveModifyExactlyTheChain`, `countsOffMakesZeroCountModifications` (clause 1), `subtreeRemovalIsIndependentOfItsSize`, `moveModifiesTheSymmetricDifferenceOfTheChains`, `textMergeAfterMoveModifiesCommonAncestors` (clause 2), `countNeutralOperationsModifyNothing` (clause 3); [DescendantCountAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/DescendantCountAllocationBudgetTest.java):`ordinaryCountMaintenanceAllocatesNothing` (the ordinary half of clause 5); enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). Still planned for step 3: [StreamingImportReReadBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/StreamingImportReReadBudgetTest.java):`importLoadsOnlyTheChainAndBoundaryPages`, `tinyReservationCountsReReadsAndStaysExact` (clause 4); `importBookkeepingHasNoTermInTheRecordCount` of the allocation test (the import half of clause 5); and, with TXN-904, `bookkeepingIsIndependentOfTheObjectCount` of [ImportPinRegionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/ImportPinRegionConformanceTest.java), `fullReservationMakesZeroReReads` of [ImportPinReservationConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/ImportPinReservationConformanceTest.java), and `tinyReservationImportsExactlyAndReports` and `fittingImportMakesZeroReReads` of [ImportReservationExhaustionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/counts/ImportReservationExhaustionConformanceTest.java). Related bounds today: [JsonHashingWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonHashingWorkBudgetTest.java), [JsonStructuralHashingWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonStructuralHashingWorkBudgetTest.java), [CommitHashWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CommitHashWorkBudgetTest.java), and for the step 2 import, until clause 4 replaces it, [AsyncFlushImportCountWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/AsyncFlushImportCountWorkBudgetTest.java):`importReadsNoRecordBackForItsCount` (an import that writes its storage epochs out in the background reads no imported record back from storage for its count). The enabled tests are in the sirix-core `budget` package, on FILE_CHANNEL, for JSON and XML; the work-budget test measures cold (`Databases.clearGlobalCaches()`), and its clause 1 insert at depth *d* is the positive control.
+- **Evidence class:** code+test (source inspection); step 3 parts have unverified implementation gaps
+- **Gap/note:** These are official work budgets under CONV-301. Bounds are in counted work, never in time. The constant *c* and the clause 5 tolerance are fixed by the first measurement and are never widened afterwards (CONV-301). The first measurement, in descendant-count step 2, fixed *c* at 21 (`DescendantCountWorkBudgetTest`). Clause 4 and the import part of clause 5, including its tolerance, are step 3.
+
+With counts on and `hashKind` NONE:
+
+1. Inserting or removing a counted leaf (TXN-901) at depth *d* in an ordinary transaction without
+   normalization MUST modify exactly *d* container records for counts and read at most *d* + *c*
+   records. Count work MUST NOT read a sibling or descendant solely to compute a delta. With
+   counts off it MUST make zero count modifications.
+2. Every insert, copy, remove, move or replace, including XML normalization, MUST make exactly one
+   count modification per ancestor whose net counted-record delta is nonzero, and none for other
+   ancestors. Without normalization, moving a subtree rooted at a counted record modifies exactly
+   the ancestors of only one of its two positions. Removing a subtree rooted at a counted record
+   at depth *d* makes exactly *d* count modifications, whatever the subtree's counted size.
+   Text merges after a move or replacement MUST also modify common ancestors whose counts change.
+3. A value update or same-kind scalar replacement that adds or removes no counted record, a name
+   change, and an XML attribute or namespace operation MUST make zero container modifications for
+   counts. An empty-text value update that removes a record MUST obey clause 2.
+4. A streaming import of at least eight times the storage-epoch intent-log bound, including its
+   commit, MUST load from storage only the document record pages that hold the affected chain
+   from the insertion parent through the document root, inclusive, and its boundary records,
+   except when the reservation is exhausted under TXN-904. This allowance MUST cover the whole
+   import, including skipped-root forests, not each root separately. Within the reservation the
+   import MUST make zero re-reads for structural, count or hash work, including frontier
+   correction and commit stamping. Every page holding an active-path frontier record MUST count
+   in the same reservation under TXN-904's definition, record lifetime and sizing, including both
+   neighbours at the current insertion position whether pre-existing or imported. Outside it,
+   every re-read MUST be counted and reported by TXN-904's warning; no schedule or numeric bound is promised.
+   Without exhaustion, the number of page loads MUST have no term in the import's size. The same
+   MUST hold with ROLLING hashing.
+   A positive control MUST show that the counter sees the work: reading the imported content
+   back after the import loads at least one page per spilled page. The tiny-reservation case
+   MUST exercise and count structural and metadata re-reads while preserving exact counts and
+   hashes against one-at-a-time insertion.
+5. After warm-up, count maintenance in an ordinary transaction MUST allocate zero bytes per
+   operation. The count and hash bookkeeping of a streaming import MUST have no term in its record
+   count. Import pinned-region slots and forwarding entries MUST be bounded by O(maximum depth),
+   with lazy pinning and safe retirement under TXN-904. If the implementation PR cannot prove
+   retirement safe, it MUST justify the explicit O(flushes × maximum depth) alternative for that
+   bookkeeping. For equal maximum depth, and equal flush count when using that alternative, the
+   allocation for 4*N* records minus the allocation for *N* records MUST stay within the tolerance.
+   Allocation is measured in the clean allocation JVM under CONV-302's allocation-leg flags.
+
+Each of clauses 1 to 3 MUST have a positive control showing that the counter observes the
+modification it bounds: with counts on, inserting a counted leaf at depth *d* shows *d* count
+modifications, not zero.
+
+### TXN-908 — Write-path timed acceptance
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [timed_gate.py](../bundles/sirix-query/bench/common/timed_gate.py); [bench_ledger.py](../bundles/sirix-query/bench/common/bench_ledger.py); `bundles/sirix-benchmarks` (new `DescendantCountWriteBenchmark`)
+- **Verified by:** The gate definition is written ahead of the implementation: [DescendantCountWriteBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/DescendantCountWriteBenchmark.java) and [txn908_gate.py](../bundles/sirix-query/bench/descendant-counts/txn908_gate.py) (cases, arms, verdict rules; [README](../bundles/sirix-query/bench/descendant-counts/README.md)). No timed run is recorded yet. **Planned:** the CONV-302 timed comparison below, driven by a JMH `DescendantCountWriteBenchmark` in `bundles/sirix-benchmarks`, with its plan written before the run, its conditions recorded under CONV-303, and its verdicts computed by `timed_gate.py`.
+- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the maintainer on 2026-11-28. The baseline is today's default: no hashes and no counts. With counts on, single-insert commits, bulk import and deletes may each be at most 4% slower, and a hashed import must become faster. Under CONV-302, a slowdown of at most 4% beyond the noise threshold is exactly the absence of a `regression` verdict, because 4% is that rule's floor. Holding the hashed-import improvement on an import large enough to spill pages, and adding the counts-off arm, were accepted in the maintainer's review of 2026-11-28. An import that fits in memory re-reads nothing today, so it has nothing to gain. Decided on 2026-12-06: the comparison is split by implementation step. Benchmarks 1 and 3, each with its counts-off arm, run on the step 2 head before the step 2 change merges; benchmark 2 and the hashed import run on the step 3 head before the step 3 change merges.
+
+**Planned / pending baseline arm:** see the [baseline-memory incident and smoke evidence](../docs/postmortems/2026-11-txn908-baseline-memory.md).
+
+Before the implementation merges, it MUST pass a CONV-302 timed comparison. The baseline is the
+product built from the `main` commit the implementation branches from, with resources created
+under its defaults (`hashKind` NONE, so no counts are stored or maintained). The candidate is the
+implementation with its defaults (counts on, `hashKind` NONE). Each benchmark below runs for JSON
+and for XML, with each arm in fresh processes as CONV-302 requires:
+
+1. single-insert commits: insert one scalar at depth 8 of a resource holding 100,000 records, then
+   commit, repeatedly;
+2. bulk import: a streaming import of a corpus at least eight times the storage-epoch intent-log
+   bound, with one commit at the end;
+3. deletes: remove one scalar at depth 8, then commit; and remove a 1,000-record subtree, then
+   commit.
+
+Each benchmark MUST obtain the verdict `unchanged` or `improvement`. A `regression` fails the
+comparison. An `unstable` verdict is not acceptance: it is handled under CONV-302's issue rule and
+answered by a new run. The same benchmarks, run with the candidate's `descendantCounts` set to
+false, MUST also obtain `unchanged` or `improvement` against the baseline. Benchmark 2 with ROLLING
+hashing on both arms MUST obtain `improvement`, because the candidate no longer reads imported
+pages back. Every benchmark MUST pass CONV-302's allocation check. If benchmark 1 or 3 cannot pass,
+the per-operation design of TXN-902 is reconsidered with the maintainer (option Q1 B). No bound is
+widened.
 
 ## Conditional write preconditions (TXN-311)
 
@@ -944,11 +1491,12 @@ interruption, stalled workers and stale-forward secondary beacons.
 
 ## Deferred implementation and verification
 
-- TXN-602: marker-directory persistence and the two-crash model need analysis. The future
-  CommitRecovery model includes marker durability independently from page durability.
-- TXN-802–806: registration/token signatures, configuration keys/ranges, explicit-truncate interaction and safe cancellation/retirement mechanics after a timed-out callback. Replay, no callback retry, view ownership, queue default 10,000 and close default 5 seconds are decided.
+- TXN-602: the two-crash model needs analysis. The future CommitRecovery model includes marker
+  durability independently from page durability; TXN-616 decided that marker loss is tolerated
+  rather than prevented.
+- TXN-802–806: durable replay/resume and timeline-aware token registration remain follow-up work. The implemented bounded queue, overflow policy and callback ownership are specified in those requirements; configuration is owned by CONF-201.
 - TXN-102: existing 5-second node-writer and 20-second page-writer admission bounds are recorded; any API consolidation is outside this P0 draft.
-- TXN-311: the check, its exception, the subtree walk and its work-budget assertion are unimplemented. It depends on VER-206 stamping and on the FMT-209 incarnation id and last-revert metadata, including generation at resource creation, TXN-404 truncate, REST-210 replacement and TXN-613/614 restore.
+- TXN-311: the check, its exception, the subtree walk and its work-budget assertion are unimplemented. It depends on VER-206 stamping and on the FMT-209 incarnation id and last-revert metadata, including generation at resource creation, TXN-404 truncate, TXN-405 replacement (REST-210 and the query replace functions) and TXN-613/614 restore.
 - Open (CONV-101), recorded here because TXN-311's rationale establishes it: the rolling hash does not
   reflect child order or a node's placement among same-depth siblings, so an equal stored hash does
   not imply equal content. Every other consumer that treats hash equality as content equality needs
@@ -958,6 +1506,10 @@ interruption, stalled workers and stale-forward secondary beacons.
   is chosen here and no claim is made about which consumers are affected; the audit is filed
   separately.
 - TXN-404: fail-fast reader identification/admission fencing is decided; implementation and race tests remain pending. TXN-613/614 define the decided backup start snapshot and fail-fast drop policy.
+- TXN-901–908: descendant-count maintenance is decided (maintainer interview of 2026-11-28). Implemented since descendant-count step 2: per-operation maintenance under the `descendantCounts` gate (TXN-901, TXN-902), recovery without reservation exhaustion (TXN-906) and the ordinary-transaction budgets (TXN-907 clauses 1 to 3 and the ordinary half of clause 5). Unimplemented: close-time computation that replaces the postorder pass and the JSON repair walk, lazy pinning of the active-path frontier defined by TXN-904, with left and right neighbours at the current insertion position whether pre-existing or imported, at flushes with bounded identity retirement (or the explicitly justified TXN-904 fallback), stamping at commit boundaries, the import budgets and the timed gate. The maintainer's review of 2026-11-28 settled the remaining choices: a pin reservation sized as (pre-existing insertion-point depth + import nesting limit + 2) × record-page frame outside the storage-epoch intent-log bound, zero re-reads within it and ordinary cache reads whenever needed on exhaustion, counted and reported without a fixed bound or import failure (TXN-904/907); frontier own-hash refresh with replacement of accumulated contributions across commit boundaries and writer reinstantiation under TXN-904's record lifetime (TXN-903/905); refusal on leaves as well as containers (JAPI-112); and path-summary counts under the same `descendantCounts` gate (FMT-501).
+- TXN-405: the staged resource, the publish, the reopen cleanup and the incarnation-id draw are
+  implemented; the crash conformance suite, token invalidation (TXN-311) and the stable-API manifest
+  entry for the entry point remain. An IN_MEMORY resource cannot be replaced and is refused.
 - The three commit outcomes and CommitOutcomeUnknownException, IN_MEMORY marker exclusion, current-head revert append,
   copying `$derived` and the hook model are decided, not open alternatives.
 
@@ -982,45 +1534,55 @@ Neither model nor a crash CI lane is delivered by this chapter.
 | TXN-302 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java):`anyPowerLossInstantPreservesAcknowledgedCommits`; [CrashRecoveryInjectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/CrashRecoveryInjectionTest.java):`killedWriterNeverCorruptsAcknowledgedData` **Planned:** CommitPointOutcomeConformance: inject before/at/after revision-record durability with independent crash storage; verify complete N after every success, no N for known pre-point failure, and both atomic recovery outcomes for uncertainty. Include synchronous/asynchronous and all persistent profiles. | designed |
 | TXN-303 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java):`anyPowerLossInstantPreservesAcknowledgedCommits` | partial |
 | TXN-304 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java) | designed |
-| TXN-305 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose`; [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** KnownPrePointFailureConformance: pre-hook, serialization and known-not-durable publication failures, retained edits, rollback then retry, and an uncertainty control that must instead stop resource writes. | designed |
+| TXN-305 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose`; [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java):`failureBeforeTheCommitPointCommitsNothingAndKeepsTheTransactionUsable`; [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** KnownPrePointFailureConformance: pre-hook, serialization and known-not-durable publication failures, retained edits, rollback then retry, and an uncertainty control that must instead stop resource writes. | designed |
 | TXN-306 | [WriterCatalogueRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/WriterCatalogueRecoveryTest.java); [IndexCatalogueUnchangedCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/IndexCatalogueUnchangedCommitTest.java) | partial |
-| TXN-307 | [FaultInjectingWriterTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/fault/FaultInjectingWriterTest.java) **Planned:** PostDurableCleanupConformance: inject each intent-log clear, marker deletion, guard cleanup and rebind failure after proven record durability; assert normal result N, logged cause, immediate repair flag, closed writer, preserved N and repair on reopen; combine cleanup failures without masking success. | designed |
-| TXN-308 | No existing test mapped. **Planned:** AtomicCommitGuardConformance: attempt sync/async commits inside nested scopes, inject post-publication failure, assert rejection then successful rollback recovery. | gap |
+| TXN-307 | [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java), including `postBeaconReportingFailurePreservesDurableSuccess` and `predecessorAcknowledgementFailureRejectsTheWaitingOperation`; [PostDurableStorageCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/PostDurableStorageCleanupTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`failedMarkerDeletionPreservesPublishedRevisionAndBlocksFalseCleanAdmission`, `pendingRootCleanupRetainsFirstFailure`; [FaultInjectingWriterTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/fault/FaultInjectingWriterTest.java). **Planned:** Per-step storage cleanup and combined-failure conformance. | partial |
+| TXN-308 | [AbstractNodeTrxImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractNodeTrxImplTest.java):`onlyARollbackLetsAWriterWorkAfterAFailedRemoval` and [XmlImportFailureRollbackTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/XmlImportFailureRollbackTest.java):`anImportThatFailsPartWayCommitsNothing` for the rollback-only sentence; no test mapped for the atomic-scope sentence. **Planned:** AtomicCommitGuardConformance: attempt sync/async commits inside nested scopes, inject post-publication failure, assert rejection then successful rollback recovery. | gap |
 | TXN-309 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree` | partial |
 | TXN-310 | [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java):`aTieAndABackwardsClockStepAreAdjustedToOneMicrosecondAfterThePredecessor`, `revertUsesTheLatestCommittedTimestamp` (JSON/XML, both persistent backends, warm and cold), `wallClockCommitsStrictlyIncreaseAndKeepMicrosecondPrecision`, `retryUsesItsTimestampAfterSyncOrAsyncPhaseOneFailure`, `retryAfterAutomaticAsyncPhaseOneFailureUsesExplicitTimestamp`; [CommitTimestampLateFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampLateFailureTest.java) (post-root final-flush failures, warm index, history and lookup before cold reopen, both persistent backends and synchronous/asynchronous phase one); [RevisionIndexIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexIntegrationTest.java); [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java) **Planned:** StrictCommitTimestampConformance: controlled repeating/regressing live clocks and max(previous+1us,clock) oracle; import equal/decreasing/increasing source sequences with conditional adjustment oracle; original metadata queryability, preserved order, first and unchanged timestamps, live commit after import, sync/async and JSON/XML reopen/recovery without wall-clock timing assertions. | designed |
 | TXN-311 | No existing test mapped. **Planned:** ConditionalWritePreconditionConformance: every target kind, interleaved touching and non-touching commits, concurrent reorder and same-depth move, deleted target, reused node key after revert, tokens from before a truncate and a replacement, token above the head, pruned token revision, document root, empty foreign commit and accepted retry, each with hashing enabled and disabled; **Planned:** ConditionalWritePreconditionBudgetTest record-read bounds (CONV-301). | proposed |
 | TXN-401 | [RollbackStateTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RollbackStateTest.java); [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** RollbackMatrixConformance: JSON/XML, all versioning types, sync/async failure, compare serialization, indexes and diff after retry. | partial |
-| TXN-402 | [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** RollbackMarkerConformance: failure at every reconstruction stage, closed rollback while a new writer owns the resource, marker and permit assertions. | designed |
+| TXN-402 | See [requirement mapping](#txn-402--rollback-failure). | designed |
 | TXN-403 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [JsonIdentityHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonIdentityHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`optionalHeadAndMessageAndRevertToHeadAppendARevision`; [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`prunedTargetFailsWithoutAppendingOrReplacingTheTarget` **Planned:** RevertParityConformance: Java/REST/MCP, JSON/XML, current head/old head/pruned target, unchanged history after cold reopen. | partial |
-| TXN-404 | [ExplicitRollbackCrashSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ExplicitRollbackCrashSimulationTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java); [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java) **Planned:** TruncateReaderFenceConformance: open readers below/at/above target across handles, dispatcher views and independent page-read paths; blocked set named in immediate error, unchanged bytes/history/state, no wait; reader-admission race; close conflicting readers then successful truncate, JSON/XML and supported backends. | designed |
+| TXN-404 | [ExplicitRollbackCrashSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ExplicitRollbackCrashSimulationTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java); [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [JsonDiffSidecarIdentityTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarIdentityTest.java) **Planned:** TruncateReaderFenceConformance: open readers below/at/above target across handles, dispatcher views and independent page-read paths; blocked set named in immediate error, unchanged bytes/history/state, no wait; reader-admission race; close conflicting readers then successful truncate, JSON/XML and supported backends. | designed |
+| TXN-405 | See [requirement mapping](#txn-405--atomic-resource-replacement). | partial |
 | TXN-501 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose` | partial |
-| TXN-502 | [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** AsyncCloseOutcomeConformance: known pre-point failure, durable cleanup failure, uncertain force, dirty successor and repeated close; verify result classification, repair flag, no fsync retry and safe ownership. | designed |
-| TXN-503 | [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java); [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java) **Planned:** TeardownConformance: inject failures in reader, log, backend, pool and session children; verify each cleanup is attempted without freeing live-worker state. | designed |
-| TXN-504 | [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** WorkerOwnershipConformance: stalled worker, interrupted wait, failed cleanup and retry; assert no successor admission or use-after-free before exit. | designed |
-| TXN-505 | [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java); [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java) **Planned:** SessionAbortConformance: JSON/XML known-uncommitted dirty work, known durable cleanup failure, uncertain async durability and rollback failure; assert each preserved outcome and no repeated fsync on close/reopen. | designed |
-| TXN-601 | [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java) **Planned:** MarkerIdentityConformance: empty/nonempty regular file, directory, creation failure and deletion failure. | designed |
-| TXN-602 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java); [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`tornWriteWithoutMarker_lastCommittedRevisionStillReadable` **Planned:** MarkerLossCrashConformance: first append before marker persistence, lost directory entry, stale-forward SECONDARY then second crash. | designed |
-| TXN-603 | [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java) **Planned:** MarkerLifecycleConformance: enumerate success and every failure exit, then reopen and recover. | designed |
-| TXN-604 | [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java); [CrashRecoveryOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryOrderingTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) **Planned:** RecoveryOutcomeConformance: complete durable N with stale beacon/session, staged incomplete record, unknown N both present and absent, sibling cache preservation, repeat recovery and crash during recovery; verify reported outcome before writer admission. | designed |
+| TXN-502 | See [requirement mapping](#txn-502--close-preserves-the-classified-async-outcome). | designed |
+| TXN-503 | See [requirement mapping](#txn-503--independent-cleanup). | partial |
+| TXN-504 | See [requirement mapping](#txn-504--worker-ownership-fence). | partial |
+| TXN-505 | See [requirement mapping](#txn-505--session-abort). | designed |
+| TXN-601 | See [requirement mapping](#txn-601--marker-identity). | partial |
+| TXN-602 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java); [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`tornWriteWithoutMarker_lastCommittedRevisionStillReadable`; [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java):`lostRecoveryMarkerLeavesCommittedStateAndWriterAdmissionIntact` **Planned:** MarkerLossCrashConformance: stale-forward SECONDARY then second crash. | designed |
+| TXN-603 | See [requirement mapping](#txn-603--marker-removal). | partial |
+| TXN-604 | See [requirement mapping](#txn-604--recover-from-durable-disk-frontier). | designed |
 | TXN-605 | [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java); [AsyncCommitFrontierOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AsyncCommitFrontierOrderingTest.java) | partial |
-| TXN-606 | [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java) **Planned:** RecoveryFailureConformance: backend open, root discovery, truncate, catalogue/cache and marker failures; fresh reopen revalidates durable evidence, preserves error/stage and never repeats a failed force to infer success. | designed |
-| TXN-607 | [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java) **Planned:** InMemoryMarkerConformance: inject commit/rollback/close failures and reopen admission; assert no marker creation and no recovery wedge. | designed |
-| TXN-608 | No existing test mapped. **Planned:** RecoveryIdentityConformance: marker creation failure, session close/reopen, same-path resource recreation and persisted identity mismatch. | designed |
+| TXN-606 | See [requirement mapping](#txn-606--failed-recovery-refuses-admission). | designed |
+| TXN-607 | See [requirement mapping](#txn-607--in-memory-resources-never-write-markers). | partial |
+| TXN-608 | See [requirement mapping](#txn-608--marker-creation-failure-obligation). | partial |
 | TXN-609 | [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`concurrentReader_survivesWriterCrashAndRecovery` **Planned:** ReadAdmissionRecoveryConformance: marker plus unreachable tail; assert unchanged tail size and marker on reads, then repaired state on writer admission. | partial |
 | TXN-610 | [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`tornWriteWithoutMarker_lastCommittedRevisionStillReadable`; [PreallocatedCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/PreallocatedCommitTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |
 | TXN-611 | [InterruptedFirstCommitRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/InterruptedFirstCommitRecoveryTest.java); [InterruptedFirstCommitRecoveryStoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/InterruptedFirstCommitRecoveryStoreFeaturesTest.java) | partial |
 | TXN-612 | [DerivedIndexCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedIndexCrashRecoveryTest.java):`restartsAtDurableDerivedFrontier`; [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java) | partial |
-| TXN-613 | [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java) **Planned:** DerivedBackupConformance: source/derived revisions advancing during copy, backup start barrier, copy hidden resources at pinned heads, restore elsewhere and compare history/mappings/queries before and after catch-up; interrupted copy rejects partial target. | designed |
+| TXN-613 | See [TXN-613 verification and gaps](#txn-613--backups-include-derived-resources) above. | partial |
 | TXN-614 | [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [DatabaseOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseOwnershipTest.java) **Planned:** BackupStartSnapshotConformance: barrier at start, concurrent create/commit/drop, assert exact resource/head manifest; pinned drop names backup in progress and preserves all state; later-created resource excluded; two overlapping backups and failed-copy cleanup; restore and compare every pinned revision plus hidden derived state. | designed |
 | TXN-615 | [RAMStorageCommittedRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageCommittedRevisionTest.java) (AC1); [LocalDatabaseInMemoryLifetimeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/LocalDatabaseInMemoryLifetimeTest.java) (AC2-AC5, AC8, AC9, AC11); [DatabasesInMemoryLifetimeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabasesInMemoryLifetimeTest.java) (AC6, AC7, AC12, AC15); [InMemoryLifetimeForkedJvmTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/InMemoryLifetimeForkedJvmTest.java) (AC10, AC13); [BackupManagerInMemoryResourcesTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupManagerInMemoryResourcesTest.java) (AC14) **Planned:** AC4 token bullet behind FMT-209/TXN-311/JAPI-111. | partial |
+| TXN-616 | [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java); [DurableFilesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/DurableFilesTest.java); [PosixDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/PosixDirectoryBarriersTest.java); [WindowsDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/WindowsDirectoryBarriersTest.java) | partial |
 | TXN-701 | [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java) | partial |
-| TXN-702 | [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java):`unboundCloseBlocksSuccessorUntilAbortedTrieTailIsSafeToReuse` **Planned:** AsyncTailRecoveryConformance: abort after page append, warm and cold reopen, sibling resource active, assert no stale page. | designed |
-| TXN-703 | [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java); [AsyncCommitFrontierOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AsyncCommitFrontierOrderingTest.java) **Planned:** AsyncPipelineConformance: barrier-observed successor overlap; successor-construction plus inline-hardening double failure; submission rejection; assert balanced slot and original cause. | designed |
+| TXN-702 | See [requirement mapping](#txn-702--abandoned-prewrites). | partial |
+| TXN-703 | See [requirement mapping](#txn-703--depth-one-async-commit-pipeline). | partial |
 | TXN-704 | [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** AsyncOutcomeFenceConformance: repeated await/mutate/commit/rollback after uncertain force, multiple handles to the same resource, sibling-resource independence, cleanup failure and reopen; assert no further durability attempt or new write admission. | designed |
 | TXN-705 | No existing test mapped. **Planned:** UnknownCommitOutcomeConformance: force/DSYNC faults with both persisted and lost storage outcomes, assert exactly one attempt at the failed durability operation, resource-wide rejection across handles and async fallback/close/rollback, then cold recovery and explicit N-present/N-absent result. | designed |
-| TXN-801 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java) **Planned:** HookLifecycleConformance: each lifecycle entry point from a pre-hook, JSON/XML, sync/async modes; assert immediate exception, no state change, retained dirty data and reusable ownership. | designed |
-| TXN-802 | No existing test mapped. **Planned:** PostCommitDispatcherConformance: stalled listener for N while N+1 commits, thread separation, resource ordering and token identity, exact revision content, read-only ownership; deterministic work/lock counters show no listener wait or replay work on commit. | designed |
-| TXN-803 | No existing test mapped. **Planned:** BoundedListenerCloseConformance: controlled clock/scheduler with default 5-second and custom bounds, never-returning listener, queued replay work, logged abandonment, safe view lifetime and later resume; JSON/XML and close-from-callback rejection. | designed |
-| TXN-804 | No existing test mapped. **Planned:** CallbackEntryPointConformance: one deterministic regression per public/forwarded lifecycle entry point, pre-hook/listener and JSON/XML; include shutdown forwarding, nested handles and cross-thread blocked callback. | designed |
-| TXN-805 | No existing test mapped. **Planned:** ListenerResumeConformance: stop at X, commit X+1..N, restart and compare ordered tokens/content with retained history; tiny queue overflow and default 10,000 capacity; two resources with equal revision numbers; retained versus pruned needed revisions, no false HistoryLostException and no commit-thread replay work. | designed |
-| TXN-806 | No existing test mapped. **Planned:** ListenerFailureAndViewConformance: throwing callback invokes once and logs; next token proceeds; explicit consumer resume redelivers from its saved checkpoint; exact-revision view closes after normal/throwing callback, retained access fails safely, timed-out callback cannot read freed memory. | designed |
+| TXN-801 | See [requirement mapping](#txn-801--pre-commit-hooks). | partial |
+| TXN-802 | See [requirement mapping](#txn-802--post-commit-dispatcher-and-view). | partial |
+| TXN-803 | See [requirement mapping](#txn-803--bounded-listener-shutdown). | partial |
+| TXN-804 | See [requirement mapping](#txn-804--close-from-every-callback-context). | partial |
+| TXN-805 | See [requirement mapping](#txn-805--revision-token-replay-and-bounded-queue). | partial |
+| TXN-806 | See [requirement mapping](#txn-806--listener-failure-and-callback-view-ownership). | partial |
+| TXN-901 | See [TXN-901 verification](#txn-901--descendant-count-definition-and-exactness). | partial |
+| TXN-902 | See [TXN-902 verification](#txn-902--per-operation-maintenance-in-ordinary-transactions). | partial |
+| TXN-903 | See [TXN-903 verification](#txn-903--close-time-computation-during-streaming-imports). | proposed |
+| TXN-904 | See [TXN-904 verification](#txn-904--import-pin-reservation-and-exhaustion). | proposed |
+| TXN-905 | See [TXN-905 verification](#txn-905--commit-boundaries-inside-an-import). | proposed |
+| TXN-906 | See [TXN-906 verification](#txn-906--rollback-crash-and-revert-carry-counts-with-their-records). | partial |
+| TXN-907 | See [TXN-907 verification](#txn-907--count-maintenance-work-and-allocation-budgets). | partial |
+| TXN-908 | See [TXN-908 verification](#txn-908--write-path-timed-acceptance). | proposed |

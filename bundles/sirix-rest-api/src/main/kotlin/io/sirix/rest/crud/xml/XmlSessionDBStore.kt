@@ -6,6 +6,7 @@ import io.sirix.rest.crud.SessionMutationAuthorizer
 import io.sirix.query.MutationAuthorizer
 import io.sirix.query.node.XmlDBCollection
 import io.sirix.query.node.XmlDBStore
+import io.sirix.query.node.XmlStoreOptions
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
 import io.vertx.ext.auth.User
@@ -15,20 +16,29 @@ import io.brackit.query.jdm.Stream
 import io.brackit.query.node.parser.NodeSubtreeParser
 import java.time.Instant
 
+/**
+ * The request-scoped XML store a REST query runs against. [resultWindow] marks a request served as a
+ * window of the result sequence, which is evaluated once per page and therefore must not mutate: the
+ * authorizer this store hands to [MutationAuthorization] refuses every mutation (REST-219).
+ */
 class XmlSessionDBStore(
     private val ctx: RoutingContext,
     private val dbStore: XmlDBStore,
     private val user: User,
-    private val authz: AuthorizationProvider
-) : XmlDBStore by dbStore, MutationAuthorizer by SessionMutationAuthorizer(user, authz), ContentOnlyStore {
+    private val authz: AuthorizationProvider,
+    private val resultWindow: Boolean
+) : XmlDBStore by dbStore, MutationAuthorizer by SessionMutationAuthorizer(user, authz, resultWindow),
+    ContentOnlyStore {
 
     /**
      * Wrap a collection so that every mutating operation performed through it re-checks the
      * caller's authorization. Without this the store-level checks are bypassable: a VIEW token can
-     * [lookup] a collection (a read) and then call `add`/`remove`/`delete` directly on it.
+     * [lookup] a collection (a read) and then call `add`/`remove`/`delete` directly on it. The
+     * collection carries [resultWindow] too: it binds its own authorizer for the mutation guards
+     * inside the collection, which must answer for the same request as this store's.
      */
     private fun wrap(collection: XmlDBCollection): XmlDBCollection =
-        AuthCheckingXmlDBCollection(collection, user, authz)
+        AuthCheckingXmlDBCollection(collection, user, authz, resultWindow)
 
     override fun lookup(name: String): XmlDBCollection? {
         Auth.checkIfAuthorized(user, name, AuthRole.VIEW, authz)
@@ -82,6 +92,20 @@ class XmlSessionDBStore(
         Auth.checkIfAuthorized(user, dbName, AuthRole.CREATE, authz)
 
         return MutationAuthorization.where(this).call<XmlDBCollection, RuntimeException> { wrap(dbStore.create(dbName, resourceName, parser, commitMessage, commitTimestamp)) }
+    }
+
+    override fun create(
+        dbName: String, resourceName: String?, parser: NodeSubtreeParser, options: XmlStoreOptions
+    ): XmlDBCollection {
+        Auth.checkIfAuthorized(user, dbName, AuthRole.CREATE, authz)
+
+        return MutationAuthorization.where(this).call<XmlDBCollection, RuntimeException> { wrap(dbStore.create(dbName, resourceName, parser, options)) }
+    }
+
+    override fun create(name: String, parsers: Stream<NodeSubtreeParser>, options: XmlStoreOptions): XmlDBCollection {
+        Auth.checkIfAuthorized(user, name, AuthRole.CREATE, authz)
+
+        return MutationAuthorization.where(this).call<XmlDBCollection, RuntimeException> { wrap(dbStore.create(name, parsers, options)) }
     }
 
     override fun drop(name: String) {

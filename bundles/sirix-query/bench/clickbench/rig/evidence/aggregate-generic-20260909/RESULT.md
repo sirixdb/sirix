@@ -71,7 +71,7 @@ Benefit is baseline minus candidate in mean per-leg ln contribution, the sign co
 - Both MSR limits remained at the pinned 50 W. Platform-managed limits moved in all 24 legs, 90 changes total, with 10 distinct starting readings. The full telemetry is retained; the result remains conditional on these observed regimes and the paired model assumptions.
 - Both arms used the same untimed lossless answer dumps. `compare.py` records that addition in the protocol and every command, compares all 43 files after each leg, and aborts on any mismatch.
 - Focused validation passed 34 core tests and 204 query tests. The full 100M comparison then passed byte equality in every leg.
-- **100M allowance exhausted: 24 of 24 authorized benchmark JVMs used. Validation/fix agents have zero remaining benchmark runs and need Firstmate authorization for any additional run.**
+- **100M allowance exhausted: 24 of 24 authorized benchmark JVMs used. Validation/fix agents have zero remaining benchmark runs and need the campaign supervisor's authorization for any additional run.**
 - These are steering legs; no publication provenance or new board rank is assigned.
 
 ## Retained artifacts

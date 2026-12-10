@@ -1,6 +1,6 @@
 # Bug: HOT indirect cardinality contracts disagreed
 
-- Fix / issue: captain call 6 (H10).
+- Fix / issue: maintainer call 6 (H10).
 - Symptom: MultiNode factories accepted one child although I10 and the validator require at least two; persisted corrupt counts reached layout decoding and allocation before validation.
 - Trigger: create a single-child MultiNode in either mask layout, or decode an indirect header with child count 1.
 - Root cause: the lower bound was implemented independently by factories, node-type selection, structural detection and writer guards, with inconsistent domains. The persisted count had no early validation.

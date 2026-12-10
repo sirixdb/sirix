@@ -41,8 +41,8 @@ many of those generic mechanisms also serve these JSONBench queries. The main-li
 control used aggregate/sliced routes and still showed HOT directory and decode costs during startup.
 
 Historical reports (read as evidence, never reused as build output):
-`/home/johannes/IdeaProjects/firstmate/data/sirix-cb-score-4/report.md`,
-`sirix-cb-measure-1/report.md`, and `sirix-cb-q18-q32-profile-1/report.md` under the same data root.
+`sirix-cb-score-4/report.md`, `sirix-cb-measure-1/report.md` and
+`sirix-cb-q18-q32-profile-1/report.md`, under the task data root outside the repository.
 
 # What ClickHouse actually builds here
 

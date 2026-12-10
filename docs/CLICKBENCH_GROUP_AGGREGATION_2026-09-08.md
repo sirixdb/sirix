@@ -1,8 +1,8 @@
 # Shared aggregation: correctness validation, performance unverified
 
-**The performance effect is unverified pending measurement resolution.** All earlier 100M timings are provisional; this change makes no accepted speedup or ranking claim. Correctness review, tests and CI may proceed to a green PR now. Firstmate will hold the merge until reliable measurement establishes whether to land or withdraw the change.
+**The performance effect is unverified pending measurement resolution.** All earlier 100M timings are provisional; this change makes no accepted speedup or ranking claim. Correctness review, tests and CI may proceed to a green PR now. The campaign supervisor will hold the merge until reliable measurement establishes whether to land or withdraw the change.
 
-Firstmate's completed variance study reports a **minimum detectable effect of approximately 1.345 ln** for this harness on the current machine. A single paired run therefore cannot reliably distinguish a small gain from measurement noise. This is a measurement-resolution limit, not a performance result for this change. The study largely eliminated GC, CPU placement and thermal effects as explanations for the remaining noise; continuing JIT compilation during timed tries remains a hypothesis, with the cause unresolved. These findings supersede the earlier thermal diagnosis and acceptance of provisional timings.
+The campaign supervisor's completed variance study reports a **minimum detectable effect of approximately 1.345 ln** for this harness on the current machine. A single paired run therefore cannot reliably distinguish a small gain from measurement noise. This is a measurement-resolution limit, not a performance result for this change. The study largely eliminated GC, CPU placement and thermal effects as explanations for the remaining noise; continuing JIT compilation during timed tries remains a hypothesis, with the cause unresolved. These findings supersede the earlier thermal diagnosis and acceptance of provisional timings.
 
 ## Implementation
 
@@ -26,7 +26,7 @@ The subsequent probe-pool cleanup fix passed **88 tests** across 11 core test cl
 
 ## Rig ownership and measurement requirements
 
-The instrument lane has released the box for builds, tests and review after completing its variance study. **No 100M work is authorized for this lane.** This validation run must not launch a 100M leg, profile or warm up the 100M database, tune against provisional timings, or publish a performance claim. Focused tests and 1M correctness validation remain authorized. Firstmate retains the merge hold and must explicitly grant any future measurement window.
+The instrument lane has released the box for builds, tests and review after completing its variance study. **No 100M work is authorized for this lane.** This validation run must not launch a 100M leg, profile or warm up the 100M database, tune against provisional timings, or publish a performance claim. Focused tests and 1M correctness validation remain authorized. The campaign supervisor retains the merge hold and must explicitly grant any future measurement window.
 
 For a future authorized window, exclusive access remains necessary: hold one shared rig lock continuously across baseline and candidate, inspect live database JVMs after acquisition and between legs, and inherit the lock in child JVMs. A lock file's existence does not prove a live holder; never unlink a potentially held lock. Preserve the **6/14 GiB heap and 10 GiB arena** envelope, freeze the artifacts before measurement, and record source/artifact identity, complete flags and lock times. Measurement must resolve the proposed effect against the observed noise floor; exclusivity alone did not make the collected timings dependable.
 

@@ -1,9 +1,9 @@
-# Parked by captain, 2026-09-08
+# Parked by the maintainer, 2026-09-08
 
-The task is incomplete and paused at firstmate inbox 007. No new leg may start until resumed.
+The task is incomplete and paused at supervisor instruction 007. No new leg may start until resumed.
 
 - Query-engine and committed harness source remain unchanged from `aa4d81d54`.
-- The initial unchanged series completed three legs before firstmate's thermal re-plan.
+- The initial unchanged series completed three legs before the campaign supervisor's thermal re-plan.
 - Cool-start, transition, and observed-65-W probes are preserved.
 - The later variance study at verified flat PL1=PL2=50 W completed `flat50-01` and `flat50-02`.
 - `flat50-03` was interrupted during q28 (last completed resource line: try 1) by terminating only this task's query JVM. Its scheduler
@@ -24,7 +24,7 @@ in that working directory was deleted. `parked-working-evidence.tar.gz`, the com
 pre-cap power regime, so it cannot be recaptured from today's machine state, and any reader without
 access to that original working directory has only the derived files in this directory.
 
-On resumption, first read the inbox and verify the power regime and rig ownership. The next
+On resumption, first read the current instructions and verify the power regime and rig ownership. The next
 measurement step is to finish a sufficiently repeated unchanged capped baseline without
 reusing or overwriting the partial `flat50-03` directory. Then investigate remaining query
 instability and implement the shared process-owned 100M lock, repeated-pair uncertainty,

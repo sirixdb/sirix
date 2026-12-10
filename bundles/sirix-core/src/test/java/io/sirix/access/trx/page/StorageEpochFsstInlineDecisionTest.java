@@ -112,7 +112,7 @@ final class StorageEpochFsstInlineDecisionTest {
    * catches mid-edit, so every kind must hold.
    */
   @ParameterizedTest
-  @EnumSource(value = HashType.class, names = {"NONE", "ROLLING", "POSTORDER"})
+  @EnumSource(value = HashType.class, names = {"NONE", "ROLLING"})
   void aRotatedFullPageKeepsItsTableAndItsEditsInline(final HashType hash) throws IOException {
     final long replaysBefore = VersioningType.ownedReplaysKeepingFsstBinding();
     final Path plainPath = directory.resolve("plain");

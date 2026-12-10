@@ -1,6 +1,9 @@
 package io.sirix.access;
 
+import io.sirix.io.ResourceFormatCompatibility.Proof;
+
 import io.sirix.exception.UnsupportedStoreFeatureException;
+import io.sirix.exception.UnsupportedFormatVersionException;
 import io.sirix.backup.BackupManager;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.trx.node.AbstractResourceSession;
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.parallel.Isolated;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.IOStorage;
+import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.filechannel.FileChannelReader;
 import io.sirix.io.filechannel.FileChannelStorage;
 import io.sirix.io.memorymapped.MMStorage;
@@ -80,6 +84,12 @@ import static org.mockito.ArgumentMatchers.isNull;
 /** Fault images use the independent beacon contract, never the feature codec being tested. */
 @Isolated
 class InterruptedFirstCommitRecoveryStoreFeaturesTest {
+  /**
+   * A readOnlyCompat bit no engine implements; bit 0 is assigned to the FMT-209 conditional-write
+   * metadata and therefore known.
+   */
+  private static final int UNKNOWN_READ_ONLY_COMPAT = 0x2;
+
   @TempDir
   Path directory;
   private Path databasePath;
@@ -276,15 +286,17 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void readOnlyOpeningSnapshotCannotCreateMissingDataFile(final StorageType backend) throws IOException {
-    final var configuration = ResourceConfiguration.newBuilder("missing").storageType(backend).build();
-    configuration.resourcePath = directory.resolve("missing-data");
-    final var opening = new UberPage(1, new StoreFeatures(0, 1, 0));
+    createStore(backend);
+    materializeRevisionRecords();
+    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
+    final Proof compatibility = ResourceFormatCompatibility.verify(config);
+    Files.delete(dataFile());
     final IOStorage storage = backend == StorageType.MEMORY_MAPPED
-        ? new MMStorage(configuration, Caffeine.newBuilder().buildAsync(), new RevisionIndexHolder(), opening)
-        : new FileChannelStorage(configuration, Caffeine.newBuilder().buildAsync(), new RevisionIndexHolder(), opening);
+        ? new MMStorage(config, Caffeine.newBuilder().buildAsync(), new RevisionIndexHolder(), compatibility)
+        : new FileChannelStorage(config, Caffeine.newBuilder().buildAsync(), new RevisionIndexHolder(), compatibility);
     try {
       assertThrows(UnsupportedStoreFeatureException.class, storage::createReader);
-      assertFalse(Files.exists(configuration.resourcePath), "read-only refusal must preserve the missing directory");
+      assertFalse(Files.exists(dataFile()), "read-only refusal must preserve the missing data file");
     } finally {
       storage.close();
     }
@@ -366,8 +378,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void toolOpenRefusesEachUnknownWordWithoutChangingBytes(final StorageType storageType) throws IOException {
     createStore(storageType);
-    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0), new StoreFeatures(0, 1, 0),
-        new StoreFeatures(0, 0, 1)}) {
+    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0),
+        new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0), new StoreFeatures(0, 0, 1)}) {
       replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, features);
       replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, features);
       final byte[] before = Files.readAllBytes(dataFile());
@@ -381,7 +393,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @ValueSource(booleans = {false, true})
   void readOnlySalvageDoesNotHealRevisionRecords(final boolean secondaryOnly) throws IOException {
     createStore(StorageType.FILE_CHANNEL);
-    installDamagedRevisionFixture(new StoreFeatures(0, 1, 0));
+    installDamagedRevisionFixture(new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
     if (secondaryOnly) {
       zeroBeacon(IOStorage.PRIMARY_BEACON_OFFSET);
     }
@@ -422,8 +434,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void damagedRevisionToolRefusalPreservesBothFiles(final StorageType storageType) throws IOException {
-    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0), new StoreFeatures(0, 1, 0),
-        new StoreFeatures(0, 0, 1)}) {
+    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0),
+        new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0), new StoreFeatures(0, 0, 1)}) {
       createStore(storageType);
       installDamagedRevisionFixture(features);
       final byte[] dataBefore = Files.readAllBytes(dataFile());
@@ -472,7 +484,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void unsupportedOpenPreservesMissingFilesAndSpills(final StorageType storageType) throws IOException {
-    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0), new StoreFeatures(0, 1, 0)}) {
+    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0),
+        new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0)}) {
       createStore(storageType);
       replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, features);
       replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, features);
@@ -496,8 +509,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void readOnlyOpenPreservesOrphanSpills(final StorageType storageType) throws IOException {
     createStore(storageType);
-    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
-    replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
+    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
+    replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
     final Path spill = Files.createDirectories(config.resourcePath.resolve("projection-sort-spill"));
     Files.writeString(spill.resolve("orphan.tmp"), "preserve this run");
     Databases.clearGlobalCaches();
@@ -523,8 +536,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
           writer.commit();
         }
       }
-      replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
-      replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
+      replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
+      replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
       if (missing) {
         Files.delete(revisionsFile());
       }
@@ -549,7 +562,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void unsupportedDerivedDamageNeverTriggersRebuild(final StorageType storageType) throws IOException {
-    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0), new StoreFeatures(0, 1, 0)}) {
+    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0),
+        new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0)}) {
       for (int damage = 0; damage < 5; damage++) {
         createDerivedStore(storageType, damage == 2);
         replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, features);
@@ -577,8 +591,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void toolsRefuseHiddenDerivedFeaturesBeforeOpeningParents(final StorageType storageType) throws IOException {
-    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0), new StoreFeatures(0, 1, 0),
-        new StoreFeatures(0, 0, 1)}) {
+    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0),
+        new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0), new StoreFeatures(0, 0, 1)}) {
       createDerivedStore(storageType, false);
       replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, features);
       replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, features);
@@ -619,8 +633,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
     final Path backup = directory.resolve("backup");
     final Path restored = directory.resolve("restored");
     Files.createFile(marker());
-    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0), new StoreFeatures(0, 1, 0),
-        new StoreFeatures(0, 0, 1)}) {
+    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0),
+        new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0), new StoreFeatures(0, 0, 1)}) {
       replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, features);
       replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, features);
       final byte[] before = Files.readAllBytes(dataFile());
@@ -647,7 +661,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
     when(storage.createReader()).thenReturn(reader);
     when(reader.readUberPageReference()).thenReturn(reference);
     try (final var storageTypes = mockStatic(StorageType.class)) {
-      storageTypes.when(() -> StorageType.getStorage(eq(config), any(UberPage.class))).thenReturn(storage);
+      storageTypes.when(() -> StorageType.getStorage(eq(config), any(Proof.class))).thenReturn(storage);
       assertThrows(UnsupportedStoreFeatureException.class,
           () -> InterruptedFirstCommitRecovery.openStorageForTool(config));
     }
@@ -669,7 +683,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   void readOnlyFeatureRefusalPrecedesWriterLockContention() {
     createStore(StorageType.FILE_CHANNEL);
     final var unavailableWriterLock = mock(Semaphore.class);
-    try (final var session = sessionBoundary(new StoreFeatures(0, 1, 0), unavailableWriterLock)) {
+    try (
+        final var session = sessionBoundary(new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0), unavailableWriterLock)) {
       assertThrows(UnsupportedStoreFeatureException.class, session::beginNodeTrx);
       assertThrows(UnsupportedStoreFeatureException.class, session::createStorageEngineWriter);
       verifyNoInteractions(unavailableWriterLock);
@@ -679,8 +694,91 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @SuppressWarnings("unchecked")
   private JsonResourceSessionImpl sessionBoundary(final StoreFeatures features, final Semaphore writeLock) {
     final ResourceStore<JsonResourceSession> resourceStore = mock(ResourceStore.class);
+    when(resourceStore.getNotifications()).thenReturn(new DatabaseNotifications());
     return new JsonResourceSessionImpl(resourceStore, config, mock(BufferManager.class), mock(IOStorage.class),
         new UberPage(2, features), writeLock, null, "feature-test", mock(StorageEngineWriterFactory.class));
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void isolatedToolRefusesUnknownFeaturesWithoutChangingBytes(final StorageType backend) throws IOException {
+    createStore(backend);
+    for (final StoreFeatures features : new StoreFeatures[] {new StoreFeatures(1, 0, 0),
+        new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0), new StoreFeatures(0, 0, 1)}) {
+      replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, features);
+      replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, features);
+      final byte[] dataBefore = Files.readAllBytes(dataFile());
+      final byte[] revisionsBefore = Files.readAllBytes(revisionsFile());
+      assertThrows(UnsupportedStoreFeatureException.class, () -> {
+        final var opened = InterruptedFirstCommitRecovery.openReaderForTool(config);
+        opened.reader().close();
+      });
+      assertArrayEquals(dataBefore, Files.readAllBytes(dataFile()));
+      assertArrayEquals(revisionsBefore, Files.readAllBytes(revisionsFile()));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void populatedStorageWithMissingBeaconsCannotOpenAsBootstrap(final StorageType backend) throws IOException {
+    createStore(backend);
+    try (final FileChannel channel = FileChannel.open(dataFile(), StandardOpenOption.WRITE)) {
+      final ByteBuffer zeros =
+          ByteBuffer.allocate((int) (IOStorage.DATA_REGION_START - IOStorage.PRIMARY_BEACON_OFFSET));
+      while (zeros.hasRemaining()) {
+        channel.write(zeros, IOStorage.PRIMARY_BEACON_OFFSET + zeros.position());
+      }
+    }
+    final byte[] dataBefore = Files.readAllBytes(dataFile());
+    final byte[] revisionsBefore = Files.readAllBytes(revisionsFile());
+    Databases.clearGlobalCaches();
+    assertThrows(SirixIOException.class, () -> {
+      final var opened = InterruptedFirstCommitRecovery.openStorageAndLoadUberPage(config);
+      opened.storage().close();
+    });
+    assertArrayEquals(dataBefore, Files.readAllBytes(dataFile()), "readable old roots cannot excuse missing beacons");
+    assertArrayEquals(revisionsBefore, Files.readAllBytes(revisionsFile()));
+  }
+
+  @Test
+  void backupRechecksFeaturesBeforeWriterRecovery() throws IOException {
+    createStore(StorageType.FILE_CHANNEL);
+    final Path target = directory.resolve("pre-writer-backup");
+    final byte[][] before = new byte[1][];
+    try (final var realDatabase = Databases.openJsonDatabase(databasePath);
+        final var realSession = realDatabase.beginResourceSession("resource")) {
+      final Database<?> database = mock(Database.class);
+      final var session = mock(JsonResourceSession.class);
+      when(database.listResources()).thenReturn(List.of(config.resourcePath));
+      when(database.beginResourceSession("resource")).thenAnswer(invocation -> session);
+      when(session.getMostRecentRevisionNumber()).thenAnswer(invocation -> realSession.getMostRecentRevisionNumber());
+      when(session.beginNodeTrx()).thenAnswer(invocation -> realSession.beginNodeTrx());
+      when(session.beginNodeReadOnlyTrx()).thenAnswer(invocation -> {
+        // A real publication activates a tool-incompatible bit after the database-wide preflight.
+        try (final var writer = realSession.beginNodeTrx()) {
+          writer.getStorageEngineWriter().getUberPage().addFeatures(new StoreFeatures(0, 0, 1));
+          writer.commit();
+        }
+        // Model abandoned prewrites: writer admission would recover and truncate this tail.
+        Files.write(dataFile(), new byte[] {42, 43, 44}, StandardOpenOption.APPEND);
+        Files.createFile(marker());
+        before[0] = Files.readAllBytes(dataFile());
+        return realSession.beginNodeReadOnlyTrx();
+      });
+      try (final var databases = mockStatic(Databases.class, invocation -> {
+        if (invocation.getMethod().getName().equals("openJsonDatabase")) {
+          return database;
+        }
+        return invocation.callRealMethod();
+      })) {
+        assertThrows(UnsupportedStoreFeatureException.class, () -> BackupManager.backupDatabase(databasePath, target));
+      }
+      assertArrayEquals(before[0], Files.readAllBytes(dataFile()),
+          "a tool refusal must precede writer recovery of unsupported bytes");
+      assertTrue(Files.exists(marker()), "tool refusal must leave the recovery marker untouched");
+      Files.delete(marker());
+    }
+    assertFalse(Files.exists(target), "a refused backup must remove its partial target");
   }
 
   @Test
@@ -724,7 +822,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
     for (final int activeSlots : new int[] {1, 2, 3}) {
       for (final boolean unwrittenInactive : new boolean[] {false, true}) {
         createStore(storageType);
-        final var active = new StoreFeatures(0, 1, 0);
+        final var active = new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0);
         replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 1, (activeSlots & 1) != 0
             ? active
             : StoreFeatures.NONE);
@@ -807,9 +905,14 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
       replaceBeaconPayload(IOStorage.PRIMARY_BEACON_OFFSET, payload);
       Databases.clearGlobalCaches();
       final Map<Path, byte[]> before = snapshotResource();
-      try (final var database = Databases.openJsonDatabase(databasePath);
-          final var parent = database.beginResourceSession("resource")) {
-        assertEquals(null, ((AbstractResourceSession<?, ?>) parent).getDerivedResource());
+      try (final var database = Databases.openJsonDatabase(databasePath)) {
+        if (payload[1] != 0) {
+          assertThrows(UnsupportedFormatVersionException.class, () -> database.beginResourceSession("resource"));
+        } else {
+          try (final var parent = database.beginResourceSession("resource")) {
+            assertEquals(null, ((AbstractResourceSession<?, ?>) parent).getDerivedResource());
+          }
+        }
       }
       assertUnsupportedBackupAndRestore();
       assertResourceUnchanged(before);
@@ -839,7 +942,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
     try (final var database = Databases.openJsonDatabase(databasePath);
         final var session = database.beginResourceSession("resource")) {
       final var internal = (InternalResourceSession<?, ?>) session;
-      internal.setLastCommittedUberPage(new UberPage(2, new StoreFeatures(0, 1, 0)));
+      internal.setLastCommittedUberPage(new UberPage(2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0)));
       final Map<Path, byte[]> before = snapshotResource();
       assertThrows(UnsupportedStoreFeatureException.class, () -> {
         try (final var ignored = internal.createPageTransaction(99, 1, 1, Abort.NO, false)) {
@@ -853,8 +956,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void readOnlyStorageRefusesItsOwnWriter(final StorageType storageType) throws IOException {
     createStore(storageType);
-    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
-    replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
+    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
+    replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
     Databases.clearGlobalCaches();
     final Map<Path, byte[]> before = snapshotResource();
     final IOStorage storage = StorageType.getStorage(config);
@@ -870,8 +973,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void healthyReadOnlyDerivedStoreRemainsUnavailableForWrites(final StorageType storageType) throws IOException {
     createDerivedStore(storageType, false);
-    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
-    replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
+    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
+    replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
     Databases.clearGlobalCaches();
     final Map<Path, byte[]> before = snapshotResource();
     try (final var database = Databases.openJsonDatabase(databasePath);
@@ -885,8 +988,8 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void readOnlyContextCannotRecreateADeletedDataFile(final StorageType storageType) throws IOException {
     createStore(storageType);
-    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
-    replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, 1, 0));
+    replaceBeacon(IOStorage.PRIMARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
+    replaceBeacon(IOStorage.SECONDARY_BEACON_OFFSET, 2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
     Databases.clearGlobalCaches();
     final IOStorage storage = storageType == StorageType.FILE_CHANNEL
         ? new FileChannelStorage(config, Caffeine.newBuilder().buildAsync())
@@ -949,7 +1052,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
   @Test
   void rawReaderChecksFeaturesBeforeSalvageAndOnExplicitRefresh() throws IOException {
     createStore(StorageType.FILE_CHANNEL);
-    installDamagedRevisionFixture(new StoreFeatures(0, 1, 0));
+    installDamagedRevisionFixture(new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
     final Map<Path, byte[]> before = snapshotResource();
     try (final var data = FileChannel.open(dataFile(), StandardOpenOption.READ);
         final var revisions = FileChannel.open(revisionsFile(), StandardOpenOption.READ, StandardOpenOption.WRITE);
@@ -1021,7 +1124,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
     try (final var database = Databases.openJsonDatabase(databasePath);
         final var session = database.beginResourceSession("resource")) {
       final var internal = (InternalResourceSession<?, ?>) session;
-      final var pending = new UberPage(2, new StoreFeatures(0, 1, 0));
+      final var pending = new UberPage(2, new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0));
       assertThrows(UnsupportedStoreFeatureException.class, () -> {
         try (final var ignored = internal.createPageTransaction(99, 1, 1, Abort.NO, false, pending)) {
           // A successor epoch must not write through unknown requirements staged by its predecessor.

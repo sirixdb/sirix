@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -26,14 +26,14 @@ A built-in persistent FILE_CHANNEL or MEMORY_MAPPED resource MUST keep its page 
 ### FMT-102 — Superblock bytes
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [Superblock.java](../bundles/sirix-core/src/main/java/io/sirix/io/Superblock.java):`build`; [Superblock.java](../bundles/sirix-core/src/main/java/io/sirix/io/Superblock.java):`validate`
-- **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`superblockBytesArePinned`; [SuperblockSpareBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SuperblockSpareBytesTest.java); [SuperblockResourceUuidTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SuperblockResourceUuidTest.java) **Planned:** BetaStoreRejectionConformance: real beta stores, valid-checksum zero UUID/stride fixtures and wrong-role/offset corruption; clear migration error and byte-for-byte unchanged input.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current Superblock.validate accepts zero revision stride and skips UUID cross-check if either UUID is zero. The 1.0/beta format discriminator and exact frozen byte vectors need implementation; existing layout version 0 is source evidence, not permission to misidentify a beta store as 1.0. Offset-field validation at 24/32 is also incomplete.
+- **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`superblockBytesArePinned`; [SuperblockSpareBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SuperblockSpareBytesTest.java); [SuperblockResourceUuidTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SuperblockResourceUuidTest.java); [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java) **Planned:** SuperblockRejectionConformance: complete wrong-role/offset corruption coverage.
+- **Evidence class:** code+test (local verification recorded under FMT-401; CI verification pending)
+- **Gap/note:** The zero-revision-stride and zero-UUID acceptances were removed. Ordinary-open and repair-boundary refusals are covered on both persistent backends, including foreign root envelopes combined with damaged settings and recovery triggers; see [FMT-401](#fmt-401--10-format-baseline). Exact frozen byte vectors still need implementation, and offset-field validation at 24/32 remains incomplete.
 
-Both persistent files MUST begin with the 64-byte little-endian superblock in the table below. Writers MUST zero spare bytes. Readers MUST reject short/all-zero headers, bad magic, unknown layout version, wrong role/endian marker, nonzero spare bytes, wrong slot size and checksum mismatch. The 1.0 reader MUST reject pre-1.0 beta stores with a clear "created by pre-1.0 beta, export and re-import" error before mutation. Legacy development zero-UUID and zero-revisions-stride exceptions MUST be removed; resource UUIDs MUST be nonzero and match settings, and revision stride MUST be 32.
+Both persistent files MUST begin with the 64-byte little-endian superblock in the table below. Writers MUST zero spare bytes. Readers MUST reject short/all-zero headers unless [FMT-401](#fmt-401--10-format-baseline) authorizes recovery, and MUST reject bad magic, unknown layout version, wrong role/endian marker, nonzero spare bytes, wrong slot size and checksum mismatch before any mutation of the store. A resource UUID MUST be nonzero and MUST match the settings identity whenever that identity is supplied; the revisions record stride MUST be 32. A zero stored UUID and a zero stride MUST both be rejected rather than accepted as a development-era exception.
 
 ### FMT-103 — Beacon placement and selection
 
@@ -53,9 +53,9 @@ The data file MUST reserve independent 4096-byte beacon slots at offsets 4096 (P
 - **Status:** designed
 - **Since:** 1.0
 - **Code:** [IOStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/IOStorage.java):`revisionsFileOffset`; [IOStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/IOStorage.java):`revisionRecordChecksum`; [IOStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/IOStorage.java):`decodeRevisionRecord`
-- **Verified by:** [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java) **Planned:** RevisionRecordGoldenTest: independent exact byte vector including tombstone, one-microsecond distinctions, corruption of each identity word and recovery round trips.
+- **Verified by:** [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java) **Planned:** RevisionRecordGoldenTest: independent exact byte vector including tombstone, one-microsecond distinctions, corruption of each identity word and recovery round trips.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** The timestamp word now holds the signed epoch microseconds of VER-201 on every write and read path, including the tail-log ring and the tombstone encoder. No new numeric layout version is needed, because the word width and slot geometry are unchanged and a 1.0 reader opens no pre-1.0 store (FMT-401). The independent exact byte vector of `RevisionRecordGoldenTest` remains planned; no existing golden pin carries a commit timestamp, so none moved with the unit.
+- **Gap/note:** The timestamp word now holds the signed epoch microseconds of VER-201 on every write and read path, including the tail-log ring and the tombstone encoder. No new numeric layout version is needed, because the word width and slot geometry are unchanged and a 1.0 reader refuses unsupported format versions (FMT-401). The independent exact byte vector of `RevisionRecordGoldenTest` remains planned; no existing golden pin carries a commit timestamp, so none moved with the unit.
 
 Revision r MUST occupy the 32-byte slot at `4096 + 32*r`, including bootstrap r=0. Each slot MUST encode four little-endian 64-bit words: root-page offset, timestamp, checksum, root-image hash or prune tag. The timestamp word MUST be the signed epoch-microsecond value of VER-201; the 1.0 format defines no other timestamp unit, so the word MUST NOT be read as milliseconds. The checksum MUST cover the 24 bytes formed by offset, timestamp and hash/tag in that order. The revision number is the slot position, not a field. Zero root-image hash MUST NOT disable validation.
 
@@ -65,7 +65,7 @@ Revision r MUST occupy the 32-byte slot at `4096 + 32*r`, including bootstrap r=
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [IOStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/IOStorage.java):`decodeRevisionRecord`; [IOStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/IOStorage.java):`writePrunedRevisionRecord`; [FileChannelReader.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelReader.java):`readRevisionRootPage`
-- **Verified by:** [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java)
+- **Verified by:** [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The numeric prune-tag constant is pinned by the source-backed wire registry below. No new retention policy or physical erasure guarantee is introduced.
 
@@ -77,7 +77,7 @@ A pruned revision MUST retain its slot and timestamp with offset `Long.MIN_VALUE
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [IOStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/IOStorage.java):`REVISION_RECORD_TAIL_LOG_ENTRY_BYTES`; [FileChannelReader.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelReader.java):`readRevisionRootPage`
-- **Verified by:** [LazyRevisionRecordRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/LazyRevisionRecordRecoveryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java)
+- **Verified by:** [LazyRevisionRecordRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/LazyRevisionRecordRecoveryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Field-width table is below; this is recovery of directory records, not arbitrary page self-healing.
 
@@ -153,7 +153,7 @@ Flag 0x80 MUST introduce a length-delimited extension block immediately after th
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped unit tests prove the matrix assertions; complete open/backup/restore entry-point conformance remains to be run.
 
-The uber page MUST publish three unsigned u32 feature words atomically with the commit beacon: incompat, readOnlyCompat and compat. Unknown incompat bits MUST reject all access; unknown readOnlyCompat bits MUST reject writes while allowing reads; unknown compat bits MAY be ignored by ordinary reads/writes but MUST reject maintenance tools that cannot preserve their semantics. Reserving a bit MUST NOT imply support. At this baseline every nonzero bit is unknown.
+The uber page MUST publish three unsigned u32 feature words atomically with the commit beacon: incompat, readOnlyCompat and compat. Unknown incompat bits MUST reject all access; unknown readOnlyCompat bits MUST reject writes while allowing reads; unknown compat bits MAY be ignored by ordinary reads/writes but MUST reject maintenance tools that cannot preserve their semantics. Reserving a bit MUST NOT imply support. At this baseline the only known bit is readOnlyCompat bit 0, the FMT-209 conditional-write metadata; every other nonzero bit is unknown.
 
 ### FMT-205 — Uber feature encoding
 
@@ -163,7 +163,7 @@ The uber page MUST publish three unsigned u32 feature words atomically with the 
 - **Code:** [UberPageFormat.java](../bundles/sirix-core/src/main/java/io/sirix/page/UberPageFormat.java):`read`; [UberPageFormat.java](../bundles/sirix-core/src/main/java/io/sirix/page/UberPageFormat.java):`write`; [StoreFeatures.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoreFeatures.java):`union`
 - **Verified by:** [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** No feature bits are implemented at this baseline. The planned FMT-209 assignment is in the wire table below; emission still requires implementation and compatibility tests.
+- **Gap/note:** The one implemented bit is the FMT-209 readOnlyCompat bit 0 in the wire table below, emitted by the commit that first writes a last-revert entry ([LastRevertRevisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/LastRevertRevisionConformanceTest.java)). An engine that does not know the bit refusing writes is covered by the unknown-bit matrix, not by a cross-version run.
 
 An empty feature set MUST retain the original seven-byte uber image (kind, V0, zero flags, revision count). A nonempty set MUST use flag 0x80 and required kind-local tag 0xC1 with exactly 12 little-endian payload bytes in incompat/readOnlyCompat/compat order, preceding the revision count. Malformed lengths, unordered tags, unsupported required tags and trailing bytes MUST fail. Cloning and truncation MUST preserve feature requirements; staging MUST NOT mutate a committed uber page.
 
@@ -206,18 +206,542 @@ The repository MUST keep an immutable frozen corpus of stores created by the 1.0
 ### FMT-209 — Conditional-write resource metadata
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [PageExtensions.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageExtensions.java):`readOrRefuse`; [PageExtensions.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageExtensions.java):`Builder`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java); [StoreFeatures.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoreFeatures.java):`requireWritable`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`revertTo`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`truncateTo`
-- **Verified by:** No existing test mapped. **Planned:** ConditionalWriteMetadataFormatConformance: a resource that never reverted has byte-identical revision-root images; the entry appears in the revert-publishing revision and in every later revision root; both fields survive cold reopen, every versioning strategy and both persistent backends; backup retains copied metadata, restore preserves last-revert metadata but draws a fresh incarnation id before exposure; truncate publishes the new id before removing data and a crash between the two retains that published id; controlled RNG draws demonstrate generation at creation, database recreation, replacement, truncate and repeated restore of an older backup, and tokens from the prior id fail even when revision numbers coincide; a store carrying the feature bit refuses writes from an engine that does not know the bit while still reading it; a malformed, truncated, duplicated or misordered entry is refused under FMT-203.
-- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Neither field, the extension tag nor the feature bit is implemented at this baseline; the planned assignments are in the wire table below. `RevisionRootPage`'s clone constructor is the carry-forward seam, and it currently copies only the node-key frontiers, timestamp, message and user. Implementing the bit and the tag before the format freeze is required because TXN-311 cannot be made safe by a later additive change: a writer that does not maintain these fields silently destroys the guarantee rather than failing. The split placement below is a Firstmate best-practice choice: the incarnation id changes only at resource creation, truncate, whole-resource replacement and backup restore, so paying revision-root bytes for it on every commit would be waste.
+- **Code:** [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`deserialize`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`publishFreshIncarnationId`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`createResourceQuiescent`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`truncateStorageToUnderCommitLock`; [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`restoreDatabase`; [PageExtensions.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageExtensions.java):`readRevisionRootLastRevert`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`markRevertPublished`; [StoreFeatures.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoreFeatures.java):`requireWritable`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`revertTo`
+- **Verified by:** [IncarnationIdConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/IncarnationIdConformanceTest.java); [ResourceConfigurationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceConfigurationTest.java) (publication failures and settings rewrites); [IncarnationIdTruncateCrashOrderTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/IncarnationIdTruncateCrashOrderTest.java); [PutResourceIncarnationIdTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/PutResourceIncarnationIdTest.kt); [LastRevertRevisionEntryTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LastRevertRevisionEntryTest.java); [LastRevertRevisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/LastRevertRevisionConformanceTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java):`fmt209ConditionalWriteMetadataIsTheOnlyKnownBit` **Planned:** the remaining ConditionalWriteMetadataFormatConformance clauses: backup and restore retaining the last-revert entry, an engine that does not know the feature bit refusing writes while still reading, and tokens from a prior id failing (REST-204/205, TXN-311).
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Implemented: the `incarnationId` settings member (written, validated and refused when absent or malformed, never defaulted), the draws at creation and recreation, truncate (published by an atomic, forced settings replace before the beacons are downgraded), whole-resource replacement (removal plus creation) and restore (every restored resource, hidden `$derived` resources included, before the verification open), the revision-root last-revert entry with its carry-forward in the clone constructor, and readOnlyCompat bit 0, which a commit sets when its root carries the entry. Crash recovery of an unacknowledged commit truncates through the io layer and deliberately draws no id: it removes nothing a token could have named. The conditional-write token that consumes both fields (REST-204/205, TXN-311, JAPI-111, CONF-109) is not implemented. The split placement below is a development best-practice choice: the incarnation id changes only at resource creation, truncate, whole-resource replacement and backup restore, so paying revision-root bytes for it on every commit would be waste. The settings replace that publishes a new id is durable on return on every platform through TXN-616 (`DurableFiles`).
 
 A resource MUST persist two pieces of conditional-write metadata (TXN-311): its incarnation id, identifying the resource incarnation and timeline the revision numbers belong to, and its last-revert revision, the revision number of the most recent commit that published a revert, 0 when none.
 
+Publication failure before the settings rename MUST leave the persisted and live incarnation ids unchanged; after the rename, the live configuration MUST adopt the installed id even if the directory barrier or its channel close fails, and the failure MUST still propagate before destructive work proceeds. Ordinary settings rewrites MUST preserve that installed id and the configuration being serialized MUST adopt it, including when a separate configuration published it. A nonempty existing settings document MUST be validated before rewriting; missing or malformed incarnation ids MUST be refused without changing the document. Only initial serialization into an absent or empty settings file uses the creation draw.
+
 The last-revert revision MUST be published atomically with the commit that changes it and MUST be carried forward unchanged by every later revision root, so reading it at the head costs no additional page read. It MUST be encoded as the optional kind-local revision-root page-extension entry defined in the wire table below, under FMT-203 framing, and MUST be omitted entirely by a resource that has never reverted, keeping its revision-root images unchanged; absence MUST read as 0. A store that carries the entry MUST set the named `readOnlyCompat` feature bit in the wire table, so an engine that does not know the field may still read the store but MUST NOT write it: FMT-203 requires unknown optional entries to be skipped and discarded on rewrite, which would silently drop the evidence TXN-311 depends on. A maintenance tool that rewrites revision roots MUST preserve the value or refuse (FMT-204).
 
-The incarnation id MUST be an independent uniform unsigned 64-bit value drawn from a cryptographically secure RNG and persisted in the resource settings as `incarnationId` (CONF-102), rather than per revision. A fresh draw MUST occur at resource creation (including recreation after resource or database deletion), truncate (TXN-404), whole-resource replacement (REST-210), and backup restore (TXN-613/614). Restore MUST regenerate the id for each restored resource before exposing it, while preserving copied history, last-revert metadata and derived state. Truncate MUST durably publish the new id before removing data (TXN-404). Ordinary commits, reopen and settings rewrites MUST preserve the id. No database-level counter or global allocator state is required. For any particular old token, a new draw reproduces its incarnation id with probability 2^-64; recreating or restoring a resource can therefore reproduce that old token only with this probability bound, rather than a guarantee of absolute uniqueness. Every 1.0 resource MUST contain the member; absence MUST NOT default to a reusable sentinel identity.
+The incarnation id MUST be an independent uniform unsigned 64-bit value drawn from a cryptographically secure RNG and persisted in the resource settings as `incarnationId` (CONF-102), rather than per revision. A fresh draw MUST occur at resource creation (including recreation after resource or database deletion), truncate (TXN-404), whole-resource replacement (TXN-405, through REST-210 or the query replace functions), and backup restore (TXN-613/614). Restore MUST regenerate the id for each restored resource before exposing it, while preserving copied history, last-revert metadata and derived state. Update-diff cache maintenance across these transitions is specified by [FMT-218](#fmt-218--update-diff-sidecar-identity); these rebuildable caches are not part of the copied history this clause preserves. Truncate MUST durably publish the new id before removing data (TXN-404). Ordinary commits, reopen and settings rewrites MUST preserve the id. No database-level counter or global allocator state is required. For any particular old token, a new draw reproduces its incarnation id with probability 2^-64; recreating or restoring a resource can therefore reproduce that old token only with this probability bound, rather than a guarantee of absolute uniqueness. Every 1.0 resource MUST contain the member; absence MUST NOT default to a reusable sentinel identity.
+
+### FMT-210 — HOT leaf envelope and page-local modes
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`; [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`expandForCache`
+- **Verified by:** [HOTLeafDirectoryEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafDirectoryEncodingTest.java); [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java); [HOTLeafCacheAdmissionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/HOTLeafCacheAdmissionTest.java) **Planned:** MixedLeafFormatConformance across backends and revision reconstruction, including standard extensions and a packed store loaded through the page cache.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Mixed persisted stores and the complete envelope rejection matrix need default-lane evidence. Cache admission is tested on the admission step itself; no store with packed leaves can be written through the public API while the 1.0 writer emits mode zero.
+
+A HOT leaf image MUST start with `[kind=0x0c][V0=0x00][flags:u8]`.
+Only the following flag bits are assigned.
+
+| Flag | Meaning |
+|---|---|
+| `0x01` | The complete side-reference map follows the slot region (FMT-211). |
+| `0x04` | The slot directory uses unsigned 16-bit offsets (FMT-211). |
+| `0x08` | A body-mode byte follows the standard extensions, when present. |
+| `0x80` | Standard page extensions immediately follow the flags (FMT-203). |
+
+Kind 12 MUST NOT carry a kind-local codec. Flag `0x02` and all other
+unassigned flags MUST fail at the FMT-201 envelope. The configured
+resource byte pipeline (CONF) applies to the whole stored image.
+Readers MUST reverse it before interpreting the kind-12 envelope.
+With flag `0x08` clear, the body mode is zero and occupies no byte.
+With it set, the mode byte MUST be nonzero, contain only assigned
+bits, and be accompanied by flag `0x04`. Readers MUST reject a
+missing or invalid mode byte at the FMT-201 envelope.
+
+| Body-mode bit | Meaning |
+|---|---|
+| `0x01` | u8 key suffix lengths (FMT-212). |
+| `0x02` | u8 value lengths (FMT-212). |
+| `0x10` | CAS or VALIDTIME slots may use frame-of-reference postings (FMT-214). |
+
+Body-mode bits `0x04` and `0x08` are unassigned, as are `0x20`
+through `0x80`. A mode byte containing any of them MUST fail at the
+FMT-201 envelope (see the retired FMT-213 and FMT-215 in
+[RETIRED.md](RETIRED.md)).
+
+Every 1.0 reader MUST read all defined modes of kinds 12 and 9,
+independent of writer policy. A reader that keeps a decoded leaf in
+its leaf page cache MUST admit it in mode zero: a packed image is
+expanded to ordinary slots once, when it enters that cache, and the
+cached leaf answers lookups through the mode-zero reader. Mode-zero and packed frames MUST be
+able to coexist in the same 1.0 store, index and revision history. These modes MUST use no store-feature negotiation or
+feature bit (FMT-204, FMT-205, CONF-107). Store identity and beta
+refusal still follow FMT-401. Stored-image framing and checksums
+follow FMT-202.
+
+**Acceptance criteria.** Pin the empty, mode-zero and packed vectors
+in FMT-211 and FMT-212. Reopen a store with a mode-zero ancestor and
+packed descendants. Compare point reads, ordered ranges and historical
+reconstruction against independently recorded keys and values. Repeat
+across both persistent backends, with identity and compression resource
+pipelines and frames produced under different writer policies. Test the mode byte
+with and without a standard extension. Reject flag `0x02`, a missing
+mode byte, a zero mode byte and each unassigned mode bit, including
+`0x04` and `0x08`. Load a packed leaf through the page cache and
+observe a mode-zero cached leaf with the same entries.
+
+### FMT-211 — HOT leaf directory and slot framing
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`; [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java)
+- **Verified by:** [HOTLeafDirectoryEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafDirectoryEncodingTest.java); [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java) **Planned:** LeafSlotFrameConformance at each input boundary and across materialized and selective readers.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Local test and work-budget runs cover the u16-only directory, bounded stop-bit fields, strict trailer order and trailing-byte refusal. The suite preserves relocated mode-zero slots and tests that the retired wide directory is rejected. Default-lane evidence on the proposed baseline is pending.
+
+After the envelope, the header MUST contain the page key as a
+stop-bit integer, the revision as i32 LE, the index type as u8, the
+common-prefix length as u16 LE followed by its bytes, the entry-count
+word as u32 LE, and the physical slot-region length as i32 LE. A
+stop-bit integer uses seven payload bits per byte, least significant
+group first. Bit 7 is set when another byte follows. A stop-bit u32
+MUST terminate within five bytes and a stop-bit u64 within ten.
+Readers MUST reject overflow and unterminated fields. The page key
+uses the u64 encoding. The low 31 bits of the entry-count word MUST
+hold a slot count from 0 to 512. When the high bit is set, the
+fragment contains every leaf entry at that revision. Reconstruction
+MUST stop merging older fragments at that complete dump (VER-301).
+A sparse fragment MAY set this bit if it already contains every
+entry. The physical byte length MUST be in `0..65536` inclusive.
+Readers MUST reject a nonzero mode unless the count and physical
+length are both nonzero.
+
+The directory MUST contain one u16 LE offset per slot, in key order,
+relative to the first byte of the slot region. Flag `0x04` MUST be
+set exactly when the slot count is nonzero. Readers MUST reject
+a nonempty leaf with the flag clear and an empty leaf with it set.
+The empty leaf has no directory bytes. In mode zero the slot region
+immediately follows the directory. Mode-zero slot starts MAY leave
+physical gaps or be out of physical order. Readers MUST accept both
+when the slots are otherwise valid. A nonzero mode MUST lay out the
+directory, then the slot region. Packed slot starts MUST begin at
+zero and strictly increase. Each packed slot MUST consume exactly the
+span up to the next offset or, for the last slot, the physical
+slot-region length. The sum of `2 + suffixLength + 2 +
+expandedValueLength` across the packed slots MUST be at most 65,536.
+The total excludes the common page prefix and directory. It expands
+each frame-of-reference posting to its ordinary stored value length.
+
+When flag `0x01` is set, the complete map MUST follow the slot region.
+Its stop-bit u32 count MUST be at most `512 × 65536` and is followed
+by that many pairs of i64 LE composite key and i64 LE persisted
+page offset. Writers MUST emit strictly ascending signed composite
+keys. Readers MUST reject duplicate or nonascending composite keys
+and negative page offsets. Each fragment carries the entire current
+map, including a sparse fragment. A clear flag represents an empty
+map. Reconstruction MUST preserve this meaning under VER-301.
+Readers MUST bound each directory, metadata, slot and trailer region
+against the frame before allocating for it. Bytes after the last
+defined section MUST be rejected.
+Complete materialization MUST validate the packed slots and expanded
+capacity. Selective readers MUST validate the frame regions and the
+spans they visit before returning a value.
+
+**Acceptance criteria.** These page images omit only the FMT-202
+outer framing. Both use page key 7, revision 3, PROJECTION
+(index ID `0x0a`) and an empty common prefix. The nonempty leaf
+holds entries `(07, 2a)` and `(09, 33)`.
+
+```text
+empty     0c 00 00 07 03 00 00 00 0a 00 00 00 00 00 00 00 00 00 00
+mode-zero 0c 00 04 07 03 00 00 00 0a 00 00 02 00 00 00 0c 00 00 00 00 00 06 00 01 00 07 01 00 2a 01 00 09 01 00 33
+```
+
+Exercise unsigned starts above 32,767 and a valid physical region of
+65,536 bytes. Preserve a relocated mode-zero slot fixture. Reject
+either mismatch of the directory flag and count, out-of-region
+starts, gaps and equal or descending starts in packed slots,
+mismatched final spans, expanded-size overflow, truncation and
+trailing bytes in both modes. Verify that a complete dump ends fragment
+merging and an empty current side map replaces an older nonempty map.
+Reject negative offsets, duplicate or descending trailer keys, and
+truncated, oversized or unterminated stop-bit fields.
+
+### FMT-212 — Independent HOT slot length widths
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
+- **Verified by:** [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java); [HOTLeafKeyContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafKeyContractTest.java) **Planned:** SlotLengthWidthConformance through independent fixtures for both mixed-width modes and both boundaries.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The width boundary and malformed-frame matrix requires a default-lane record.
+
+A slot MUST store its key suffix length, key suffix bytes, then
+value length followed by its value bytes. Lengths default to u16 LE. Body-mode bit `0x01` changes
+only the key suffix length to u8. Bit `0x02` changes only the
+value length to u8. These choices apply to every slot in the frame.
+The key length counts just the bytes stored in that slot. The value
+length counts the value in its selected posting encoding, if any.
+A length MUST fit the available bytes of the corresponding slot
+under FMT-211.
+
+**Acceptance criteria.** The following kind-12 image represents the
+same entries as FMT-211 with both length fields narrowed.
+
+```text
+0c 00 0c 03 07 03 00 00 00 0a 00 00 02 00 00 00 08 00 00 00 00 00 04 00 01 07 01 2a 01 09 01 33
+```
+
+Hold one field at 256 and vary the other at 255 and 256 to pin the
+independent choices. Decode values and keys containing high-bit
+bytes, empty suffixes and empty values. Reject truncated length
+fields and suffixes or inline values that cross a slot boundary.
+
+### FMT-214 — HOT posting frames of reference
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HOTPostingFrame.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTPostingFrame.java); [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java)
+- **Verified by:** [HOTPostingFrameTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTPostingFrameTest.java); [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java) **Planned:** HOTPostingConformance across both index types, range queries and revision reconstruction.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Selected decoder and query cases have fixtures. Default-lane coverage of all width, index and fragment combinations is pending.
+
+Body-mode bit `0x10` MUST be valid only for CAS (index ID `0x06`)
+and VALIDTIME (index ID `0x0b`). Readers MUST reject the frame if
+this bit is set for any other index type. In these posting domains,
+tag `0x01` MUST require that bit. The posting MUST encode
+`[tag:u8=01][count:u8][base:u16 BE][width:u8][count-1 deltas]`.
+Count MUST be 1 through 64. The first ordinal is the chunk-local
+base. Each remaining ordinal is base plus its unsigned big-endian
+delta. Deltas MUST be strictly increasing and positive, and
+base plus the final delta MUST be at most 65,535. A singleton MUST
+use width zero. Longer postings MUST use width one when the largest
+delta is at most 255, and width two otherwise. The slot value
+length MUST be exactly `5 + (count - 1) × width`.
+
+Posting values in the CAS and VALIDTIME domains MUST use one of
+these tags. Readers MUST reject every unassigned posting tag.
+
+| Tag | Posting representation |
+|---|---|
+| `00` | Ordinary packed posting with one eight-byte ordinal per entry. |
+| `01` | Frame-of-reference posting defined above. |
+| `fd` | Reference to a posting stored on a side page. |
+| `fe` | Tombstone. |
+| `ff` | Roaring64 bitmap. |
+
+Referenced side-page payloads keep their existing encoding. Ordinal
+search and sorted intersection MUST preserve the results of the
+ordinary postings. Explicitly requested results MAY be materialized.
+
+**Acceptance criteria.** Pin the exact encoded values below.
+Compare ordinal search and sorted intersections against independently
+constructed ordinary lists in both index domains.
+
+```text
+[65535]     01 01 ff ff 00
+[256, 511]  01 02 01 00 01 ff
+[256, 512]  01 02 01 00 02 01 00
+```
+
+Exercise counts 1 and 64, base zero, the maximum ordinal, and
+ordinary or special values alongside postings. Reject incorrect
+count or width, zero or descending deltas, an ordinal above 65,535,
+length mismatch, an undeclared posting tag in the posting domains
+and a declared posting mode on another index type. Reject an
+unassigned posting tag. **Planned:** `HOTPostingReadAllocationTest`
+uses the CONV-306 exact-zero allocation budget for warmed packed
+ordinal search and sorted intersection with preallocated input and
+result storage. The measured operations allocate zero bytes.
+
+### FMT-216 — Projection overflow envelope and codecs
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`OVERFLOWPAGE`; [ZeroRunByteCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/ZeroRunByteCodec.java); [ByteRunCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/ByteRunCodec.java); [SirixLZ77Codec.java](../bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77Codec.java)
+- **Verified by:** [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java); [ByteRunCodecTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ByteRunCodecTest.java); [ZeroRunByteCodecTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ZeroRunByteCodecTest.java); [PageKindOverflowFrameBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PageKindOverflowFrameBoundsTest.java) (both verification routes); [HOTLeafRefusalAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafRefusalAllocationTest.java) (refusal allocation); [OverflowPayloadDecodeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/OverflowPayloadDecodeWorkBudgetTest.java) (token scans within and beyond the fixed decode scratch). **Planned:** ProjectionOverflowFormatConformance for every codec and raw/compressed projection and ordinary frame.
+- **Evidence class:** code+test (source inspection of envelope and selected length checks)
+- **Gap/note:** Local fixtures attest to the envelope and length checks, the three accept-fixtures of the acceptance criteria and the enumerated rejections, including after decode-scratch reuse. Every codec now bounds literal, extension and repeat spans by the declared stored length and refuses byte-run counts below two, zero repeat bytes in nonzero repeat runs and the unassigned opcode; the run codecs additionally require exact frame consumption, which the LZ77 grammar does not admit because its trailing literal-only token may go unread. Before reserving a destination, the shared overflow reader corroborates the codec size against the outer decoded length. A payload declaring at most 65,472 bytes is then verified by its bounded decode: it decodes into a fixed 64 KiB landing borrowed from the allocator, whose size no stored length chooses, and the payload array is allocated only after the decode has produced exactly the declared length. A larger payload has its stored token stream scanned first, without allocating or writing output. This scan skips literal bytes, validates literal and extension spans, run counts and repeat bytes, and LZ77 match lengths and distances against output validated so far; it requires the produced length to equal the declared length. The scan ran ahead of every decode until the 2026-12-02 native+PGO gate: walking a valid frame twice cost the short cold reads 2 to 11 %. LZ77 overflow frames take a bounds-checked native entry point whose input checks are compiled into the same loop as the trusted one, so stored bytes never reach an unbounded input loop and a valid frame keeps native decode speed; the Java decoder gives the same refusals where the bundled library is absent. The bounded decoders retain their own checks after the pre-allocation token scan. The full rejection matrix still needs default-lane evidence.
+
+Kind 9 MUST start with `[kind=0x09][V0=0x00][flags:u8]`.
+Flag `0x01` selects an outer codec. Flag `0x02` marks a typed
+projection payload. These two flags are independent. Flag
+`0x80` follows FMT-203. All other flag bits MUST fail at the
+FMT-201 envelope. After any extensions, the body MUST start with
+a nonnegative i32 LE decoded length. With `0x01` clear, the
+writer MUST append exactly that many payload bytes. With the
+compression flag set, the writer MUST append
+`[storedLength:i32 LE][codec:u8][stored bytes]`. The stored length
+MUST be positive and within the remaining frame. For compressed
+projection frames it MUST equal the remaining frame length.
+
+| Codec ID | Codec and initial frame marker |
+|---|---|
+| `0` | Zero-run (`ff`) |
+| `2` | Byte-run (`fe`) |
+| `3` | Sirix LZ77 (`fd`) |
+
+The codec assignments are local to kind 9. Readers MUST reject
+ID `1` and IDs `4..255` at the kind-9 codec header. Record-body
+codec IDs and resource compression settings are separate registries.
+The codec frame MUST start with its marker and a stop-bit u32
+decoded size using the bit order in FMT-211. For the run codecs, opcodes
+`00..7f` MUST encode a literal run of opcode plus one bytes.
+The remaining opcodes MUST follow this table.
+
+| Codec | Opcode | Meaning |
+|---|---|---|
+| Zero-run | `80..fe` | Opcode minus `80` plus two zero bytes. |
+| Zero-run | `ff` | Stop-bit zero count, two or more. |
+| Byte-run | `80..bf` | Opcode minus `80` plus two zero bytes. |
+| Byte-run | `c0..fc` | Opcode minus `c0` plus two copies of the following nonzero byte. |
+| Byte-run | `fd` | Stop-bit zero count, two or more. |
+| Byte-run | `fe` | Stop-bit repeat count, two or more, followed by the nonzero byte. |
+| Byte-run | `ff` | Unassigned. |
+
+Readers MUST reject Byte-run long counts below two and zero
+repeat bytes in nonzero repeat runs. An LZ77 token MUST use its
+upper nibble for the literal length and, when a match follows,
+its lower nibble for the match length minus four. A nibble
+of 15 extends its length using successive bytes summed until a
+byte below 255, included in that sum. The literal length
+extension, when present, precedes the literal bytes. When
+decoded bytes are still needed after the literals, a u16 LE
+distance precedes any match length extension. The distance
+MUST be positive and refer into previously decoded bytes. A
+match copies from that distance behind the current output
+position and MAY overlap the bytes it is producing. Decoding
+MUST produce exactly the declared number of decoded bytes.
+
+Readers MUST reject a truncated or invalid outer length before
+allocating for decoding. On compressed frames, the codec size
+MUST equal the outer decoded length. The reader MUST validate
+both lengths and their agreement before allocating decoded bytes.
+Before reserving a destination based on the decoded length,
+the reader MUST verify that the token stream within the stored
+region can produce that exact length. A reader MAY instead
+grow storage as it validates tokens, bounded by the output
+validated so far. A reader MAY also verify by decoding, with
+every bound of this requirement enforced, into scratch storage
+whose size no stored length determines. It MUST then reserve
+the payload destination only after that decode has produced
+exactly the declared length, and a declared length that does
+not fit the scratch MUST be verified in one of the first two
+ways. In every case the reader MUST enforce any limit specified
+by the owning payload format, and MUST reject malformed or
+truncated tokens and decoded-length mismatches before exposing
+payload bytes.
+
+**Acceptance criteria.** Pin the kind-9 envelope and decoding
+with independently supplied payload bytes. The following are
+projection-typed page images with no standard extension.
+
+```text
+raw          09 00 02 04 00 00 00 01 02 03 04
+zero-run     09 00 03 40 00 00 00 03 00 00 00 00 ff 40 be
+byte-run     09 00 03 40 00 00 00 05 00 00 00 02 fe 40 fe 40 2a
+Sirix LZ77  09 00 03 40 00 00 00 07 00 00 00 03 fd 40 1f 2a 01 00 2c
+```
+
+The zero-run fixture produces 64 zero bytes. The other encoded
+fixtures produce 64 copies of `2a`. Exercise the ordinary
+flag combinations and reopen with writer compression disabled.
+Reject unknown flags or codecs, disagreement between codec and
+outer lengths, invalid repeat bytes or counts, malformed or
+truncated tokens, and extra bytes beyond the stored length of a
+compressed projection frame. Check the same malformed spans
+with heap and segment inputs, including after scratch reuse.
+Allocation evidence checks that an impossible decoded size is
+rejected without reserving a destination of the declared size.
+A reader that verifies in more than one way MUST meet every
+criterion above in each of them, with the same accepted and
+rejected token forms. Work evidence checks that a valid frame
+verified by its decode is walked once: no token scan precedes
+that decode, and a frame beyond the scratch is scanned.
+
+### FMT-217 — HOT and projection writer conformance
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java):`select`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`serializeHOTLeaf`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`keepsProjectionOverflowCodec`
+- **Verified by:** [HOTLeafBodyEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafBodyEncodingTest.java); [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java); [ProjectionSortedFullImagePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSortedFullImagePackingTest.java) **Planned:** FrameSelectionConformance and paired latency, allocation and equivalent-workload size gates.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The kind-12 mode-zero default follows the 2026-11-30 native+PGO gate, where the packed writer read cold and committed slower in both builds, and a byte census of the same workload (posting frames carry most of the packed saving). A writer policy enabling only frame-of-reference postings awaits its own paired native measurement. Projection outer compression inherits the existing default-on overflow setting. Its reads-first evidence is pending, including the scored leaf run, native-image allocation checks and comparison store measurements. Default eligibility for this change is therefore unverified.
+
+A writer MUST emit only frames valid under FMT-210 through FMT-216.
+An empty leaf MUST use mode zero.
+
+**Writer policy for 1.0.** The writer MUST emit every kind-12 frame
+in mode zero, full and sparse alike, with the u16 slot directory of
+FMT-211. It writes no packed body and no setting selects one. Reads
+come first: the native fresh-process gate measured cold reads and
+commits slower with packed leaves, while the u16 directory alone
+keeps the leaves below the retired i32 layout at no read cost. The
+packed modes stay defined for readers (FMT-210), so a later writer
+policy can emit them without a format change.
+
+A writer policy that emits packed frames MUST follow these rules.
+Evaluate candidates independently for each full or sparse frame,
+restricted to the body-mode bits the policy enables, and check
+selected source slots and live bytes against the used region. Use
+one-byte lengths only where all corresponding lengths fit. Use a
+frame-of-reference posting only if smaller than the ordinary
+posting. Use mode zero for a projection frame whose selected keys
+are each at most eight bytes including the common prefix, or when the
+packed candidate fails to save bytes after the mode byte compared
+with the same slots in mode zero.
+
+For projection kind 9, consider outer compression after producing
+the typed payload. This change's eligibility rule is an inclusive
+20% saving after counting five bytes for stored length and codec ID.
+The size comparison is `5 × (storedLength + 5) ≤ 4 × encodedLength`
+using wide arithmetic. Apply the rule to the projection writer,
+with the reads-first evidence below. Ordinary overflow keeps its
+own selection policy. Readers accept valid frames regardless of
+writer policy.
+
+**Acceptance criteria.** Persist leaves of every index type through
+the default writer, full and sparse, including leaves a packing
+policy would shrink (CAS and VALIDTIME postings, one-byte lengths),
+and observe mode zero. Under a packing policy, compare writer output
+against independent mode-zero and packed fixtures. Include an
+eight-byte projection key with a shared page prefix, one-byte and
+nine-byte projection keys (the first stays in mode zero, the second
+may pack), a policy that enables only some bits, and a packed
+candidate whose savings equal the mode byte. Exercise one-byte boundaries, fragment selection
+and an invalid source slot beyond the used region. With encoded
+length 100, stored lengths 74 and 75 pass the policy's size
+comparison and 76 fails. Verify that readers accept valid frames
+produced under other policies. Mutation-test decoding and selection
+and disposition each survivor under CONV-103. Record the
+[read, allocation and size evidence](../docs/VERIFICATION.md#hot-leaf-encoding-release-acceptance)
+before approving the default writer policy.
+
+### FMT-218 — Update-diff sidecar identity
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`read`; [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`readValidPublicDiffFile`; [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`removeAbove`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java):`finish`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`truncateStorageToUnderCommitLock`; [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`drawRestoredIncarnationIds`
+- **Verified by:** [JsonDiffSidecarIdentityTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarIdentityTest.java); [JsonDiffSidecarIdentityWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonDiffSidecarIdentityWorkBudgetTest.java); [JsonAsyncCommitSidecarTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonAsyncCommitSidecarTest.java); [JsonDiffSidecarRemovalTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarRemovalTest.java); [JsonDiffSidecarPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarPublicationTest.java); [JsonDiffSidecarReadValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarReadValidationTest.java); [DiffCacheIdentityHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffCacheIdentityHttpTest.kt); [IncarnationIdTruncateCrashOrderTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/IncarnationIdTruncateCrashOrderTest.java) **Planned:** SidecarIdentityConformance: the same matrix over XML resources and the query diff route.
+- **Evidence class:** code+test (focused execution of the mapped suites)
+- **Gap/note:** Added for the stale-sidecar defect found on 26 November 2026: truncate left the sidecars above the new frontier in place, their file name identified only `(resource, old revision, new revision)`, and a reissued revision whose commit published no sidecar of its own was therefore served the destroyed timeline's diff. The identity checks, both cache forms, removals and retained-pair restamps are implemented; focused core and offline REST regressions pass; the full conformance matrices remain planned. A sidecar of a restored resource is removed by the restore rather than refused per read, so core reads recompute diffs for copied history; REST repopulates its enriched cache on the first miss. Repopulating core sidecars for copied history is not specified. XML resources store no sidecars today (`storeDiffs` drives the JSON writer only), and the query diff route is covered only through the core reader it shares. Decided by the maintainer on 2026-12-06: a sidecar fragment that carries `data` is refused like a foreign one, rather than accepted with its data stripped; the refusal is not yet implemented.
+
+The update-diff sidecar `update-operations/diffFromRev<old>toRev<new>.json` is a rebuildable cache of one revision pair's update operations and not authoritative history (TXN-616). Its name identifies a revision pair of a resource, and truncate reissues revision numbers over different content (TXN-404, VER-101), so the name cannot establish which content the sidecar describes.
+
+The REST-owned `diffFromRev<old>toRev<new>-enriched.json` cache is subject to the same incarnation identity and lifecycle rules. It persists `incarnation-id` without the three integrity members defined in the [sidecar envelope](../docs/DISK_FORMAT.md#json-revision-diff-sidecars). Both REST response representations MUST omit `incarnation-id` and the three internal integrity members; enriched cache reads MUST continue to reject the three integrity members.
+
+A sidecar MUST carry, beside `resource`, `old-revision` and `new-revision`, the member `incarnation-id`: the [CONF-102 encoding](CONF-configuration.md#conf-102--resource-settings-schema) of the resource incarnation whose revision pair it describes. A newly published sidecar uses the resource's live FMT-209 incarnation id; retained pairs migrate only through the restamping rule below. A reader MUST refuse a sidecar whose `incarnation-id` is absent, is not that encoding, or differs from the resource's current incarnation id, and MUST serve the computed diff of that revision pair instead. That refusal MUST NOT fail the request and MUST NOT depend on the sidecar's payload being damaged. No reader may accept the resource name and the two revision numbers alone as proof of identity. A reader MUST also refuse a sidecar in which an inserted or replacing entry of type `jsonFragment` carries `data`, and serve the computed diff instead: the writer never records a fragment's content, which a reader that needs it serializes from the new revision. The REST-owned enriched cache below is not a sidecar in this sense; its fragments carry their data. A sidecar written without the member is refused and recomputed, which is the ordinary cache-miss path; no compatibility reader is defined for one (FMT-401).
+
+Publishing a fresh incarnation id for a resource directory that already holds sidecars MUST drop those the ending incarnation owns: truncate to r MUST remove every sidecar whose new revision is greater than r (TXN-404), and a backup restore MUST remove every sidecar of each restored resource (TXN-613, TXN-614). These rules apply to both file forms, leaving other names, including temporary files, untouched. Maintenance is per resource and never touches a sibling resource. Truncate MUST atomically restamp each retained pair at or below the frontier from the ending incarnation to the fresh incarnation; it MUST NOT restamp a file with absent, malformed or foreign identity. A reader sees either the complete restamp or a refused file, never a partial rewrite. Neither removal nor restamping needs a directory barrier and neither may fail the operation that performs it, including on directory-open, directory-iteration or individual-file I/O failures (TXN-616): a sidecar that survives a crash between the frontier publication and its removal is refused by the identity check above, so the removal is a cache invalidation and the identity check is the correctness guarantee.
+
+Diff admission and final result validation/publication MUST be coordinated with the whole truncate transition. Publishing the fresh id happens before data removal, so that id alone does not prove that the new frontier is installed. No diff may capture an incarnation during that intermediate state. Cache cleanup/restamping MUST run after installing the retained frontier and invalidating this resource's cached pages. A result computed across an incarnation change MUST NOT be published or served: recompute once against the completed current incarnation, or fail if the pair is no longer retained. Both representations, cache hits, filtered and computed results, and shared in-flight results follow this rule. Enriched-cache stamping MUST stream the internal member into the persisted document or use the producer's existing tree; it MUST NOT parse the completed public response into a second operation tree.
+
+**Acceptance criteria.** Serve the diff of a revision pair whose sidecar carries the live incarnation id and observe the sidecar's own operations. Truncate to r and reissue the removed revision numbers with commits that publish no sidecar, then observe the computed diff of the new timeline for every reissued pair, and the pairs at or below r still served from their sidecars. Restore the removed sidecar file byte for byte and observe the same computed diff, with the refusal counted and the request still answered. Corrupt only the `incarnation-id` member, by absence, wrong length, upper-case digits, a non-string type and a different id, and observe a refusal in each case. Repeat the truncate/reissue sequence through REST with `include-data=true`, including a byte-for-byte surviving enriched cache; observe the new timeline and no internal fields. Observe both cache forms removed on restore and above a truncate frontier, both retained forms restamped, retained sidecar operations served with one cache read and no identity refusal, and a foreign retained file left refused. Inject directory iteration failure after opening and observe the caller still succeeds. Deterministically change the incarnation after computing an old enriched diff but before publication; observe recomputation, no destroyed operations served or persisted, and failure when the pair no longer exists. At the physical truncate boundary, observe admission excluded and caches still awaiting final cleanup. Observe that a sibling resource's sidecars and the truncated resource's retained pairs survive a truncate.
+
+### FMT-219 — Number type tags
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NumberTypeTag.java](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serializeNumber`, `deserializeNumber`; [NumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/NumberNode.java):`writeNewRecord`, `deserializeNumberFromSegment`, `readPrimitiveNumber`; [ObjectNamedNumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedNumberNode.java):`writeNewRecord`, `getValue`, `readPayloadFromPage`, `readPrimitiveNumber`, `computeHash`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`getFusedObjectNamedNumberValueLongFromSlot`, `getFusedObjectNamedNumberValueDoubleFromSlot`, `getFusedObjectNamedNumberValueDecimalFromSlot`, `isFusedObjectNamedNumberDecimalSlot`, `isFusedObjectNamedNumberOverflowDescriptor`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) (value elision); [ElisionDeriver.java](../bundles/sirix-core/src/main/java/io/sirix/page/ElisionDeriver.java):`deriveTypeAndWidth`; [ColumnarPageExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/page/ColumnarPageExtractor.java):`extractNumbersFromPage`
+- **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`, `numberTagOutsideTheTableIsRefusedNamingIt`, `overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused`; [DerivedElisionSectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DerivedElisionSectionTest.java) (the Integer and Long tags that value elision persists and restores, and the stored `Long.MIN_VALUE` slot it never elides); [NumberNodePrimitiveReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/NumberNodePrimitiveReadTest.java) (the `NUMBER_VALUE` primitive read in every representation); [NumberNodePrimitiveWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/NumberNodePrimitiveWireTest.java), [ObjectNamedNumberPrimitiveWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/ObjectNamedNumberPrimitiveWireTest.java) (each kind's primitive `int` and `long` writer byte-identical to its boxed writer at the type boundaries, and leaking no prior value or length into a reused frame). Written ahead of descendant-count step 2 and disabled until it lands in [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images of [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java), whose every caller is skipped today, so they pin the tag of a golden image only once step 2 enables the FMT-501 tests. **Planned:** that step enables them.
+- **Evidence class:** code+test (focused execution of the six enabled suites; the golden images are mapped but disabled)
+- **Gap/note:** Decided by the maintainer on 2026-12-06, before the format freeze. Until then the slotted-heap image of `NUMBER_VALUE` numbered the types with a second table (Integer 0, Long 1, Float 2, Double 3, BigDecimal 4, BigInteger 5), while the record codec, the fused `OBJECT_NAMED_NUMBER` image and every page-level number reader used the table below. That second table is retired; under FMT-401 no reader exists for images written with it. The same image also laid out the `BigInteger` and `BigDecimal` bodies differently (a zigzag length, and the scale before the unscaled value); the maintainer decided the same day to make them the codec's bodies, so every number payload is one format. Noted, not required here: the columnar extractor's only caller, `ColumnarScanAxis` under `VectorizedPipelineExpr`, copies the extractor's `double` column into its batch and compares it against the predicate constant for integral predicates too, so a stored `Long` above 2^53 would decide such a predicate on the widened value rather than on the stored one. Both vectorized stages are commented out in `SirixOptimizer`, so no default query reaches that path; enabling it over `Long` columns that reach beyond 2^53 needs an exact integral column first.
+
+A number payload is the bytes that carry one JSON number of a record: the value of a
+`NUMBER_VALUE` record and the number of an `OBJECT_NAMED_NUMBER` record. Every number payload MUST
+begin with exactly one tag byte that names the payload's number type, and that byte MUST come from
+the table below. The same table MUST be used by every encoding of every record kind that carries a
+number payload: the record codec in `NodeKind`, the slotted-heap image of each kind, and every
+reader that decodes a number payload from either one, including the page-level region builders,
+value elision and the columnar extractor. No second numbering of these types may exist anywhere in
+a persisted image.
+
+| Tag | Number type | Body: the bytes after the tag |
+|---|---|---|
+| 0 | `Double` | 8 bytes: the raw IEEE 754 binary64 bits, little-endian (NaN payloads and negative zero preserved) |
+| 1 | `Float` | 4 bytes: the raw IEEE 754 binary32 bits, little-endian |
+| 2 | `Integer` | the zigzag form `(n << 1) ^ (n >> 31)`, read as an unsigned 32-bit value, as an unsigned varint |
+| 3 | `Long` | the zigzag form `(n << 1) ^ (n >> 63)`, read as an unsigned 64-bit value, as an unsigned varint |
+| 4 | `BigInteger` | the byte count of the minimal big-endian two's-complement form (`BigInteger.toByteArray()`, at least one byte) as an unsigned varint, then those bytes |
+| 5 | `BigDecimal` | a `BigInteger` body of the unscaled value, then the scale as an `Integer` body |
+| 0x7F | none: overflow descriptor | nothing; the number is stored in the record's same-key overflow page |
+
+An unsigned varint stores 7 bits per byte, least significant group first, with the high bit of
+every byte but the last set, and uses the fewest bytes that hold the value.
+
+The value 0x7F is not a number type. It is legal only in the slotted-heap image of
+`OBJECT_NAMED_NUMBER`, where it says that the record's number lives in the same-key overflow page;
+no number type may ever be assigned to it.
+
+A writer MUST choose the tag from the Java type of the value it stores and MUST NOT write any other
+tag value. A decoder that materializes the number — the record codec's decoder, the `NUMBER_VALUE`
+heap decoder and the fused record's value read — MUST refuse a payload whose tag names none of the
+six number types, with an error that names the tag, rather than decoding it as some other type
+(FMT-207). None of them may materialize 0x7F as a number either: only the overflow resolution of
+`OBJECT_NAMED_NUMBER` interprets that byte, so a materializing decoder that meets it inline MUST
+fail rather than return a value. The record codec's decoder and the `NUMBER_VALUE` heap decoder
+refuse it as the out-of-table tag it is there; the fused record's value read refuses it as a
+descriptor bound inline instead of resolved through its overflow page. A page-local scan that emits
+one row per record of a page — the columnar extractor is the only such reader here — MUST instead
+report 0x7F as a null row, because the number lives in the same-key overflow page that the scan does
+not read, and MUST still refuse every other tag outside the table. A reader free to decline a slot
+rather than emit a row for it, such as the page's slot readers, instead declines 0x7F together with
+every type it does not serve.
+
+A reader that decodes only some of the types, such as the integral or double number columns, MUST
+recognize them by these tag values and leave the other types to the full decoder. It returns the
+values of the types it serves in its own output domain, which need not hold every stored value
+exactly. The two readers whose domain is `double` show both ends of that: the page's double column
+carries only values with an exact double image, declining every other type and every inexact
+decimal; the columnar extractor also serves `Integer` and `Long`, widening them with Java's
+long-to-double conversion, so a `Long` above 2^53 comes back rounded.
+
+A partial reader also declines values its own domain could hold, which is always safe because the
+record path still answers the value. The page's double column turns a `BigDecimal` away when its
+unscaled two's-complement form needs more than twelve bytes, before it tests exactness, so a decimal
+as wide as 2^100 written with a fractional digit stays out although its double image is exact. The
+exact-decimal column turns away an unscaled value wider than a `long` or a scale outside its
+supported range, which is what keeps that same decimal out of a page's number region, since both
+region builders route a slot by its stored type and send every decimal to that column. The integral
+column answers `Long.MIN_VALUE` both for a type it does not serve and for a stored `Long` of that
+value, so such a slot joins no column and value elision never elides it.
+
+The table is frozen at 1.0: no value may be renumbered or reused, and a later number type needs an
+unassigned tag together with the FMT-204 feature rules.
+
+The body after each tag MUST be the bytes the table defines, and those bytes MUST be identical in
+the record codec and in the slotted-heap image of every record kind: a number payload is one byte
+sequence, whichever encoding carries it.
+
+**Acceptance criteria.** For each of the six types, with ordinary and edge values (zero, the
+minimum and maximum of `Integer` and `Long`, negative zero, NaN and the infinities for `Float` and
+`Double`, a `BigInteger` and a `BigDecimal` wider than 64 bits, a negative scale), write the value
+with the record codec and into the slotted-heap images of `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER`,
+through both the boxed and the primitive `int` and `long` writers. The tag byte of each payload equals the
+table, written by hand in the test and not read from the encoder under test, and each payload decodes
+back to an equal value of the same Java type. The whole payload is the same bytes in all three
+encodings and ends the heap record. Hand-worked byte vectors match all three encodings for every
+type. They cover negative and zero values of each type, `Integer` and `Long` at their minimum and
+maximum, a `BigInteger` whose length needs a two-byte varint, a `BigDecimal` with the scale at
+`Integer.MIN_VALUE` and at `Integer.MAX_VALUE`, a negative scale, and an unscaled value of 64 and
+of 1,024 bits. A payload with tag 6, 0x7F or 255 is refused by the
+record codec's decoder and by the `NUMBER_VALUE` heap decoder, naming the tag; the fused record's
+value read refuses tag 6, 128 and 255 naming the tag too, and refuses 0x7F as a descriptor bound
+inline instead of resolved through its overflow page. Every partial
+reader agrees with the full decoder for every type: it returns the values of the types it serves,
+in its own output domain, and declines the others. These readers are the `NUMBER_VALUE` record's
+primitive read and the fused record's, each over a heap node, a lazily decoded record image and a
+page-bound image; the fused record's hash, which must equal the hash of the decoded record; the
+page's integral, double and exact-decimal slot readers; and the columnar extractor. The two readers
+whose domain is `double` differ there, and each difference is pinned: the page's double column
+carries a decimal with an exact double image, while the columnar extractor widens a `Long` of
+2^60 + 1 to the double Java's conversion of that value yields, which is not the stored value. The
+in-domain declines are pinned too: the double and the exact-decimal column both turn away
+`1267650600228229401496703205376.0`, whose exact double image the test takes from
+`Math.scalb(1.0, 100)` rather than from either column, and a stored `Long.MIN_VALUE` keeps its
+payload inline where its neighbours elide. The columnar extractor reads 0x7F on an
+`OBJECT_NAMED_NUMBER` record as a null row and refuses it on a `NUMBER_VALUE` record, while the
+page's slot readers decline a 0x7F slot with the same sentinels they give a type they do not serve.
+Every heap image is written into a reused frame that holds stale bytes.
 
 ### FMT-301 — HOT fanout legality
 
@@ -227,7 +751,7 @@ The incarnation id MUST be an independent uniform unsigned 64-bit value drawn fr
 - **Code:** [HOTMalformedSubtreeDetector.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTMalformedSubtreeDetector.java):`firstViolation`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java); [NodeUpgradeManager.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeUpgradeManager.java):`determineNodeType`
 - **Verified by:** [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Captain call 6 resolved to illegal and enforced. Validator rejects n<2, but production detector lacks that predicate and determineNodeType(1) is accepted in an existing test. These are implementation/test gaps, not an open product choice.
+- **Gap/note:** Maintainer call 6 resolved to illegal and enforced. Validator rejects n<2, but production detector lacks that predicate and determineNodeType(1) is accepted in an existing test. These are implementation/test gaps, not an open product choice.
 
 A reachable or persisted HOT indirect node MUST have at least two children and at most its node-type capacity (SPAN_NODE 16; MULTI_NODE 32). A one-child indirect node MUST be rejected or collapsed before publication, including decode, mutation and bulk-build paths; it MUST NOT be accepted as a legal steady state.
 
@@ -239,7 +763,7 @@ A reachable or persisted HOT indirect node MUST have at least two children and a
 - **Code:** [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java):`walk`; [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java):`validateI11TrieCondition`; [HOTMalformedSubtreeDetector.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTMalformedSubtreeDetector.java):`firstViolation`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java):`getMostSignificantBitIndex`; [DiscriminativeBitComputer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/DiscriminativeBitComputer.java):`computeDifferingBit`
 - **Verified by:** [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Captain decision 17 November 2026 fixes the numeric bound and requires invariant-validator enforcement. HOTInvariantValidator.walk currently compares depth with supplied maxHeight (default 32), not D or 8*L. validateI11TrieCondition and the production detector enforce increasing defined parent/child MSBs, but skip undefined positions; they do not independently establish the key-derived height bound. HOTHeightOptimalTest minimum-height/canonical-shape Javadoc is not the adopted contract.
+- **Gap/note:** Maintainer decision 17 November 2026 fixes the numeric bound and requires invariant-validator enforcement. HOTInvariantValidator.walk currently compares depth with supplied maxHeight (default 32), not D or 8*L. validateI11TrieCondition and the production detector enforce increasing defined parent/child MSBs, but skip undefined positions; they do not independently establish the key-derived height bound. HOTHeightOptimalTest minimum-height/canonical-shape Javadoc is not the adopted contract.
 
 Let `h` be the maximum number of indirect nodes on any root-to-leaf path in the logical HOT: an empty trie or leaf-only root has `h = 0`, and one indirect root above leaves has `h = 1`. Leaf pages, overflow chains and non-routing metadata MUST NOT count as indirect levels. Let `D` be the number of distinct distinguishing (discriminative) bit positions among the indexed keys under their key encoding, and `L` the longest such encoded key length in bytes (zero for an empty trie). The guaranteed bound MUST be `h <= D <= 8 * L`. Bit positions MUST use absolute MSB-first numbering: bit 0 is the most significant bit of the first key byte; larger positions are later. Each successive indirect level on a path MUST test a strictly later leading discriminative bit: its smallest discriminative position MUST be greater than its parent’s. Every reachable indirect level MUST have a defined discriminative position within the encoded-key bit range. These strictly increasing positions give each indirect level a distinct position in D and establish the bound. The invariant validator MUST enforce both the bit progression and the derived height bound; an arbitrary fixed depth cap MUST NOT substitute for that verification. Measured typical heights are informative only. The 1.0 contract MUST NOT claim globally minimal height or insertion-order-independent canonical shape; lookup and sorted scan results MUST remain independent of insertion order.
 
@@ -251,7 +775,7 @@ Let `h` be the maximum number of indirect nodes on any root-to-leaf path in the 
 - **Code:** [IndexType.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexType.java)
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned`
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Captain call 4 drops this proposal from 1.0. This does not remove stored DeweyIDs or existing document traversal support.
+- **Gap/note:** Maintainer call 4 drops this proposal from 1.0. This does not remove stored DeweyIDs or existing document traversal support.
 
 The 1.0 format/API capability set MUST NOT advertise a DeweyID HOT forward/reverse index. Existing DEWEYID_TO_RECORDID support remains distinct; index IDs already assigned to VECTOR and PROJECTION MUST NOT be reassigned to the abandoned proposal.
 
@@ -261,7 +785,7 @@ The 1.0 format/API capability set MUST NOT advertise a DeweyID HOT forward/rever
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`enterMutation`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`resolveHOTPageForTraversal`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`compareSubtreeExtreme`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`consolidateNodeLeaves`
-- **Verified by:** [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java); [HOTIncrementalInsertLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIncrementalInsertLeafRetentionTest.java); [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java):`whenAMutationEndsTheLeavesItHeldBecomeReclaimable` (clause 5), `aRequiredReadThatKeepsLosingItsLeafFailsByName` (the interim bound); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java):`mutationsSurviveLeafEviction`; [HotWriterLeafRetentionAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest.java) **Planned:** HOTWriterLeafLifetimeConformance: a second thread evicting through the shared page cache while two resources write, with released frames poisoned, on every versioning type. **Planned:** the same eviction sweeps with packed writer output (aliases, groups, postings) once FMT-217 lands, because consolidation then copies entries from packed sources rather than the raw leaves these sweeps used.
+- **Verified by:** [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java); [HOTIncrementalInsertLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIncrementalInsertLeafRetentionTest.java); [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java):`whenAMutationEndsTheLeavesItHeldBecomeReclaimable` (clause 5), `aRequiredReadThatKeepsLosingItsLeafFailsByName` (the interim bound); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java):`mutationsSurviveLeafEviction`; [HOTStructuralValidatorLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralValidatorLeafRetentionTest.java) (clause 3's "a mutation MUST NOT report the index malformed because a leaf was evicted": the structural validation that follows a published splice, with every unheld leaf retired at the publication boundary and evicted again at every engine call); [HotWriterLeafRetentionAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest.java) **Planned:** HOTWriterLeafLifetimeConformance: a second thread evicting through the shared page cache while two resources write, with released frames poisoned, on every versioning type. **Planned:** the same eviction sweeps with explicit packing-policy inputs for the modes defined by FMT-210, as described in [release acceptance](../docs/VERIFICATION.md#hot-leaf-encoding-release-acceptance), because consolidation copies entries from packed sources rather than the raw leaves these sweeps used.
 - **Evidence class:** code+test (the eviction sweeps evict at every engine call of a mutation, with released frames poisoned, and compare the whole index with a model; the clause 6 allocation budget passes before the fix as well, by design -- the violation it distinguishes is the fix itself adding per-put allocation or a sibling hold, which is what it caught twice during this change)
 - **Gap/note:** Deferred reclamation is not implemented yet; it is a separate task, and until it lands this requirement is met only in part. In the interim a required re-resolution is bounded, and at the bound the mutation raises `SirixLeafRetiredException`, which names leaf retirement and is distinct by type from corruption, I/O, exhausted frame memory and an absent key. No published revision changes, a reader opened after the failure sees the same contents as before, and explicit rollback stays available. Commit is refused if the transaction's private index state may have changed. The shared `assertTransactionWritable` seam surfaces that refusal as `SirixIOException` with the leaf-retirement failure as its cause; changing that shared exception type is outside this change. The refusal is implemented in the writer but has no single-threaded witness, because the only reachable instance of the bound is the required read a put performs before it enters its mutation, where nothing private has been built. A 24-point starvation sweep over the consolidation shape shows why: points 1 to 3 fail on that pre-mutation read and every later point completes, since inside a mutation leaves arrive through the guarding resolver, which takes the guard as part of resolution and leaves no window for a handed-out leaf to be retired. The refusal arm, and the lost-guard retry it belongs to, are covered only by the planned concurrent-evictor conformance case, where deferred reclamation removes the window altogether. The eviction tests otherwise evict on the writing thread. The requirement covers one index mutation (put, posting removal, posting-chunk replacement). A writer read outside a mutation takes its own guard or validates an optimistic stamp and is outside these tests. The caller duty behind clause 4 is checked by an assertion that runs only where assertions are enabled, so a standalone caller that violates it in production is not detected. See the [postmortem](../docs/postmortems/2026-11-hot-writer-unheld-leaf-reads.md).
 
@@ -311,29 +835,201 @@ hold left unreleased keeps that leaf resident for the session. Clause 6 is obser
 bytes in a clean-JVM budget test. Clause 4 is observable through clause 3's declines, while the
 caller duty behind it is checked by a test-only assertion.
 
-### FMT-401 — 1.0 compatibility baseline and beta refusal
+### FMT-305 — HOT routable key bound
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [Superblock.java](../bundles/sirix-core/src/main/java/io/sirix/io/Superblock.java):`validate`; [BinaryEncodingVersion.java](../bundles/sirix-core/src/main/java/io/sirix/BinaryEncodingVersion.java):`fromByte`; [StoreFeatures.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoreFeatures.java):`requireWritable`
-- **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: pre-1.0 beta refusal and unchanged source bytes, successful exported-history import to a newly created 1.0 store, and mandatory later-reader compatibility with the frozen corpus.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Legacy zero UUID/stride acceptance remains in source; there is no complete 1.0 corpus/migration workflow at this baseline. The chosen baseline/refusal/export-import policy is decided.
+- **Code:** [HOTKeySerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTKeySerializer.java):`ROUTABLE_KEY_BYTES`; [NameKeySerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NameKeySerializer.java):`MAX_NAME_KEY_BYTES`; [NameIndexRecheck.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/NameIndexRecheck.java):`exactPostings`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java):`canNameDiscriminativeBytes`; [HOTBulkBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTBulkBuilder.java):`assembleOverLevels`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`routeCanNameBranchBit`; [CASKeySerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/CASKeySerializer.java):`MAX_STRING_VALUE_BYTES`; [HOTBulkBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTBulkBuilder.java):`assembleIndirect`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java):`computeMostSignificantBitIndex`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`HOTINDIRECTPAGE`
+- **Verified by:** [NameIndexNamespaceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexNamespaceTest.java):`longNamespacesRemainExactAcrossBuildMutationAndColdHistory`; [NameIndexRecheckAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexRecheckAllocationBudgetTest.java); [NameIndexLongSharedPrefixRoutingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexLongSharedPrefixRoutingTest.java); [NameIndexRecheckWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NameIndexRecheckWorkBudgetTest.java); [NameKeySerializerRoutableBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/NameKeySerializerRoutableBoundTest.java) **Planned:** HOTRoutableKeyBoundConformance: a differential index-versus-scan case per index kind over key families whose discriminative bytes sit below, at and above each layout's addressable end (255 for an extraction byte, 4095 for a leading bit position), built both by the bulk builder and incrementally, at several revisions and after cold reopen; a key at the bound indexes and reads exactly, a key past it reads exactly through its re-check, and no persisted node names a byte it does not route on.
+- **Evidence class:** code+test (the committed differential tests fail on the baseline without the level split and pass with it; the budget's zero has a nonzero long-name control)
+- **Gap/note:** The bound, level split and exact NAME re-check are implemented. JSON routing/bound cases, XML namespace truncation across build, mutation and cold history, and record/allocation budgets are committed; the cross-kind sweep over every layout boundary remains planned. The maintainer decided the numeric bound and truncate-and-re-check behavior on 24 November 2026. Root cause and regression history belong to the [NAME routing-range write-up](../docs/postmortems/2026-11-hot-name-key-routing-range.md).
 
-Version 1.0 MUST be the on-disk compatibility baseline. The 1.0 engine MUST NOT directly read pre-1.0 beta stores; it MUST reject them before mutation with a clear "created by pre-1.0 beta, export and re-import" error. Beta migration MUST use history-preserving export/import (FMT-402), not in-place reinterpretation of old bytes. Every later release MUST read the immutable 1.0 corpus under FMT-208. Existing IDs, reserved fields and required features MUST NOT be silently reinterpreted.
+A HOT indirect node MUST be able to name, in the layout it persists, every discriminative key byte
+it routes on. Discriminative positions are absolute and MSB-first (FMT-302). The `SINGLE_MASK`
+layout persists one base byte position and an 8-byte window mask, so it can name key bytes 0 to
+65535 and spans at most 8 bytes; the `MULTI_MASK` layout persists one extraction position per
+discriminative key byte in a single byte, so it can name only key bytes 0 to 255 and MUST NOT be
+chosen for any node that routes on a byte above 255. A builder or splitter that would assemble such
+a node MUST narrow the node's discriminative-bit set and leave the remaining bits to deeper levels,
+which FMT-302 permits because lookup and scan results do not depend on where the frontier is cut.
+Reducing a byte position to its layout's width MUST NOT happen: a reduced position routes the node
+on an unrelated key byte, which is a wrong lookup result and not a slower one.
 
-### FMT-402 — History-preserving beta export and import
+Both layouts persist the node's leading discriminative bit position, which FMT-302's strictly
+increasing per-level progression and the range-scan walk-up both read. That value MUST be persisted
+without loss over the whole addressable range, or be recomputed on decode from the layout it
+belongs to; a value that overflowed its field MUST NOT be accepted as a leading position.
+
+The routable key bound MUST be 4096 bytes, measured on the stored key including its four-byte chunk
+index and any posting-delta suffix. That is where the signed 16-bit leading-bit field runs out — bit
+32767, key byte 4095 — so the bound costs no change to the persisted layout, and every leading
+position a 1.0 engine can write stays inside the field it is written to. Every index kind MUST bound
+its keys to it and MUST state that bound rather than inherit it by accident; CAS and VALIDTIME
+already truncate their encoded value to one.
+
+For the NAME index the bounded object is the serialized key — namespace sentinel, escaped URI,
+terminator and local name — and the bound MUST hold for programmatically supplied names, not only
+for names a document parser is likely to produce. A name whose key would exceed the bound MUST NOT
+fail an insert. It MUST be stored under a character-aligned prefix of its components with an unambiguous
+truncation marker inside the same bound. A truncated key MUST NOT equal any complete key, including
+a complete name ending at or immediately below the bound. The marker is a trailing `0xFF` byte,
+which cannot end a complete UTF-8 local name; decoding the preceding bytes yields the shortened
+expanded name. Namespace framing and the chunk and posting-delta suffixes retain their meanings.
+Namespace truncation MUST reserve only the actual UTF-8 width of the first local-name character.
+Such a key MAY therefore stand for several names,
+so its postings are candidates: a read that answers for a name MUST re-check each candidate against
+the name the addressed node actually carries, resolved from the name dictionary rather than from a
+cached name on a page-backed view, and MUST return only the postings that match. The local-name key,
+URI key and node kind MUST be copied while the candidate record's page is held, before dictionary
+access can reconstruct other records and release that hold. A filtered read whose entry key may be
+truncated MUST decide inclusion per node for the same reason.
+
+Both public point lookups, `HOTIndexReader.get` and `HOTIndexWriter.get`, MUST apply that same
+marker-driven exact re-check after candidate chunk assembly. Stored-key cursors (`iterator`, both
+`range` overloads, `iteratorFrom`, `iteratorTo`, and the underlying trie cursors) deliberately expose
+serialized buckets and their raw-key metadata, not exact expanded-name ranges. A NAME consumer that
+selects names from those cursors MUST apply the marker-driven residual; `NameIndex.openIndex` does so
+for includes/excludes. An unfiltered full scan includes every candidate and needs no name residual.
+Internal assembly and caches MUST retain candidates so one name cannot remove another's postings
+from a shared bucket.
+
+That re-check MUST cost nothing for a name inside the bound: such a name is stored whole, its key
+answers exactly, and the read MUST NOT read a record to confirm it. Only a name past the bound pays,
+and then one record read per candidate posting. Re-check matching MUST compare the resolved URI
+and local-name components without allocating a name object per candidate; include/exclude lookup
+preparation belongs to the read, not to each posting. Serializing a complete name MUST NOT add a
+character-counting pass to its existing encoding work. Truncation is determined from the bytes
+produced by encoding, or from the character length already established by the ASCII fast path;
+an exact read MUST reuse that serialization decision rather than re-count the requested name.
+
+Within the bound an index read at revision `r` MUST equal a scan at `r` for keys of any length,
+whether the index was bulk-built or maintained incrementally, before and after commit and after cold
+reopen. No layout choice, frontier cut or key length inside the bound MAY change which postings a
+lookup returns.
+
+### FMT-306 — HOT stored height and spine continuity
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java); [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java); [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java); [DumpResourceHistory.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/DumpResourceHistory.kt); [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java)
-- **Verified by:** [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java) **Planned:** HistoryMigrationConformance: JSON/XML source histories with equal, regressing and already-increasing timestamps, cascaded adjustments, authors and escaped/empty messages; independent sequential adjustment oracle, original metadata queries for adjusted revisions, unchanged timestamps where possible, preserved revision order/content, unique time lookup after cold reopen, unavailable/pruned history diagnostics and unchanged source bytes.
+- **Code:** [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java):`setHeightForWrite`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java):`getHeight`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`refreshOuterHeight`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`propagateStructuralSpliceUpSpine`; [HOTCommitNormalizer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTCommitNormalizer.java):`normalize`; [SiblingMerger.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/SiblingMerger.java):`mergeSiblings`
+- **Verified by:** [HOTSubInsertSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertSpineTest.java):`sequentialLeavesFoldIntoOneBlockAtCommit`, `localInsertionRetainsNonzeroOuterChildSlots`, `skewedDescendingMaintainsExactAncestorHeights`, `structuralInsertionRearmsAnUnchangedHeightCommittedSpine`; [HOTOuterHeightMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTOuterHeightMaintenanceTest.java):`propagatesOnlyTheChangedMaximum`; [HOTConstructedShapeIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTConstructedShapeIntegrationTest.java):`consolidationAfterValueUpdatesRearmsTheOuterSpine`; [HOTStoredHeightSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredHeightSpineTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java); `HOTStoredHeightSpineTest.aWrongStoredHeightMisroutesNothingAndIsStillRejected` asserts that the invariant validator rejects an injected off-by-one stored height. **Planned:** HOTStoredHeightConformance: an independent structural walk asserts exact stored heights and ancestor continuity after every mutation shape that replaces a subtree below a committed ancestor (branch insert, subtree-local split, fold, consolidation, sibling merge, node-type upgrade, posting removal, revert), for growing and shrinking subtrees, on every versioning strategy, live in the writing transaction and after cold reopen; the walk rejects an ancestor still addressing a replaced subtree.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Captain decision 010 resolves the timestamp-preservation interaction: adjust only ties/regressions and preserve their originals as queryable metadata. Serializers/shredders/history dumping are building blocks, not a complete migration tool; RevisionInfo/RevisionRootPage lack the required original-import-timestamp metadata API/storage at this baseline.
+- **Gap/note:** The height is per-node wire state inside the page image, so this is a format decision rather than an algorithm choice. Writer propagation and commit-time normalization exist and the listed regressions assert exact heights live and cold. The shared test-side invariant validator compares every walked indirect node's stored height with the structure below it when its children can all be walked, so every test that validates a trie enforces exact stored heights. No decoder check exists: a store whose bytes carry an inexact height is accepted. The broader planned conformance case remains outstanding. The height bounds inside those regressions are workload bounds, not this requirement.
 
-Beta migration MUST export all resource revisions with their committed content, commit timestamps, authors and messages and import them into a newly created 1.0 store in source revision order without dropping revisions. The first imported timestamp MUST retain its source value. For each later revision, if its source timestamp is greater than the preceding imported effective timestamp, import MUST preserve it unchanged; if it would tie or go backwards, import MUST set its effective commit timestamp to the preceding imported timestamp plus 1 microsecond. For every adjusted revision, its original timestamp MUST be preserved as queryable revision metadata. Only necessary timestamp adjustments are permitted; content, authors, messages and revision order MUST be preserved. Open-by-time MUST use the effective strictly increasing timestamps, not the original metadata values (VER-204). An exporter capable of reading the beta version MUST produce the interchange; the 1.0 engine MUST consume it rather than open the beta store directly. The source MUST remain unchanged. Unavailable history MUST be reported rather than claiming a complete conversion.
+Each indirect HOT node carries its own height: the number of indirect levels on the longest path
+from that node down to a leaf page below it, counting itself, so a node whose children are all leaf
+pages has height 1. For the index root this equals the logical height `h` of FMT-302.
+
+A reachable or persisted indirect node's stored height MUST equal that structural height. This MUST
+hold at every point the engine can traverse the node: after each completed index mutation inside the
+writing transaction, in every published revision, and after cold decode. Heights MUST be maintained
+exactly in both directions, so a subtree that shrinks MUST NOT leave a larger stored height behind,
+and an inexact height MUST NOT be left for a later maintenance pass to discover.
+
+A structural change below a node MUST be carried back along the entire parent chain up to the index
+root. After the mutation completes, no reachable ancestor may still describe the subtree that the
+change replaced: each ancestor on that chain MUST address the published replacement, its routing
+metadata MUST describe that replacement's keys, and its stored height MUST be recomputed exactly —
+including when the change leaves that ancestor's own height unchanged, because an unchanged maximum
+does not imply an unchanged subtree. Publishing a replacement into a locally built spine while its
+outer ancestors keep their pre-change references MUST NOT occur, and a mutation that cannot complete
+the propagation MUST fail the transaction rather than publish the partial chain.
+
+Locating a key MUST NOT depend on a stored height: a point lookup, a range scan and a writer descent
+MUST reach the same leaf for a key whatever the stored heights are, so an inexact height MUST NOT be
+able to misroute a key. Mutation and maintenance MAY read stored heights for structural decisions —
+merging siblings, upgrading a node type, folding a compatible child, scheduling normalization — which
+is why an inexact stored height MUST be treated as a malformed subtree, on the same footing as
+FMT-301, rather than as a cost matter. The invariant validator MUST compare each walked node's stored
+height with the structure below it and MUST reject any difference.
+
+Optional maintenance that reduces height, such as consolidation or commit-time normalization, MAY
+decline under FMT-304 clause 3, and a decline MUST leave every clause above satisfied. The height
+such maintenance leaves behind is otherwise unconstrained here: FMT-302 states the only height
+guarantee, and in particular a committed trie MAY exceed the smallest height admissible for its own
+leaf partitioning.
+
+### FMT-401 — 1.0 format baseline
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ResourceFormatCompatibility.java](../bundles/sirix-core/src/main/java/io/sirix/io/ResourceFormatCompatibility.java); [Superblock.java](../bundles/sirix-core/src/main/java/io/sirix/io/Superblock.java):`validate`; [BinaryEncodingVersion.java](../bundles/sirix-core/src/main/java/io/sirix/BinaryEncodingVersion.java):`fromByte`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`deserialize`; [StoreFeatures.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoreFeatures.java):`requireWritable`
+- **Verified by:** [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus.
+- **Evidence class:** code+test (targeted ordinary-open and repair/recovery regressions on both persistent backends; full discovery and CI evidence remain incomplete)
+- **Gap/note:** Shared read-only discovery validates both file identities, the uber page, the latest committed-root envelope and live root envelopes within the bounded tail-log window, including checksum-valid historical records. Before empty-bootstrap truncation, with or without revision-zero beacons, it checks the surviving framed prefix, including any readable version in an incomplete frame; malformed or incomplete first-commit tails remain recoverable when no foreign version is readable. The unreadable-settings fallback checks any readable top-level `binaryEncoding` by name, independently of settings field order. Resource-bound proofs carry these checks through storage initialization, orphan-spill cleanup, derived rebuilding and bootstrap recovery; direct reader healing and writer truncation validate the exact descriptors they will modify before writing. An empty revisions file may use the validated data-file identity and compatible tail-log roots; a present revisions header must validate against that identity. Explicit truncate checks its target envelope and the bounded root window ending at the prospective frontier before publishing either downgraded beacon or changing the session revision. Zero-UUID/zero-stride acceptance is removed. Discovery of foreign envelopes outside the latest root and the bounded salvage subset remains incomplete: a complete envelope scan before destructive repair (including a foreign revision-1 envelope below a compatible latest root and outside the bounded window) belongs to task `sirix-repair-format-gate`, which cannot close. The framed-prefix check does not discover envelopes beyond a malformed frame or an unwritten gap. The immutable 1.0 corpus of FMT-208 is also absent, so the later-reader clause has no evidence.
+
+Bounded discovery MUST classify directory records and salvaged tail-log records through `IOStorage.decodeRevisionRecord`. Only a checksum-valid record carrying both prune markers is a tombstone; a positive root offset with a hash equal to the prune tag remains live and its envelope MUST be checked, including at the latest revision.
+
+Compatibility reads MUST make progress: an EOF or zero-byte read while bytes remain to be checked reports incomplete input rather than retrying or treating unread bytes as compatible. This applies to file headers, frame lengths and envelope payloads. Bootstrap recovery still follows the incomplete-frame table below.
+
+Resource-bound proofs accept filesystem aliases of the verified resource, while refusing a different resource. Storage-provider dispatch MUST enforce this ownership and readable-feature contract before invoking an external provider. A failed resource-session completion MUST release newly acquired ownership, preserve existing ownership, and propagate the refusal with any cleanup failure suppressed on it; retrying the open MUST repeat the refusal. Repair acceptance covered here: the mapped tests combine unreadable derived settings, orphan spills, commit markers, torn revision records and missing bootstrap pointers with foreign versions discoverable through the checks above, on both persistent backends, and assert whole-resource byte preservation. With feature-free revision-zero beacons or no beacons, missing directory records and tail-log copies plus an incomplete framed tail follow this shared prefix-boundary rule:
+
+| Envelope header bytes carrying the version | Version value | Outcome for an incomplete first-commit frame |
+|---|---|---|
+| Present and readable | Not 1.0's | REFUSE, files unchanged |
+| Present and readable | 1.0's | RECOVERABLE |
+| Not present, or unreadable | n/a | RECOVERABLE |
+
+The available envelope header MUST be inspected even when the advertised body is incomplete; frame completeness alone MUST NOT decide recoverability. Recoverable means the compatibility gate permits the existing empty-bootstrap proof to authorize recovery, not that an incomplete committed root is valid. No scan proceeds beyond the malformed frame. Envelopes outside that frame remain the deferred FMT-401 gap owned by task `sirix-repair-format-gate` (maintainer decision A, 2026-11-22). Discovery uses read-only descriptors without healing records; destructive recovery requires a resource-bound proof. This evidence does not establish discovery of every surviving envelope before destructive repair; FMT-401 remains partial.
+
+When ordinary settings deserialization fails, every top-level `binaryEncoding` member of any JSON type counts as present. Only the exact string `"V0"` is compatible. Numbers, objects, arrays, booleans, null and every other string MUST cause an unsupported-format-version refusal before a compatibility proof can authorize rebuilding, deletion or another mutation. The fallback MUST apply the same version-value validation as ordinary parsing, regardless of field order; a missing or unreadable value provides no compatible version by itself.
+
+The 1.0 format MUST be the only on-disk format this engine reads or writes. A store's format version is its superblock layout version (FMT-102), its page-envelope binary encoding version (FMT-201) and its persisted `binaryEncoding` settings member (CONF-102). A store carrying any other format version MUST be rejected before any mutation, with a plain error naming the unsupported format version found. The engine MUST NOT detect, name or special-case any pre-1.0 development format, MUST NOT reinterpret bytes written by another format version, and MUST NOT provide a compatibility, upgrade or in-place conversion path for one. Moving data between stores is export and import under FMT-402. Every later release MUST read the immutable 1.0 corpus under FMT-208. Existing IDs, reserved fields and required features MUST NOT be silently reinterpreted.
+
+### FMT-402 — History-preserving export and import
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java); [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java); [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java); [DumpResourceHistory.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/DumpResourceHistory.kt); [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`setCommitTimestamp`, `ensureCommitTimestampMicros`
+- **Verified by:** [HistoryPreservingExportImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/HistoryPreservingExportImportTest.java):`everyRevisionRoundTripsWithContentAuthorMessageAndTimestamp`, `exportLeavesTheSourceStoreUnchanged` (known content, authors, messages, revision order, already-increasing timestamps and unchanged source files); [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java):`twoCommitsInsideOneMillisecondKeepDistinctOrderedTimestamps`, `suppliedInstantRoundTripsAcrossColdReopen` (microsecond persistence), `aTieAndABackwardsClockStepAreAdjustedToOneMicrosecondAfterThePredecessor` (commit adjustment, not a history-import round trip); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java). **Planned:** HistoryExportImportConformance: JSON/XML source histories with equal, regressing and already-increasing timestamps, cascaded adjustments, authors and escaped/empty messages; independent sequential adjustment oracle, original metadata queries for adjusted revisions, unchanged timestamps where possible (including a first timestamp at or before the destination bootstrap), preserved revision order/content, unique time lookup after cold reopen, unavailable/pruned history diagnostics and unchanged source bytes.
+- **Evidence class:** code+test (source inspection of round-trip, microsecond persistence and commit-adjustment tests; complete import conformance and default-lane trace evidence remain incomplete)
+- **Gap/note:** Timestamp persistence follows VER-201's epoch-microsecond contract, and TXN-310's tie/regression adjustment is implemented and covered by the mapped commit conformance test. `setCommitTimestamp` no longer refuses a value below the preceding revision's: `ensureCommitTimestampMicros` adjusts it instead. The history round-trip fixture preserves already-increasing timestamps later than the destination bootstrap and does not exercise adjustment. Separate queryable original-timestamp metadata remains absent from RevisionInfo/RevisionRootPage. Preserving a first imported timestamp at or before the destination bootstrap also remains unimplemented: custom-timestamp resources bootstrap at `Instant.EPOCH`, and subsequent commits adjust against that predecessor. Serializers, shredders and history dumping remain building blocks rather than one export/import tool; full conditional-adjustment import conformance with queryable originals remains unverified.
+
+Export MUST write every revision of a 1.0 resource with its committed content, commit timestamps, authors and messages. Import MUST load them into a newly created 1.0 store in source revision order without dropping revisions. The first imported timestamp MUST retain its source value. For each later revision, if its source timestamp is greater than the preceding imported effective timestamp, import MUST preserve it unchanged; if it would tie or go backwards, import MUST set its effective commit timestamp to the preceding imported timestamp plus 1 microsecond. For every adjusted revision, its original timestamp MUST be preserved as queryable revision metadata. Only necessary timestamp adjustments are permitted; content, authors, messages and revision order MUST be preserved. Open-by-time MUST use the effective strictly increasing timestamps, not the original metadata values (VER-204). The source resource MUST remain unchanged. Unavailable history MUST be reported rather than claiming a complete export or import.
+
+### FMT-501 — Descendant-count field of container records
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeFieldLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java); [ObjectNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNode.java):`writeNewRecord`, `setDescendantCount`; [ArrayNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ArrayNode.java); [ObjectNamedObjectNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedObjectNode.java); [ObjectNamedArrayNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedArrayNode.java); [JsonDocumentRootNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/JsonDocumentRootNode.java); [ElementNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/ElementNode.java); [XmlDocumentRootNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/XmlDocumentRootNode.java); [PINode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/PINode.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serialize`, `deserialize` (including `PATH`); [PathNode.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathNode.java); [DeltaVarIntCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DeltaVarIntCodec.java):`writeVarLongToSegment`, `resizeField`; [CountedFlyweightNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/interfaces/CountedFlyweightNode.java) (the image of every counted kind carries the setting); [AbstractTrailingCountFlyweightNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/AbstractTrailingCountFlyweightNode.java) (the length of a record bound outside a page, where the count ends); [DescendantCountCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DescendantCountCodec.java):`requireStorable`, `encode`, `decode`, `write`, `writeInPlace`, `read`, `readField`
+- **Verified by:** [DescendantCountRecordLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountRecordLayoutConformanceTest.java):`containerImagesCarryTheHandWrittenField`, `countsOffDropsTheFieldAndLeavesNeverCarryIt`, `imagesRoundTrip`, `decoderRefusesMalformedCounts`, `writerRefusesNegativeCounts`, `inPlaceGrowthPreservesNeighbours`, `pathSummaryRecordsFollowTheSameGate`, `coldReopenRoundTrip`; [DescendantCountSlottedRecordConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountSlottedRecordConformanceTest.java):`slottedRecordsCarryTheGoldenVectors`, `slottedFieldOmission`, `malformedSlottedFieldsAreRefused`, `boundCountGrowthResizesTheSlot`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`descendantCountFieldVectorsArePinned`, using the complete codec and heap literals in [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java) and its [field ledger](../bundles/sirix-core/src/test/java/io/sirix/format/descendant-count-golden-layout.md); enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). [DetachedCountFieldOverflowTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DetachedCountFieldOverflowTest.java):`countGrowsOnAFullPage` always runs: a count that outgrows its bytes on a full page keeps the whole record. For every container kind listed below and each legal setting pair (`descendantCounts` true with `hashKind` NONE, true with ROLLING, false with NONE), a record holding the counts 0, 127, 128, 16383, 16384 and 2^63 − 1 is compared with a golden vector written by hand from this requirement, not produced by the encoder under test. Each image is decoded under its own setting and every field round-trips. Each leaf kind's image carries no count field under either setting, so the images for true and false are byte-identical. Decoding refuses a count varint of eleven bytes, one that runs past the record end, one that encodes 2^63 and a non-minimal zero. The writer refuses a negative count and leaves the page unchanged. Growing a count in place from 127 to 128 and from 16383 to 16384 preserves every other field and the neighbouring records, as in [ResizeFieldCorrectnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ResizeFieldCorrectnessTest.java). The same holds for a path-summary record (`NodeKind.PATH`), whose images for true and false differ only by the count field, and whose image is identical for `hashKind` NONE and ROLLING under the same `descendantCounts`. Last, a resource created under each setting, committed, closed and reopened cold reads back every container's expected count, or refuses under JAPI-112 when counts are off.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q2 A). Implemented since descendant-count step 2: the count is an unsigned LEB128 field of container records and of path-summary records exactly when `descendantCounts` is true, in the slotted-heap image and in the record codec of `NodeKind`, whatever the hash setting. Before, the slotted-heap image of every structural kind always carried a zigzag-signed count and the codec carried one only when `hashKind` was not NONE; the unsigned encoding keeps counts up to 127 in one byte instead of 63. A processing-instruction image carries no descendant count; it keeps its child-count field, although a processing instruction has no children. The 8-byte stored-hash field is not changed by this requirement. A path-summary record (`NodeKind.PATH`) carried a fixed 8-byte count only when `hashKind` was not NONE, and that count was never maintained. The maintainer's review of 2026-11-28 decided that path-summary counts follow the same `descendantCounts` gate as document records, so no second format change is needed after the freeze. Their maintenance is in TXN-901. The frozen-corpus members (FMT-208) are pending.
+
+A *container record* is a document record that can have children: JSON `OBJECT`, `ARRAY`,
+`OBJECT_NAMED_OBJECT`, `OBJECT_NAMED_ARRAY` and `JSON_DOCUMENT`, and XML `ELEMENT` and
+`XML_DOCUMENT`. Every other document record kind is a *leaf*: the JSON primitive values, the
+fused primitive members `OBJECT_NAMED_STRING`, `OBJECT_NAMED_NUMBER`, `OBJECT_NAMED_BOOLEAN` and
+`OBJECT_NAMED_NULL`, and XML `TEXT`, `COMMENT`, `PROCESSING_INSTRUCTION`, `ATTRIBUTE` and
+`NAMESPACE`.
+
+On a resource whose persisted `descendantCounts` is true (CONF-110), every container record image
+MUST carry exactly one descendant-count field holding the count defined by TXN-901. The field MUST
+be encoded as an unsigned LEB128 varint of minimal length: seven value bits per byte, least
+significant group first, the high bit set on every byte except the last. Counts 0 to 127 therefore
+take one byte. On a resource whose `descendantCounts` is false, container record images MUST NOT
+carry the field. It occupies zero bytes, and no byte of the image is decoded as a count. A leaf
+record image MUST NOT carry a descendant-count field under either setting. A leaf's count is 0 by
+definition; it is derived, not stored.
+
+Whether the field is present MUST be decided by the persisted `descendantCounts` member alone;
+`hashKind`, `storeChildCount` and process properties MUST NOT influence it. This MUST hold in every
+encoder and decoder of these kinds: the slotted-heap layout, the record codec in `NodeKind` and
+in-place field resizing.
+A decoder MUST reject a count field that is longer than ten bytes, does not end within its record,
+or encodes a value above 2^63 − 1 (FMT-207). A writer MUST reject a negative count before it
+changes any page state. Growing a count across a varint width boundary MUST preserve every other
+field of the record and every other record of the page. The exact image of each container kind
+under each legal setting MUST be pinned by a golden vector (FMT-208) before the format freeze.
+A path-summary record (`NodeKind.PATH`) MUST follow the same rule. It carries one descendant-count
+field, encoded as above, exactly when `descendantCounts` is true, and none when it is false.
+`hashKind` MUST NOT influence it. This is the only layout of these kinds: under FMT-401 no reader
+exists for images written under the earlier rule, which tied the field to `hashKind`.
 
 ## Wire tables (FMT-102, FMT-104, FMT-106, FMT-209)
 
@@ -370,22 +1066,25 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 
 ## Deferred release implementation
 
-- FMT-102/401/402: beta refusal, removal of zero UUID/stride exceptions and history-preserving export/import are decided. Implement the 1.0 discriminator and migration tooling, including the decided conditional timestamp adjustment and queryable original metadata in TXN-310/VER-204.
+- FMT-102/401/402: the single-format baseline, the removal of the zero UUID/stride exceptions and history-preserving export/import are decided. The removal and the scoped refusal checks above are implemented here; complete envelope discovery before destructive repair remains task `sirix-repair-format-gate`. Remaining export/import implementation and evidence gaps are owned by [FMT-402](#fmt-402--history-preserving-export-and-import).
 - FMT-302: the numeric bound and indirect-level height convention are decided. Enforcing the key-derived bound and rejecting undefined discriminative positions remain implementation/test gaps, not open product choices.
+- FMT-305: the cross-kind/layout-boundary conformance sweep remains planned; see the [requirement and current evidence](#fmt-305--hot-routable-key-bound). Widening the bound later would need the leading-bit field read as unsigned (8192 bytes) or a per-node base for `MULTI_MASK` extraction positions (65536 bytes), so it is a format decision rather than a later addition.
+- FMT-306: exact stored heights and outer-spine continuity are decided and implemented in the writer and in commit-time normalization. The shared invariant validator checks exact stored heights. Refusing an inexact height on decode and the broader planned conformance case remain implementation/test gaps, not open product choices.
 - FMT-208: produce and check in the immutable 1.0-created feature/index/config corpus and CI coverage manifest; the compatibility policy is decided. The corpus MUST include a resource carrying the FMT-209 last-revert entry and one without it, and a resource whose incarnation id was regenerated by a truncate.
-- FMT-209: the extension tag, the feature bit, the carry-forward in the revision-root clone, the settings member and cryptographically secure id generation at the four lifecycle boundaries are unimplemented. The tag and bit assignments above are the first entries in the otherwise empty FMT-203 tag and FMT-205 feature registries and must be reviewed before the format freeze; TXN-311 cannot be retrofitted compatibly afterwards.
+- FMT-209: implementation evidence and remaining gaps are owned by [the requirement](#fmt-209--conditional-write-resource-metadata). Review its [tag and feature-bit assignments](#wire-tables-fmt-102-fmt-104-fmt-106-fmt-209) before the format freeze; TXN-311 cannot be retrofitted compatibly afterwards.
 - Node hash defaults are owned by [CONF-104](CONF-configuration.md#conf-104--current-creation-defaults).
+- FMT-501: the record layout, its encoders, its decoders and its golden vectors are implemented (descendant-count step 2). The frozen-corpus members (FMT-208) are pending: one resource each with descendant counts on and hashing off, counts on with ROLLING hashes, and counts off. The path-summary record follows the same gate, and the corpus members exercise it.
 
 ## Traceability
 
 | Requirement | Existing or planned verification | Status |
 |---|---|---|
 | FMT-101 | [SuperblockResourceUuidTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SuperblockResourceUuidTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java) **Planned:** FormatFileSetConformance: inspect a JSON and XML resource after creation, commit, cold reopen and backup restore. | partial |
-| FMT-102 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`superblockBytesArePinned`; [SuperblockSpareBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SuperblockSpareBytesTest.java); [SuperblockResourceUuidTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SuperblockResourceUuidTest.java) **Planned:** BetaStoreRejectionConformance: real beta stores, valid-checksum zero UUID/stride fixtures and wrong-role/offset corruption; clear migration error and byte-for-byte unchanged input. | designed |
+| FMT-102 | See [FMT-102 evidence and remaining gaps](#fmt-102--superblock-bytes). | See requirement |
 | FMT-103 | [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`uberPageBytesArePinned` **Planned:** BeaconSelectionConformance: valid older PRIMARY plus newer SECONDARY, torn each slot, both invalid, and first-commit cases on both persistent backends. | designed |
-| FMT-104 | [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java) **Planned:** RevisionRecordGoldenTest: independent exact byte vector including tombstone, one-microsecond distinctions, corruption of each identity word and recovery round trips. | designed |
-| FMT-105 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java) | partial |
-| FMT-106 | [LazyRevisionRecordRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/LazyRevisionRecordRecoveryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java) | partial |
+| FMT-104 | [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java) **Planned:** RevisionRecordGoldenTest: independent exact byte vector including tombstone, one-microsecond distinctions, corruption of each identity word and recovery round trips. | designed |
+| FMT-105 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java) | partial |
+| FMT-106 | [LazyRevisionRecordRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/LazyRevisionRecordRecoveryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java) | partial |
 | FMT-107 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`uberPageBytesArePinned`; [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java); [LazyRevisionRecordRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/LazyRevisionRecordRecoveryTest.java) **Planned:** BeaconFrameConformance: independent length/payload/hash byte vectors and boundary lengths adjacent to the tail-log region. | partial |
 | FMT-108 | [PreallocatedCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/PreallocatedCommitTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java) | designed |
 | FMT-201 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`pageKindIdsArePinned`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`nodeKindIdsArePinned`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned`; [BinaryEncodingVersionStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/BinaryEncodingVersionStrictTest.java); [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java) | partial |
@@ -396,10 +1095,21 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-206 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`deterministicRecordPageSaltIsPinned`; [RecordPageSaltSourceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageSaltSourceTest.java); [RecordPageSaltAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageSaltAllocationTest.java) | partial |
 | FMT-207 | [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java) **Planned:** StrictReaderFuzzTest: fixed-seed byte mutations, all prefix truncations and differential heap/segment decoders; no unbounded allocation from counts. | partial |
 | FMT-208 | [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java) **Planned:** FrozenStoreCorpusConformance: immutable hashes plus a feature/index/config coverage manifest, read every store with independent content/history/index expectations in default CI; deliberately incompatible reader fixture fails without changing corpus bytes. | designed |
-| FMT-209 | No existing test mapped. **Planned:** ConditionalWriteMetadataFormatConformance: absent-entry byte identity, publication on revert, carry-forward, survival across reopen/backup/strategies/backends, regenerated ids on restore before exposure, id published before truncate removes data, controlled fresh draws across creation, database recreation, replacement, truncate and repeated restore, and stale-token refusal for coincident revision numbers, read-only refusal for an engine without the bit, and malformed-entry refusal. | proposed |
+| FMT-209 | See [FMT-209 evidence and remaining gaps](#fmt-209--conditional-write-resource-metadata). | partial |
+| FMT-210 | HOTLeafDirectoryEncodingTest and HOTLeafBodyEncodingTest. **Planned:** MixedLeafFormatConformance across backends, revisions, extensions and rejection cases. | partial |
+| FMT-211 | HOTLeafDirectoryEncodingTest and HOTLeafBodyEncodingTest. **Planned:** LeafSlotFrameConformance for u16-only directories, complete-dump reconstruction, strict trailers, stop-bit bounds and exact consumption. | partial |
+| FMT-212 | HOTLeafBodyEncodingTest. **Planned:** SlotLengthWidthConformance for mixed widths, byte boundaries and malformed slots. | partial |
+| FMT-214 | HOTPostingFrameTest and HOTLeafBodyEncodingTest. **Planned:** HOTPostingConformance for tag and width rejection, intersections and reconstruction, plus HOTPostingReadAllocationTest. | partial |
+| FMT-216 | See [FMT-216 evidence and remaining gaps](#fmt-216--projection-overflow-envelope-and-codecs). | partial |
+| FMT-217 | HOTLeafBodyEncodingTest, ProjectionOverflowEncodingTest and ProjectionSortedFullImagePackingTest. **Planned:** FrameSelectionConformance and paired latency, allocation and size gates. | partial |
+| FMT-218 | See [FMT-218 evidence and remaining gaps](#fmt-218--update-diff-sidecar-identity). | partial |
+| FMT-219 | See [FMT-219 evidence and remaining gaps](#fmt-219--number-type-tags). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |
-| FMT-304 | [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java); [HOTIncrementalInsertLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIncrementalInsertLeafRetentionTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java):`mutationsSurviveLeafEviction`; [HotWriterLeafRetentionAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest.java) **Planned:** HOTWriterLeafLifetimeConformance: a second thread evicting through the shared page cache while two resources write, with released frames poisoned, on every versioning type. **Planned:** the same sweeps with packed writer output once FMT-217 lands. | partial |
-| FMT-401 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: pre-1.0 beta refusal and unchanged source bytes, successful exported-history import to a newly created 1.0 store, and mandatory later-reader compatibility with the frozen corpus. | designed |
-| FMT-402 | [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java) **Planned:** HistoryMigrationConformance: JSON/XML source histories with equal, regressing and already-increasing timestamps, cascaded adjustments, authors and escaped/empty messages; independent sequential adjustment oracle, original metadata queries for adjusted revisions, unchanged timestamps where possible, preserved revision order/content, unique time lookup after cold reopen, unavailable/pruned history diagnostics and unchanged source bytes. | designed |
+| FMT-304 | See [HOT mutation leaf lifetime](#fmt-304--hot-mutation-leaf-lifetime) for verification and remaining gaps. | partial |
+| FMT-305 | [Current evidence and planned conformance](#fmt-305--hot-routable-key-bound) | partial |
+| FMT-306 | [HOTSubInsertSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertSpineTest.java); [HOTOuterHeightMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTOuterHeightMaintenanceTest.java); [HOTConstructedShapeIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTConstructedShapeIntegrationTest.java); [HOTStoredHeightSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredHeightSpineTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java); injected off-by-one height rejected by the invariant validator in `aWrongStoredHeightMisroutesNothingAndIsStillRejected`. **Planned:** HOTStoredHeightConformance: exact stored heights and ancestor continuity after every subtree-replacing mutation shape, growing and shrinking, on every versioning strategy, live and after cold reopen. | partial |
+| FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
+| FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
+| FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |

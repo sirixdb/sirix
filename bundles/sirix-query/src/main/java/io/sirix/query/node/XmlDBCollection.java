@@ -90,7 +90,22 @@ public interface XmlDBCollection extends TemporalNodeCollection<AbstractTemporal
   @Override
   XmlDBNode add(NodeSubtreeParser parser);
 
+  void importResource(String resourceName, NodeSubtreeParser parser, String commitMessage, Instant commitTimestamp);
+
+  /**
+   * Store {@code parser}'s document as the new resource {@code resourceName}, created under the
+   * settings {@code options} chooses and committed with its commit metadata.
+   */
+  void importResource(String resourceName, NodeSubtreeParser parser, XmlStoreOptions options);
+
   void addAll(List<NodeSubtreeParser> parsers);
+
+  /**
+   * Store each document as a new automatically named resource under the settings of {@code options}.
+   */
+  void addAll(List<NodeSubtreeParser> parsers, XmlStoreOptions options);
+
+  void releaseResourceSession(String resourceName);
 
   @Override
   void close();

@@ -21,6 +21,7 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.io.DurableFiles;
 import io.sirix.io.SuperblockValidator;
 import io.sirix.io.RevisionRecordDurability;
 import io.sirix.io.StorageType;
@@ -255,6 +256,13 @@ public final class Databases {
    */
   static final DatabaseManager MANAGER = DatabaseManagerFactory.create();
 
+  public static void shutdown() {
+    DatabaseNotifications.assertOutsideCallback();
+    MANAGER.close();
+    freeAllocatedMemory();
+  }
+
+
   /**
    * Get the database type
    *
@@ -325,7 +333,9 @@ public final class Databases {
       if (Files.exists(databaseFile) && hasDatabaseContents(databaseFile)) {
         return false;
       }
-      Files.createDirectories(databaseFile);
+      // The new directory names are durable here; the entries created inside the database directory
+      // below are covered by the settings replacement's barrier on it (TXN-616).
+      DurableFiles.createDirectories(databaseFile);
     } catch (final UnsupportedOperationException | IOException | SecurityException e) {
       return false;
     }
@@ -391,6 +401,7 @@ public final class Databases {
   // Throwable identity, not value equality, determines whether addSuppressed would suppress itself.
   @SuppressWarnings("ReferenceEquality")
   public static void removeDatabase(final Path dbFile) {
+    DatabaseNotifications.assertMayRetireDatabase(dbFile);
     requireNonNull(dbFile);
     ResourceAccessScope.checkDatabase(dbFile, true);
     synchronized (Databases.class) {
@@ -518,7 +529,10 @@ public final class Databases {
   }
 
   private static void removeDatabaseFiles(final Path path) throws IOException {
+    // Settings first, durably: a crash during the deletions below leaves a directory that no longer
+    // opens as a database and that removeDatabase can still clear (TXN-616).
     Files.deleteIfExists(path.resolve(DatabaseConfiguration.DatabasePaths.CONFIG_BINARY.getFile()));
+    DurableFiles.syncDirectory(path);
     final Path lockPath = path.resolve(DatabaseConfiguration.DatabasePaths.LOCK.getFile());
     try (final Stream<Path> children = Files.list(path)) {
       for (final Path child : children.toList()) {
@@ -729,6 +743,8 @@ public final class Databases {
         final Database<M> database = createLocalDatabase(dbConfig, user);
         // A new instance holds no IN_MEMORY state: what an earlier one left on disk goes (TXN-615).
         ((LocalDatabase<?, ?>) database).retireInMemoryLeftovers();
+        // An interrupted replacement is resolved before anything reads the resources (TXN-405).
+        ((LocalDatabase<?, ?>) database).recoverInterruptedReplacements();
         final OpenDatabase<M> owner = new OpenDatabase<>(canonicalPath, database, lock);
         OPEN_DATABASES.put(canonicalPath, owner);
         return owner.newHandle(user);

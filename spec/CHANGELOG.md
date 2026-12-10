@@ -2,6 +2,494 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend the Dashboard paragraph of
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
+  element of it, and a listed change of a metric its group does not draw links to the card of its
+  workload. A bug fix of the page, no new default.
+
+- Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
+  with query legs (stage 1d of the nightly redesign) and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) so that a query leg's allocation is a
+  judged machine-independent figure. The set gains whole JSONBench and ClickBench queries, one series
+  per query: in every process a timed leg records the CPU and wall-clock time of the fastest later try
+  (informational) and an allocation leg, measured under CONV-302's JVM conditions, records the bytes
+  all threads allocated in the last try (judged). Every answer is compared with a committed reference
+  by the kit's differential, and a wrong answer records the query's rows as rejected. The stores are
+  loaded before the night, the JSONBench corpus only when its pinned checksum matches. Requested by the
+  maintainer on 2026-12-06 (query results of ClickBench and JSONBench on the dashboard).
+
+- Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
+  and [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) for the workload benchmark set of
+  the nightly redesign (stage 1c). Every entry of the set names its dashboard group (point reads,
+  range reads, index reads, writes, time travel, diff, storage components); the recorder refuses an
+  entry without one. The document-read benchmark gains a child axis scan over the top-level array and
+  a following axis scan from the middle record, and needs at least two records; the new HOT
+  index-read benchmark measures a CAS range scan of 1,000 keys, a PATH index scan and a NAME index
+  point lookup on `movies.json`. A night needs 10 accepted processes instead of 20, and one process
+  of the set fits a tenth of the recorder's budget instead of a twentieth; nights recorded with 20
+  stay recorded. Needs the maintainer's confirmation before merge.
+- Amend [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) with a Dashboard paragraph: the
+  page is organised by the workloads of the manifest `dashboard.json` (group, title, unit, judged
+  metrics); a workload without a recorded night is shown as pending, never as an empty chart; a series
+  no workload claims is still shown; a hosted runner's CPU time of one benchmark is one chart with a
+  colour per CPU class and no line across classes; a chart's value range spans at least 10 % of its
+  midpoint; and the page may load the stylesheet and images of the site that serves it. Requested by
+  the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
+  queries that looks like sirix.io).
+- Add [REST-219](REST-api.md#rest-219--no-result-window-on-a-mutating-query): a query request
+  with `startResultSeqIndex` fails with 400 before any effect whenever it would mutate — whether
+  the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`
+  or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once
+  per page. A caller without the required role still receives 403 first. `endResultSeqIndex` without
+  `startResultSeqIndex` describes no window and is refused with 400 naming both parameters, for any
+  query: it used to be ignored, so the whole result sequence was serialized and an updating query
+  committed once per request. Both query routes now read the window from
+  the query string first and, on the `POST` routes that read a request body, from the JSON body as a
+  fallback: the resource-scoped route used to ignore a body window, so such a request got the whole
+  result sequence and, when it mutated, committed once per request. The experimental
+  `plan`/`planStage` parameters are ignored on a windowed request, which answers with the plain
+  result envelope.
+- Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection): `startResultSeqIndex`
+  and `endResultSeqIndex` must be decimal 64-bit integers in the query string and, where a request
+  body is read, in the JSON body alike; a value of another type fails with 400 naming the parameter,
+  before the query is evaluated. In the body such a value used to become an internal error, or a
+  silently truncated window for a fraction; in the query string it already failed with 400, but the
+  message did not name the parameter. A body value is refused by its JSON type, not by quoting it.
+- Add [REST-220](REST-api.md#rest-220--cross-origin-header-access): an admitted cross-origin
+  request gets both halves of the schema's header contract — every response header `openapi.yaml`
+  declares is exposed, so a browser client can read `ETag` and `Sirix-Diff-Source`, and every
+  request header it declares is allowed by the preflight, so that client can send the `If-Match`
+  and `If-None-Match` preconditions back.
+
+- Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
+  on a hosted runner the machine-independent metrics, allocation per operation and the engine's work
+  counters, are judged and pooled over every CPU class of the runner pool, computed when the ledger is
+  read and without rewriting a row; CPU time is informational per CPU class and hosted wall-clock time
+  is no longer drawn. A scheduled night is named by the cron firing it belongs to. The Window paragraph
+  no longer asks the schedule to keep a run out of the window, which 5-20 hour start delays make
+  impossible: a deferred night must not be lost, is merged by every later run and tried at least every
+  six hours, a deferral is a warning on the run, and a publish asks the site that serves the dashboard
+  to deploy it. The 14-night trend rule is unchanged.
+
+- Correct the test mapping of [MEM-106](MEM-memory-pool.md#mem-106--platform-release-primitives)
+  item (5): the macOS re-charge test also witnesses per page through `mach_vm_page_range_query`
+  that the release reached every page of the run and that `MADV_FREE_REUSE` left none reusable, it
+  bounds the footprint drop by the run size with up to 1/8 of the run allowed short for memory
+  other threads of the process gain meanwhile, and it holds only the release between its two
+  footprint samples. Item (1) keeps its exact "drops by at least the run size" bound; whether to
+  give it item (5)'s allowance is recorded in MEM-106's Gap/note as the chapter's one open
+  question. No requirement text changes.
+
+- Add [FMT-219](FMT-disk-format.md#fmt-219--number-type-tags): one number type tag table (Double 0,
+  Float 1, Integer 2, Long 3, BigInteger 4, BigDecimal 5, and 0x7F as the fused overflow descriptor)
+  for the record codec and every slotted-heap image, frozen at 1.0. The `NUMBER_VALUE` heap image's
+  own numbering is retired before the freeze (maintainer decision of 2026-12-06), and every decoder
+  refuses a tag outside the table. FMT-219 also defines the body after each tag, one byte sequence
+  in every encoding; the `NUMBER_VALUE` heap image's `BigInteger` and `BigDecimal` bodies now match
+  the record codec's.
+- [CONF-110](CONF-configuration.md#conf-110--descendant-count-setting),
+  [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records),
+  [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal),
+  [TXN-901](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness),
+  [TXN-902](TXN-transactions-durability.md#txn-902--per-operation-maintenance-in-ordinary-transactions),
+  [REST-214](REST-api.md#rest-214--descendant-count-creation-parameter),
+  [REST-215](REST-api.md#rest-215--descendant-counts-in-serialized-metadata),
+  [QRY-701](QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses) and
+  [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter)
+  are implemented: the `descendantCounts` setting and its creation surfaces, the count field of
+  container and path-summary records, per-operation maintenance, the refusing
+  `getDescendantCount()`, the counts-gated metadata field, `sdb:SIRIXDBF0007` and the planner
+  fallbacks.
+  [TXN-906](TXN-transactions-durability.md#txn-906--rollback-crash-and-revert-carry-counts-with-their-records)
+  and [TXN-907](TXN-transactions-durability.md#txn-907--count-maintenance-work-and-allocation-budgets)
+  are implemented for ordinary transactions; their cases after an exhausted import reservation,
+  clause 4 and the import half of clause 5 wait for step 3. Their tests are enabled
+  (descendant-count step 2) and their statuses move from proposed to partial. The requirement
+  text changes in two places. REST-215 is limited to resource reads: query results carry no
+  per-node metadata. Decided by the maintainer on 2026-12-05: REST-215 covers resource reads; a
+  read with query ignores withMetaData and emits no per-node metadata, because query results have
+  no metadata mode. TXN-902's negative-count sentence was clarified on 2026-12-05 from "MUST
+  fail before it changes any record" to "MUST fail without storing the negative value and MUST
+  mark the transaction rollback-only, so nothing the transaction changed is committed". Decided by
+  the maintainer on 2026-12-05: the guarantee is that a negative count is never stored and nothing
+  the transaction changed can commit; checking every ancestor before the change would break
+  TXN-907 clause 1. TXN-908's note now records that its timed comparison is split by step:
+  benchmarks 1 and 3 run before step 2 merges, benchmark 2 and the hashed import before step 3.
+  TXN-308's test mapping names `AbstractNodeTrxImplTest.onlyARollbackLetsAWriterWorkAfterAFailedRemoval`
+  and `XmlImportFailureRollbackTest.anImportThatFailsPartWayCommitsNothing` for its rollback-only
+  sentence; no requirement text changes. TXN-901's note records a known gap:
+  an XML import asked for a sibling position whose text starts with a comment or a processing
+  instruction is placed below the cursor, a defect present before descendant counts; with
+  `hashKind` NONE its counts are exact for the tree as stored, with ROLLING its counts and its
+  ancestors' hashes are wrong until the placement is fixed.
+- Record step 3 of [MEM](MEM-memory-pool.md) (MEM-301, MEM-302) as implemented, moving both from
+  `proposed` to `partial` without changing requirement text: compact HOT-leaf images decode into
+  blocks of one compact-image pool whose slabs are reserved from the allocator budget in 256 KiB
+  units, never above the `HOT_IMAGES` share, and stay mapped and charged until the allocator shuts
+  down; a refused lease evicts one compact image of its class, then decodes into an uncached scratch
+  lease. Their *Verified by* entries name the spec-derived tests, which exist and pass, plus the
+  pool's and the engine's own tests. A note records that slabs keep their size class in 1.0.
+- [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
+  [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
+  [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
+  POSTORDER is removed from `HashType`, its parsers, the hash maintenance, the OpenAPI enum and the
+  candidate manifest. Their tests are enabled (descendant-count step 1) and their statuses move
+  from proposed to partial. No requirement text changes.
+- Add [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) for the interim node-hash
+  precondition: an update or node delete on a hashed resource without `If-Match` or `ETag` is a 400,
+  not a 500. Update the REST-204 and REST-211 gap notes that recorded the 500.
+- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence) for JSON
+  member renames after another edit in the same transaction, including identity and historical reads.
+
+- Add [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) for incarnation-aware
+  update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
+
+- Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
+  (see the REST chapter for current implementation and conformance status):
+  - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
+    the existing read with full metadata, its refusals, the `diff` member and the unchanged flat
+    `/diff`.
+  - [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions): change
+    entries defined by the two revisions alone, with a deleted and an inserted child paired as a
+    replacement by position between their unchanged neighbours.
+  - [REST-303 to REST-305](REST-api.md#rest-303--aggregated-tree-records-order-and-values): the
+    aggregated tree with ghosts at their old position, per-record change type, counts, sizes from
+    stored descendant counts or stated lower bounds, and the old side; hidden ghost children count
+    towards collapse even when the new container has no children; only inserted, deleted and replaced
+    entries confer inherited changes, never updates.
+  - [REST-306 and REST-307](REST-api.md#rest-306--depth-cap-change-budget-and-unchanged-runs):
+    `maxLevel` as depth cap, `changeBudget` with subtree and sibling-range groups, `runMin`,
+    `nodeId` with `rootSide` (expanding a previously collapsed scope root recomputes the
+    shape-dependent lower bounds but preserves classification and change counts), and child
+    ranges through side-qualified `startNodeKey`/`startNodeSide` and
+    `lastChildKey`/`lastChildSide` (moved keys remain individually drillable).
+  - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): recorded, accumulated
+    and computed sources with byte-identical responses, named by the `Sirix-Diff-Source` header;
+    the equivalence matrix covers the three configurations allowed by CONF-110, and pruning
+    requires evidence of ordered subtree equality, not merely equal ROLLING hashes.
+  - [REST-309 to REST-311](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
+    work, response-size and allocation budgets (computed pruning bounds require sufficient evidence;
+    work bounds include emitted records, necessary direct sibling-order comparisons and recovery
+    of omitted immediate-child counts (reuse complete lengths already obtained during
+    classification or necessary sibling-order comparison, with each positioning attributed once);
+    classification reads are allowed below capped or collapsed
+    records but traversal for descendant sizes is forbidden; width bounds exclude
+    expanded non-retained scopes),
+    concurrency and cancellation of diff computations,
+    and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
+    paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
+    favours accumulation only on a CONV-302 improvement verdict.
+- Narrow the PR mutation lane's domain and widen its REST test scope (decided for PR 1552):
+  - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) removes the mutants of
+    four Kotlin compiler-generated instruction shapes (null-check intrinsics including `!!`, the
+    coroutine state-machine entry, the suspension check and the Unit bridge return), and only
+    those, after the changed-line restriction, into a census of their own. The close of `use` and
+    the unlock of `withLock` stay in the domain.
+  - [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) and
+    [CONV-203](CONV-conventions.md#conv-203--disposition-review-abuse-limits-and-refactoring): a
+    filtered mutant is not reported or judged, an entry matching one is stale and is deleted, and
+    the filter is not a waiver.
+  - [CONV-204](CONV-conventions.md#conv-204--lane-test-associations): a module whose tests need a
+    service from the repository's own fixture is analysed with it running. REST's Keycloak-backed
+    tests are selected, and code reachable only through a Keycloak-protected route is not exempted.
+- Settle what the diff read's surviving mutants left open (decided for PR 1552):
+  - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope) and
+    [REST-307](REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range): `HEAD` refuses the diff-only
+    parameters without `diffAgainst` as `GET` does, and a child-range bound of key 0 is malformed,
+    refused before any diff is computed.
+  - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): a non-integer
+    `diffAccumulationMaxOperations` is refused at start-up, and FMT-218's rule for results computed
+    across an incarnation change binds the diff read.
+  - [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
+    clause 8 bounds child matching for an unchanged child order at `2 × (w_old + w_new)` steps;
+    an evidence-free computed comparison of a parent's child lists is classification, not `P`; the
+    allocation sentence admits the amortized growth of request-local tables, and integral numbers
+    are classified and emitted without allocating.
+  - [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): page loads after a close
+    are bounded like record reads, and every request, completed, failed or cancelled, releases its
+    readers and database handle even when one release fails.
+  - [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity): a sidecar fragment that
+    carries `data` is refused and the computed diff served.
+  - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
+    SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
+- Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
+  allocation budget in the repository. That requirement owns the shared instrument's measurement
+  contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and
+  FMT-214 evidence entries now reference the applicable measurement contract.
+
+- Add FMT-210 for kind-12 flags, no kind-local codec and mixed mode-zero/packed history.
+- Add FMT-211 for u16-only slot directories, complete dumps and strict side-reference framing.
+- Add FMT-212 for separate u8 key and value lengths and their slot bounds.
+- Add FMT-214 for posting tags and byte-width frame-of-reference postings in CAS and VALIDTIME leaves.
+- Add FMT-216 for kind-9 projection flags, codec assignments and bounded frame validation.
+- Add FMT-217 for writer conformance: the 1.0 writer emits every kind-12 frame in mode zero, a
+  packing policy is restricted to the bits it enables, and projection compression keeps its
+  inclusive 20% acceptance.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate) so truncate removes
+  every update-diff sidecar above its frontier, and record that removal in TXN-616's crash model
+  as needing no directory barrier. Found by the stale-sidecar defect of 26 November 2026: a
+  revision reissued after a truncate, by a commit that publishes no sidecar of its own, was
+  served the destroyed timeline's diff.
+- Retire the drafted FMT-213 (grouped key prefixes) and FMT-215 (same-frame value sharing) before
+  adoption; body-mode bits `0x04` and `0x08` stay unassigned and fail at the envelope.
+- FMT-210 requires a cached leaf to be admitted in mode zero, so packed images are expanded once.
+- Clarify [MEM-109](MEM-memory-pool.md#mem-109--class-capacity-covers-the-frame-budget) to permit
+  both recycled and returned bit sets for never-minted capacity and state their heap cost;
+  per-slot version and scope metadata remain lazy.
+
+- Clarify REST-210's multipart import boundary: one complete document per file, all JSON root
+  kinds with strict JSON syntax, descriptor release even when reader construction fails, and
+  database-creation failure propagation before importing files.
+
+- Correct the test mappings of [REST-202](REST-api.md#rest-202--path-confinement),
+  [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) and
+  [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter): the multipart
+  `POST /{database}` route now has live-route evidence for upload-name confinement, bulk creation
+  and upload release, and REST-216's supported-kind cases are enabled rather than planned. No
+  requirement text changes.
+
+- Show a nightly series by a short label
+  ([CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). The dashboard
+  names a series `Class.method` plus only the parameters whose values differ between the
+  parameter sets of that method, instead of every JMH parameter, most of which are fixed
+  configuration. Labels are unique and deterministic; the full name stays available on the page and
+  remains the series' identity in the ledger, `analysis.json`, the issue marker and
+  the page's anchors, so history, trend judgement, Otava change points and issue de-duplication are
+  unchanged. Requested by the maintainer on 2026-11-29, after the dashboard showed a name of
+  thirteen parameters for a benchmark whose configuration is all fixed.
+- Add [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark),
+  the rules of the nightly benchmark set and the document-read benchmark. An entry pins every
+  parameter with more than one declared value, and its operation means the same work in the
+  recorder's average-time legs and its single-shot allocation batches, so work undone between two
+  calls is an invocation-level fixture. One process of the set fits a twentieth of the recorder's
+  budget and a change that adds entries states its estimate; a process's whole allocation fits the
+  allocation heap. Added and changed entries start new series and are judged only after CONV-304's
+  recorded nights. `JsonDocumentReadBenchmark` reads a generated document of `records` uniform
+  objects (11 stored nodes each) through a read-only cursor with every page resident: one `moveTo`
+  by node key, one move of a first-child / right-sibling / parent walk, or one node of a descendant
+  scan per operation. Added at the maintainer's request on 2026-11-28, with the HOT lookups and
+  seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit and the Chicago
+  import in the nightly set.
+- Specify descendant counts that are stored independently of node hashes (all requirements are
+  proposed, and no product behaviour changes with this entry):
+  - [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records): an unsigned
+    varint count in container and path-summary records only, present exactly when the resource
+    keeps counts.
+  - [CONF-110](CONF-configuration.md#conf-110--descendant-count-setting): a required
+    `descendantCounts` resource setting, fixed at creation, default on, and mandatory with hashes.
+  - [TXN-901 to TXN-908](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness):
+    - exact counts in every committed revision;
+    - per-operation maintenance along ancestor chains using actual record additions and removals
+      after XML normalization; value updates that add or remove no record never modify counts;
+    - close-time computation of counts and hashes during streaming imports, replacing the
+      commit-time postorder pass;
+    - the frontier is the active path: every ancestor of the current insertion position through
+      the document root, pre-existing and imported alike, plus the neighbour records at the current
+      insertion position, left and right, whether pre-existing or imported; these are exactly the
+      records the import can still write before it ends, with the record lifetime defined by
+      TXN-904 covering commit boundaries and writer reinstantiation; a separate reservation is
+      sized as (pre-existing insertion-point depth + import nesting limit + 2) × record-page frame,
+      outside the storage-epoch intent-log bound; the +2
+      covers the left and right neighbours;
+      pages holding frontier records join the intent log's pinned region only at background or
+      storage-epoch flushes; containers opened and closed between flushes cause no pin unless
+      their page still holds a frontier record; pin/unpin events are O(flushes × depth); a page
+      is unpinned when it no longer holds any frontier record, to a new flushable identity with a
+      forwarding link; the released
+      slot and forwarding entry retire once a later flush writes the page and durably publishes
+      its disk location, with no unresolved old handle; flushes never write pinned pages and
+      fitting imports make zero re-reads;
+      exhaustion uses ordinary page-cache reads whenever needed, with every re-read counted and
+      reported as "reservation exhausted at depth N, M pages re-read", without a fixed reread
+      schedule or bound and without failing the import; this decision of 2026-11-28 replaces the
+      earlier R2 schedule;
+    - frontier hash correction when sibling links change, including fused primitive members,
+      replacing earlier contributions in parent sums and forest aggregates before publication;
+    - stamping at commit boundaries inside an import;
+    - work and allocation budgets with no bookkeeping term in record count: import pin slots and
+      forwarding entries are bounded by O(depth); if safe retirement cannot be proven, the
+      implementation PR must justify the explicit O(flushes × depth) alternative; lazy pinning
+      and retirement were approved by the maintainer on 2026-11-28 ("Ok");
+    - a CONV-302 write-path gate against today's default.
+  - [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal): the builder
+    option, `hasDescendantCounts()`, and a refusing `getDescendantCount()`.
+  - [REST-214](REST-api.md#rest-214--descendant-count-creation-parameter) and
+    [REST-215](REST-api.md#rest-215--descendant-counts-in-serialized-metadata):
+    `?descendantCounts=false`, and metadata that carries counts only where they exist.
+  - [QRY-701](QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses) and
+    [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter):
+    `sdb:SIRIXDBF0007`, and planner estimates that do not depend on the refusing getter.
+
+  - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
+    [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
+    [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter): remove POSTORDER
+    before the format freeze. 1.0 accepts only NONE and ROLLING, default NONE. Persisted settings
+    and every creation surface refuse POSTORDER and unknown kinds before side effects; REST
+    returns 400 and its required OpenAPI enum is `[NONE, ROLLING]`. The enum, stable manifest
+    and schema changes follow in a separate implementation PR. Decided by the maintainer on 2026-11-28.
+
+  Decided by the maintainer on 2026-11-28, in a design interview. The setting is a new default: counts
+  on, while hashes stay off. Its write-path cost is bounded by the CONV-302 gate of TXN-908.
+
+- Add the [QRY](QRY-query-execution.md) chapter (QRY-101 to QRY-601, all proposed): a
+  column-served route for `count`/`sum` over a conjunction of boolean flags and array-membership
+  tests on nested member paths (`$r.user.tags[] = "admin"`). It covers the brackit shapes that are
+  claimed and the ones that stay unclaimed, result and error equality with the interpreter,
+  existential, NULL and type-mismatch semantics, exact integer folds, scope proofs from the path
+  summary, record attribution with nested objects, page seams, page decline versus query refusal,
+  thread-count independence, revision and cache correctness, and work, allocation and timed
+  budgets. The chapter's [decisions](QRY-query-execution.md#decisions-maintainer-2026-11-28)
+  record the maintainer's choices on representation and landing order, default activation,
+  projection-index scope and acceptance gates. No product behavior changes with this entry.
+- Record step 1 of [MEM](MEM-memory-pool.md) (MEM-101 to MEM-109, MEM-401, MEM-402) as
+  implemented, moving those requirements from `proposed` to `partial` without changing requirement
+  text: a refused reservation transfers budget from recycled frames of other classes in 2 MiB
+  batches before pressure fires, returned slots are re-charged before minting, each class reserves
+  the whole frame limit with version metadata materialized on mint, and the pressure listener
+  receives the requesting class, the shortfall kind and its amount. Their *Verified by* entries name
+  the spec-derived tests, which exist and pass; the status stays below `enforced` until CONV-104's
+  trace tooling records a default-lane result. Steps 2 and 3 stay `proposed`.
+- Schedule the nightly trend tier and give it a hosted-runner class
+  ([CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record),
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). A run row may name its `runner`
+  (`dedicated` or `hosted`, provider, label, image); a hosted runner is fingerprinted by its class
+  (label, architecture, CPU model, logical CPUs, memory) instead of its kernel, which the provider
+  changes with every image, and a different CPU model is a different condition. The nightly tier
+  judges CPU time and allocation per operation on a hosted runner and records wall-clock time as
+  informational. A zero allocation level is compared one byte up. Apache Otava is allowed as an
+  advisory second opinion; both answers are reported when they disagree, and an issue is opened once
+  per confirmed upward change, never from a fork. Nothing public is committed, pushed, deployed or
+  opened between 04:00 and 17:30 Europe/Berlin on a weekday, and the publishing code enforces it.
+  The ledger of the nightly tier is the one ledger that is committed, on the `nightly-data` branch.
+  Making Otava the judge is not decided here.
+  Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class, not by its
+  kernel or image.
+- Start a baseline automatically for each CPU class of the hosted pool
+  ([CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record),
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier)). A hosted run whose fingerprint
+  no conditions entry holds, and whose provider, label, architecture, CPU model, logical CPU count
+  and memory are all known, no longer refuses: it records a conditions id derived from the fingerprint
+  and starts that class's series. Nights are compared only within a class, Apache Otava runs per
+  series, and the dashboard draws each class separately. Dedicated runs and incomplete fingerprints
+  still refuse. Decided by the maintainer on 2026-11-28, after the hosted pool assigned an Intel Xeon
+  Platinum 8370C the day after the AMD EPYC 7763 entry was added and the night was refused.
+- Record the derived half of
+  [TXN-613](TXN-transactions-durability.md#txn-613--backups-include-derived-resources) as
+  implemented: a backup copies each backed-up resource's hidden `$derived` resource, a restore
+  verifies those stores before any visible resource and reports them, and a derived store whose
+  maintenance does not quiesce is refused rather than copied mid-build. The clause's reference to
+  the TXN-614 pinned start snapshot is unchanged and still unimplemented, so the status moves from
+  `designed` to `partial` rather than to a conformance claim. Clarify the clause's copied-resource
+  identity, frontier and isolated-verification requirements following backup/restore review.
+- Record the synchronous and pipelined cleanup-failure implementation and regression evidence under
+  [TXN-307](TXN-transactions-durability.md#txn-307--known-durable-commit-survives-cleanup-failure),
+  moving its status to `partial` without changing requirement text. The
+  [TXN-305](TXN-transactions-durability.md#txn-305--known-pre-commit-point-failure) and
+  [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
+  notes distinguish the remaining pre-point reuse and uncertainty gaps.
+- Add the [MEM](MEM-memory-pool.md) chapter (MEM-101 to MEM-402, all proposed): page frames give
+  their budget back across size classes on demand, in 2 MiB batches, with a version bump around
+  each OS release and re-charge before new frames are minted; the buffer-manager caches share one
+  frame budget with priority eviction up to the shortfall, keeping the old shares only as optional
+  caps; the compact-image pool is charged as a reservation of that budget in one account. The
+  fixed reserves are unchanged for 1.0. Each class reserves virtual capacity for the whole frame
+  budget, with lazy per-slot metadata and initialization rollback on reservation refusal; slot
+  exhaustion requests relief only from the requesting class. Transfer regressions independently
+  exhaust each consumer's admission ceiling, and release residency is measured before access.
+  No product behavior changes with this entry.
+- Add [TXN-616](TXN-transactions-durability.md#txn-616--directory-entry-durability),
+  the authoritative directory-entry durability contract, including barrier placement, platform
+  requirements, failure handling and lifecycle retries. Update the related marker-loss requirement
+  in TXN-602 and the settings guarantees in CONF-101 and CONF-103.
+- Remove `$create-new` from the store and load functions and give replacement its own
+  operation. `jn:store`, `xn:store`, `jn:load` and `xn:load` take the
+  [function contract’s signatures](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory)
+  and only ever add a resource; a taken name stays the `SIRIXDBF0006` refusal
+  of [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries). New
+  `jn:replace-resource`/`xn:replace-resource`, with `-from` variants for file and URI sources,
+  replace one named resource with a fresh history, require CREATE, MODIFY and DELETE, and are
+  refused while another session holds the target. New
+  [TXN-405](TXN-transactions-durability.md#txn-405--atomic-resource-replacement) makes every
+  replacement atomic — staged name, one publish step, no partial or missing resource after a
+  failure or crash, cleanup of an interrupted publish at the next open, a new incarnation id
+  published before the old data goes, and no cached state of the replaced incarnation served to
+  the new one — which also replaces REST PUT's remove-then-create sequence. New
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) keeps PUT the
+  standard create-or-replace route and adds `If-None-Match: *` for create-only and `If-Match` on
+  the REST-204 token, both answered 412 without effect, with 201 for a creation and 200 for a
+  replacement. [FMT-209](FMT-disk-format.md#fmt-209--conditional-write-resource-metadata) now
+  names TXN-405 as the replacement that draws a fresh incarnation id. The function-level contract,
+  the retired call shapes and their replacements are in
+  [the store/load function specification](../docs/STORE_LOAD_FUNCTIONS_SPEC.md); the removed
+  fourth argument is refused when the query is compiled wherever it is statically a boolean, and
+  before any effect otherwise.
+
+- Record the structural validator as evidence for
+  [FMT-304](FMT-disk-format.md#fmt-304--hot-mutation-leaf-lifetime). Clause 3 forbids a mutation from
+  reporting the index malformed because a leaf was evicted, and the validation that follows a published
+  splice now has its own conformance case: `HOTStructuralValidatorLeafRetentionTest` retires every leaf
+  nobody holds at the publication boundary and evicts again at every engine call, with released frames
+  poisoned. No requirement text changes.
+
+- Require allocation legs to run with escape analysis off, the Graal JIT disabled (HotSpot C2),
+  a non-collecting collector and a fixed batch in
+  [CONV-302](CONV-conventions.md#conv-302--timed-acceptance-verdict): their whole-byte figure
+  must be identical in every process; the importer refuses other legs.
+  The allocation acceptance rule is unchanged.
+
+- Say which discriminative key bytes HOT routing can name, and require every index kind to stay
+  inside them. New [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound) forbids a
+  persisted indirect node from naming a byte its layout cannot express: a `MULTI_MASK` node may
+  name key bytes 0 to 255 only, a builder that would exceed that must narrow the node and leave
+  the remaining bits to deeper levels, and reducing a byte position to the layout's width is
+  forbidden because it routes on an unrelated key byte. The leading discriminative bit position
+  FMT-302 and the range-scan walk-up read must survive the round trip without overflow or be
+  recomputed on decode. Every index kind must state a key bound rather than inherit one by
+  accident. The decided bound is 4096 stored bytes including chunk and delta suffixes; NAME
+  keys past it are truncated with an unambiguous marker and read through an exact candidate
+  re-check, without insert failure. Names inside the bound pay no re-check record reads. CAS and
+  VALIDTIME retain their existing smaller bounds. The cross-kind conformance sweep remains planned.
+- Add [FMT-306](FMT-disk-format.md#fmt-306--hot-stored-height-and-spine-continuity): a HOT
+  indirect node's stored height MUST equal the structural height below it, live in the writing
+  transaction, in every published revision and after cold decode; a structural change below a node
+  MUST be carried back along the whole parent chain, so no reachable ancestor keeps describing the
+  subtree it replaced, including when the ancestor's own height does not change, and a mutation that
+  cannot complete that propagation MUST fail the transaction. Locating a key MUST NOT depend on a
+  stored height, while maintenance MAY read it, so an inexact height is a malformed subtree rather
+  than a cost matter, and the invariant validator MUST compare stored heights with the structure it
+  walks. Height minimality stays out of scope: FMT-302 remains the only height guarantee, and a
+  committed trie MAY exceed the smallest height admissible for its leaf partitioning.
+  [#1457](https://github.com/sirixdb/sirix/issues/1457).
+
+- Make the PR mutation lane's unit of work its blocking criterion. New
+  [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) restricts mutant
+  generation to the PR's own lines through a repository interceptor on PIT's tool classpath,
+  applied before any sampling, forbids a per-class mutant limit, requires a census of what the
+  restriction removed and a verdict that fails when a censused mutant is on a changed line, and
+  bounds coverage collection to once per module. New
+  [CONV-206](CONV-conventions.md#conv-206--scheduled-full-scope-mutation-report) moves the
+  advisory report on unchanged lines to a scheduled full-scope run that never runs for a pull
+  request and never decides an outcome.
+  [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) judges entries
+  against the census as well as the report, retires its per-class sampling caveat, requires a
+  module killed by its deadline to report every status it had already recorded, and makes a report
+  with no mutant complete when the census explains it: the run generated mutants and none was on a
+  changed line, which is nothing to judge rather than nothing to measure. Commands, the
+  measured cost this replaces and the scheduled report are in
+  [Verification](../docs/VERIFICATION.md#pr-mutation-testing).
+
+- Amend [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) twice. A PUT
+  that creates a resource requires CREATE, and one that replaces an existing resource additionally
+  requires MODIFY and DELETE, checked before the resource is removed; a refusal returns 403 and
+  preserves content and revisions. The query functions `jn:store`, `jn:load`, `xn:store` and
+  `xn:load` instead never replace a resource: they add a free name without dropping the database or
+  touching any other resource, and refuse a name that is already taken with `SIRIXDBF0006` before
+  anything is written, whatever `$create-new` says. Replacing a resource from a query is reserved
+  for a future atomic replace operation. Imports into existing databases retain configured bounded
+  transactions and release discarded results, while singleton empty JSON stores preserve their
+  empty-resource and configured-index contract.
+
 - Store the commit timestamp as signed epoch microseconds instead of epoch milliseconds.
   VER-201 fixes the unit in the unchanged 64-bit timestamp field, requires truncation toward
   the past and explicit rejection of an out-of-range instant, and requires the public API to
@@ -15,6 +503,32 @@
   geometry are unchanged, so no numeric layout version changes; 1.0 has exactly one format, so
   no millisecond store is read and no conversion path exists. The unit is format-visible and
   must land before the freeze.
+- Align [TXN-801–806](TXN-transactions-durability.md#txn-801--pre-commit-hooks) with the
+  lifecycle implementation: revision-pinned asynchronous callbacks, bounded best-effort
+  notification retention and retryable close ownership. The later bounded-queue decision
+  defers replay to follow-up work.
+  [CONF-201](CONF-configuration.md#conf-201--dispatcher-queue-and-close-defaults) owns current
+  defaults and configuration, and JAPI-201 points to the hook contract.
+
+- Replace the fixed timed acceptance bar (paired point estimate at most +1%, lower 95% bound at
+  most 0) with [CONV-302](CONV-conventions.md#conv-302--timed-acceptance-verdict): a regression is
+  a paired difference above the 4% floor and above the benchmark's own noise threshold, measured by
+  randomizing the run's pairs; a benchmark too noisy to judge is reported as unstable; a run stops
+  on the precision it reached (10 to 20 pairs, 3%) and never on its result. The allocation rule is
+  unchanged. [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) adds
+  the results ledger, the per-run environment capture and the dated conditions record, and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) the nightly trend tier that reports
+  cumulative drift above 2%. The development strategy states the reasons in
+  [The benchmark protocol](../docs/DEVELOPMENT.md#the-benchmark-protocol).
+
+- Make 1.0 the only on-disk format under
+  [FMT-401](FMT-disk-format.md#fmt-401--10-format-baseline), with strict identity checks under
+  FMT-102/CONF-102 and history-preserving export/import under
+  [FMT-402](FMT-disk-format.md#fmt-402--history-preserving-export-and-import).
+  FMT-401 remains partial: beaconless framed-prefix and bounded historical-root checks
+  do not replace the complete envelope scan deferred to `sirix-repair-format-gate`. Explicit
+  truncate checks the target and its bounded root window before publishing beacons; absent revisions headers remain
+  recoverable with validated data identity and tail-log evidence.
 
 - Align [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation) with the
   [development strategy's test derivation policy](../docs/DEVELOPMENT.md#2-tests-are-derived-from-the-requirements-not-from-the-code).
@@ -73,10 +587,10 @@
 
 - Apply the final review decisions: known durable cleanup failures return success;
   unknown durability stops writes and throws CommitOutcomeUnknownException without
-  fsync retry. Add revision-token notification replay, queue default 10,000 and close
-  default 5 seconds, callback-scoped views and no retry of listener exceptions.
-  Reject beta stores with history-preserving export/import guidance; require an
-  immutable 1.0 corpus in CI. Truncate fails fast for affected open readers. Backups
+  fsync retry.
+  The format baseline and export/import policy follow
+  [FMT-401–402](FMT-disk-format.md#fmt-401--10-format-baseline).
+  Truncate fails fast for affected open readers. Backups
   pin startup resource/revision membership; dropping a pinned resource fails fast.
 
 - Classify Java declarations into the decided small stable core, labelled expert tier

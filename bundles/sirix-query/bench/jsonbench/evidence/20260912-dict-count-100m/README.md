@@ -20,7 +20,7 @@ The upstream revision remains
 `e6c7c98dc766394d51f7d506a3dd2b5d51165d70`.
 The 100M tier exists, although the dashboard defaults to 1B. At 100M the hot
 leader is ClickHouse 25.11; the cold leader is StarRocks 4.0.1. This local
-comparison uses the captain-authorized ClickHouse 26.7.3.19 against the same
+comparison uses the maintainer-authorized ClickHouse 26.7.3.19 against the same
 cleaned 99,999,968-row Bluesky corpus. The five queries are collection counts,
 create counts with distinct users, hourly counts for three collections,
 earliest three post users, and longest three posting spans. This is JSONBench,

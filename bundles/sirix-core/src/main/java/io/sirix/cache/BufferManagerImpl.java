@@ -1,5 +1,7 @@
 package io.sirix.cache;
 
+import io.sirix.cache.CompactImagePool.Relief;
+import io.sirix.cache.HeapCacheBudget.Limit;
 import io.sirix.cache.HeapCacheBudget.Pool;
 import io.sirix.index.hot.cache.HOTFragmentCache;
 import io.sirix.index.hot.cache.HOTLookupCache;
@@ -249,6 +251,13 @@ public final class BufferManagerImpl implements BufferManager {
   private volatile boolean isShutdown = false;
 
   /**
+   * The compact-image relief this manager registered, or {@code null} when it registered none. Its
+   * {@link #close()} withdraws it again: the relief is the pool's only way back to a block (MEM-302),
+   * so a closed manager's emptied compact half must not keep answering for it.
+   */
+  private final @Nullable Relief engineRelief;
+
+  /**
    * Create a BufferManagerImpl with specified cache sizes.
    * <p>
    * Record cache sizes are in bytes. Metadata uses a legacy estimate of 1,000 bytes per entry; the
@@ -274,6 +283,51 @@ public final class BufferManagerImpl implements BufferManager {
   public BufferManagerImpl(final long maxPageCacheWeight, final long maxRecordPageCacheWeight,
       final long maxRecordPageFragmentCacheWeight, final int maxRevisionRootPageCache, final int maxNamesCacheSize,
       final int maxPathSummaryCacheSize, final HeapCacheBudget heapBudget) {
+    this(maxPageCacheWeight, maxRecordPageCacheWeight, maxRecordPageFragmentCacheWeight, maxRevisionRootPageCache,
+        maxNamesCacheSize, maxPathSummaryCacheSize, heapBudget, true);
+  }
+
+  /**
+   * Slot relief (MEM-103): one unguarded frame of {@code classIdx}, in tier order (combined record
+   * pages, then HOT leaves, then fragments); only entries that can recycle that class qualify.
+   */
+  private void relieveSlotShortfall(final int classIdx) {
+    if (recordPageCache.evictOneFrameOfClass(classIdx) || hotLeafPageCache.evictOneFrameOfClass(classIdx)
+        || recordPageFragmentCache.evictOneFrameOfClass(classIdx)) {
+      return;
+    }
+    hotLeafFragmentCache.nativeImages().evictOneFrameOfClass(classIdx);
+  }
+
+  /** The frame-holding tiers' current weights, for the bytes each freed (MEM-402). */
+  private long[] frameTierWeights() {
+    return new long[] {recordPageCache.getCurrentWeightBytes(), recordPageFragmentCache.getCurrentWeightBytes(),
+        hotLeafPageCache.getCurrentWeightBytes(), hotLeafFragmentCache.nativeImages().getCurrentWeightBytes()};
+  }
+
+  /**
+   * The pressure log of MEM-402: the shortfall kind, its amount, the requesting frame class and the
+   * bytes each frame tier freed since {@code before}.
+   */
+  private void logPressure(final FrameSlotAllocator.ShortfallKind kind, final long amount, final int requestingClass,
+      final long[] before) {
+    if (LOGGER.isDebugEnabled()) {
+      final long[] after = frameTierWeights();
+      LOGGER.debug(
+          "Allocator pressure relieved: {} shortfall of {} for frame class {}; freed recordPage {} B, "
+              + "fragment {} B, hotLeaf {} B, hotFragment {} B",
+          kind, amount, requestingClass, before[0] - after[0], before[1] - after[1], before[2] - after[2],
+          before[3] - after[3]);
+    }
+  }
+
+  public static BufferManagerImpl forVerification() {
+    return new BufferManagerImpl(1 << 20, 1 << 20, 1 << 20, 16, 16, 16, HeapCacheBudget.global(), false);
+  }
+
+  private BufferManagerImpl(final long maxPageCacheWeight, final long maxRecordPageCacheWeight,
+      final long maxRecordPageFragmentCacheWeight, final int maxRevisionRootPageCache, final int maxNamesCacheSize,
+      final int maxPathSummaryCacheSize, final HeapCacheBudget heapBudget, final boolean registerPressureListener) {
     // Use simplified ShardedPageCache (single HashMap) for KeyValueLeafPage caches
     // ShardedPageCache uses long for maxWeightBytes - supports > 2GB caches
     recordPageCache = new ShardedPageCache<>(maxRecordPageCacheWeight);
@@ -286,9 +340,10 @@ public final class BufferManagerImpl implements BufferManager {
     //
     // The record-page budget is derived from the allocator's OFF-HEAP budget, so it sizes every
     // cache of allocator frames correctly: the combined leaves, and the native half of the fragment
-    // cache, which keeps that share in full. Compact fragments own GC-managed native bytes and mini
-    // pages own heap bytes; neither can release allocator frames. Their separate heap-derived
-    // ceiling is documented with HOT_HEAP_CACHE_BYTES_PROPERTY and spends no allocator allowance.
+    // cache, which keeps that share in full. Compact fragments live in compact-image pool blocks and
+    // mini pages own heap bytes; neither can release allocator frames. Their separate heap-derived
+    // ceiling is documented with HOT_HEAP_CACHE_BYTES_PROPERTY; the pool reserves its slabs from the
+    // allocator budget, up to the same HOT_IMAGES share, as its own account (MEM-301).
     //
     // The split is 3:1 in favour of the combined leaves, not even. Combined leaves back every HOT
     // read, and their working set is the whole live index; fragments back only the copy-on-write
@@ -305,6 +360,20 @@ public final class BufferManagerImpl implements BufferManager {
     // reads a non-positive maximum as "unbounded" and a floor would create an uncapped cache.
     final long hotLeafBudget = maxRecordPageCacheWeight / 4;
     final long hotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
+    if (CompactImagePool.effectiveShareBytes(hotHeapBudget) != hotHeapBudget) {
+      final Limit hotImages = heapBudget.metrics().pools().get(Pool.HOT_IMAGES);
+      LOGGER.warn(
+          "Native compact HOT-leaf images are read through scratch without being retained: the compact-image share "
+              + "of {} B is below the {} B slab unit the pool grows in, so it funds no block. That share is the "
+              + "smaller of {}={} and the {} B heap-cache ceiling for HOT images, an unset request being no limit, "
+              + "so retaining compact images needs both to permit one slab unit; the ceiling follows {} and the "
+              + "heap size",
+          hotHeapBudget, CompactImagePool.slabUnitBytes(), HOT_HEAP_CACHE_BYTES_PROPERTY,
+          hotImages.configuredBytes() < 0
+              ? "not set"
+              : hotImages.configuredBytes() + " B",
+          hotImages.ceilingBytes(), HeapCacheBudget.MAX_BYTES_PROPERTY);
+    }
     final long hotFragmentBudget = hotLeafBudget <= 0
         ? hotLeafBudget
         : Math.min(hotLeafBudget / 2, Math.max(hotLeafBudget / 4, MIN_HOT_FRAGMENT_BUDGET_BYTES));
@@ -337,7 +406,16 @@ public final class BufferManagerImpl implements BufferManager {
     // exhaustion. Synchronous eviction avoids the 500 ms ClockSweeper cadence
     // under hot-scan pressure that otherwise surfaces as OutOfMemoryError
     // in MemorySegmentAllocator.allocate.
-    final FrameSlotAllocator.PressureListener pressureListener = () -> {
+    // A byte shortfall sheds every frame-holding cache; the allocator then moves the freed frames'
+    // budget to the requesting class (MEM-103). A slot shortfall evicts one frame of the requesting
+    // class only.
+    final FrameSlotAllocator.PressureListener pressureListener = (kind, amount, requestingClass) -> {
+      final long[] before = frameTierWeights();
+      if (kind == FrameSlotAllocator.ShortfallKind.SLOTS && requestingClass >= 0) {
+        relieveSlotShortfall(requestingClass);
+        logPressure(kind, amount, requestingClass, before);
+        return;
+      }
       // Held-vs-budget for every cache backed by the exhausted arena. Without it, an arena OOM is
       // uninterpretable: the caches can be nowhere near their own budgets and still be pinning every
       // frame, and nothing else reports the two numbers side by side.
@@ -356,8 +434,22 @@ public final class BufferManagerImpl implements BufferManager {
       hotMiniPageCache.evictUnderPressure();
       projectionBlobCache.clear();
       pageCache.clear();
+      logPressure(kind, amount, requestingClass, before);
     };
-    FrameSlotAllocator.setPressureListener(pressureListener);
+    if (registerPressureListener) {
+      FrameSlotAllocator.setPressureListener(pressureListener);
+      // A compact-image lease the pool refuses evicts one compact image of the requested block class
+      // from this cache's compact half, the owner of the pool's images (MEM-301). A disabled compact
+      // half owns none, so it never becomes the pool's relief.
+      if (hotLeafFragmentCache.compactEnabled()) {
+        engineRelief = hotLeafFragmentCache.compactImages()::evictOneCompactImageOfClass;
+        CompactImagePool.setEngineRelief(engineRelief);
+      } else {
+        engineRelief = null;
+      }
+    } else {
+      engineRelief = null;
+    }
 
     revisionRootPageCache = new RevisionRootPageCache(maxRevisionRootPageCache);
     final String configuredHotLookupEntries = System.getProperty(HOT_LOOKUP_CACHE_ENTRIES_PROPERTY);
@@ -553,7 +645,7 @@ public final class BufferManagerImpl implements BufferManager {
     }
 
     // Start ClockSweeper for the compact (frame-less) half of HOTLeafFragmentCache (GLOBAL)
-    {
+    if (hotLeafFragmentCache.compactEnabled()) {
       final ShardedPageCache.Shard<HOTLeafPage> shard =
           hotLeafFragmentCache.compactImages().getShard(new PageReference());
       final ClockSweeper sweeper =
@@ -608,6 +700,11 @@ public final class BufferManagerImpl implements BufferManager {
   @Override
   public void close() {
     if (!isShutdown) {
+      // Withdraw the compact-image relief before the compact half it evicts from is torn down. Only
+      // this manager's own relief: a newer manager has taken over and keeps answering for the pool.
+      if (engineRelief != null && CompactImagePool.engineRelief() == engineRelief) {
+        CompactImagePool.setEngineRelief(null);
+      }
       stopClockSweepers();
       // Release the buffers. Without this, closing a manager only stopped its sweeper threads and
       // left every cached page alive: the caches went unreachable along with the manager, and their
@@ -615,8 +712,11 @@ public final class BufferManagerImpl implements BufferManager {
       // It is why a run that replaces the global manager (reinitializeBufferManagerForTesting) ended
       // with dozens of unguarded, uncached, unclosed pages in the -Dsirix.debug.memory.leaks census.
       // Sweepers are stopped first so none is mid-eviction while the maps are torn down.
-      clearAllCaches();
-      isShutdown = true;
+      try {
+        clearAllCaches();
+      } finally {
+        isShutdown = true;
+      }
     }
   }
 
@@ -627,21 +727,59 @@ public final class BufferManagerImpl implements BufferManager {
    * handle future evictions as new pages are loaded).
    */
   @Override
+  // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
+  @SuppressWarnings("java:S1181")
   public void clearAllCaches() {
     Throwable failure = null;
     try {
       pageCache.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       recordPageCache.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       recordPageFragmentCache.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       revisionRootPageCache.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       namesCache.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       globalVerdictCache.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       segmentVerdictCache.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       globalDictionaryRecordCache.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       globalDictionaryWarmMarkers.clear();
+    } catch (final RuntimeException | Error e) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
+    }
+    try {
       pathSummaryCache.clear();
     } catch (final RuntimeException | Error e) {
-      failure = e;
+      failure = ShardedPageCache.retainCleanupFailure(failure, e);
     }
     try {
       hotLeafPageCache.clear();

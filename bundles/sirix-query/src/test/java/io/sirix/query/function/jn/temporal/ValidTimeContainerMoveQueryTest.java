@@ -108,10 +108,7 @@ final class ValidTimeContainerMoveQueryTest {
       for (final String resource : List.of("indexed", "plain")) {
         new Query(chain,
             "jn:store('moves','" + resource + "','" + ValidTimeMoveTestSupport.rows(duplicate) + "',"
-                + (resource.equals("indexed")
-                    ? "true()"
-                    : "false()")
-                + ",{\"commitTimestamp\":\"" + FIRST_COMMIT
+                + "{\"commitTimestamp\":\"" + FIRST_COMMIT
                 + "\",\"validFromPath\":\"vf\",\"validToPath\":\"vt\",\"autoCreateValidTimeIndex\":"
                 + (resource.equals("indexed")
                     ? "true()"

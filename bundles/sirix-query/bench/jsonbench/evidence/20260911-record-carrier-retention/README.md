@@ -119,7 +119,7 @@ proof of the settings used in every historical run.
 The source came from a fresh `git archive` of the base above with exactly six
 hashed overlays; no pooled build outputs were reused. Compilation was offline,
 without build-cache reuse and with tasks rerun. The runtime manifest freezes 42
-JARs and the JDK hashes. GraalVM is the captain-selected
+JARs and the JDK hashes. GraalVM is the maintainer-selected
 `jdk-25i4-25.0.4.1.1-ea.01`, source `cb905c0ea0e868072ee525107e468ac2b5ff964d`.
 Seven missing formatter dependencies were fetched into the private cache.
 
@@ -127,7 +127,7 @@ ClickHouse/JSONBench remained pinned at
 `e6c7c98dc766394d51f7d506a3dd2b5d51165d70` when the full import began. Its 100M tier
 is the requested target; the dashboard default is actually 1B/hot. At 100M the
 hot leader is ClickHouse 25.11, score 1.0229245566; the cold leader is StarRocks
-4.0.1. The captain authorized current ClickHouse 26.7.3.19 for the informal local
+4.0.1. The maintainer authorized current ClickHouse 26.7.3.19 for the informal local
 leader-engine comparison. The five exact queries match `../../queries.sql`.
 
 The score is the geometric mean of `(seconds + .010)/(fastest seconds + .010)`

@@ -1,0 +1,13 @@
+# Allowed occurrences of what the private-text gate refuses (PTG-108 of
+# .github/scripts/private_text_gate.py). One entry per line:
+#
+#     <path> <token>
+#
+# <path> is the file exactly as the gate reports it - a repository path, or pull-request-title or
+# pull-request-body. <token> is the exact token the gate reported as matched: for a path rule the
+# matched path, for a vocabulary rule the normalised term. Neither field holds whitespace, because
+# no reported token does. A line starting with # is a comment; a blank line is ignored.
+#
+# An entry allows that one token in that one file and nothing else: there is no pattern, no
+# directory and no rule-wide skip. Removing the occurrence is almost always the better fix, so
+# an entry here is a reviewed exception and the gate reports an entry that matched nothing.

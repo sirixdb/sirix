@@ -42,8 +42,7 @@ final class HashDefaultOffTest {
   void explicitHashKindStillWins() {
     assertSame(HashType.ROLLING,
         ResourceConfiguration.newBuilder("resource").hashKind(HashType.ROLLING).build().hashType);
-    assertSame(HashType.POSTORDER,
-        ResourceConfiguration.newBuilder("resource").hashKind(HashType.POSTORDER).build().hashType);
+    assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").hashKind(HashType.NONE).build().hashType);
   }
 
   /**
@@ -56,9 +55,9 @@ final class HashDefaultOffTest {
     assertSame(HashType.NONE, ResourceConfiguration.defaultHashType(null));
     assertSame(HashType.ROLLING, ResourceConfiguration.defaultHashType("ROLLING"));
     assertSame(HashType.ROLLING, ResourceConfiguration.defaultHashType("rolling"));
-    assertSame(HashType.POSTORDER, ResourceConfiguration.defaultHashType("POSTORDER"));
     assertSame(HashType.NONE, ResourceConfiguration.defaultHashType("NONE"));
     assertThrows(IllegalArgumentException.class, () -> ResourceConfiguration.defaultHashType("bogus"));
+    assertThrows(IllegalArgumentException.class, () -> ResourceConfiguration.defaultHashType("POSTORDER"));
     assertThrows(IllegalArgumentException.class, () -> ResourceConfiguration.defaultHashType(""));
     assertEquals("sirix.hashType", ResourceConfiguration.HASH_TYPE_PROPERTY);
   }
@@ -89,8 +88,10 @@ final class HashDefaultOffTest {
         try (final var reader = session.beginNodeReadOnlyTrx()) {
           assertTrue(reader.moveToFirstChild());
           assertEquals(0L, reader.getHash(), "the container of a hashless resource must store no hash");
-          assertEquals(0L, reader.getDescendantCount(),
-              "descendant counts are stored only with hashes, so a hashless container keeps none");
+          // Counts no longer follow the hash kind (CONF-110): the default resource stores them
+          // without hashes. A count is a number of records and confirms no guess at a value.
+          assertEquals(2L, reader.getDescendantCount(),
+              "the object's two members are counted although the resource stores no hashes");
         }
       }
     }

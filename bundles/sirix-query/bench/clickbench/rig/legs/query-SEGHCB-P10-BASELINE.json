@@ -330,7 +330,7 @@
         "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
         "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
       },
-      "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+      "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
       "database_device": 61,
       "database_inode": 36446235,
       "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -465,6 +465,6 @@
         }
       ]
     },
-    "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/hicard/comparison-01/pair-0010-baseline"
+    "output": "<sirix-worktree>/build/hicard/comparison-01/pair-0010-baseline"
   }
 }

@@ -13,6 +13,7 @@ import io.sirix.io.filechannel.FileChannelReader;
 import io.sirix.io.filechannel.FileChannelWriter;
 import io.sirix.index.hot.HOTIndexWriter;
 import io.sirix.index.interval.HotOrderedStore;
+import io.sirix.index.name.NameIndexRecheck;
 import io.sirix.index.interval.ValidTimeReadCache;
 import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.changelog.ChangeLogStorage;
@@ -22,6 +23,8 @@ import io.sirix.index.projection.ProjectionColumnStore;
 import io.sirix.index.projection.ProjectionIndexHOTStorage;
 import io.sirix.index.projection.ProjectionRecordKeySet;
 import io.sirix.page.ChunkedBodyConfig;
+import io.sirix.page.PageKind;
+import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.settings.VersioningType;
 import io.sirix.utils.ReplayWorkDiagnostics;
@@ -252,6 +255,15 @@ public final class EngineWorkCounters {
   /** The HOT leaf counters. Gated: the module's {@code test} block must provide the property. */
   public static final List<WorkCounter> HOT_LEAVES = List.of(HOT_LEAF_LOADS, HOT_FRAGMENTS_WALKED);
 
+  /**
+   * Routing steps through HOT indirect nodes; see {@link HOTIndirectPage#indirectRoutingSteps()} for
+   * the counted operations. Capture one lookup to measure its path depth and detect a degraded spine
+   * (FMT-306).
+   */
+  public static final WorkCounter HOT_INDIRECT_ROUTING_STEPS =
+      WorkCounter.gated("hot.indirectRoutingSteps", "one routing step through a HOT indirect node",
+          HOTIndirectPage::indirectRoutingSteps, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
+
   /** Native lane reads during a HOT suffix comparison, excluding its fixed length header. */
   public static final WorkCounter HOT_SUFFIX_PROBE_READS =
       WorkCounter.gated("hot.suffixProbeReads", "one native suffix lane inspected during binary search",
@@ -271,6 +283,16 @@ public final class EngineWorkCounters {
   public static final WorkCounter POSTING_DELTA_FOLDS =
       WorkCounter.gated("hot.postingDeltaFolds", "one posting chunk folded in memory and replaced",
           HOTIndexWriter::postingDeltaFolds, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
+
+  /**
+   * Record reads the NAME index's exact re-check performed. A name inside the routable key bound is
+   * stored and answered by its whole key, so it must cost none of these; only a name longer than the
+   * bound shares its stored key with others and has to ask each candidate node for its real name
+   * (FMT-305).
+   */
+  public static final WorkCounter NAME_RECHECK_RECORD_READS = WorkCounter.alwaysOn("name.recheckRecordReads",
+      "one record read by the NAME index's exact re-check of a truncated key's candidates",
+      NameIndexRecheck::recheckRecordReads);
 
   public static final List<WorkCounter> HOT_POSTINGS = List.of(POSTING_DELTA_WRITES, POSTING_DELTA_FOLDS);
 
@@ -328,6 +350,16 @@ public final class EngineWorkCounters {
   /** The benchmark runner's {@code # chunked:} line. */
   public static final List<WorkCounter> CHUNKED_BODIES = List.of(LAZY_LOADS, CHUNK_MATERIALIZATIONS, EAGER_FALLBACKS);
 
+  // ===== Overflow payload decode ============================================
+
+  /**
+   * Compressed overflow payloads whose stored tokens were scanned ahead of their decode. A payload
+   * within the reader's decode landing is verified by the decode itself (FMT-216), so this stays zero
+   * for it; a payload beyond the landing counts one.
+   */
+  public static final WorkCounter OVERFLOW_TOKEN_SCANS = WorkCounter.alwaysOn("overflow.tokenScans",
+      "one compressed overflow payload's token stream scanned before its decode", PageKind::overflowTokenScans);
+
   // ===== Transaction intent log =============================================
 
   /**
@@ -368,6 +400,9 @@ public final class EngineWorkCounters {
   public static final WorkCounter REPLAY_RECORD_VISITS = replay("replay.recordVisits",
       "one node cursor move, storage lookup or prepare call, including nested fallbacks and commit lifecycle work",
       ReplayWorkDiagnostics::recordVisits);
+  public static final WorkCounter LIFECYCLE_DOCUMENT_VISITS = replay("lifecycle.documentVisits",
+      "one document cursor move, storage lookup or preparation, including nested delegations",
+      ReplayWorkDiagnostics::documentVisits);
   public static final WorkCounter REPLAY_PATH_STEPS = replay("replay.pathSteps",
       "one path-summary cursor move, including cached moves and commit-time writer initialization",
       ReplayWorkDiagnostics::pathSteps);
@@ -380,6 +415,9 @@ public final class EngineWorkCounters {
       ReplayWorkDiagnostics::ancestorSteps);
   public static final WorkCounter REPLAY_SIDECAR_READS =
       replay("replay.sidecarReads", "one attempted presentation sidecar read", ReplayWorkDiagnostics::sidecarReads);
+  public static final WorkCounter REPLAY_SIDECAR_IDENTITY_REFUSALS = replay("replay.sidecarIdentityRefusals",
+      "one presentation sidecar refused for naming another resource incarnation",
+      ReplayWorkDiagnostics::sidecarIdentityRefusals);
   public static final WorkCounter REPLAY_FALLBACK_PAGES = replay("replay.fallbackPages",
       "one authoritative indirect-page or complete-leaf resolution, including guard retries",
       ReplayWorkDiagnostics::fallbackPages);
@@ -401,10 +439,11 @@ public final class EngineWorkCounters {
   public static final WorkCounter REPLAY_PROJECTION_RECORD_READS =
       replay("replay.projectionRecordReads", "one document record requested by the projection maintenance listener",
           ReplayWorkDiagnostics::projectionRecordReads);
-  public static final List<WorkCounter> REPLAY = List.of(REPLAY_RECORD_VISITS, REPLAY_PATH_STEPS,
-      REPLAY_CREATED_IDENTITIES, REPLAY_STAGED_RECORDS, REPLAY_ANCESTOR_STEPS, REPLAY_SIDECAR_READS,
-      REPLAY_FALLBACK_PAGES, DIFF_BOOKKEEPING, REPLAY_PROJECTION_ROWS, REPLAY_PROJECTION_LABEL_BYTES,
-      REPLAY_VALID_TIME_BOUND_FIELDS, REPLAY_PROJECTION_ORDER_SLOTS, REPLAY_PROJECTION_RECORD_READS);
+  public static final List<WorkCounter> REPLAY =
+      List.of(REPLAY_RECORD_VISITS, REPLAY_PATH_STEPS, REPLAY_CREATED_IDENTITIES, REPLAY_STAGED_RECORDS,
+          REPLAY_ANCESTOR_STEPS, REPLAY_SIDECAR_READS, REPLAY_SIDECAR_IDENTITY_REFUSALS, REPLAY_FALLBACK_PAGES,
+          DIFF_BOOKKEEPING, REPLAY_PROJECTION_ROWS, REPLAY_PROJECTION_LABEL_BYTES, REPLAY_VALID_TIME_BOUND_FIELDS,
+          REPLAY_PROJECTION_ORDER_SLOTS, REPLAY_PROJECTION_RECORD_READS);
 
   private static WorkCounter replay(final String name, final String unit, final LongSupplier read) {
     return WorkCounter.gated(name, unit, read, "-Dsirix.replay.workDiag=true", () -> ReplayWorkDiagnostics.ENABLED);

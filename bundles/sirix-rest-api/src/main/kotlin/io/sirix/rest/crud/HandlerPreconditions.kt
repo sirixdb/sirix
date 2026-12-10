@@ -1,12 +1,16 @@
 package io.sirix.rest.crud
 
 import io.sirix.api.NodeCursor
+import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.http.HttpHeaders
+import io.vertx.core.json.JsonArray
+import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.RoutingContext
+import io.vertx.ext.web.handler.HttpException
 
 /**
  * Shared parse-and-precondition helpers for the REST handlers. Error status mapping belongs
- * to RequestFailureHandling; REST-204 records the missing-header mapping gap.
+ * to RequestFailureHandling; REST-218 states the missing-header mapping.
  */
 
 /** Parse-or-400 for integer params. */
@@ -18,6 +22,64 @@ fun requireLongParam(name: String, value: String): Long =
     value.toLongOrNull() ?: throw IllegalArgumentException("$name must be a long: '$value'")
 
 /**
+ * Parse-or-400 for a numeric field of a JSON request body, which the published schema declares an
+ * integer (REST-203). The refusal names the offending JSON type rather than the value: the value
+ * is as large as the request body, while its type is what the caller has to correct.
+ */
+fun requireLongField(name: String, value: Any): Long = when (value) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> throw IllegalArgumentException("$name must be a JSON integer but was ${jsonTypeOf(value)}")
+}
+
+private fun jsonTypeOf(value: Any): String = when (value) {
+    is String -> "a string"
+    is Boolean -> "a boolean"
+    is JsonObject -> "an object"
+    is JsonArray -> "an array"
+    is Number -> "a number that is not a 64-bit integer"
+    else -> "of another type"
+}
+
+/**
+ * The result window's two bounds are one pair: `endResultSeqIndex` bounds the window
+ * `startResultSeqIndex` opens, so on its own it describes no window at all and would leave the
+ * response unbounded. The published schema requires them together, so a lone end bound is a 400
+ * naming both parameters (REST-219).
+ */
+fun requireResultWindowPair(startResultSeqIndex: Long?, endResultSeqIndex: Long?) {
+    if (startResultSeqIndex == null && endResultSeqIndex != null) {
+        throw IllegalArgumentException(
+            "endResultSeqIndex requires startResultSeqIndex: it bounds the window startResultSeqIndex " +
+                "opens, and selects none on its own. Send both, or neither."
+        )
+    }
+}
+
+/**
+ * Parses the `nodeId` of a DELETE strictly. It addresses one subtree, so it is only meaningful
+ * with a resource in the path: given on a database or server-wide delete it would otherwise be
+ * ignored and the delete widened to whole databases. Returns `null` when absent.
+ *
+ * @throws IllegalArgumentException (400) if `nodeId` is not a long, or is given without a resource
+ */
+fun requireSubtreeNodeId(ctx: RoutingContext): Long? {
+    val raw = ctx.queryParam("nodeId").getOrNull(0) ?: return null
+    val nodeId = requireLongParam("nodeId", raw)
+    requireNotNull(ctx.pathParam("resource")) {
+        "nodeId addresses a node of a resource and requires a resource in the path."
+    }
+    return nodeId
+}
+
+/**
+ * A request omitted the precondition header its target requires (REST-218). A dedicated type so
+ * the failure mapping can answer 400 for exactly this client error and leave every other
+ * IllegalStateException a 500.
+ */
+class MissingPreconditionException(message: String) : RuntimeException(message)
+
+/**
  * Optimistic-concurrency precondition shared by the update and delete paths: the standard
  * "If-Match" header (preferred) or the legacy request-"ETag" header must carry the node hash
  * (RFC 7232 quotes are stripped). Callers gate on hashType/document-root themselves — see the
@@ -26,7 +88,7 @@ fun requireLongParam(name: String, value: String): Long =
 fun checkNodeHashPrecondition(ctx: RoutingContext, actualHash: Long) {
     val rawHash = ctx.request().getHeader("If-Match")
         ?: ctx.request().getHeader(HttpHeaders.ETAG)
-        ?: throw IllegalStateException("Hash code is missing in If-Match (or legacy ETag) HTTP-Header.")
+        ?: throw MissingPreconditionException("Hash code is missing in If-Match (or legacy ETag) HTTP-Header.")
     val hashCode = rawHash.trim().removeSurrounding("\"")
 
     if (actualHash != (hashCode.toLongOrNull()
@@ -38,10 +100,12 @@ fun checkNodeHashPrecondition(ctx: RoutingContext, actualHash: Long) {
 
 /**
  * Reject failed movement before a handler can serialize or mutate the previous cursor position.
- * The exception does not itself select an HTTP status; RequestFailureHandling owns that mapping.
+ * Throws an [HttpException] carrying 404: the node key came from the request, so an unknown key
+ * is a client-visible "not found", not an internal failure (an IllegalStateException surfaced
+ * as 500).
  */
 fun NodeCursor.moveToOrNotFound(nodeId: Long) {
     if (!moveTo(nodeId)) {
-        throw IllegalStateException("Node with ID $nodeId not found.")
+        throw HttpException(HttpResponseStatus.NOT_FOUND.code(), "Node with ID $nodeId not found.")
     }
 }

@@ -147,8 +147,8 @@ by timestamp; each page read combines at most N fragments. The full strategy wal
 
 ## Quick Start
 
-> **Platform support:** Linux, macOS, and Windows are CI-tested on every pull request.
-> Linux additionally gets native binaries and the Docker images; known limitations are
+> **Platform support:** Linux (x86-64 and arm64), macOS, and Windows are CI-tested on every pull request.
+> Linux x86-64 additionally gets native binaries and the Docker images; known limitations are
 > listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ### Using Docker and the REST API
@@ -181,6 +181,8 @@ curl --fail-with-body 'http://localhost:9443/first-run/message?revision=1'
 
 Stop it with `docker stop sirix-first-run` in the second terminal. For queries, updates,
 time-travel reads and diffs, continue with [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+For grouped JSON revision comparisons and subtree navigation, see
+the [diff-annotated read guide](docs/DIFF_READ.md).
 The [OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml)
 defines the endpoint contract. The [agent quickstart](docs/AGENT_QUICKSTART.md) also
 covers reversible JVM, REST and JSONiq edits.
@@ -194,10 +196,10 @@ SirixDB provides two CLI tools, both available as instant-startup native binarie
 | `sirix-cli` | sirix-kotlin-cli | Full-featured CLI for database operations |
 | `sirix-shell` | sirix-query | Interactive JSONiq/XQuery shell |
 
-Build native binaries with GraalVM:
+Build native binaries with the [GraalVM toolchain documented here](docs/NATIVE_IMAGE.md#toolchain):
 
 ```bash
-# Build both CLIs as native binaries (requires GraalVM with native-image)
+# Build both CLIs as native binaries
 ./gradlew :sirix-kotlin-cli:nativeCompile  # produces: sirix-cli
 ./gradlew :sirix-query:nativeCompile -Pnative.mainClass=io.sirix.query.Main -Pnative.imageName=sirix-shell
 
@@ -251,17 +253,48 @@ xn:store('names', (), <root>
 </root>)
 ```
 
-`xn:store($coll, $res, $nodes, $create-new)` stores a single node under `$res`, including
-singleton sorted or lazy sequences. This holds when creating or recreating a collection,
-creating a missing collection with `false()`, and appending with `false()`. With `$res = ()`,
-a single node uses an automatic `resourceN` name on creation and `resource` on append.
-Several nodes use automatic names regardless of `$res`.
+`xn:store($coll, $res, $nodes)` and the sibling `jn:store`, `jn:load` and
+`xn:load` functions **add** a resource: they create a database only when it is missing, never drop
+an existing one, and never replace a resource in place. A single input uses `$res`, including
+singleton sorted or lazy sequences. A free resource name is added beside existing resources. A name
+that is already taken raises `SIRIXDBF0006` and writes nothing. Every other resource keeps its
+content, revisions and indexes.
+
+To put unrelated content under a name that is taken, use
+`jn:replace-resource($coll, $res, $fragment)` / `xn:replace-resource(...)`, or
+`jn:replace-resource-from` / `xn:replace-resource-from` for a file or URI source. A replacement
+starts a **fresh history**: the old revisions are discarded and the new content becomes revision 1.
+It needs the CREATE, MODIFY and DELETE roles and is refused while another session holds the
+resource. Atomic publication and crash recovery follow
+[TXN-405](spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement).
+Use `jn:import`/`xn:import` below
+instead to update a resource while preserving its history, and `jn:drop-resource`/`xn:drop-resource`
+to remove one. The full contract is in the
+[store, load, replace and drop specification](docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+
+The `$create-new` flag these functions used to take as a fourth argument is gone in 1.0: a call
+that still passes it fails with a message naming the replace and drop functions. See the
+[migration table](docs/STORE_LOAD_FUNCTIONS_SPEC.md#removed-create-new-and-migration).
+
+`xn:store` and `xn:load` also take an options object in place of the commit message, to choose
+the hash kind and the descendant counts of the resources the call creates:
+`xn:store('names', 'hashed', <root/>, {"hashType": "ROLLING", "commitMessage": "first"})`. Its
+members are `hashType`, `descendantCounts`, `commitMessage` and `commitTimestamp`; an unknown member or an invalid
+value is refused before anything is created
+([XML creation options](docs/STORE_LOAD_FUNCTIONS_SPEC.md#xml-creation-options)).
+
+Several inputs use new automatic `resourceN` names regardless of `$res`.
+Automatic naming skips names already in use, including names claimed by concurrent callers.
+With `$res = ()`, `xn:store` uses `resource1` for a single node in a new database and `resource`
+in an existing database, so storing a second unnamed single node into the same database is refused
+until that resource is dropped; `xn:load` uses automatic names in either case.
 
 For embedded Java/CLI queries, `xn:load` reads XML documents from URI strings, including a sequence of URIs. For example,
-`xn:load('names', (), ('file:///tmp/first.xml', 'file:///tmp/second.xml'), false())` adds
-documents to an existing collection, or creates it if absent. An empty resource-name argument
-assigns names starting at `resource` followed by the current document count plus one. A failed
-addition reports the import error without replacing the collection or its existing documents.
+`xn:load('names', (), ('file:///tmp/first.xml', 'file:///tmp/second.xml'))` adds
+documents to an existing collection, or creates it if absent. Loads acquire every source before
+preparing targets or writing, so an unavailable source leaves existing content and revisions
+unchanged. A later parsing or write failure can leave earlier imports committed; a load is not
+a transaction across resources.
 
 `jn:import($database, $resource, $new-version)` is the JSON counterpart of
 `xn:import`: it compares a full new document against the latest stored revision with FMSE,
@@ -278,7 +311,8 @@ xn:import('versions', 'orders', '<orders><order id="1">delivered</order></orders
 ```
 
 Over REST, `jn:load` and `xn:load` also take inline document strings (or sequences of strings),
-with their existing resource, create-new and options arguments. The
+with the resource and optional metadata arguments described in the
+[function contract](docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory). The
 [REST query contract](bundles/sirix-rest-api/src/main/resources/openapi.yaml) defines
 content restrictions, mutation permissions and error responses. Embedded `jn:load`/`xn:load`
 keep URI loading, and embedded `xn:import` and the Java FMSE import services retain file imports.
@@ -350,9 +384,11 @@ For XML collections, the `sirix-query` module provides
 [`BasicXmlDBStore`](bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java).
 Its builder's resource settings, including `versioningType(...)`, apply to direct imports and
 resources added to collections returned by `create` or `lookup` — through `collection.add(...)`,
-`xn:store(..., false())`, or `xn:load(..., false())`. Reopening a collection with different store
+`xn:store(...)`, or `xn:load(...)`. Reopening a collection with different store
 settings affects future additions; existing resources retain their persisted configuration.
-The `numberOfNodesBeforeAutoCommit(...)` threshold applies only to direct store imports.
+The `numberOfNodesBeforeAutoCommit(...)` threshold applies to direct store imports and query
+store/load imports into existing databases. Ordinary `collection.add(...)` calls retain their
+unbounded write transactions.
 
 The single-argument `create(name)` overload of the XML store and
 [`BasicJsonDBStore`](bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java)
@@ -493,8 +529,12 @@ or with the `hashType` store option, or `?hashType=ROLLING` on REST resource cre
 `sdb:hash` change detection and the hash-optimized diff route. The current REST `ETag`/`If-Match`
 mechanism also requires hashes; its planned replacement is the hash-independent
 [conditional-write token](spec/REST-api.md#rest-204--conditional-write-token-preconditions),
-which is not implemented yet. Hashes cost maintenance on every commit plus a stored hash and descendant count
-on every container record. They also leave a trace: an ancestor's hash depends on its
+which is not implemented yet. Hashes cost maintenance on every commit and storage on every
+container record. [Descendant counts](docs/ERASURE_PREPARATION.md#descendant-counts) do not depend
+on them: a resource stores the number of records below every container by default, and
+`descendantCounts(false)`, the `descendantCounts` store option, `?descendantCounts=false` or
+`--descendant-counts false` creates one without — refused together with `ROLLING`, whose hashes
+require counts. Node hashes also leave a trace: an ancestor's hash depends on its
 descendants' values, so a deleted value stays confirmable from the revisions in which it existed —
 see [erasure preparation](docs/ERASURE_PREPARATION.md). These hashes do not provide cryptographic
 tamper evidence; see the [storage integrity limits](docs/DISK_FORMAT.md#3-integrity). See the
@@ -613,7 +653,9 @@ return xn:scan-name-index($doc, $index,
 ```
 
 The [NAME key format](docs/HOT_INDEX_SPECIFICATION.md#232-name-hotnamekeyserializerjava)
-documents storage compatibility and encoding.
+documents storage compatibility and encoding. Long names remain insertable and lookups stay exact;
+[FMT-305](spec/FMT-disk-format.md#fmt-305--hot-routable-key-bound) specifies the stored-key bound
+and when reads pay for candidate re-checks.
 
 ### Projection indexes (experimental, analytical)
 
@@ -698,7 +740,7 @@ cd sirix
 --add-opens=java.base/java.util=ALL-UNNAMED
 ```
 
-**Build native binaries** (requires GraalVM):
+**Build native binaries**:
 
 For the CLI build commands, see [Using the CLI (Native Binaries)](#using-the-cli-native-binaries).
 For benchmark image builds and their options, see

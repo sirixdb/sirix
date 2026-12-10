@@ -16,10 +16,16 @@ The schema covers:
 
 * Database/resource CRUD (`PUT`/`GET`/`DELETE`/`HEAD` on `/{database}` and
   `/{database}/{resource}`, multipart bulk upload on `POST /{database}`),
-  including `hashType`, `useDeweyIDs`, `commitMessage`, `commitTimestamp`.
+  including `hashType`, `descendantCounts`, `useDeweyIDs`, `commitMessage`,
+  `commitTimestamp`.
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
-  `startResultSeqIndex` / `endResultSeqIndex` pagination; the JSON result
-  wrapper `{"rest": […]}`.
+  `startResultSeqIndex` / `endResultSeqIndex` pagination, read from the query
+  string on every query route and from the JSON body on the `POST` ones;
+  `startResultSeqIndex` is what opens a window, alone running to the end of the
+  result sequence, and `endResultSeqIndex` bounds it, so the end bound requires
+  the start bound; a query that changes data or commits refuses a window with 400
+  ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query));
+  the JSON result wrapper `{"rest": […]}`.
 * Revision selection (`revision`, `revision-timestamp`,
   `start-/end-revision`, `start-/end-revision-timestamp`) and the JSON
   serialization parameters (`nodeId`, `maxLevel`, `maxChildren`,
@@ -34,9 +40,20 @@ The schema covers:
   the diff document
   (`{database, resource, "old-revision", "new-revision", diffs: [{insert|delete|update|replace: …}]}`),
   and the error envelope (`{"statusCode", "message"}`).
+* The diff-annotated JSON resource read: `diffAgainst` together with full
+  `withMetaData`, its scope, range and grouping parameters, the
+  `Sirix-Diff-Source` response header and the aggregated-tree records — see the
+  [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
+  the response contract.
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes,
   and content negotiation (`application/json` default, `application/xml` via
   `Accept`).
+* Cross-origin access: every documented response header is listed in
+  `Access-Control-Expose-Headers`, and every documented request header — the
+  `If-Match`/`If-None-Match` preconditions above — in the preflight's
+  `Access-Control-Allow-Headers`, alongside the transport headers a request
+  needs anyway (`Authorization`, `Content-Type`, `Accept`)
+  ([REST-220](../spec/REST-api.md#rest-220--cross-origin-header-access)).
 * HTTP metric names on `/metrics` (`http_requests_total`,
   `http_request_duration_seconds*`, `http_active_requests`).
 
@@ -79,6 +96,16 @@ additional compatibility exemptions.
   as required by REST-102, and is noted in release notes.
 * Experimental items are exempt; they only get a release-notes mention.
 
+### Removed without an alias
+
+| Removed | Replacement | Contract and rationale |
+|---|---|---|
+| Query parameter `lastTopLevelNodeKey` on JSON resource serialization (`GET` without `query`) | `startNodeKey` | [REST-213](../spec/REST-api.md#rest-213--retired-pagination-parameter) |
+
+Clients that send `lastTopLevelNodeKey` must send `startNodeKey` instead, retaining
+`nextTopLevelNodes` as the page size. Verify that the client or SDK emits the new name
+before retrying.
+
 ## Recent wire-format changes (already in effect)
 
 * **Concrete fused node-type names.** `withMetaData` now reports the stored
@@ -101,3 +128,49 @@ additional compatibility exemptions.
 * **Client errors are 400s.** Invalid query expressions (`err:` codes) and
   malformed parameters now map to 400 with the engine/validation message
   (previously masked as generic 500s).
+* **`descendantCount` follows the resource setting, not the node hash.**
+  With full `withMetaData` the field is emitted exactly when the resource was
+  created with `descendantCounts` on, and only on container nodes (objects,
+  arrays, fused named objects and arrays, the document root) — see
+  [REST-215](../spec/REST-api.md#rest-215--descendant-counts-in-serialized-metadata).
+  On the default settings — no node hashes, counts on — every container now
+  carries it where a response carried none before, because the field used to
+  follow a nonzero node hash and a resource without hashes has none. With
+  `hashKind` ROLLING the field is gone from leaves: the wrapper metadata of a
+  paginated read (`nextTopLevelNodes`, `startNodeKey`) carried
+  `"descendantCount":0` for a leaf node, which the unbounded and
+  `maxLevel`/`maxChildren` reads never did. With `descendantCounts` false no
+  response carries the field, at either hash kind. This covers the resource
+  reads of REST-215; a diff-annotated read (`diffAgainst`) still derives count
+  availability from the hash kind, so on an unhashed resource it reports lower
+  bounds and no `descendantCount` — see the
+  [count-source seam](DIFF_READ.md#sources-and-concurrency).
+* **`endResultSeqIndex` requires `startResultSeqIndex`.** The end bound alone
+  used to be ignored, so a query answered with its whole result sequence (and an
+  updating one committed once per request); it is now refused with 400 naming
+  both parameters. This tightens accepted input under
+  [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution), and only
+  a client that sends the end bound alone is affected: for a query that changes
+  nothing, sending both bounds, the start bound alone (a window to the end of
+  the sequence) or neither (the whole sequence) all behave as before. A query
+  that changes data refuses every window — see the next entry.
+* **A result window on a query that changes data or commits is refused.** Such
+  a query — updating, or calling a mutating function such as `jn:store`,
+  `jn:replace-resource`, `sdb:commit` or the index DDL — used to answer 200 for
+  each `startResultSeqIndex` window and apply its updates again per page, since
+  every page re-evaluates the query; a paging client therefore committed one
+  revision per page it fetched. It now fails with 400 naming
+  `startResultSeqIndex`, before any effect. This too tightens accepted input
+  under [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution):
+  send such a query without a window, and page only queries that read
+  ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query)).
+* **A result window in the JSON body is honoured on the resource-scoped query
+  route too.** `startResultSeqIndex`/`endResultSeqIndex` sent in the body of
+  `POST /{database}/{resource}` used to be discarded, so the response carried
+  the whole result sequence; that route now reads the body after the query
+  string, as `POST /` already did. A client that sent a body window to it now
+  gets the window it asked for — or the refusal above, when its query changes
+  data. A body value that is not a JSON integer answers 400 naming the
+  parameter instead of 500, and a fraction is no longer truncated into a
+  different window
+  ([REST-203](../spec/REST-api.md#rest-203--serialization-revision-selection)).
