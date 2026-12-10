@@ -9,11 +9,13 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.path.summary.PathSummaryEpochChanges;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.serialize.DiffReadWork;
 import io.sirix.settings.Fixed;
+import io.sirix.utils.ReplayWorkDiagnostics;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntMap;
@@ -102,10 +104,14 @@ public final class JsonDiffSerializer {
    * @param committedSummary the committing transaction's path summary, which must describe
    *        {@code newRevisionNumber} and stay unchanged during this call, or {@code null} to open the
    *        summary of the new revision
+   * @param epochChanges what the committed epoch removed from and renamed in
+   *        {@code committedSummary}, if that epoch began on {@code oldRevisionNumber}: the old
+   *        revision's paths are then taken from the two instead of from the old revision's summary;
+   *        {@code null} to open that summary
    */
   public String serializeSidecarAfterCommit(final @Nullable Long2IntMap knownNewArrayPositions,
-      final @Nullable PathSummaryReader committedSummary) {
-    return serialize(false, true, knownNewArrayPositions, null, committedSummary);
+      final @Nullable PathSummaryReader committedSummary, final @Nullable PathSummaryEpochChanges epochChanges) {
+    return serialize(false, true, knownNewArrayPositions, null, committedSummary, committedSummary, epochChanges);
   }
 
   /**
@@ -115,6 +121,22 @@ public final class JsonDiffSerializer {
    */
   public String serializeSidecarFromFrozenEpoch(final JsonNodeTrx frozen,
       final @Nullable Long2IntMap knownNewArrayPositions) {
+    return serializeSidecarFromFrozenEpoch(frozen, knownNewArrayPositions, null, null);
+  }
+
+  /**
+   * As {@link #serializeSidecarFromFrozenEpoch(JsonNodeTrx, Long2IntMap)}, taking the old revision's
+   * paths from the frozen epoch itself where it began on {@code oldRevisionNumber}.
+   *
+   * @param frozen the writer that owns the frozen revision
+   * @param knownNewArrayPositions ordinals captured while ingesting the new revision, or {@code null}
+   * @param heldSummary the path summary {@code frozen} holds, or {@code null}
+   * @param epochChanges what the frozen epoch removed from and renamed in {@code heldSummary}, or
+   *        {@code null} to open the old revision's summary
+   */
+  public String serializeSidecarFromFrozenEpoch(final JsonNodeTrx frozen,
+      final @Nullable Long2IntMap knownNewArrayPositions, final @Nullable PathSummaryReader heldSummary,
+      final @Nullable PathSummaryEpochChanges epochChanges) {
     Objects.requireNonNull(frozen);
     @SuppressWarnings("ReferenceEquality")
     final boolean foreignSession = frozen.getResourceSession() != resourceSession;
@@ -124,7 +146,7 @@ public final class JsonDiffSerializer {
     }
     final long saved = frozen.getNodeKey();
     try {
-      return serialize(false, true, knownNewArrayPositions, frozen, null);
+      return serialize(false, true, knownNewArrayPositions, frozen, null, heldSummary, epochChanges);
     } finally {
       frozen.moveTo(saved);
     }
@@ -132,12 +154,13 @@ public final class JsonDiffSerializer {
 
   private String serialize(final boolean emitFromDiffAlgorithm, final boolean includeIntegrityMetadata,
       final @Nullable Long2IntMap knownNewArrayPositions) {
-    return serialize(emitFromDiffAlgorithm, includeIntegrityMetadata, knownNewArrayPositions, null, null);
+    return serialize(emitFromDiffAlgorithm, includeIntegrityMetadata, knownNewArrayPositions, null, null, null, null);
   }
 
   private String serialize(final boolean emitFromDiffAlgorithm, final boolean includeIntegrityMetadata,
       final @Nullable Long2IntMap knownNewArrayPositions, final @Nullable JsonNodeTrx frozen,
-      final @Nullable PathSummaryReader committedSummary) {
+      final @Nullable PathSummaryReader committedSummary, final @Nullable PathSummaryReader epochEndSummary,
+      final @Nullable PathSummaryEpochChanges epochChanges) {
     final var resourceName = resourceSession.getResourceConfig().getName();
 
     final JsonObject json = createMetaInfo(databaseName, resourceName, oldRevisionNumber, newRevisionNumber);
@@ -165,8 +188,8 @@ public final class JsonDiffSerializer {
         final var ownedNewRtx = frozen == null
             ? beginRead(newRevisionNumber)
             : null;
-        final var oldArrayPositions = new ArrayPositionCache(null, null);
-        final var newArrayPositions = new ArrayPositionCache(knownNewArrayPositions, committedSummary)) {
+        final var oldArrayPositions = new ArrayPositionCache(null, null, epochEndSummary, epochChanges);
+        final var newArrayPositions = new ArrayPositionCache(knownNewArrayPositions, committedSummary, null, null)) {
       final JsonNodeReadOnlyTrx newRtx = frozen == null
           ? Objects.requireNonNull(ownedNewRtx)
           : frozen;
@@ -192,8 +215,8 @@ public final class JsonDiffSerializer {
   public final class OperationSerializer implements AutoCloseable {
     private final JsonNodeReadOnlyTrx oldRtx;
     private final JsonNodeReadOnlyTrx newRtx;
-    private final ArrayPositionCache oldArrayPositions = new ArrayPositionCache(null, null);
-    private final ArrayPositionCache newArrayPositions = new ArrayPositionCache(null, null);
+    private final ArrayPositionCache oldArrayPositions = new ArrayPositionCache(null, null, null, null);
+    private final ArrayPositionCache newArrayPositions = new ArrayPositionCache(null, null, null, null);
 
     private OperationSerializer() {
       oldRtx = beginRead(oldRevisionNumber);
@@ -575,12 +598,50 @@ public final class JsonDiffSerializer {
       }
     }
     try {
+      final String atEpochStart = pathAtEpochStart(rtx, pathNodeKey, cursorOnFusedNamedArray, arrayPositions);
+      if (atEpochStart != null) {
+        final long key = pathNodeKey;
+        assert atEpochStart.equals(ReplayWorkDiagnostics.uncounted(() -> pathFromSummary(rtx,
+            arrayPositions.pathSummary(resourceSession, revisionNumber), key, cursorOnFusedNamedArray, arrayPositions)))
+            : "path " + atEpochStart + " of path node " + key + " differs from the one stored in revision "
+                + revisionNumber;
+        return atEpochStart;
+      }
       return pathFromSummary(rtx, arrayPositions.pathSummary(resourceSession, revisionNumber), pathNodeKey,
           cursorOnFusedNamedArray, arrayPositions);
     } catch (final IllegalStateException e) {
       // Resource may have been closed during concurrent operations or cleanup.
       return null;
     }
+  }
+
+  /**
+   * The path of {@code rtx}'s revision taken from the write transaction that has just written the
+   * next revision, as {@link #pathFromSummary} takes it from that revision's own summary.
+   *
+   * @return the path, or {@code null} if the transaction lent nothing or cannot tell this path
+   */
+  private @Nullable String pathAtEpochStart(final JsonNodeReadOnlyTrx rtx, final long pathNodeKey,
+      final boolean cursorOnFusedNamedArray, final ArrayPositionCache arrayPositions) {
+    final PathSummaryEpochChanges changes = arrayPositions.epochChanges;
+    final PathSummaryReader epochEnd = arrayPositions.epochEndSummary;
+    if (changes == null || epochEnd == null) {
+      return null;
+    }
+    long effectivePathNodeKey = pathNodeKey;
+    if (cursorOnFusedNamedArray) {
+      final long parentKey = epochEnd.parentKeyAtEpochStart(pathNodeKey, changes);
+      if (parentKey == PathSummaryReader.UNKNOWN_AT_EPOCH_START) {
+        return null;
+      }
+      if (parentKey >= 0 && parentKey != Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        effectivePathNodeKey = parentKey;
+      }
+    }
+    final Path<QNm> path = epochEnd.pathAtEpochStart(effectivePathNodeKey, changes, rtx.getStorageEngineReader());
+    return path == null
+        ? null
+        : resolveArrayPositions(rtx, path, arrayPositions);
   }
 
   private @Nullable String pathFromSummary(final JsonNodeReadOnlyTrx rtx, final PathSummaryReader pathReader,
@@ -725,6 +786,12 @@ public final class JsonDiffSerializer {
     /** The committing transaction's summary of this revision, lent for this serialization. */
     private final @Nullable PathSummaryReader committedSummary;
 
+    /** The summary of the transaction that wrote the revision after this one; never closed here. */
+    private final @Nullable PathSummaryReader epochEndSummary;
+
+    /** What that transaction's epoch removed and renamed since this revision. */
+    private final @Nullable PathSummaryEpochChanges epochChanges;
+
     private PathSummaryReader pathSummary(final JsonResourceSession session, final int revision) {
       PathSummaryReader reader = pathSummary;
       if (reader == null) {
@@ -769,9 +836,12 @@ public final class JsonDiffSerializer {
     private final @Nullable Long2IntMap knownPositions;
 
     private ArrayPositionCache(final @Nullable Long2IntMap knownPositions,
-        final @Nullable PathSummaryReader committedSummary) {
+        final @Nullable PathSummaryReader committedSummary, final @Nullable PathSummaryReader epochEndSummary,
+        final @Nullable PathSummaryEpochChanges epochChanges) {
       this.knownPositions = knownPositions;
       this.committedSummary = committedSummary;
+      this.epochEndSummary = epochEndSummary;
+      this.epochChanges = epochChanges;
     }
 
     /** Reused across lookups; holds the keys of one walk, nearest sibling last. */
