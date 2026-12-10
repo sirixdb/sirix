@@ -60,6 +60,14 @@
   declares is exposed, so a browser client can read `ETag` and `Sirix-Diff-Source`, and every
   request header it declares is allowed by the preflight, so that client can send the `If-Match`
   and `If-None-Match` preconditions back.
+- Add [REST-221](REST-api.md#rest-221--name-indexes-built-by-the-creating-commit):
+  `PUT /{database}/{resource}` accepts the repeatable `nameIndex` parameter and builds one name
+  index per named field in the transaction that shreds the body, before its commit, so the
+  revision that stores the document also stores its indexes and no index-only revision is made.
+  An empty or repeated value, the parameter on an XML body, and the parameter on
+  `POST /{database}`, which builds no such index, are each a 400 before anything is
+  touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
+  ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
 
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
