@@ -790,7 +790,7 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
 
   private void resizeDescendantCount(final long descendantCount) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDARR_DESCENDANT_COUNT, FIELD_COUNT,
-        (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
+        DescendantCountCodec.widthChangeEncoder(descendantCount));
   }
 
   /** One past the count field: it is the last field, so the end of the record. */

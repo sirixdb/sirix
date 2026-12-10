@@ -235,13 +235,20 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
 
   /**
    * Binds the owning transaction's path-count maintenance. A path node that is created or removed
-   * reports its delta there; every node whose count is then stored replaces its cached instance.
+   * reports its delta there; every node whose count is then stored replaces its cached instance. The
+   * maintenance modifies the cached instance of an ancestor where there is one: this writer puts
+   * every path node it modifies back into the cache, so the cached instance equals the stored record.
    *
    * @param counts the transaction's path-summary count maintenance
    */
   public void setCountMaintenance(final DescendantCountMaintenance counts) {
     this.counts = counts;
     counts.setListener(this::cacheCountedPathNode);
+    counts.setKnownRecords(this::cachedPathNode);
+  }
+
+  private @Nullable StructNode cachedPathNode(final long pathNodeKey) {
+    return getPathSummary().getPathNodeForPathNodeKey(pathNodeKey);
   }
 
   private void cacheCountedPathNode(final StructNode pathNode) {

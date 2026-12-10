@@ -112,6 +112,35 @@ public final class DescendantCountCodec {
   }
 
   /**
+   * The encoder a bound record hands to its page when a count needs a different number of bytes than
+   * the stored one. It is one object per thread, reused for every width change, because a lambda that
+   * captures the count is a new object each time and count maintenance must not allocate per record.
+   * The page calls the encoder once, before the resize returns, so the next width change on the
+   * thread can take it over.
+   *
+   * @param count a count already checked with {@link #requireStorable(long)}
+   * @return the calling thread's encoder, set to write {@code count}
+   */
+  public static DeltaVarIntCodec.FieldEncoder widthChangeEncoder(final long count) {
+    final WidthChangeEncoder encoder = WIDTH_CHANGE_ENCODER.get();
+    encoder.count = count;
+    return encoder;
+  }
+
+  private static final ThreadLocal<WidthChangeEncoder> WIDTH_CHANGE_ENCODER =
+      ThreadLocal.withInitial(WidthChangeEncoder::new);
+
+  /** Writes the count it was last set to; see {@link #widthChangeEncoder(long)}. */
+  private static final class WidthChangeEncoder implements DeltaVarIntCodec.FieldEncoder {
+    private long count;
+
+    @Override
+    public int encode(final MemorySegment target, final long offset) {
+      return write(target, offset, count);
+    }
+  }
+
+  /**
    * Writes the count into a bound record's field without moving the fields after it. The field
    * occupies exactly the bytes from {@code offset} up to {@code end}, as the record's field table and
    * length state them. This is the only decision of how a count reaches a bound record.
