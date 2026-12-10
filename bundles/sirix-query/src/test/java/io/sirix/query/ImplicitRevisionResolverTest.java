@@ -37,6 +37,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -482,6 +483,42 @@ public final class ImplicitRevisionResolverTest {
         assertFalse(((JsonDBItem) accepted).getTrx().isClosed());
         ctx.bind(new QNm("accepted"), accepted);
         assertEquals(expected, run(ctx, chain, "declare variable $accepted external; " + read));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      jn:doc('db','ages', 1)[0]                 | sdb:revision($retained.age) | string($v.age)                                           | 1        | false
+      jn:doc('db','ages', 1)                    | $retained[0].age | string-join(for $r in $v[] return string($r.age), ' ')     | 1 2      | false
+      jn:doc('db','ages', 1)                    | $retained[0].age | string-join(for $r in $v[] return string($r.age), ' ')     | 1        | true
+      bit:fields(jn:doc('db','people', 1).users[1]) | $retained[0] | string-join(for $r in $v[] return string($r), ' ')         | age name | false
+      bit:values(jn:doc('db','people', 1).users[1]) | $retained[0] | string-join(for $r in $v[] return string($r), ' ')         | 2 b      | false
+      """)
+  public void retainedStructuralItemsNavigateTheirOwnHistoryAfterSiblingAccess(final String selection,
+      final String siblingAccess, final String read, final String expected, final boolean slice) throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      final Sequence loaded = new Query(chain, selection).execute(ctx);
+      final JsonDBItem retained = (JsonDBItem) (slice
+          ? ((Array) loaded).range(new Int32(0), new Int32(1))
+          : loaded);
+      final long nodeKey = retained.getNodeKey();
+      ctx.bind(new QNm("retained"), retained);
+      for (final String navigation : List.of("jn:future($retained)", "jn:future($retained, true())",
+          "jn:all-times($retained)", "jn:past($retained, true())")) {
+        run(ctx, chain, "declare variable $retained external; " + siblingAccess);
+        assertNotEquals(nodeKey, retained.getTrx().getNodeKey(), "the sibling access displaces the shared reader");
+        final String result = run(ctx, chain, "declare variable $retained external; string-join(for $v in "
+            + navigation + " return " + read + ", ';')");
+        final String answer = navigation.equals("jn:future($retained)") || navigation.equals("jn:past($retained, true())")
+            ? expected : expected + ";" + expected;
+        assertEquals(answer, result, navigation);
       }
     }
   }

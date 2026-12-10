@@ -210,7 +210,9 @@ final class TemporalNavigation {
    * value item's {@code getTrx()} moves the shared cursor back to the item's node.
    */
   private static JsonNodeReadOnlyTrx positionedTrx(final JsonDBItem item) {
-    return item.getTrx();
+    final JsonNodeReadOnlyTrx rtx = item.getTrx();
+    rtx.moveTo(item.getNodeKey());
+    return rtx;
   }
 
   private static boolean isFieldName(final JsonDBItem item) {

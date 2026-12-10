@@ -28,6 +28,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.time.Instant
 
 /**
  * REST-401 to REST-404 (spec/REST-api.md): revision-pinned paging of query results over the real
@@ -576,6 +577,67 @@ class QueryRevisionPagingTest {
             }
             assertEquals(410, response.statusCode(), response.bodyAsString())
             assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "json, false, false", "json, true, false", "xml, false, false", "xml, true, false",
+        "json, false, true", "json, true, true", "xml, false, true", "xml, true, true"
+    )
+    fun anImplicitEmptyRevisionDoesNotBindAContextDocument(format: String, root: Boolean, bodyWindow: Boolean) = runBlocking {
+        serve { client, port ->
+            val xml = format == "xml"
+            if (xml) createXmlItems(client, port) else createItems(client, port)
+            val first = if (xml) xmlQuery(client, port, page("xn:doc('xdb','xres')//i", 0, 0))
+                else query(client, port, page(items, 0, 0))
+            assertEquals(200, first.statusCode(), first.bodyAsString())
+            val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            assertNotNull(token)
+            val path = if (xml) "/xdb/later" else "/db/later"
+            if (xml) {
+                val created = client.put(port, "localhost", path).putHeader("content-type", "application/xml")
+                    .sendBuffer(Buffer.buffer("<late>100</late>")).coAwait()
+                assertTrue(created.statusCode() in 200..201, created.bodyAsString())
+            } else {
+                createResource(client, port, path, """{"value":100}""")
+            }
+            suspend fun request(expression: String, selection: String? = null, node: String? = if (root) "0" else null): HttpResponse<Buffer> {
+                val request = if (bodyWindow) client.post(port, "localhost", path).putHeader("content-type", "text/plain")
+                    else client.get(port, "localhost", path)
+                if (xml) request.putHeader("accept", "application/xml")
+                if (node != null) request.addQueryParam("nodeId", node)
+                when (selection) {
+                    "revision" -> request.addQueryParam("revision", "1")
+                    "timestamp" -> request.addQueryParam("revision-timestamp", Instant.now().toString())
+                    "zero" -> request.addQueryParam("revision", "0")
+                }
+                return if (bodyWindow) {
+                    request.sendBuffer(Buffer.buffer(page(expression, 0, 9).put(QuerySnapshot.PARAMETER, token).encode())).coAwait()
+                } else {
+                    request.addQueryParam("query", expression).addQueryParam("startResultSeqIndex", "0")
+                        .addQueryParam("endResultSeqIndex", "9").addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+                }
+            }
+            val countContext = if (xml) "<i>{count(\$\$)}</i>" else "count(\$\$)"
+            val absent = request(countContext)
+            assertEquals(400, absent.statusCode(), absent.bodyAsString())
+            assertTrue(absent.bodyAsJsonObject()!!.getString("message").contains("XPDY0002"), absent.bodyAsString())
+            assertNull(absent.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+
+            val independent = if (xml) "<i>{count(xn:doc('xdb','later'))}</i>" else "count(jn:doc('db','later'))"
+            val empty = request(independent)
+            assertEquals(listOf(0), if (xml) xmlItemsOf(empty) else itemsOf(empty))
+            assertNotNull(empty.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+            assertNull(empty.getHeader("ETag"))
+            assertEquals(404, request(independent, node = "999999").statusCode())
+            for (selection in listOf("revision", "timestamp")) {
+                val explicit = request(countContext, selection)
+                assertEquals(listOf(1), if (xml) xmlItemsOf(explicit) else itemsOf(explicit), selection)
+            }
+            val zero = request(countContext, "zero")
+            assertEquals(400, zero.statusCode(), zero.bodyAsString())
+            assertTrue(zero.bodyAsJsonObject()!!.getString("message").contains("out of range"), zero.bodyAsString())
         }
     }
 

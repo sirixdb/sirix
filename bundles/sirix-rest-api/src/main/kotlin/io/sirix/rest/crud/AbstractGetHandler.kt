@@ -209,7 +209,10 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                         openingPinned(snapshot) { manager.beginNodeReadOnlyTrx(contextRevision[0]) } as R
 
                     rtx.use {
-                        val nodeHash = bindQueryContext(rtx, nodeId, manager, dbCollection, queryCtx, jsonDBStore)
+                        val nodeHash = bindQueryContext(
+                            rtx, nodeId, manager, dbCollection, queryCtx, jsonDBStore,
+                            snapshot != null && contextRevisionImplicit && contextRevision[0] == 0
+                        )
 
                         body = openingPinned(snapshot) {
                             executeQueryAndSerialize(
@@ -284,13 +287,16 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
 
     private fun bindQueryContext(
         rtx: R, nodeId: Long?, manager: T, dbCollection: W,
-        queryCtx: SirixQueryContext, jsonDBStore: JsonSessionDBStore
+        queryCtx: SirixQueryContext, jsonDBStore: JsonSessionDBStore, contextAbsent: Boolean
     ): Long? {
         if (nodeId == null) {
             rtx.moveToFirstChild()
         } else {
             // Refuse an unknown key before context binding or query evaluation.
             rtx.moveToOrNotFound(nodeId)
+        }
+        if (contextAbsent) {
+            return null
         }
         val nodeHash = if (nodeId != null && manager.resourceConfig.hashType != HashType.NONE) {
             (rtx as NodeReadOnlyTrx).hash

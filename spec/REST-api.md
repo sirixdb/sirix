@@ -1149,7 +1149,11 @@ A resource whose implicit revision resolves to the internal empty revision 0, be
 it lies at or before the snapshot instant, held no document then: it contributes no document to the
 collection's document sequence, in the JSON and in the XML collection alike, a `jn:doc`/`xn:doc` of
 it answers the empty sequence, and a function that reads the resource's document fails as for a
-resource that is not there, all three by QRY-801's rule.
+resource that is not there, all three by QRY-801's rule. For a resource-scoped query, that implicit
+revision supplies no context item, including with `nodeId=0`: `count($$)` raises the normal
+undefined-context query error (HTTP 400, XPDY0002) instead of counting a bootstrap document.
+A context-independent query still executes, and invalid explicit node keys are still refused.
+Explicit `revision` and `revision-timestamp` selections retain their existing behavior.
 
 A token that is not one this server issued (not decodable, unknown version, a malformed field)
 MUST be refused with 400 before the query is evaluated. When the token records a resource whose

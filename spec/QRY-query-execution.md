@@ -559,7 +559,10 @@ the bound. Resolving the most recent revision reads exactly what the unbounded p
 run MUST NOT open or prefetch revisions beyond the resolved bound, including when its starting item
 is already at or beyond that bound. Every reader opened by the run MUST either be yielded to its
 consumer or closed by the run before it ends or is closed. Structural array views MUST retain their
-bounds and key/value representation in every yielded revision.
+bounds and key/value representation in every yielded revision. A temporal navigation MUST use
+its item's stored node identity, even when an access to another item has displaced their shared
+reader. This applies to objects, arrays, positional slices and object key/value views, in both
+range directions and with or without the starting revision.
 
 A resolved revision 0 means the resource held no document then: 0 is the internal empty revision a
 resource is created with, and the floor at an instant before the resource's first commit. The
@@ -568,7 +571,11 @@ single document of a single-resource collection, in the JSON and in the XML coll
 `jn:doc` / `xn:doc` of it MUST answer the empty sequence, and a function that reads the resource's
 document - `jn:diff`, `xml:diff`, `jn:valid-at`, `jn:open-bitemporal` - MUST fail with a query
 error naming the resource, as for a resource that is not there, and never dereference the absent
-document. A selection that names revision 0 MUST still be served: it is explicit.
+document. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
+have no context item, even when `nodeId=0` names the internal bootstrap root. Context-independent
+queries still execute; a query requiring an absent context item raises the ordinary undefined-context
+query error rather than reading that root. Explicit node-key validation still applies. A selection
+that names revision 0 MUST still be served: it is explicit.
 
 `jn:first`, `jn:previous` and `jn:past` need no resolver: they never reach a revision later than the
 item's own.
