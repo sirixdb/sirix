@@ -500,6 +500,42 @@ class QueryRevisionPagingTest {
         }
     }
 
+    /**
+     * REST-404 covers a query that mutates through a function call as well: the compiler does not
+     * classify `jn:store` or `sdb:commit` as updating, so the request's marker at the
+     * mutation-authorization boundary refuses them, on both query routes.
+     */
+    @ParameterizedTest
+    @CsvSource(
+        quoteCharacter = '"',
+        delimiter = '|',
+        value = [
+            "global | jn:store('db','other','{\"a\":1}')",
+            "global | sdb:commit(jn:doc('db','res'))",
+            "resource | sdb:commit(jn:doc('db','res'))"
+        ]
+    )
+    fun aMutatingFunctionCallUnderASnapshotChangesNothing(route: String, mutating: String) = runBlocking {
+        serve { client, port ->
+            createItems(client, port)
+            val token = query(client, port, page(items, 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            val headBefore = headRevision(client, port)
+            val response = if (route == "global") {
+                query(client, port, JsonObject().put("query", mutating).put(QuerySnapshot.PARAMETER, token))
+            } else {
+                client.get(port, "localhost", "/db/res").addQueryParam("query", mutating)
+                    .addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+            }
+            assertEquals(400, response.statusCode(), response.bodyAsString())
+            val message = response.bodyAsJsonObject().getString("message")
+            assertTrue(message.contains(QuerySnapshot.PARAMETER), message)
+            assertEquals(headBefore, headRevision(client, port), "a refused mutating call commits nothing")
+            Databases.openJsonDatabase(directory.resolve("sirix-data/db")).use { database ->
+                assertEquals(listOf("res"), database.listResources().map { it.fileName.toString() })
+            }
+        }
+    }
+
     // Helpers -----------------------------------------------------------------------------------
 
     private suspend fun serve(block: suspend (WebClient, Int) -> Unit) = OfflineRestServer.withHttp(directory, block)

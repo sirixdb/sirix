@@ -1580,7 +1580,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [122]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "c7513c4444a19bf3690c3157f752f264056e6a70"
+checked_at = "7d116ec16aae368b24405ed7d685202a976d8d8d"
 justification = """Boundary exception of CONV-201. The revision list is read through a
 storage reader opened at the resolved revision, so its last entry is never above it: the
 mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
@@ -1603,7 +1603,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseRe
 indexes = [6]
 description = "replaced boolean return with false for io/sirix/rest/crud/json/SnapshotPinnedJsonDBCollection::booleanValue"
 kind = "equivalent"
-checked_at = "33014dc8173a9c7a60f1074dd12a6e67c4f4e076"
+checked_at = "b43b6f076549ee79bdd928f526f302385fa5aaf2"
 justification = """booleanValue returns the effective boolean value of the pinned documents'
 ItemSequence. A JSON resource's document always begins with an array or object: the engine
 refuses any other top-level value (JsonNodeTrxImpl.insertSubtree throws "JSON to insert must
