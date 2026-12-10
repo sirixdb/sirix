@@ -17,7 +17,9 @@ The schema covers:
 * Database/resource CRUD (`PUT`/`GET`/`DELETE`/`HEAD` on `/{database}` and
   `/{database}/{resource}`, multipart bulk upload on `POST /{database}`),
   including `hashType`, `descendantCounts`, `useDeweyIDs`, `commitMessage`,
-  `commitTimestamp`.
+  `commitTimestamp`, and the repeatable `nameIndex` of JSON resource creation
+  ([REST-221](../spec/REST-api.md#rest-221--name-indexes-built-by-the-creating-commit),
+  rejected with 400 on `POST /{database}` and on an XML body).
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
   `startResultSeqIndex` / `endResultSeqIndex` pagination, read from the query
   string on every query route and from the JSON body on the `POST` ones;

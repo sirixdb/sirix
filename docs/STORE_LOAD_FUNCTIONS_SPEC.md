@@ -257,6 +257,35 @@ Nothing is created and no default is substituted. With an options object
 the call has four arguments: a fifth argument MUST be refused the same way, because the timestamp
 belongs in the object.
 
+### JSON name-index option
+
+The options object of `jn:store`, `jn:load`, `jn:replace-resource` and `jn:replace-resource-from`
+MUST accept the member `nameIndexes`, an array of field-name strings. It is the query counterpart
+of the `nameIndex` creation parameter of
+[REST-221](../spec/REST-api.md#rest-221--name-indexes-built-by-the-creating-commit). For each
+field, in array order, every resource the call creates MUST get one name index restricted to that
+field: the definition `jn:create-name-index($doc, $field)` creates, numbered as that function
+numbers it. The indexes MUST be built in the transaction that writes the resource's content,
+before its final commit and together with the valid-time indexes that transaction creates, so the
+commit that stores the content stores the name indexes: no call leaves a revision that holds a
+requested name index without its data, and a replacement's single staged commit (see
+[Replace](#replace-replace-resource-and-replace-resource-from)) holds both. This holds for a new
+and for an existing database, for one input and for several, including several inputs shredded
+into a new database in parallel, where each resource's name indexes are built before that
+resource's own final commit; there a configured valid-time index keeps the follow-up revision per
+resource it had before this option existed. Import checkpoints, where the store
+configures them, are revisions with data only; the indexes are in the revision of the final commit.
+A resource created without content receives the definitions in the revision that creates it, so
+later updates maintain them. Without index options, such a call commits no revision when it
+creates the database; into an existing database it commits an empty revision 1, pre-existing
+behaviour this requirement leaves unchanged. An empty array creates no index. Building the
+indexes invalidates cached query plans, as `jn:create-name-index` does, so a query compiled
+earlier in the process considers them.
+
+A `nameIndexes` that is not an array, a member that is not a string or is an empty string, and a
+field named twice (names compare exactly) MUST be refused with a query error naming `nameIndexes`,
+before any database, resource or source is touched, like every other refused option (CONF-111).
+
 ## Error cases
 
 | Condition | Outcome |
@@ -271,6 +300,7 @@ belongs in the object.
 | missing CREATE for `store`/`load`; missing CREATE, MODIFY or DELETE for a replace; missing DELETE for a drop | refused before any effect |
 | retired `$create-new` call | refusal as specified in [Removed `$create-new` and migration](#removed-create-new-and-migration) |
 | `load`/`replace-resource-from` source unavailable | refused before target preparation; existing content and revisions unchanged |
+| `nameIndexes` not an array, a member not a non-empty string, or a field named twice | refused naming `nameIndexes`, nothing written |
 
 ## Verification
 
@@ -304,7 +334,11 @@ MUST include at least:
   [XML creation options](#xml-creation-options), asserting that nothing was created
   (`XmlStoreOptionsTest`);
 - the XML and JSON forms of every case above, since the two function families share the
-  contract.
+  contract;
+- for the JSON `nameIndexes` option, each function and input kind, a new and an existing database,
+  asserting the revision count, that the indexes exist in the revision holding the content and
+  answer a lookup, and each refusal of [JSON name-index option](#json-name-index-option) with
+  nothing created (`StoreNameIndexOptionTest`), which has no XML form.
 
 ## Rationale (informative)
 

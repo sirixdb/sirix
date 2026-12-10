@@ -30,6 +30,9 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     companion object {
         protected const val MAX_NODES_TO_SERIALIZE = 5000
 
+        /** The repeatable creation parameter naming one field per requested name index (REST-221). */
+        const val NAME_INDEX_PARAMETER = "nameIndex"
+
         /**
          * The `hashType` creation parameter (REST-216, CONF-111): NONE when omitted, otherwise NONE or
          * ROLLING in any letter case. Every other value is a client error naming the parameter, the
@@ -67,6 +70,23 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                 )
             }
             return descendantCounts
+        }
+
+        /**
+         * Refuses the `nameIndex` creation parameter of `POST /{database}` (REST-221): that route
+         * creates resources from its uploads but builds no name index, so a request that carries
+         * the parameter is answered with a client error naming it, never served without the indexes
+         * it asked for. Called by the route before its body handler stages an upload file, so a
+         * refused request leaves no database, resource or upload behind (REST-210).
+         *
+         * @throws IllegalArgumentException naming `nameIndex` and the route when the request carries
+         *         the parameter
+         */
+        internal fun requireNoNameIndexes(ctx: RoutingContext) {
+            require(ctx.queryParam(NAME_INDEX_PARAMETER).isEmpty()) {
+                "$NAME_INDEX_PARAMETER is not supported for POST /{database}: name indexes at " +
+                        "creation are built only by PUT /{database}/{resource}"
+            }
         }
 
         /**
@@ -144,10 +164,12 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         if (resource != null) {
-            // REST-216, REST-214: an unsupported hash kind or descendantCounts value is refused
-            // before the database, the resource or the request body is touched; insertResource
-            // reads the validated values again.
+            // REST-216, REST-214, REST-221: an unsupported hash kind, descendantCounts value or
+            // name-index field is refused before the database, the resource or the request body is
+            // touched; insertResource reads the validated values again. The hash kind is validated
+            // inside requestedDescendantCounts, which the two settings constrain each other through.
             requestedDescendantCounts(ctx)
+            requireSupportedNameIndexes(ctx)
         }
 
         if (resource == null) {
@@ -177,7 +199,9 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
      * before accessing the database filesystem (REST-202). The operation declares `hashType`
      * (REST-216), `descendantCounts` (REST-214) and `useDeweyIDs`; all three are read before the
-     * database is created. A request refused for an unsupported value creates nothing, and all
+     * database is created. This route builds no name index, so the route refuses a `nameIndex`
+     * parameter with [requireNoNameIndexes] before the body handler stages anything, rather than
+     * ignoring it (REST-221). A request refused for an unsupported value creates nothing, and all
      * three apply to every resource of the request. Files are imported in order under the
      * create-or-replace policy of [createAndWriteResource], which removes a file's own half-built
      * resource when its import fails. The route is therefore ordered rather than atomic across
@@ -276,6 +300,20 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             }
             dbConfig
         }.coAwait()
+    }
+
+    /**
+     * Refuses a `nameIndex` creation parameter of `PUT /{database}/{resource}` (REST-221) that this
+     * handler cannot serve. This handler's resources take no name index at creation: a request that
+     * carries the parameter is refused, never served without the index it asked for. A handler whose
+     * resources take name indexes overrides this with its own validation.
+     *
+     * @throws IllegalArgumentException naming `nameIndex` when the request carries it
+     */
+    protected open fun requireSupportedNameIndexes(ctx: RoutingContext) {
+        require(ctx.queryParam(NAME_INDEX_PARAMETER).isEmpty()) {
+            "$NAME_INDEX_PARAMETER is not supported for XML resources: name indexes at creation are JSON only"
+        }
     }
 
     abstract suspend fun insertResource(dbFile: Path?, resPathName: String, ctx: RoutingContext)

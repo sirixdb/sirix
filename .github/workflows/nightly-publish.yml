@@ -2,19 +2,17 @@
 #
 # GitHub starts the nightly 5 to 20 hours late, so on a weekday its run often ends inside the reserved
 # window (Monday to Friday, 04:00-17:30 Europe/Berlin) and defers its publication. This workflow runs
-# four times a day, measures nothing, merges the nights that earlier nightly runs left in their
-# artifacts into the ledger of the `nightly-data` branch, and publishes the ledger and the dashboard as
-# the nightly would. When nothing is pending it does nothing; when the window still refuses it says so
-# as a warning, and the next run tries again. Its runs are six hours apart, so whatever delay GitHub
-# adds to all of them, one falls outside the thirteen and a half reserved hours of a weekday
-# (test_nightly_window.py checks this for every day of three years). It runs only in the canonical
-# repository and only from the default branch.
+# hourly, measures nothing, merges the nights that earlier nightly runs left in their artifacts into
+# the ledger of the `nightly-data` branch, and publishes the ledger and dashboard when stale.
+# Scheduled starts can be delayed independently or even dropped. More attempts reduce the gap;
+# a window refusal warns and exits before the publication work. A manual dispatch also regenerates
+# an already-current dashboard to retry deployment. Only the canonical default branch publishes.
 name: Nightly benchmarks, deferred publication
 
 on:
   schedule:
-    # Every six hours; 16:47 UTC is after the window closes in winter (17:47 Berlin) and summer (18:47).
-    - cron: '47 4,10,16,22 * * *'
+    # Hourly, away from the top of the hour. The guard decides which actual starts are open.
+    - cron: '47 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -34,7 +32,7 @@ env:
 jobs:
   publish:
     name: Publish the nights the window deferred
-    if: github.repository == 'sirixdb/sirix'
+    if: github.repository == 'sirixdb/sirix' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -47,35 +45,59 @@ jobs:
           # Tags: the dashboard marks releases.
           fetch-depth: 0
           persist-credentials: false
-      - name: Set up Python 3.12
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12'
-      - name: Install Apache Otava
+      - name: Check the publication window
+        id: window
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --no-deps -r "$NIGHTLY_DIR/requirements.txt"
+          if python3 "$NIGHTLY_DIR/nightly_window.py" check --margin-minutes 20 --canonical "$CANONICAL_REPOSITORY" --annotate; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            [ "$status" = 3 ] || exit "$status"
+            echo "open=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Pull the ledger
+        if: steps.window.outputs.open == 'true'
         run: |
           python3 "$NIGHTLY_DIR/nightly_publish.py" pull-data \
             --remote "https://github.com/$GITHUB_REPOSITORY.git" --dest "$RUNNER_TEMP/data/ledger.jsonl"
         env:
           NIGHTLY_PUSH_TOKEN: ${{ github.token }}
       - name: Merge the nights earlier runs could not publish
-        id: gather
+        if: steps.window.outputs.open == 'true'
         shell: bash
         run: |
           # Every nightly run carries the nights it merged on in its own artifact, so the latest few hold them.
           bash "$NIGHTLY_DIR/download-pending.sh" "$RUNNER_TEMP/pending" 5
           python3 "$NIGHTLY_DIR/nightly_publish.py" gather-pending \
             --ledger "$RUNNER_TEMP/data/ledger.jsonl" --pending "$RUNNER_TEMP/pending" | tee "$RUNNER_TEMP/gather.txt"
-          merged="$(sed -n 's/^merged \([0-9][0-9]*\) pending night.*/\1/p' "$RUNNER_TEMP/gather.txt")"
-          echo "merged=${merged:-0}" >> "$GITHUB_OUTPUT"
           grep '^merged' "$RUNNER_TEMP/gather.txt" >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Check whether the dashboard needs publication
+        id: decision
+        if: steps.window.outputs.open == 'true'
+        run: |
+          force=()
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            force=(--force)
+          fi
+          needed="$(python3 "$NIGHTLY_DIR/nightly_publish.py" publication-needed \
+            --remote "https://github.com/$GITHUB_REPOSITORY.git" --ledger "$RUNNER_TEMP/data/ledger.jsonl" "${force[@]}")"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+        env:
+          NIGHTLY_PUSH_TOKEN: ${{ github.token }}
+      - name: Set up Python 3.12
+        if: steps.decision.outputs.needed == 'true'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install Apache Otava
+        if: steps.decision.outputs.needed == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --no-deps -r "$NIGHTLY_DIR/requirements.txt"
       - name: Analyse
-        if: steps.gather.outputs.merged != '0'
+        if: steps.decision.outputs.needed == 'true'
         run: |
           git for-each-ref --format='%(refname:short) %(creatordate:short)' refs/tags > "$RUNNER_TEMP/tags.txt"
           "$RUNNER_TEMP/venv/bin/python" "$NIGHTLY_DIR/nightly_analysis.py" \
@@ -85,9 +107,13 @@ jobs:
             --analysis "$RUNNER_TEMP/analysis.json" --out "$RUNNER_TEMP/site" --repository "$GITHUB_REPOSITORY"
       - name: Publish the ledger and the dashboard
         id: publish
-        if: steps.gather.outputs.merged != '0'
+        if: steps.decision.outputs.needed == 'true'
         run: |
-          if ! python3 "$NIGHTLY_DIR/nightly_window.py" check --margin-minutes 20 --canonical "$CANONICAL_REPOSITORY" --annotate; then
+          if python3 "$NIGHTLY_DIR/nightly_window.py" check --margin-minutes 20 --canonical "$CANONICAL_REPOSITORY" --annotate; then
+            :
+          else
+            status=$?
+            [ "$status" = 3 ] || exit "$status"
             echo "published=false" >> "$GITHUB_OUTPUT"
             echo "Publication deferred again: the nights stay in the nightly artifacts for the next try." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -97,15 +123,38 @@ jobs:
             --night "deferred nights" --canonical "$CANONICAL_REPOSITORY"
           python3 "$NIGHTLY_DIR/nightly_publish.py" push-pages \
             --remote "https://github.com/$GITHUB_REPOSITORY.git" --site "$RUNNER_TEMP/site" \
-            --canonical "$CANONICAL_REPOSITORY"
+            --ledger "$RUNNER_TEMP/data/ledger.jsonl" --canonical "$CANONICAL_REPOSITORY"
           echo "published=true" >> "$GITHUB_OUTPUT"
         env:
           NIGHTLY_PUSH_TOKEN: ${{ github.token }}
-      - name: Deploy the dashboard to sirix.io
+      - name: Check site deployment credentials
         if: steps.publish.outputs.published == 'true'
+        id: site-credentials
+        run: |
+          if [ "$HAS_APP_ID" = true ] && [ "$HAS_APP_PRIVATE_KEY" = true ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Site not dispatched::Configure SIRIX_BOT_APP_ID and SIRIX_BOT_PRIVATE_KEY for the sirix-bot App; the site's own schedule will copy the dashboard later."
+          fi
+        env:
+          HAS_APP_ID: ${{ secrets.SIRIX_BOT_APP_ID != '' }}
+          HAS_APP_PRIVATE_KEY: ${{ secrets.SIRIX_BOT_PRIVATE_KEY != '' }}
+      - name: Mint site deployment token
+        id: site-token
+        if: steps.publish.outputs.published == 'true' && steps.site-credentials.outputs.available == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.SIRIX_BOT_APP_ID }}
+          private-key: ${{ secrets.SIRIX_BOT_PRIVATE_KEY }}
+          owner: sirixdb
+          repositories: sirixdb.github.io
+          permission-actions: write
+      - name: Deploy the dashboard to sirix.io
+        if: steps.publish.outputs.published == 'true' && steps.site-credentials.outputs.available == 'true'
         shell: bash
         run: |
           python3 "$NIGHTLY_DIR/nightly_publish.py" dispatch-site --repository "$SITE_REPOSITORY" \
             --workflow "$SITE_WORKFLOW" --ref "$SITE_REF" --canonical "$CANONICAL_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
         env:
-          SIRIXDB_IO_DISPATCH_TOKEN: ${{ secrets.SIRIXDB_IO_DISPATCH_TOKEN }}
+          SIRIX_BOT_SITE_TOKEN: ${{ steps.site-token.outputs.token }}
