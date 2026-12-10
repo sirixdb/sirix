@@ -450,8 +450,10 @@ public final class BufferManagerImpl implements BufferManager {
   }
 
   /**
-   * Byte relief (MEM-202): evict unguarded entries until the freed bytes cover {@code shortfall}
-   * rounded up to whole batches. No frame cache has priority: each gives in proportion to the frame
+   * Byte relief (MEM-202): evict unguarded entries until the frames they report cover
+   * {@code shortfall} rounded up to whole batches. What an entry reports can overstate what its
+   * eviction released, by the frames of a region table another cached page still retains, which
+   * MEM-202's Gap/note records. No frame cache has priority: each gives in proportion to the frame
    * bytes it holds, and its own clock decides which entries.
    *
    * <p>

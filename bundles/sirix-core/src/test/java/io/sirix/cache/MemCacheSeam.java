@@ -41,8 +41,8 @@ import java.util.Map;
  * <tr>
  * <td>{@code PressureListener.onPressure(ShortfallKind kind, long amount, int requestingClass)};
  * {@code ShortfallKind.BYTES} or {@code SLOTS}, as bound by {@link MemPoolSeam}</td>
- * <td>the pressure listener the buffer manager registers evicts by priority up to that
- * shortfall</td>
+ * <td>the pressure listener the buffer manager registers takes that shortfall from every frame
+ * cache in proportion to the frame bytes it holds</td>
  * <td>MEM-202</td>
  * </tr>
  * </table>

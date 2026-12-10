@@ -68,6 +68,12 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Record in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  region table two cached pages retain counts its allocator frames in both caches, so relief can
+  report up to that many bytes more than it freed while the table is shared; the allocator asks
+  again while the pool has no room, which makes the effect a later relief and never a wrong result.
+  Single ownership of a shared table's frames is an open point.
+
 - Define in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) the
   frame bytes of a cache as the allocator frames its entries hold, and state the two parts that do
   not count: the Java heap an entry retains (a HOT leaf's estimate; a record page's unexpanded

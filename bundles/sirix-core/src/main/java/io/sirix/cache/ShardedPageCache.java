@@ -617,7 +617,8 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * The allocator frames the cached pages hold (MEM-202): the weight without the bytes of its entries
    * that are no frame. It is what this cache's share of a byte shortfall is computed from. The two
    * counters are read one after the other, so the value is exact only while the cache is not
-   * changing.
+   * changing, and a region table two cached pages retain counts its frames in both their caches
+   * (MEM-202's Gap/note).
    */
   public long getCurrentFrameBytes() {
     return Math.max(0L, currentWeightBytes.get() - insertedWeights.nonFrameBytes());
@@ -1438,7 +1439,8 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    *
    * @param bytes the bytes to free; the memory freed exceeds it by less than one page
    * @return the allocator frames the evicted pages held; less than {@code bytes} only when the
-   *         unguarded pages do not hold that much
+   *         unguarded pages do not hold that much. Frames of a region table another cached page still
+   *         retains are counted although this eviction released none of them (MEM-202's Gap/note)
    */
   public long evictBytesUnderPressure(final long bytes) {
     if (bytes <= 0 || map.isEmpty()) {
