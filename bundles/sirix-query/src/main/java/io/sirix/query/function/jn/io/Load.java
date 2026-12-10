@@ -2,6 +2,7 @@ package io.sirix.query.function.jn.io;
 
 import com.google.gson.stream.JsonReader;
 import io.brackit.query.QueryContext;
+import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.QNm;
@@ -16,10 +17,10 @@ import io.brackit.query.jdm.json.Object;
 import io.brackit.query.jdm.type.AnyJsonItemType;
 import io.brackit.query.jdm.type.AtomicType;
 import io.brackit.query.jdm.type.Cardinality;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.SequenceType;
 import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.module.StaticContext;
-import io.brackit.query.sequence.FunctionConversionSequence;
 import io.brackit.query.util.annotation.FunctionAnnotation;
 import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.MutationGate;
@@ -28,6 +29,9 @@ import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.function.ImportInput;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.FunUtil;
+import io.sirix.query.function.RetiredStoreFlag;
+import io.sirix.query.function.jn.JNFun;
+import io.sirix.query.function.FreeResourceName;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBStore;
 
@@ -38,20 +42,30 @@ import java.util.List;
 
 /**
  * <p>
- * Function for loading a document in a collection/database. The Supported signature is:
+ * Function for loading a document in a collection/database. Signatures are specified in
+ * {@code docs/STORE_LOAD_FUNCTIONS_SPEC.md#function-inventory}.
  * </p>
  *
- * <pre>
- * <code>jn:load($coll as xs:string, $res as xs:string, $fragment as xs:string, $create-new as xs:boolean?) as json-item()?</code>
- * </pre>
+ * <p>
+ * The function adds a resource: a name that is already taken is refused with {@code SIRIXDBF0006}
+ * and nothing is written. Replacing one is {@code jn:replace-resource-from}; the removed
+ * {@code $create-new} argument is refused with a migration message
+ * (docs/STORE_LOAD_FUNCTIONS_SPEC.md). The fourth parameter is declared {@code item()?} rather than
+ * {@code object()?} for exactly that reason: the function must see a boolean there to answer with
+ * that message instead of a bare type error.
+ * </p>
  *
  * @author Johannes Lichtenberger
  *
  */
 @FunctionAnnotation(
-    description = "Store the given fragments in a collection. "
-        + "If explicitly required or if the collection does not exist, " + "a new collection will be created. ",
-    parameters = {"$coll", "$res", "$fragments", "$create-new"})
+    description = "Load the given resources into a collection. "
+        + "A missing collection is created. In an existing collection a new resource name is added "
+        + "and every other resource is kept; an existing name is refused with SIRIXDBF0006 " + "without writes. "
+        + "Several resources are added under new automatic names. No call drops a collection or "
+        + "replaces a resource: use jn:replace-resource-from to replace one, jn:drop-resource to "
+        + "remove one, and jn:import to write into an existing resource.",
+    parameters = {"$coll", "$res", "$sources", "$options"})
 public final class Load extends AbstractFunction {
 
   /** Load function name. */
@@ -59,31 +73,36 @@ public final class Load extends AbstractFunction {
 
   private final DateTimeToInstant dateTimeToInstant = new DateTimeToInstant();
 
-  /**
-   * Constructor.
-   *
-   * @param createIfNotExists determines if a new collection has to be created or not
-   */
-  public Load(final boolean createIfNotExists) {
-    this(LOAD, createIfNotExists);
+  /** Constructor for the three-argument form. */
+  public Load() {
+    this(LOAD);
   }
 
   /**
-   * Constructor.
+   * Constructor for the three-argument form.
    *
    * @param name the function name
-   * @param createIfNotExists determines if a new collection has to be created or not
    */
-  public Load(final QNm name, final boolean createIfNotExists) {
-    super(name, createIfNotExists
-        ? new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.OneOrMany))
-        : new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
-            new SequenceType(AtomicType.STR, Cardinality.OneOrMany),
-            new SequenceType(AtomicType.BOOL, Cardinality.One)),
-        true);
+  public Load(final QNm name) {
+    super(name, baseSignature(), true);
+  }
+
+  /** The three-argument signature: collection, resource and the sources to load. */
+  public static Signature baseSignature() {
+    return new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.OneOrMany));
+  }
+
+  /** The four-argument signature: the fourth argument is the options object, never a flag. */
+  public static Signature optionsSignature() {
+    return new Signature(new SequenceType(AnyJsonItemType.ANY_JSON_ITEM, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+        new SequenceType(AtomicType.STR, Cardinality.OneOrMany),
+        // item()? rather than object()?: the removed $create-new argument sat in this position, so
+        // the function must see a boolean here and answer with the migration message instead of
+        // letting the signature's type conversion refuse it with a bare type error.
+        new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne));
   }
 
   /**
@@ -102,7 +121,6 @@ public final class Load extends AbstractFunction {
       final String collectionName = FunUtil.getString(args, 0, "collectionName", "collection", null, true);
       final String resourceName = FunUtil.getString(args, 1, "resourceName", "resource", null, false);
       final Sequence resources = args[2];
-      final boolean createIfNotExists = args.length < 4 || args[3].booleanValue();
       final JsonDBStore store = (JsonDBStore) ctx.getJsonItemStore();
       final Object options;
 
@@ -110,8 +128,14 @@ public final class Load extends AbstractFunction {
         throw new QueryException(new QNm("No sequence of resources specified!"));
       }
 
-      if (args.length >= 5) {
-        options = (Object) args[4];
+      if (args.length >= 4 && args[3] != null) {
+        // The fourth argument used to be $create-new (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+        RetiredStoreFlag.refuseBooleanOption(args[3], "jn:load");
+        if (!(args[3] instanceof Object object)) {
+          throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
+              "The fourth argument of jn:load is the options object", args[3]);
+        }
+        options = object;
       } else {
         options = new ArrayObject(new QNm[0], new Sequence[0]);
       }
@@ -125,34 +149,43 @@ public final class Load extends AbstractFunction {
       if (store instanceof ContentOnlyStore) {
         final Sequence[] contentArgs = args.clone();
         contentArgs[2] = ImportInput.strings(resources, false);
-        new Store(false).execute(sctx, ctx, contentArgs);
+        new Store(Store.STORE).execute(sctx, ctx, contentArgs);
         return store.lookup(collectionName);
       }
 
-      // Only the create path can replace the whole database, so only it takes the exclusive
-      // database hold. Appending into an existing collection takes nothing here: each target's
-      // check and write are ordered on that resource's own hold, inside the collection, so two
-      // callers writing different resources of one database never wait on each other.
+      final Sequence inputs = ImportInput.snapshotStrings(resources);
+
+      // An existing database is never replaced (#1384); see jn:store.
       final Path databaseDirectory = store.databaseDirectory(collectionName);
-      final boolean mayReplaceDatabase = createIfNotExists || store.lookup(collectionName) == null;
-      try (var gate = databaseDirectory == null || !mayReplaceDatabase
-          ? null
-          : MutationGate.acquireDatabase(databaseDirectory)) {
-        if (createIfNotExists) {
-          collection = create(store, collectionName, resourceName, resources, options);
-        } else {
+      collection = store.lookup(collectionName);
+      if (collection == null) {
+        try (var gate = databaseDirectory == null
+            ? null
+            : MutationGate.acquireDatabase(databaseDirectory)) {
           collection = store.lookup(collectionName);
           if (collection == null) {
-            collection = create(store, collectionName, resourceName, resources, options);
-          } else {
-            add(collection, resourceName, resources, options);
+            return create(store, collectionName, resourceName, inputs, options);
           }
         }
-
+      }
+      if (inputs instanceof Atomic input) {
+        try (final JsonReader reader =
+            new JsonReader(new InputStreamReader(URIHandler.getInputStream(input.stringValue())))) {
+          final var database = collection.getDatabase();
+          try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resourceName)) {
+            FreeResourceName.require(JNFun.ERR_RESOURCE_EXISTS, collectionName, database, resourceName);
+            collection.importResource(resourceName, reader, options);
+          }
+        }
+      } else {
+        add(collection, inputs, options);
       }
 
       return collection;
     } catch (final Exception e) {
+      if (e instanceof QueryException refusal && JNFun.ERR_RESOURCE_EXISTS.equals(refusal.getCode())) {
+        throw refusal;
+      }
       // (Throwable, QNm) is the cause-attaching overload. The (QNm, Object) one this used to bind to
       // renders the throwable into the message and drops it, so an authorization refusal reached the
       // caller with no HttpException in its chain and the REST failure handler could not map it to a
@@ -161,26 +194,14 @@ public final class Load extends AbstractFunction {
     }
   }
 
-  private static void add(final JsonDBCollection collection, final String resourceName, final Sequence resources,
-      final Object options) {
-    if (resources instanceof Atomic res) {
-      try (final JsonReader reader =
-          new JsonReader(new InputStreamReader(URIHandler.getInputStream(res.stringValue())))) {
-        collection.add(resourceName, reader, options);
-      } catch (final Exception e) {
-        throw new QueryException(e, new QNm(e.getMessage()));
-      }
-    } else if (resources instanceof FunctionConversionSequence seq) {
-      final List<String> uris = new ArrayList<>();
-      try (final Iter iter = seq.iterate()) {
-        for (Item item; (item = iter.next()) != null;) {
-          uris.add(((Str) item).stringValue());
-        }
-        collection.addAllFromUris(uris, options);
-      } catch (final Exception e) {
-        throw new QueryException(e, new QNm("Failed to insert subtree: " + e.getMessage()));
+  private static void add(final JsonDBCollection collection, final Sequence resources, final Object options) {
+    final List<String> uris = new ArrayList<>();
+    try (final Iter iter = resources.iterate()) {
+      for (Item item; (item = iter.next()) != null;) {
+        uris.add(((Str) item).stringValue());
       }
     }
+    collection.addAllFromUris(uris, options);
   }
 
   private JsonDBCollection create(final JsonDBStore store, final String collectionName, final String resourceName,
@@ -192,8 +213,8 @@ public final class Load extends AbstractFunction {
       } catch (final Exception e) {
         throw new QueryException(e, new QNm("Failed to insert subtree: " + e.getMessage()));
       }
-    } else if (resources instanceof FunctionConversionSequence seq) {
-      try (final Iter iter = seq.iterate()) {
+    } else {
+      try (final Iter iter = resources.iterate()) {
         final List<String> uris = new ArrayList<>();
         for (Item item; (item = iter.next()) != null;) {
           uris.add(((Str) item).stringValue());
@@ -202,6 +223,5 @@ public final class Load extends AbstractFunction {
       }
     }
 
-    return null;
   }
 }

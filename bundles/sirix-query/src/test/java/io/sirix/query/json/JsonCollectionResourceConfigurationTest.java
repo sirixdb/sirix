@@ -120,8 +120,8 @@ class JsonCollectionResourceConfigurationTest {
               new ArrayObject(new QNm[] {new QNm("commitMessage"), new QNm("commitTimestamp")},
                   new Sequence[] {new Str("initial"), new Str("2020-01-01T00:00:00Z")})));
         }
-        new Query(chain, "jn:store('collection','single','[\"one\"]',false())").evaluate(context);
-        new Query(chain, "jn:store('collection',(),('[\"one\"]','[\"one\"]'),false())").evaluate(context);
+        new Query(chain, "jn:store('collection','single','[\"one\"]')").evaluate(context);
+        new Query(chain, "jn:store('collection',(),('[\"one\"]','[\"one\"]'))").evaluate(context);
         assertEquals(8, collection.getDocumentCount());
         for (final Path resource : collection.getDatabase().listResources()) {
           final String name = resource.getFileName().toString();

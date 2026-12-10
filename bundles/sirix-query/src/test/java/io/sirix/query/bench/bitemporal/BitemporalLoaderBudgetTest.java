@@ -2,17 +2,17 @@ package io.sirix.query.bench.bitemporal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.sun.management.ThreadMXBean;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
+import io.sirix.budget.ZeroAllocationBudget.Windows;
 import io.sirix.query.bench.bitemporal.BitemporalIntervalStore.Intervals;
 import io.sirix.query.bench.bitemporal.BitemporalSchema.Tier;
 import java.io.IOException;
 import java.io.StringReader;
-import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -20,10 +20,16 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+/**
+ * The benchmark loader's budgets. The two that require exactly zero allocated bytes are measured on
+ * {@link ZeroAllocationBudget} (CONV-306), which
+ * {@code :sirix-query:bitemporalLoaderAllocationTest} provides a JVM without a top-tier compiler
+ * for.
+ */
 final class BitemporalLoaderBudgetTest {
   private static final int REPLACEMENT_OPERATIONS = 40_000;
-  private static final int WINDOWS_PER_CONTROL = 6;
-  private static volatile Object allocationSink;
+  private static final int PAIRS = 3;
+  private static final int PARSER_EVENTS = 4_776;
 
   @TempDir
   Path directory;
@@ -33,21 +39,15 @@ final class BitemporalLoaderBudgetTest {
     final Path path = directory.resolve("events.jsonl");
     BitemporalStorageEpochTest.generateEvents(path);
     final String input = Files.readString(path);
-    final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-    bean.setThreadAllocatedMemoryEnabled(true);
-    final long thread = Thread.currentThread().threadId();
-    for (int pass = 0; pass < 6; pass++) {
-      try (BitemporalEventReader reader = new BitemporalEventReader(new StringReader(input), Tier.DEVELOPMENT)) {
-        final int[] payload = reader.payload;
-        final long bytes = parsingAllocatedBytes(reader, bean, thread);
-        if (pass >= 4) {
-          assertEquals(0, bytes, "warmed canonical parsing must not allocate per event");
-        }
-        assertSame(payload, reader.payload);
-        assertSame(BitemporalSchema.SUPPLIERS, reader.table);
-        assertEquals(4_776, reader.count());
-        reader.requireEnd();
+    final ParserWorkload workload = new ParserWorkload(input);
+    try {
+      final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "canonical event parsing",
+          PARSER_EVENTS, PAIRS, workload);
+      for (int window = 0; window < windows.results().length; window++) {
+        assertEquals(PARSER_EVENTS * (1L + (window & 1)), windows.results()[window]);
       }
+    } finally {
+      workload.closeReaders();
     }
   }
 
@@ -123,9 +123,6 @@ final class BitemporalLoaderBudgetTest {
 
   @Test
   void scratchAndNativeSlotsAreReusedAndFailureClosesOwner() throws Exception {
-    final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-    bean.setThreadAllocatedMemoryEnabled(true);
-    final long thread = Thread.currentThread().threadId();
     final Intervals old = new Intervals();
     final Intervals next = new Intervals();
     final BitemporalIntervalStore owner = new BitemporalIntervalStore(1L << 20);
@@ -134,34 +131,13 @@ final class BitemporalLoaderBudgetTest {
       event.from = 0;
       event.to = 366;
       event.put = true;
-      // Warm the helper's normal entry, not just OSR in a few long calls: installing OSR code
-      // can allocate VM strings at a later loop backedge inside an otherwise allocation-free window.
-      long warmupInserted = 0;
-      for (int invocation = 0; invocation < REPLACEMENT_OPERATIONS; invocation++) {
-        warmupInserted += replaceRepeatedly(relation, old, next, event, 2, false);
+      final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
+          "the interval replacement, read and write cycle", REPLACEMENT_OPERATIONS, PAIRS,
+          (operations, plantedObjects) -> replaceRepeatedly(relation, old, next, event, operations, plantedObjects));
+      for (int window = 0; window < windows.results().length; window++) {
+        assertEquals(REPLACEMENT_OPERATIONS * (1L + (window & 1)) / 2, windows.results()[window],
+            "each PUT must publish one interval");
       }
-      assertEquals(REPLACEMENT_OPERATIONS, warmupInserted);
-      final long[] allocated = new long[2 * WINDOWS_PER_CONTROL];
-      final long[] inserted = new long[allocated.length];
-      for (int window = 0; window < allocated.length; window++) {
-        final int operations = REPLACEMENT_OPERATIONS * (1 + (window & 1));
-        final long before = bean.getThreadAllocatedBytes(thread);
-        inserted[window] = replaceRepeatedly(relation, old, next, event, operations, window >= WINDOWS_PER_CONTROL);
-        allocated[window] = bean.getThreadAllocatedBytes(thread) - before;
-      }
-      for (int window = 0; window < allocated.length; window++) {
-        final int operations = REPLACEMENT_OPERATIONS * (1 + (window & 1));
-        System.out.println("BITEMPORAL_ALLOCATION window=" + window + " operations=" + operations + " control="
-            + (window >= WINDOWS_PER_CONTROL) + " bytes=" + allocated[window]);
-        assertEquals(operations / 2, inserted[window], "each PUT must publish one interval");
-      }
-      assertReplacementAllocationBudget(allocated[WINDOWS_PER_CONTROL - 2], allocated[WINDOWS_PER_CONTROL - 1]);
-      final long controlBytesN = allocated[allocated.length - 2];
-      final long controlBytes2N = allocated[allocated.length - 1];
-      assertTrue(controlBytes2N - controlBytesN >= REPLACEMENT_OPERATIONS,
-          "one escaping allocation per operation must produce a positive allocation slope");
-      assertNotNull(allocationSink, "the allocation control must publish its result");
-      assertThrows(AssertionError.class, () -> assertReplacementAllocationBudget(controlBytesN, controlBytes2N));
       assertEquals((long) BitemporalIntervalStore.SLAB_SIZE * (40 + 4), owner.reservedBytes());
     }
     assertThrows(IllegalStateException.class, () -> relation.read(1, old));
@@ -175,31 +151,12 @@ final class BitemporalLoaderBudgetTest {
     assertThrows(IllegalStateException.class, () -> retained.read(1, old));
   }
 
-  @Test
-  void replacementAllocationBudgetRequiresZeroInBothWindows() {
-    assertReplacementAllocationBudget(0, 0);
-    assertThrows(AssertionError.class, () -> assertReplacementAllocationBudget(1_072, 1_072));
-    assertThrows(AssertionError.class, () -> assertReplacementAllocationBudget(1, 0));
-    assertThrows(AssertionError.class, () -> assertReplacementAllocationBudget(0, 1));
-  }
-
-  private static long parsingAllocatedBytes(final BitemporalEventReader reader, final ThreadMXBean bean,
-      final long thread) throws IOException {
-    final long before = bean.getThreadAllocatedBytes(thread);
-    while (reader.advance()) {
-      // No Event, DOM, field-name, or table-name objects are created in this loop.
-    }
-    return bean.getThreadAllocatedBytes(thread) - before;
-  }
-
-  private static void assertReplacementAllocationBudget(final long bytesN, final long bytes2N) {
-    assertEquals(0, bytesN, "warmed interval replacement/read/write must allocate nothing at N operations");
-    assertEquals(0, bytes2N, "warmed interval replacement/read/write must allocate nothing at 2N operations");
-  }
-
+  /**
+   * Runs the measured cycle {@code operations} times; each of the first {@code plantedObjects}
+   * operations also publishes one new object, which is how the controls plant an allocation.
+   */
   private static long replaceRepeatedly(final BitemporalIntervalStore.Relation relation, final Intervals old,
-      final Intervals next, final BitemporalEventReader event, final int operations,
-      final boolean allocatePerOperation) {
+      final Intervals next, final BitemporalEventReader event, final int operations, final int plantedObjects) {
     long inserted = 0;
     for (int operation = 0; operation < operations; operation++) {
       event.put = (operation & 1) == 0;
@@ -207,10 +164,70 @@ final class BitemporalLoaderBudgetTest {
       old.replace(event, next);
       relation.write(1, next);
       inserted += next.size;
-      if (allocatePerOperation) {
-        allocationSink = new Object();
+      if (operation < plantedObjects) {
+        ZeroAllocationBudget.plant();
       }
     }
     return inserted;
+  }
+
+  /**
+   * Canonical parsing. Each window consumes whole SH1 streams: one at N events, two independent ones
+   * at 2N, because concatenating two inputs would violate the ordering and whole-stream cardinality
+   * contract. The readers are built and checked outside the measured window.
+   */
+  private static final class ParserWorkload implements ZeroAllocationBudget.Workload {
+    private final String input;
+    private BitemporalEventReader[] readers = new BitemporalEventReader[0];
+    private int[][] payloads = new int[0][];
+
+    private ParserWorkload(final String input) {
+      this.input = input;
+    }
+
+    @Override
+    public void prepare(final int operations) throws IOException {
+      closeReaders();
+      final int streams = operations / PARSER_EVENTS;
+      assertEquals(operations, streams * PARSER_EVENTS, "a window must consume whole streams");
+      readers = new BitemporalEventReader[streams];
+      payloads = new int[streams][];
+      for (int stream = 0; stream < streams; stream++) {
+        readers[stream] = new BitemporalEventReader(new StringReader(input), Tier.DEVELOPMENT);
+        payloads[stream] = readers[stream].payload;
+      }
+    }
+
+    @Override
+    public long run(final int operations, final int plantedObjects) throws IOException {
+      long parsed = 0;
+      for (final BitemporalEventReader reader : readers) {
+        while (reader.advance()) {
+          if (parsed < plantedObjects) {
+            ZeroAllocationBudget.plant();
+          }
+          parsed++;
+        }
+      }
+      return parsed;
+    }
+
+    @Override
+    public void verify(final int operations, final long result) {
+      assertEquals(operations, result, "every event of every stream must be parsed");
+      for (int stream = 0; stream < readers.length; stream++) {
+        assertSame(payloads[stream], readers[stream].payload, "the payload buffer must be reused");
+        assertSame(BitemporalSchema.SUPPLIERS, readers[stream].table);
+        assertEquals(PARSER_EVENTS, readers[stream].count());
+        readers[stream].requireEnd();
+      }
+    }
+
+    private void closeReaders() throws IOException {
+      for (final BitemporalEventReader reader : readers) {
+        reader.close();
+      }
+      readers = new BitemporalEventReader[0];
+    }
   }
 }

@@ -1103,14 +1103,13 @@ On mutation the node's hash is recomputed and the change propagates up the ances
 to the root, forming a Merkle tree whose root digests the whole document. The payoff is
 \textbf{hash-guided diffing}: two revisions are compared by descending only into subtrees
 whose hashes differ, never deserialising unchanged nodes. This is the basis of the
-sub-millisecond semantic diff measured in Ch.~\ref{ch:eval}. The three modes differ in how
-much work the recompute does. \code{ROLLING} is a Horner-rule polynomial updated up the
+sub-millisecond semantic diff measured in Ch.~\ref{ch:eval}. There are two modes.
+\code{ROLLING} is a Horner-rule polynomial updated up the
 ancestor chain alone: each ancestor folds in the delta as
 $\text{hash} - \text{old}\cdot\textsc{prime} + \text{new}\cdot\textsc{prime}$
 (\textsc{prime} $= 77081$) and bumps its descendant count in the same pass, so a node's hash digests
 its own record and the aggregated hashes of its children.
-\code{POSTORDER} is heavier, re-reading every child on the path to the root (and, for XML, folding
-in attribute and namespace hashes). \code{NONE} disables hashing and additionally omits the hash and
+\code{NONE} disables hashing and additionally omits the hash and
 descendant-count fields from the record, trading hash-based change detection for about 13\,\% more
 commit throughput (measured, \S\ref{sec:w1}).
 
@@ -1545,10 +1544,10 @@ with an identical 64-byte \textbf{superblock} (\code{io/sirix/io/Superblock.java
 validated fail-fast at open: the 8 ASCII magic bytes \code{SIRIXDB!}, layout version~0, a
 role byte (\code{DATA}/\allowbreak\code{REVISIONS}), an endianness-check word (\code{0x01020304}),
 geometry (beacon-slot size, primary-beacon offset, content-start), and an XXH3-64 CRC at
-byte~56 covering the \emph{leading 56 bytes} (it cannot checksum itself). \code{SuperblockValidator}
-memoises validated paths per-JVM and fails in a fixed order (too-short, all-zero, bad magic,
-wrong version, endianness mismatch, role mismatch, CRC mismatch), with the all-zero case carrying
-a distinct ``interrupted first commit / lost header'' message routed to recovery (\S\ref{sec:recovery}).
+byte~56 covering the \emph{leading 56 bytes} (it cannot checksum itself). The open-time format
+checks and recovery exceptions are owned by FMT-401 in \pp{spec/FMT-disk-format.md}.
+\code{SuperblockValidator} caches validation for subsequent channel creation;
+\code{ResourceFormatCompatibility} performs discovery at storage initialization.
 
 \dcap{The two-file on-disk layout}
 \begin{diagram}
@@ -1851,10 +1850,9 @@ redundancy} (selection follows the crash-window and store-feature contracts in
 \textbf{checksummed records and page bodies} (a torn record or page is caught before it is
 trusted); and \textbf{beacon repair} after truncation. The \textbf{interrupted-first-commit}
 gap (a crash before a resource's header/beacons exist, leaving a non-empty file with a
-zero header) is healed \emph{conservatively} by \code{InterruptedFirstCommitRecovery}: it
-re-initialises the resource empty only when the safety proof in
-\href{../bundles/sirix-core/src/main/java/io/sirix/io/InterruptedFirstCommitRecovery.java}{\code{InterruptedFirstCommitRecovery}}
-establishes that data and root metadata are disposable. If the proof fails, it rethrows the original failure.
+zero header) is handled by \code{InterruptedFirstCommitRecovery}. Empty-bootstrap eligibility and
+the format gate required before re-initialization are owned by FMT-401 in
+\pp{spec/FMT-disk-format.md}.
 
 \dcap{Dual-beacon recovery: which uber page wins after a crash}
 \begin{diagramS}
@@ -2356,27 +2354,26 @@ report says ``guarded,'' not ``below the watermark,'' wherever it describes what
 
 The frames the buffer pool hands out come from \code{FrameSlotAllocator}, again Umbra-shaped.
 Supported configuration is specified in the
-\href{operations.md\#4-cache-budgets}{operations guide}. It reserves \textbf{seven power-of-two size
-classes} from 4\,KiB to 256\,KiB, and for each class reserves a large \emph{virtual} region (up to 32\,GiB)
-up front while committing physical pages only on demand through the platform's virtual-memory backend,
-so a slot's address is stable for the JVM's lifetime but its RAM is paid for only when used. A slot is
-recycled rather than unmapped on release (no \code{MADV\_DONTNEED}), trading a touch of resident memory
-for a constant-cost, syscall-free recycle.
+\href{operations.md\#4-cache-budgets}{operations guide}.
+\href{../spec/MEM-memory-pool.md\#requirements--step-1-frames-return-budget-across-classes}{MEM step 1}
+owns per-class virtual capacity, cross-class budget transfer, returned-slot recharge and pressure
+routing. Slot addresses remain stable while the allocator lives; owner release recycles a slot
+without an OS call.
 
 The interesting part is how a reader can trust a recycled slot. Each slot carries a \textbf{version
-counter} with the even/odd discipline of a seqlock: an allocation or release bumps it through an odd
-(``in progress'') value to the next even (``quiescent'') one, and a reader brackets its access with
+counter} with the even/odd discipline of a seqlock: an allocation, release or transfer bumps it
+through an odd (``in progress'') value to the next even (``quiescent'') one, and a reader brackets its access with
 \code{acquireVersion} before and \code{validateVersion} after, retrying if the version moved or is odd.
 This is the optimistic, lock-free complement to the page guard: the guard is the coarse ``do not evict
 me'' pin, and the slot version is the fine ``the bytes did not change under me'' check.
 
 \dcap{Frame-slot allocation: size classes, lazy commit, seqlock versioning}
 \begin{diagramS}
-size classes:   4K  8K  16K  32K  64K  128K  256K        up to 32 GiB virtual per class, RAM on demand
-allocate(n):    reserve budget ; reuse a slot or commit a fresh one ; version even→odd→even
-release(slot):  version even→odd→even ; mark slot recycled    (no MADV_DONTNEED — pages stay resident)
+size classes:   4K  8K  16K  32K  64K  128K  256K
+allocate(n):    acquire a slot ; version even→odd→even
+release(slot):  version even→odd→even ; mark slot recycled    (no OS call)
 reader:         v0 = acquireVersion ; if odd → retry ; read bytes ; if !validateVersion(v0) → retry
-budget hit:     pressure listener → cache.evictUnderPressure() on every cache, then clear metadata pages
+admission:      see MEM-103, MEM-105 and MEM-109 for transfer, recharge and capacity
 \end{diagramS}
 
 \begin{figure}[t]
@@ -2393,10 +2390,10 @@ budget hit:     pressure listener → cache.evictUnderPressure() on every cache,
      \foreach \i in {0,...,4}{ \node[virt] at (2.25+0.52*\i,0.5*\y){}; }
   }
   \draw[decorate,decoration={brace,amplitude=4pt},slate] (2.0,3.28) -- (4.6,3.28)
-     node[midway,above=3pt,font=\scriptsize,align=center]{up to 32\,GiB \emph{virtual} per class;\\RAM on first write};
+     node[midway,above=3pt,font=\scriptsize,align=center]{reserved address space;\\RAM on demand};
   % legend
   \node[used,label={[font=\scriptsize]right:committed (in use)}]  at (6.4,3.0) {};
-  \node[free,label={[font=\scriptsize]right:free-stack (recycled)}] at (6.4,2.5) {};
+  \node[free,label={[font=\scriptsize]right:recycled}] at (6.4,2.5) {};
   \node[virt,label={[font=\scriptsize]right:reserved, uncommitted}] at (6.4,2.0) {};
   % the overall max memory: ONE shared physical budget, drawn down on demand
   \node[font=\scriptsize\bfseries,text=slate!80!black,anchor=west] at (6.4,1.25)
@@ -2406,17 +2403,11 @@ budget hit:     pressure listener → cache.evictUnderPressure() on every cache,
   \node[font=\scriptsize,text=ember!82!black] at (7.575,0.75) {$\Sigma$ committed};
   \draw[<->,slate] (6.45,0.33) -- (10.95,0.33) node[midway,below,font=\scriptsize,inner sep=1.5pt]{$=$ max memory};
   \node[font=\scriptsize,anchor=north west,align=left,text width=5.7cm,text=slate!75!black] at (6.4,-0.05)
-     {one global counter shared by \emph{all} classes, so the runtime mix is workload-driven: a single class can fill it (e.g.\ all 64\,KiB leaf pages during a bulk load), and the ceiling then evicts rather than failing.};
+     {one global counter shared by \emph{all} classes; MEM step 1 specifies admission and reclamation.};
 \end{tikzpicture}
-\caption{The off-heap frame allocator. \textbf{All seven} power-of-two size classes (4\,KiB--256\,KiB) each
-reserve a large 32\,GiB \emph{virtual} region up front but commit physical RAM only on first write
-(\code{MADV\_POPULATE\_WRITE}), so a slot's address is stable for the JVM's life while memory is paid for
-only when used; a per-class free-stack recycles released slots syscall-free (no \code{MADV\_DONTNEED}). The
-configured \textbf{maximum memory is a single shared physical budget} --- one global counter --- drawn
-down on demand: a request resolves to the smallest class that fits it, and because nothing is split
-per-class the runtime distribution across classes is workload-driven, so a single class can consume the
-entire budget (e.g.\ all 64\,KiB leaf pages during a bulk load). Reaching the ceiling triggers cache
-eviction, not an allocation failure.}
+\caption{The off-heap frame allocator's seven size classes and shared physical budget.
+Capacity and reclamation follow MEM step 1 (linked above); stable addresses and version checks
+protect optimistic readers across recycling and transfers.}
 \label{fig:allocator}
 \end{figure}
 
@@ -2473,7 +2464,7 @@ offset  bytes (hex)                meaning
  0x14   00 10 00 00                beacon-slot size = 4096   (u32 LE)
  0x18   00 10 00 00 00 00 00 00    primary-beacon offset = 4096   (u64 LE)
  0x20   00 30 00 00 00 00 00 00    content-start = 12288   (u64 LE)   (DATA_REGION_START)
- 0x28   00 … 00  (16 bytes)        legacy zero resource UUID (see docs/DISK_FORMAT.md §1)
+ 0x28   [see FMT-102]              resource UUID (spec/FMT-disk-format.md)
  0x38   xx xx xx xx xx xx xx xx    XXH3-64 over bytes [0x00, 0x38)   (self-checksum)
 
 then:  0x1000 PRIMARY beacon slot (4 KiB) · 0x2000 SECONDARY beacon slot (4 KiB) · 0x3000 first page record
@@ -2657,12 +2648,12 @@ query's dense PEXT, then binary-searches the terminal leaf:
 
 In practice these layouts are richer than the schematic above. A \code{HOTLeafPage} is
 \textbf{prefix-compressed}: all keys in a leaf share a \code{commonPrefix}, and each of up to
-$\code{MAX\_ENTRIES}=512$ entries stores only \code{[u16 suffixLen][suffix][u16 valueLen][value]};
+$\code{MAX\_ENTRIES}=512$ ordinary entries stores only \code{[u16 suffixLen][suffix][u16 valueLen][value]};
 unsigned-short lengths bound a key or value at 64\,KB, and an 8-byte big-endian word view lets
 \code{Long.compareUnsigned} do lexicographic comparison. A second, \emph{in-leaf} PEXT index
-accelerates leaves of $\le 32$ entries: differing bits of adjacent suffixes are folded into one dense
-mask and the search becomes an AVX2 broadcast-compare of all entries in a single vector op, falling
-back to branchless binary search. A \code{HOTIndirectPage} carries, for the single-mask case, an
+accelerates leaves of $\le 32$ entries; its runtime vector-width checks and fallback searches are
+specified in \code{docs/HOT\_INDEX\_SPECIFICATION.md}, \S3.2.2.
+A \code{HOTIndirectPage} carries, for the single-mask case, an
 \code{initialBytePos} and an 8-byte \code{bitMask} (the discriminative bits live in that one window)
 plus a cached most-significant-bit index; the multi-mask case spreads bits across
 \code{extractionPositions[]}/\allowbreak\code{extractionMasks[]}. Children are addressed by an \code{int[]} of
@@ -5574,7 +5565,7 @@ scalar inserts (\code{insertStringValueAs\ldots}, \code{insertNumberValueAs\ldot
 positions, bulk \code{insertSubtreeAsFirstChild(\ldots)}, \code{setStringValue}/\allowbreak\code{setObjectKeyName},
 \code{remove()}, and genuine \code{moveSubtreeTo\ldots}/\allowbreak\code{copySubtreeAs\ldots}. A resource's
 behaviour is fixed at creation by the \code{ResourceConfiguration} builder: \code{hashKind}
-(\code{ROLLING}/\allowbreak\code{POSTORDER}/\allowbreak\code{NONE}), \code{useDeweyIDs}, \code{versioningApproach} (default
+(\code{ROLLING}/\allowbreak\code{NONE}), \code{useDeweyIDs}, \code{versioningApproach} (default
 \code{SLIDING\_SNAPSHOT}), \code{maxNumberOfRevisionsToRestore}, \code{storageType},
 \code{byteHandlerPipeline}, \code{buildPathSummary}, \code{storeDiffs}, and \code{storeNodeHistory} (the
 change-tracking index of \S\ref{sec:changetracking}).
@@ -7783,7 +7774,7 @@ that matter for this report:
 storageType                   FILE_CHANNEL (default) · MEMORY_MAPPED · FILE · IN_MEMORY · IO_URING · S3
 versioningApproach            SLIDING_SNAPSHOT (default) · INCREMENTAL · DIFFERENTIAL · FULL
 maxNumberOfRevisionsToRestore the reconstruction window R for the snapshot strategies
-hashKind                      NONE (default) · ROLLING · POSTORDER
+hashKind                      NONE (default) · ROLLING
 useDeweyIDs                   store DeweyID labels                            (default off)
 buildPathSummary              maintain the path summary                       (default on)
 storeDiffs                    enable JSON revision-diff sidecars              (default on)
@@ -7942,7 +7933,7 @@ commitMessage, commitTimestamp         metadata attached to a write
 \begin{diagramS}
 nodeId                       the target node key
 insert                       ASFIRSTCHILD | ASRIGHTSIBLING | ASLEFTSIBLING   (XML adds REPLACE)
-hashType                     NONE | ROLLING | POSTORDER   (at creation; REST default NONE)
+hashType                     NONE | ROLLING               (at creation; REST default NONE)
 useDeweyIDs                  store DeweyID labels                            (at creation)
 maxNodes                     auto-commit threshold for a large load
 validFromPath, validToPath   the document paths carrying valid-time bounds
@@ -8332,7 +8323,7 @@ PathSummaryPage   [delegate][i32+i64 maxNodeKeys][i32+u8 currentMaxLevels]
 CAS/Path/Projection/ValidTime [delegate][i32 count; count $\times$ (i32 indexId, i64 maxHotPageKey)]
 VectorPage        [delegate][i32+i64 maxNodeKeys][i32+u8 currentMaxLevels]
 DeweyIDPage       [delegate][i64 maxNodeKey][u8 currentMaxLevel]            (scalars, not arrays)
-OverflowPage      [i32 dataLen][dataLen bytes]                             (one opaque overflow value)
+OverflowPage      envelope and payload codecs: spec/FMT-disk-format.md, FMT-216
 \end{diagramS}
 
 The HOT-only secondary-index containers persist only their sparse physical-page allocators; their
@@ -8344,11 +8335,12 @@ referenced pages, as Roaring64 bitmaps of live entry keys.
 
 \section{The HOT pages}
 
+The kind-12 leaf envelope, directory, slots and readable body modes are owned by
+\code{spec/FMT-disk-format.md}, FMT-210 through FMT-212 and FMT-214;
+FMT-217 owns writer selection.
+The indirect-page layout is shown below.
+
 \begin{diagramS}
-HOT_LEAF_PAGE     [varint pageKey][i32 revision][u8 indexType][i16 commonPrefixLen][commonPrefix]
-  full dump       [i32 entryCount (bit31 = completeDump)][i32 usedSlotMem][ count × i32 slotOffset ][slotMem]
-  sparse dump     [i32 dirtyCount][i32 dirtyUsed][ dirtyCount × i32 packedOffset ][packed]
-  one slot        [u16 suffixLen][suffix][u16 valueLen][value]
 HOT_INDIRECT_PAGE [varint pageKey][i32 revision][u8 height][u8 nodeType][u8 layoutType][i32 numChildren]
   single-mask     [i16 initialBytePos][i64 bitMask][i16 mostSigBit]
   multi-mask      [i16 mostSigBit][i16 nExtractBytes][positions][ ceil(n/8) × i64 extractionMask ]

@@ -2773,7 +2773,7 @@ The preceding per-cluster dense group-index work
 (https://github.com/sirixdb/sirix/pull/1201) showed about **4.5 ln** on queries in this same family;
 that earlier single-leg result is also formally UNRESOLVED. The contrast suggests that the readily
 available gain in this seam may already have been taken. This is a measured negative for this candidate,
-not proof that every shared aggregation approach is exhausted. Firstmate's decision is to retain the
+not proof that every shared aggregation approach is exhausted. The campaign supervisor's decision is to retain the
 [complete paired study](../bundles/sirix-query/bench/clickbench/rig/evidence/aggregate-generic-20260909/RESULT.md)
 and its 24 legs, and revert the mechanism and its tests in a new commit. It contains no independent
 correctness fix to retain. **No further 100M runs are authorized, including validation or fix agents:
@@ -2867,7 +2867,7 @@ Every launch passed the exclusive lease, canonical envelope, 26-GiB memory, cool
 50-W MSR gates; platform limits moved 57 times over eighteen legs and remain recorded conditions.
 
 **Allowance used: one profiling JVM and ten of the twelve-pair cap. The prescribed study is
-complete; no additional 100M collection is planned, including pipeline verification. Ask Firstmate
+complete; no additional 100M collection is planned, including pipeline verification. Ask the campaign supervisor
 before any new collection.** Remaining generic work should target intermediate partition indexing
 and stripe copying together with worker acquisition, with exact final merging and duplicate-heavy
 fallback preserved; q31's unpacking hotspot needs its own treatment. A candidate profile is still

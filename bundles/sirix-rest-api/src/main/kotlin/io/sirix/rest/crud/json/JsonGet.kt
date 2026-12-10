@@ -16,17 +16,13 @@ import io.sirix.service.json.serialize.JsonRecordSerializer
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.query.JsonDBSerializer
 import io.sirix.rest.crud.AbstractGetHandler
+import io.sirix.rest.crud.DiffReadObservers
+import io.sirix.service.json.serialize.DiffReadWork
 import io.sirix.rest.crud.OutputWrapper
 import io.sirix.query.SirixQueryContext
-import io.sirix.query.json.AbstractJsonDBArray
-import io.sirix.query.json.AtomicBooleanJsonDBItem
-import io.sirix.query.json.AtomicNullJsonDBItem
-import io.sirix.query.json.AtomicStrJsonDBItem
 import io.sirix.query.json.JsonDBCollection
 import io.sirix.query.json.JsonDBCollectionImpl
-import io.sirix.query.json.JsonDBObject
 import io.sirix.query.json.JsonItemFactory
-import io.sirix.query.json.NumericJsonDBItem
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
 import io.brackit.query.compiler.CompileChain
@@ -193,8 +189,13 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         nodeId: Long?,
         ctx: RoutingContext
     ): Buffer {
+        rejectRetiredPaginationParameter(ctx)
         val nextTopLevelNodes = ctx.queryParam("nextTopLevelNodes").getOrNull(0)?.toInt()
-        val startNodeKey = ctx.queryParam("startNodeKey").getOrNull(0)?.toLong()
+        val startNodeKey = ctx.queryParam(START_NODE_KEY_PARAM).getOrNull(0)?.toLong()
+
+        if (nodeId != null && startNodeKey != null) {
+            requireCursorInSubtree(manager, revisions, nodeId, startNodeKey)
+        }
 
         val numberOfNodes = ctx.queryParam("numberOfNodes").getOrNull(0)?.toLong()
         val maxChildren = ctx.queryParam("maxChildren").getOrNull(0)?.toLong()
@@ -208,37 +209,50 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
             // string values bulk-copy from storage), so the body never round-trips through a
             // String before hitting the wire.
             val out = ByteArrayOutputStream()
-            val serializerBuilder = JsonSerializer.newBuilder(manager, out).revisions(revisions)
-
-            nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
-
-            if (withMetaData != null) {
-                when (withMetaData) {
-                    "nodeKeyAndChildCount" -> serializerBuilder.withNodeKeyAndChildCountMetaData(true)
-                    "nodeKey" -> serializerBuilder.withNodeKeyMetaData(true)
-                    else -> serializerBuilder.withMetaData(true)
+            // A process-local registered observer may measure an actual plain read as
+            // a positive control. Unobserved requests retain the original builder and
+            // execute no diff code per cursor positioning.
+            val observer = DiffReadObservers.lookup(ctx)?.takeIf { revisions.size == 1 && revisions[0] > 0 }
+            var tracked: JsonNodeReadOnlyTrx? = null
+            observer?.plainSerializationStarted()
+            observer?.workerStarted()
+            try {
+                val serializerBuilder = if (observer == null) {
+                    JsonSerializer.newBuilder(manager, out).revisions(revisions)
+                } else {
+                    val reader = DiffReadWork({ false }, observer)
+                        .track(manager.beginNodeReadOnlyTrx(revisions[0]), DiffReadWork.Purpose.SERIALIZATION)
+                    tracked = reader
+                    JsonSerializer.newBuilder(reader, out)
                 }
+
+                nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
+
+                withMetaData?.let {
+                    when (it) {
+                        "nodeKeyAndChildCount" -> serializerBuilder.withNodeKeyAndChildCountMetaData(true)
+                        "nodeKey" -> serializerBuilder.withNodeKeyMetaData(true)
+                        else -> serializerBuilder.withMetaData(true)
+                    }
+                }
+
+                maxLevel?.let { serializerBuilder.maxLevel(it.toLong()) }
+
+                maxChildren?.let { serializerBuilder.maxChildren(it) }
+
+                if (prettyPrint != null) {
+                    serializerBuilder.prettyPrint()
+                }
+
+                numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
+
+                val serializer = serializerBuilder.build()
+
+                return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
+            } finally {
+                tracked?.close()
+                observer?.workerFinished()
             }
-
-            if (maxLevel != null) {
-                serializerBuilder.maxLevel(maxLevel.toLong())
-            }
-
-            if (maxChildren != null) {
-                serializerBuilder.maxChildren(maxChildren)
-            }
-
-            if (prettyPrint != null) {
-                serializerBuilder.prettyPrint()
-            }
-
-            if (numberOfNodes != null) {
-                serializerBuilder.numberOfNodes(numberOfNodes)
-            }
-
-            val serializer = serializerBuilder.build()
-
-            return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
         } else {
             // Byte pipeline (like the non-paginated branch): the record serializer and its inner
             // per-record serializers share one UTF-8 sink straight into the stream.
@@ -246,39 +260,44 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
             val serializerBuilder =
                 JsonRecordSerializer.newBuilder(manager, nextTopLevelNodes, out).revisions(revisions)
 
-            // For pagination: startNodeKey is the last loaded child, serialize its right siblings
-            // For initial load: startNodeKey is 0 (default), serialize from document root
-            if (startNodeKey != null) {
-                serializerBuilder.startNodeKey(startNodeKey)
-            }
+            nodeId?.let { serializerBuilder.rootNodeKey(it) }
 
-            if (withMetaData != null) {
-                when (withMetaData) {
+            startNodeKey?.let { serializerBuilder.startNodeKey(it) }
+
+            withMetaData?.let {
+                when (it) {
                     "nodeKeyAndChildCount" -> serializerBuilder.withNodeKeyAndChildCountMetaData(true)
                     "nodeKey" -> serializerBuilder.withNodeKeyMetaData(true)
                     else -> serializerBuilder.withMetaData(true)
                 }
             }
 
-            if (maxLevel != null) {
-                serializerBuilder.maxLevel(maxLevel.toLong())
-            }
+            maxLevel?.let { serializerBuilder.maxLevel(it.toLong()) }
 
-            if (maxChildren != null) {
-                serializerBuilder.maxChildren(maxChildren)
-            }
+            maxChildren?.let { serializerBuilder.maxChildren(it) }
 
             if (prettyPrint != null) {
                 serializerBuilder.prettyPrint()
             }
 
-            if (numberOfNodes != null) {
-                serializerBuilder.numberOfNodes(numberOfNodes)
-            }
+            numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
 
             val serializer = serializerBuilder.build()
 
             return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
+        }
+    }
+
+    private fun requireCursorInSubtree(
+        manager: JsonResourceSession, revisions: IntArray, nodeId: Long, startNodeKey: Long
+    ) {
+        for (revision in revisions) {
+            manager.beginNodeReadOnlyTrx(revision).use { rtx ->
+                require(rtx.moveTo(startNodeKey)) { "startNodeKey must exist inside the nodeId subtree" }
+                while (rtx.nodeKey != nodeId && rtx.moveToParent()) {
+                }
+                require(rtx.nodeKey == nodeId) { "startNodeKey must exist inside the nodeId subtree" }
+            }
         }
     }
 
@@ -299,48 +318,9 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         queryContext: SirixQueryContext,
         jsonSessionDBStore: JsonSessionDBStore
     ) {
-        val jsonItem = JsonItemFactory()
-            .getSequence(rtx, dbCollection)
-
-        if (jsonItem != null) {
-            queryContext.contextItem = jsonItem
-
-            when (jsonItem) {
-                is AbstractJsonDBArray<*> -> {
-                    jsonItem.collection.setJsonDBStore(jsonSessionDBStore)
-                    jsonSessionDBStore.addDatabase(jsonItem.collection, jsonItem.collection.database)
-                }
-
-                is JsonDBObject -> {
-                    jsonItem.collection.setJsonDBStore(jsonSessionDBStore)
-                    jsonSessionDBStore.addDatabase(jsonItem.collection, jsonItem.collection.database)
-                }
-
-                is AtomicBooleanJsonDBItem -> {
-                    jsonItem.collection.setJsonDBStore(jsonSessionDBStore)
-                    jsonSessionDBStore.addDatabase(jsonItem.collection, jsonItem.collection.database)
-                }
-
-                is AtomicStrJsonDBItem -> {
-                    jsonItem.collection.setJsonDBStore(jsonSessionDBStore)
-                    jsonSessionDBStore.addDatabase(jsonItem.collection, jsonItem.collection.database)
-                }
-
-                is AtomicNullJsonDBItem -> {
-                    jsonItem.collection.setJsonDBStore(jsonSessionDBStore)
-                    jsonSessionDBStore.addDatabase(jsonItem.collection, jsonItem.collection.database)
-                }
-
-                is NumericJsonDBItem -> {
-                    jsonItem.collection.setJsonDBStore(jsonSessionDBStore)
-                    jsonSessionDBStore.addDatabase(jsonItem.collection, jsonItem.collection.database)
-                }
-
-                else -> {
-                    throw IllegalStateException("Node type not known.")
-                }
-            }
-        }
+        queryContext.contextItem = JsonItemFactory.INSTANCE.getSequence(rtx, dbCollection)
+        dbCollection.setJsonDBStore(jsonSessionDBStore)
+        jsonSessionDBStore.addDatabase(dbCollection, dbCollection.database)
     }
 
     override fun createOutputStream(): OutputWrapper = OutputWrapper.StringBuilderWrapper(StringBuilder())

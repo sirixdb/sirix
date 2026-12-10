@@ -65,6 +65,7 @@ final class AggregationGrantTest {
     final FrameSlotAllocator allocator = new FrameSlotAllocator(bytes);
     final List<MemorySegment> pages = new ArrayList<>();
     MemorySegment cached = null;
+    MemorySegment fromHistory = null;
     try {
       for (final long size : MemorySegmentAllocator.SEGMENT_SIZES) {
         pages.add(allocator.allocate(size));
@@ -72,13 +73,17 @@ final class AggregationGrantTest {
       pages.forEach(allocator::release);
       pages.clear();
       final long historical = allocator.getPhysicalMemoryBytes();
-      assertTrue(historical > 0L, "returned page slots remain physically committed");
+      assertTrue(historical > 0L, "recycled page slots stay charged until a reservation needs their budget");
       final long cacheLimit = bytes - bytes / AggregationBudget.DIVISOR - allocator.scratchReserveBytes();
       try (ScratchLease progress = new ScratchLease(allocator).acquire(256L << 10, ScratchUse.READ)) {
         cached = allocator.allocateSlab(cacheLimit - historical - progress.capacity());
         assertNotNull(cached);
         assertEquals(cacheLimit, allocator.nonExecutionCommittedBytes());
-        assertNull(allocator.allocateSlab(4096));
+        // MEM-103: the historical frames are recycled, so a refused slab takes their budget instead of
+        // failing; the cache limit still bounds what is charged.
+        fromHistory = allocator.allocateSlab(4096);
+        assertNotNull(fromHistory, "recycled page frames give their budget back on demand");
+        assertTrue(allocator.nonExecutionCommittedBytes() <= cacheLimit);
         try (AggregationGrant grant = allocator.aggregationBudget().acquire(bytes / 8, bytes / 8);
             ScratchLease execution = grant.borrow(bytes / 8)) {
           execution.segment().fill((byte) 0x17);
@@ -92,6 +97,9 @@ final class AggregationGrantTest {
       pages.forEach(allocator::release);
       if (cached != null) {
         allocator.releaseSlab(cached);
+      }
+      if (fromHistory != null) {
+        allocator.releaseSlab(fromHistory);
       }
       allocator.shutdown();
     }

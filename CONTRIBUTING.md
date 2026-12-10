@@ -102,6 +102,37 @@ change. What it asks of every pull request:
   files. Two pull requests then never touch the same lines, so merging one no longer forces the
   others to rebase and revalidate. A pull-request check enforces this; the convention, the collector
   and what the check allows are documented in [`changelog.d/README.md`](changelog.d/README.md).
+- Keep private text out of what you add. A pull-request check refuses an added line that holds an
+  absolute user directory path, a new file under a top-level `data/` directory, or a term of
+  `.github/private-text-terms.txt` in any spelling, in the diff and in the pull request's own
+  title and body. It
+  reads only new content, so existing occurrences are not your problem; the rules, the allow-list
+  for a genuine false positive and the local command are in
+  [Verification](docs/VERIFICATION.md#private-text-gate).
+- `spec/CHANGELOG.md` is the one shared log that takes entries directly; `.gitattributes` unions it,
+  so a local rebase keeps both sides' entries. GitHub may still show a conflict there until you
+  rebase locally, and a union can drop the blank line between two entries. See
+  [Shared append-only files](docs/DEVELOPMENT.md#shared-append-only-files).
+
+## Sign your work
+
+Every commit in a pull request carries a sign-off: a last line
+`Signed-off-by: Your Name <your-email>` in its message, with the email the commit is authored with.
+It certifies the [Developer Certificate of Origin](DCO): that you wrote the change, or otherwise
+have the right to submit it under the project's open source license, and that a public record of
+the contribution, including the sign-off, is kept. `git commit -s` adds the line for you:
+
+```bash
+git commit -s -m "Explain what the change does"
+```
+
+The `DCO sign-off` check fails a pull request with a commit that lacks it, naming each such commit.
+To fix commits you already pushed, sign off the last one with `git commit --amend -s --no-edit`, or
+all of the pull request's commits with `git rebase --signoff <base>` (the check prints the base
+commit to use), then `git push --force-with-lease`. `git commit -s` signs off with your configured
+`user.email`, so set that to the address you commit with. A co-author signs off too: each person
+named in a `Co-authored-by:` trailer adds their own `Signed-off-by:` line. The check is described in
+[Verification](docs/VERIFICATION.md#dco-sign-off-check).
 
 ## Code Style
 

@@ -93,13 +93,13 @@ This local uncommitted-candidate verdict does not attest hosted CI or a future c
 The earlier snapshots below retain their historical counts and qualifications. The new
 public restore control supersedes the earlier recovery-evidence gap, without changing any
 historical raw status. The outer executor owns publication, attestation and committed-head
-readiness. Preserve the captain-approved `new-default` classification, Vision check,
+readiness. Preserve the maintainer-approved `new-default` classification, Vision check,
 speed/specification `cannot tell` qualifications and `Closes #1379`. No timing benchmark
 or timing-slot request is authorized or performed here.
 
 ## Prior candidate verification (round 100)
 
-The repair based on b19 adds the Firstmate097 CONV-301 commit/close budgets for
+The repair based on b19 adds the campaign round 097 CONV-301 commit/close budgets for
 JSON/XML, 16/4,096 values, all three KEEP_OPEN lifetimes, and writer/session/database
 retirement with eight readers and a peer retaining the storage pool. It preserves the
 original work ceilings and separates document visits from XML name-dictionary work;
@@ -123,7 +123,7 @@ Local evidence (candidate sources, not a new committed-head CI verdict):
 All JVM/Gradle verification uses the required heavy admission wrapper and 6 GB memory /
 60 GB disk floors. Final validation retains separate Docker-free task graphs. REST uses `offlineTest`.
 No timed benchmark was run, and no latency slot is requested while other acceptance
-evidence remains unresolved. The approved new-default classification and its captain
+evidence remains unresolved. The approved new-default classification and its maintainer
 approval, Vision check, speed/specification `cannot tell` rows and `Closes #1379` must
 be preserved by the outer pipeline when publishing these notes.
 
@@ -181,7 +181,7 @@ sampled scope is complete, while automatic mutation acceptance and hosted-CI rea
 are **not claimed**. The 270-second CI scheduling issue remains the separate follow-up
 required by Steering099. Outer publication and final committed-head checks remain required.
 
-## Reconciled b19 evidence (Firstmate099/100)
+## Reconciled b19 evidence (campaign rounds 099/100)
 
 The original six sampled scopes at `b19c6bc0b1eb961c990689174b150a7836e74690`
 are complete: CI workflow `45060138272` supplied core partition 4, query and REST;

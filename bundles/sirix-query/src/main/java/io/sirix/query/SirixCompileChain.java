@@ -4,6 +4,7 @@ import java.util.Map;
 
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.compiler.optimizer.SirixOptimizer;
+import io.sirix.query.function.RetiredStoreFlag;
 import io.sirix.query.compiler.optimizer.mesh.Mesh;
 import io.sirix.query.compiler.translator.SirixPipelineStrategy;
 import io.sirix.query.compiler.translator.SirixBlockPipelineStrategy;
@@ -472,6 +473,10 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
   @Override
   protected AST parse(final String query) throws QueryException {
     final AST ast = super.parse(query);
+    // Refuse a retired $create-new call here, before the query is analyzed, resolved or evaluated:
+    // its fourth argument now means something else, so reinterpreting it would silently change
+    // what the call does (docs/STORE_LOAD_FUNCTIONS_SPEC.md).
+    RetiredStoreFlag.refuseRetiredCalls(ast);
     if (storeBoundExecutors == null || SequentialPipelineStrategy.getVectorizedExecutor() != null) {
       return ast;
     }

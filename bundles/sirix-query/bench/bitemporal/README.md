@@ -6,7 +6,7 @@ ideas; it is not TPC-BiH, TPC-H, or an audited TPC result.
 
 This kit establishes correctness before measurement. It does not contain a score, ranked
 rounds, a native image, PGO, or a claim that either engine is faster. A later campaign must use
-the repository's ten-round campaign rig and may find that XTDB wins.
+the repository's [measurement protocol](#measurement-protocol-boundary) and may find that XTDB wins.
 
 ## Logical model
 
@@ -118,14 +118,13 @@ shared 512-MiB reservation limit across the three business relations; closing
 the load releases them, including on failure. This is benchmark-harness state,
 separate from the engine's retained state.
 
-`BitemporalLoaderBudgetTest` measures warmed replacement/read/write windows of
-40,000 and 80,000 operations and requires exactly zero allocated bytes in each
-window. A regression control rejects equal nonzero allocations in both windows.
-The test prints every window's operation count and allocated bytes to the Gradle
-console so CI can distinguish fixed overhead from growth with operation count.
-Each window checks that half its operations insert an interval, and an escaping per-operation
-allocation control must produce a positive slope and fail the same budget.
-Canonical input parsing retains its separate exact zero-byte assertion.
+`BitemporalLoaderBudgetTest` checks the parser and interval-store allocation
+contracts owned by
+[CONV-306](../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets).
+Run `./gradlew :sirix-query:bitemporalLoaderAllocationTest` for its isolated JVM;
+the normal query test task also invokes it. The shared instrument prints
+`ZERO_ALLOCATION` lines for both paths, with the lane, window, operation count
+and allocated bytes, followed by their allocation-control figures.
 
 The loader emits `SIRIX_COMMIT` lines with epoch, resource, event count and
 separate apply/commit milliseconds. For E1–E24, `apply_ms` excludes time spent
@@ -242,10 +241,12 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest \
 
 This exactness runner is intentionally not the timed head-to-head. Before later scoring, freeze the
 event hash, query hashes, engine revision/version, index manifest and capacity tier; then use the
-three-try/ten-round paired rig, one heavy process at a time. Each timed try must use a new process,
+three-try paired rig, one heavy process at a time. Each timed try must use a new process,
 include compile/prepare plus full canonicalization in its query timer, preserve raw and canonical
 answers, verify cache eviction where claimed, and byte-match the oracle. Do not infer a performance
-winner from the load facts or one untimed correctness execution in `evidence/`.
+winner from the load facts or one untimed correctness execution in `evidence/`. A comparison of two
+Sirix builds on this benchmark is judged by the timed acceptance rule and recorded in the results
+ledger; [`../common/README.md`](../common/README.md) describes the run-length rule and recording.
 
 ## Recorded evidence
 

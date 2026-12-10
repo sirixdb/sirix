@@ -2344,7 +2344,7 @@ per-resource backend selector.
 |--------|--------|---------|-------------|
 | `versioningApproach` | FULL, INCREMENTAL, DIFFERENTIAL, SLIDING_SNAPSHOT | SLIDING_SNAPSHOT | Page versioning strategy |
 | `revisionsToRestore` | 1-N | 3 | Max page fragments to combine for reconstruction |
-| `hashKind` | NONE, ROLLING, POSTORDER | **NONE** | Per-node subtree hashing; see [configuration and trade-offs](ERASURE_PREPARATION.md). |
+| `hashKind` | NONE, ROLLING | **NONE** | Per-node subtree hashing. These are the only kinds in 1.0; any other value is refused ([CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds)); see [configuration and trade-offs](ERASURE_PREPARATION.md). |
 | `buildPathSummary` | true/false | true | Enable path summary |
 
 ---

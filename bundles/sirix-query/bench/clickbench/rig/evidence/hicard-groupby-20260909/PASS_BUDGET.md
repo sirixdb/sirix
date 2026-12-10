@@ -1,6 +1,6 @@
 # Why seven passes: existing 100M evidence and memory arithmetic
 
-Baseline b815d459d1218ab9081f360257ae6f16eff9f476. This is step 1 of Firstmate inbox 002, before any pass-count implementation or paired comparison. No additional benchmark run was used. Source: full-suite profile `build/hicard/profile-full-02/diagnostic/suite.log`; the relevant lines are preserved in `pass-budget-diagnostics.log`. Units labelled MB by the engine are MiB.
+Baseline b815d459d1218ab9081f360257ae6f16eff9f476. This is step 1 of supervisor instruction 002, before any pass-count implementation or paired comparison. No additional benchmark run was used. Source: full-suite profile `build/hicard/profile-full-02/diagnostic/suite.log`; the relevant lines are preserved in `pass-budget-diagnostics.log`. Units labelled MB by the engine are MiB.
 
 ## What the engine computed
 

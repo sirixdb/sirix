@@ -88,7 +88,7 @@ java --enable-preview --enable-native-access=ALL-UNNAMED --add-modules=jdk.incub
 ```
 
 After a shared-machine global OOM during the first full-suite/t250k attempt, every new JVM over
-2 GiB was admitted through Firstmate's machine-wide two-slot `flock` limiter. The interrupted
+2 GiB was admitted through the campaign supervisor's machine-wide two-slot `flock` limiter. The interrupted
 store was discarded as measurement evidence; the t250k retry uses a fresh store. Recorded successful
 runs are single-process measurements, with concurrent work by other lanes; they support the
 order-of-growth conclusion rather than small percentage comparisons.

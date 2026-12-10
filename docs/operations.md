@@ -6,8 +6,8 @@ flags, cache budgets, OS limits, observability, backups — rather than on API
 usage. For API documentation, see the project README and JavaDoc; for storage-
 format internals, see [DISK_FORMAT.md](DISK_FORMAT.md).
 
-> **Storage compatibility.** Check the current format and migration policy in
-> [DISK_FORMAT.md](DISK_FORMAT.md) before opening an existing resource with a new build.
+> **Storage compatibility.** Check the format baseline and export/import policy in
+> [FMT-401–402](../spec/FMT-disk-format.md#fmt-401--10-format-baseline) before opening an existing resource with a new build.
 
 ---
 
@@ -138,9 +138,12 @@ and can be overridden via startup system properties.
 
 The budget is not the caches' alone. Transient buffers (reads, serialization, commits, imports) and the
 working memory of grouped scans (their group tables) are borrowed from the same allocator and counted by the
-same budget; the `sirix_allocator_scratch_*` metrics report them. The
+same budget; the `sirix_allocator_scratch_*` metrics report them. The compact-image pool behind native
+compact HOT-leaf images also reserves slabs from this budget, and keeps them until the allocator shuts
+down, so size the budget to fit them as well. The
 [derived-memory contract](DERIVED_QUERY_CACHES.md) owns aggregation execution grants, derived-cache
-allowances and the separate retained heap-cache envelope, including their override and disable controls.
+allowances and the separate retained heap-cache envelope, including their override and disable controls,
+and [its heap envelope](DERIVED_QUERY_CACHES.md#heap-envelope) owns the compact-image sizing rule.
 
 One allocator, `FrameSlotAllocator`, serves all of it on every platform. The `sirix.allocator` property
 once selected between it and two pool allocators, which are removed. It may be left unset or set to
@@ -153,6 +156,11 @@ overflowing caps fail with the property name and value. The first allocator init
 its allowance (subject to physical headroom); later persisted database requests cannot resize it,
 and a mismatching request is logged with the effective allowance. Cache properties are read at
 manager construction, so set them before any database or global cache access.
+
+Recycled page frames can fund allocations in other size classes when the allocator would
+otherwise refuse a reservation. Same-class reuse stays resident without an OS round trip. The
+[memory-pool specification](../spec/MEM-memory-pool.md#requirements--step-1-frames-return-budget-across-classes)
+owns transfer, platform-release and class-specific slot-relief semantics.
 
 Explicit cache byte caps use the same checked binary-unit parser; malformed, nonpositive and
 overflowing values fail instead of falling back. Entry counts must be positive decimal integers.
@@ -201,17 +209,20 @@ operator-owned configuration path, for example `io.sirix.rest.SirixVerticle -con
 
 ### `libsirix_lz77.so`
 
-A bundled native LZ77 decoder for Linux x86_64. Embedded as a JAR resource at
-`/native/linux-x86_64/libsirix_lz77.so` and extracted to a temp file at the
-first decode call.
+The bundled Linux x86_64 library contains the native LZ77 decoder. It is
+embedded at `/native/linux-x86_64/libsirix_lz77.so`. `NativeCodecLibrary`
+loads it once per process when the LZ77 decoder is first requested. Staging uses a content-addressed filename
+under `${java.io.tmpdir}/sirix-native-${user.name}`, trying the same directory
+under `${user.home}` if staging in the temp directory fails. Publication never
+rewrites a library already mapped by another process.
 
 - **If present:** ~1.8× decompression throughput versus the pure-Java fallback
   (measured on a 29 KB string region: 5,637 MB/s native against 3,145 MB/s in
   Java). Region decompression is the single largest term in a cold column scan.
 - **If absent or platform mismatch:** falls back to `SirixLZ77Codec` pure-Java
   decoder, which is correct but slower.
-- **Override:** `-Dsirix.lz77Codec.native.disable=true` forces pure-Java for A/B
-  testing.
+- **Override:** `-Dsirix.lz77Codec.native.disable=true` forces pure-Java LZ77 for
+  A/B testing. LZ4 uses the separate system library and is unaffected.
 
 The `.so` is **not** committed; the build compiles it **by default** into
 `src/main/resources/native/linux-x86_64/` so it lands in the JAR. It needs `gcc`
@@ -232,6 +243,9 @@ present by default. macOS: `brew install lz4`. Windows: build / install
 
 For read compatibility and write fallback when `liblz4` is unavailable, see
 [the disk-format portability contract](DISK_FORMAT.md#5-pre-freeze-checklist-ranked-decide-before-first-user-data).
+`FFILz4Compressor.decompressSegment` calls system `LZ4_decompress_safe` directly
+when available and uses the bounds-safe Java LZ4 block decoder otherwise.
+LZ4 decoding does not depend on `libsirix_lz77.so`.
 
 ---
 
@@ -370,8 +384,8 @@ resource at the desired revision number or timestamp via
    refreshing dependencies can select a different Brackit build. Published
    Sirix artifacts may declare a different Brackit version; inspect their POM.
 
-3. **Storage upgrades.** Follow the compatibility and migration policy in
-   [DISK_FORMAT.md](DISK_FORMAT.md).
+3. **Storage upgrades.** Follow the
+   [format baseline and export/import policy](../spec/FMT-disk-format.md#fmt-401--10-format-baseline).
 
 4. **Auto-commit features are in flight on multiple branches**
    (`feature/warm-auto-commit-v1`, `feature/async-auto-commit`,
@@ -420,8 +434,10 @@ resource at the desired revision number or timestamp via
 ### Marker recovery
 
 For durable storage, `log/.commit` can remain after a crash, failed commit, aborted
-prewrites or failed teardown. Ordinary close preserves this signal; successful commit or rollback
-removes it. Do not delete it to bypass a failed admission.
+prewrites or failed teardown. Ordinary close preserves this signal; successful commit cleanup or
+rollback removes it. For commits that succeed despite cleanup failure, see the
+[`NodeTrx.commit()` contract](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java).
+Do not delete it to bypass a failed admission.
 
 When the marker or process guard requires recovery, ordinary node-bound and
 standalone page writer admission establishes the marker before constructing
@@ -463,7 +479,7 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 | Symptom | First place to check |
 |---|---|
 | `IllegalAccessError` on startup | mandatory JVM flags (§ 2). |
-| `<n> not known.` on resource open | resource was written by an incompatible Sirix version (§ 1, § 10.3). |
+| `unsupported format version` on resource open | check the [format baseline](../spec/FMT-disk-format.md#fmt-401--10-format-baseline) for the version named in the error. |
 | `OutOfMemoryError: Direct buffer memory` | raise `-XX:MaxDirectMemorySize` (§ 3). |
 | `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR shrink record-page cache (§ 4). |
 | Page cache hit rate < 50 % | look at the working-set size in the startup log; raise `sirix.cache.recordPage`. |

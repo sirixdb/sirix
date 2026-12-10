@@ -4,6 +4,16 @@ No adopted requirement IDs have been retired. TXN sample IDs retain their subjec
 Future retirements record the ID, former subject, replacement (if any), version and
 reason under CONV-101; an ID is never reused.
 
+## Retired before adoption
+
+These IDs were drafted for 1.0 and withdrawn before the chapter was adopted. They are never
+reused.
+
+| ID | Former subject | Replacement | Version | Reason |
+|---|---|---|---|---|
+| FMT-213 | grouped HOT key prefixes (kind-12 body-mode bit `0x08`) | none; the bit is unassigned (FMT-210) | 1.0 | Maintainer decision 2026-11-30, before the format freeze. The native+PGO gate measured cold reads and commits slower with the packed leaf writer. On the SH1 t1m workload, group prefixes saved 19 MB of a 2.2 GB index-leaf volume, so the read cost of reconstructing grouped keys on every probe was not worth keeping in the frozen reader. |
+| FMT-215 | same-frame HOT value sharing (kind-12 body-mode bit `0x04`) | none; the bit is unassigned (FMT-210) | 1.0 | Maintainer decision 2026-11-30, as for FMT-213. Value aliases saved 55 MB on the same workload, mostly in CHANGE_LOG leaves. Every 1.0 reader would have had to resolve and validate aliases forever. |
+
 ## Superseded wording, IDs retained
 
 These IDs keep their subject and are not retired or reusable; only their mechanism changed

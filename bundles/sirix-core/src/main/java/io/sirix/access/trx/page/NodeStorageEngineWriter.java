@@ -46,9 +46,11 @@ import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.ScratchUse;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.index.path.json.JsonPCRCollector;
+import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
 import io.sirix.io.SharedArenas;
 import io.sirix.io.filechannel.FileChannelWriter;
@@ -101,6 +103,7 @@ import io.sirix.page.PathSummaryPage;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.SerializationType;
+import io.sirix.page.StoreFeatures;
 import io.sirix.page.UberPage;
 import io.sirix.page.ValidTimeIndexPage;
 import io.sirix.page.TemporalAggregateIndexPage;
@@ -124,7 +127,6 @@ import java.lang.invoke.VarHandle;
 import java.lang.ref.Cleaner.Cleanable;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -162,7 +164,6 @@ import static java.nio.file.Files.deleteIfExists;
 import static java.nio.file.Files.newOutputStream;
 import static java.nio.file.StandardOpenOption.CREATE;
 import static java.nio.file.StandardOpenOption.TRUNCATE_EXISTING;
-import static java.nio.file.StandardOpenOption.WRITE;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -242,6 +243,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * Page writer to serialize.
    */
   private final Writer storagePageReaderWriter;
+
+  /**
+   * First cleanup failure that happened after the last commit crossed its commit point, or
+   * {@code null}. Volatile because the asynchronous commit pipeline hardens on a background thread.
+   * {@code spec: TXN-307}
+   */
+  // Only the reference is published here. Throwable synchronizes its diagnostic mutation; the
+  // hardening thread owns cleanup and readers consume it after the async completion fence.
+  @SuppressWarnings("java:S3077")
+  private volatile @Nullable Throwable postCommitCleanupFailure;
 
   /**
    * Transaction intent log.
@@ -844,10 +855,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
      * copy/view failure therefore leaves the live reference heap-backed and unstaged.
      */
     private OverflowPage copyToNative(final OverflowPage page) {
-      final int payloadLength = page.dataLength();
       final long payloadOffset = payloadBytes;
       page.copyDataTo(payloadStorage, payloadOffset);
-      return new OverflowPage(readOnlyPayloadStorage, payloadOffset, payloadLength);
+      return page.stagedView(readOnlyPayloadStorage, payloadOffset);
     }
 
     private void addReserved(final PageReference reference, final int payloadLength, final long localityGroup) {
@@ -1902,6 +1912,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       }
       snapshot.capture(key, node, log.getCurrentGeneration(), page.getPageKey());
     }
+  }
+
+  /**
+   * Live heap-owned record captures; hardening/rollback/close must return this lifecycle budget to
+   * zero.
+   */
+  int retainedRecordCaptureCount() {
+    final WriterRecordSnapshot snapshot = recordSnapshot;
+    return snapshot == null
+        ? 0
+        : snapshot.size();
   }
 
   private void clearRecordSnapshot() {
@@ -4413,6 +4434,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       }
 
       final UberPage uberPage = storageEngineReader.getUberPage();
+      if (newRevisionRootPage.getLastRevertRevision() != 0) {
+        // FMT-209: a store whose revision roots carry the last-revert entry sets readOnlyCompat bit 0
+        // atomically with the commit that first writes it; the uber clone keeps it from then on.
+        uberPage.addFeatures(StoreFeatures.CONDITIONAL_WRITE_METADATA_FEATURES);
+      }
 
       setUserIfPresent();
       setCommitMessageAndTimestampIfRequired(commitMessage, commitTimestamp);
@@ -4480,8 +4506,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   @Override
+  // Post-durable cleanup must keep running after an Error too: the revision is already committed.
+  @SuppressWarnings("java:S1181")
   public void hardenCommit(final UberPage uberPage, final boolean isIntermediateCommit) {
     storageEngineReader.resourceSession.assertNotInCommitCallback();
+    postCommitCleanupFailure = null;
     {
       final boolean timing = LOGGER.isDebugEnabled();
 
@@ -4490,10 +4519,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final PageReference uberPageReference = new PageReference().setDatabaseId(storageEngineReader.getDatabaseId())
                                                                  .setResourceId(storageEngineReader.getResourceId());
       uberPageReference.setPage(uberPage);
-
-      final long t2 = timing
-          ? System.nanoTime()
-          : 0;
 
       final int revision = uberPage.getRevisionNumber();
 
@@ -4512,10 +4537,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // their represented catalogue even when empty, so later opens cannot inherit the newer catalogue.
       serializeIndexDefinitions(revision);
 
-      final long t3 = timing
-          ? System.nanoTime()
-          : 0;
-
       // CRITICAL crash-safety invariant (write-ahead property): all data pages AND the index
       // catalogue (above) MUST be durable BEFORE either uber-page beacon is written.
       // writeUberPageReference OWNS the entire data-durability protocol — it flushes the buffered
@@ -4526,22 +4547,45 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // duplicated kernel/journal work whose accumulated pressure degraded long commit-heavy runs.
       storagePageReaderWriter.writeUberPageReference(getResourceSession().getResourceConfig(), uberPageReference,
           uberPage, bufferBytes);
-      // The beacon now makes every foreground prewrite part of a durable reachable revision; an
-      // eventual close must not invalidate those committed offsets.
+
+      // ─────────── The commit point is crossed: revision N is durable (TXN-304). ───────────
+      // Everything below only tidies up after a revision that already EXISTS, so a failure here is
+      // not a commit failure. Each step therefore runs independently — one broken step may not
+      // skip the others — and the first failure is retained for recordPostDurableCleanupFailure,
+      // which logs it, flags the resource for repair and reports it through
+      // postCommitCleanupFailure() so the transaction above can report the commit as the success it
+      // is instead of claiming that nothing was committed (TXN-307, #1380).
+      //
+      // The beacon makes every foreground prewrite part of a durable reachable revision; an
+      // eventual close must not invalidate those committed offsets. These two cannot fail, so they
+      // stay outside the guarded steps.
       hasUncommittedReclaimableWrites = false;
       firstUncommittedPageOffset = Long.MAX_VALUE;
-      clearRecordSnapshot();
-      storagePageReaderWriter.discardSpilledWrites();
-      closeDurableReadPages();
 
-      final long t4 = timing
-          ? System.nanoTime()
-          : 0;
+      try {
+        clearRecordSnapshot();
+      } catch (final RuntimeException | Error failure) {
+        postCommitCleanupFailure = firstPostDurableCleanupFailure(postCommitCleanupFailure, failure);
+      }
+      try {
+        storagePageReaderWriter.discardSpilledWrites();
+      } catch (final RuntimeException | Error failure) {
+        postCommitCleanupFailure = firstPostDurableCleanupFailure(postCommitCleanupFailure, failure);
+      }
+      try {
+        closeDurableReadPages();
+      } catch (final RuntimeException | Error failure) {
+        postCommitCleanupFailure = firstPostDurableCleanupFailure(postCommitCleanupFailure, failure);
+      }
 
       // CRITICAL: Release current page guard BEFORE TIL.clear()
       // If guard is on a TIL page, the page won't close (guardCount > 0 check)
       currentNamePage = null;
-      storageEngineReader.closeCurrentPageGuard();
+      try {
+        storageEngineReader.closeCurrentPageGuard();
+      } catch (final RuntimeException | Error failure) {
+        postCommitCleanupFailure = firstPostDurableCleanupFailure(postCommitCleanupFailure, failure);
+      }
 
       // Clear TransactionIntentLog - closes all modified pages. clear() drains the WHOLE log
       // before rethrowing a retained page-close failure, so by the time it throws the memoized
@@ -4549,25 +4593,32 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // both exits (rollback and close guard their clears the same way), or a transaction that
       // survives the rethrow keeps serving recycled frames out of its memo.
       try {
-        log.clear();
-      } finally {
-        clearLocalContainerCaches();
+        try {
+          log.clear();
+        } finally {
+          clearLocalContainerCaches();
+        }
+      } catch (final RuntimeException | Error failure) {
+        postCommitCleanupFailure = firstPostDurableCleanupFailure(postCommitCleanupFailure, failure);
       }
-
-      final long t5 = timing
-          ? System.nanoTime()
-          : 0;
 
       // Delete commit file which denotes that a commit must write the log in the data file.
       try {
         deleteIfExists(commitFile);
-      } catch (final IOException e) {
-        throw new SirixIOException("Commit file could not be deleted: " + commitFile, e);
+      } catch (final IOException | RuntimeException | Error failure) {
+        postCommitCleanupFailure = firstPostDurableCleanupFailure(postCommitCleanupFailure, failure);
       }
 
       if (timing) {
-        LOGGER.debug("Commit phase 2 r{}: indexDefs={}ms uberWrite={}ms tilClear={}ms total={}ms", revision,
-            ms(t3 - t2), ms(t4 - t3), ms(t5 - t4), ms(t5 - t2));
+        try {
+          LOGGER.debug("Commit phase 2 r{}: revision durable; cleanup finished", revision);
+        } catch (final RuntimeException | Error failure) {
+          postCommitCleanupFailure = firstPostDurableCleanupFailure(postCommitCleanupFailure, failure);
+        }
+      }
+
+      if (postCommitCleanupFailure != null) {
+        recordPostDurableCleanupFailure(revision, postCommitCleanupFailure);
       }
     }
   }
@@ -4620,11 +4671,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // cannot leave a committed revision without its {revision}.xml; that guarantee only holds if the
       // bytes have actually reached stable storage here (a bare OutputStream.close only flushes to the
       // OS page cache).
-      try (final FileChannel channel = FileChannel.open(indexes, WRITE)) {
-        channel.force(true);
-      } catch (final IOException e) {
-        throw new SirixIOException("Index definitions couldn't be fsync'd!", e);
-      }
+      DurableFiles.forceFile(indexes);
+      // The forced bytes are unreachable after a crash unless the file's NAME is durable too (TXN-616):
+      // one barrier on indexes/, paid only by commits that write a catalogue.
+      DurableFiles.syncDirectory(indexes.getParent());
 
       // The session answers the next writer's catalogue lookup from this report instead of listing
       // the directory, so it has to learn of the file here, where it is created.
@@ -5180,6 +5230,44 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private void setUserIfPresent() {
     final Optional<User> optionalUser = storageEngineReader.resourceSession.getUser();
     optionalUser.ifPresent(newRevisionRootPage::setUser);
+  }
+
+  @Override
+  public @Nullable Throwable postCommitCleanupFailure() {
+    return postCommitCleanupFailure;
+  }
+
+  /** Retain only the first cause, without allocating suppression storage under memory pressure. */
+  private static Throwable firstPostDurableCleanupFailure(final @Nullable Throwable first, final Throwable failure) {
+    return first == null
+        ? failure
+        : first;
+  }
+
+  /**
+   * Record a cleanup failure that happened after revision {@code revision} became durable: log it,
+   * flag the resource for repair, and publish it through {@link #postCommitCleanupFailure()} so the
+   * transaction above reports the commit as the success it is while making itself terminal.
+   * {@code spec: TXN-307}
+   *
+   * @param revision the revision that IS durable
+   * @param failure the first cleanup failure after that revision became durable
+   */
+  // The resource must be flagged for repair even when the cleanup failure was an Error.
+  @SuppressWarnings("java:S1181")
+  private void recordPostDurableCleanupFailure(final int revision, final Throwable failure) {
+    postCommitCleanupFailure = failure;
+    try {
+      storageEngineReader.resourceSession.requireCommitRecovery();
+    } catch (final RuntimeException | Error _) {
+      // Diagnostics cannot change the known durable result; the original cause remains published.
+    }
+    try {
+      LOGGER.error("Revision {} is durably committed, but cleanup after the commit point failed. The commit stands, "
+          + "the writer is terminal and the resource is flagged for repair.", revision, failure);
+    } catch (final RuntimeException | Error _) {
+      // Diagnostics cannot change the known durable result; the original cause remains published.
+    }
   }
 
   /**
@@ -6688,6 +6776,19 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   private StorageEngineWriter truncateStorageTo(final int revision) {
+    // FMT-218: REST diff admission and final result validation/publication take this same lock.
+    // Computation runs outside it; final validation discards results from an ended incarnation.
+    // Hold it through frontier installation and cache maintenance so admission sees neither half.
+    final var commitLock = storageEngineReader.resourceSession.getCommitLock();
+    commitLock.lock();
+    try {
+      return truncateStorageToUnderCommitLock(revision);
+    } finally {
+      commitLock.unlock();
+    }
+  }
+
+  private StorageEngineWriter truncateStorageToUnderCommitLock(final int revision) {
     // Refuse an unsupported backend while NOTHING has been mutated yet. Everything below is
     // ordered so the resource is at either the original or the target revision at any instant;
     // a storage that throws from its own truncateTo lands outside that set — the beacons and
@@ -6698,6 +6799,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           "Storage backend " + storagePageReaderWriter.getClass().getSimpleName() + " cannot truncate to revision "
               + revision + " — rollback and crash recovery need a persistent StorageType.");
     }
+    storagePageReaderWriter.requireCompatibleRevisionRoots(revision);
+    storagePageReaderWriter.readRevisionRootPage(revision, getResourceSession().getResourceConfig());
+    // FMT-209 / TXN-404: publish a fresh incarnation id BEFORE removing anything. A crash
+    // between the two leaves the new id with the old data, which only rejects conditional-write
+    // tokens that would otherwise have been accepted; the opposite order could accept a token from
+    // the destroyed timeline once later commits reissue its revision numbers. The publication is
+    // durable on return on every platform (TXN-616).
+    final long endingIncarnationId = getResourceSession().getResourceConfig().getIncarnationId();
+    getResourceSession().getResourceConfig().publishFreshIncarnationId();
+
     // Rollback semantics: any buffered (uncommitted) page writes refer to the world being
     // truncated away — discard them before touching the files.
     bufferBytes.clear();
@@ -6739,6 +6850,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
     // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
     JsonPCRCollector.invalidateCache();
+    JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
+        resourceSession.getResourceConfig().getIncarnationId());
     return this;
   }
 

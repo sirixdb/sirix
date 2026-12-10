@@ -154,7 +154,7 @@ class JsonBoundCollectionDropAuthTest {
                     withResourceBoundCollection(store, "alias", targetPath, user) { _, _, collection ->
                         Files.delete(aliasPath)
                         Files.createSymbolicLink(aliasPath, unrelatedPath.toRealPath())
-                        AuthCheckingJsonDBCollection(collection, user, Mockito.mock(AuthorizationProvider::class.java)).delete()
+                        AuthCheckingJsonDBCollection(collection, user, Mockito.mock(AuthorizationProvider::class.java), resultWindow = false).delete()
                     }
                     assertFalse(Files.exists(targetPath))
                     assertTrue(Files.exists(unrelatedPath))
@@ -186,7 +186,7 @@ class JsonBoundCollectionDropAuthTest {
         bindChild: Boolean = false,
         action: (JsonSessionDBStore, SirixQueryContext, JsonDBCollection) -> Unit) {
         val authz = Mockito.mock(AuthorizationProvider::class.java)
-        val sessionStore = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+        val sessionStore = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
         val handler = JsonGet(store.location, Mockito.mock(OAuth2Auth::class.java), authz)
         Databases.openJsonDatabase(target).use { database ->
             val collection = runBlocking {

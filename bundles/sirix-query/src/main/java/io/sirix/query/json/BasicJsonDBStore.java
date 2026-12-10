@@ -13,10 +13,12 @@ import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.ReplacementNames;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
@@ -157,6 +159,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
    */
   private final HashType hashType;
 
+  /** Whether resources this store creates store descendant counts (CONF-110). */
+  private final boolean descendantCounts;
+
   /**
    * Determines the versioning type.
    */
@@ -245,11 +250,29 @@ public final class BasicJsonDBStore implements JsonDBStore {
      * {@link ResourceConfiguration#DEFAULT_HASH_TYPE} ({@link HashType#NONE} unless overridden with
      * {@code -Dsirix.hashType}), so node hashing is an explicit choice here as well — see that field
      * for why hashes are off by default. The {@code -DhashType} property keeps overriding it for this
-     * store only.
+     * store only. Both properties accept only NONE and ROLLING (CONF-111): an unsupported value in
+     * either one fails the builder, even where the other property would have decided the kind.
      */
-    private HashType hashType = System.getProperty("hashType") != null
-        ? HashType.fromString(System.getProperty("hashType"))
-        : ResourceConfiguration.DEFAULT_HASH_TYPE;
+    private HashType hashType = processHashType();
+
+    /**
+     * The hash kind the process properties select. The engine default is read first, so an unsupported
+     * {@code sirix.hashType} is refused here, before this store creates a database, instead of when the
+     * first resource configuration is built.
+     */
+    private static HashType processHashType() {
+      final HashType engineDefault = ResourceConfiguration.DEFAULT_HASH_TYPE;
+      final String override = System.getProperty("hashType");
+      return override == null
+          ? engineDefault
+          : HashType.fromString(override);
+    }
+
+    /**
+     * Whether resources this store creates store descendant counts (CONF-110). The default is true and
+     * no process property selects another value.
+     */
+    private boolean descendantCounts = true;
 
     /**
      * Determines the versioning type.
@@ -367,6 +390,19 @@ public final class BasicJsonDBStore implements JsonDBStore {
     }
 
     /**
+     * Sets whether resources this store creates store descendant counts (CONF-110). The default is
+     * true. Node hashes require counts: {@link #build()} refuses {@code false} together with
+     * {@link HashType#ROLLING}.
+     *
+     * @param descendantCounts {@code true} to store descendant counts
+     * @return this builder instance
+     */
+    public Builder descendantCounts(final boolean descendantCounts) {
+      this.descendantCounts = descendantCounts;
+      return this;
+    }
+
+    /**
      * Sets the versioning type of the storage.
      *
      * @param versioningType the versioning type to set
@@ -411,6 +447,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
      * @return new {@link BasicJsonDBStore} instance
      */
     public BasicJsonDBStore build() {
+      // CONF-110: refused here, before this store can create anything.
+      DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts);
       return new BasicJsonDBStore(this);
     }
   }
@@ -431,6 +469,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     buildPathStatistics = builder.effectiveBuildPathStatistics();
     useDeweyIDs = builder.useDeweyIDs;
     hashType = builder.hashType;
+    descendantCounts = builder.descendantCounts;
     versioningType = builder.versioningType;
     numberOfNodesBeforeAutoCommit = builder.numberOfNodesBeforeAutoCommit;
     storeNodeHistory = builder.storeNodeHistory;
@@ -465,9 +504,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
   }
 
   /**
-   * Begin the write transaction for a bulk import: the asynchronous background pre-flush when enabled
-   * and supported (FILE_CHANNEL or MEMORY_MAPPED — see the guard in {@code beginNodeTrx}), otherwise
-   * classic synchronous intermediate auto-commits. Both bound memory by
+   * Begin the write transaction for an ordinary bulk import: asynchronous background pre-flush when
+   * enabled and supported (FILE_CHANNEL or MEMORY_MAPPED — see the guard in {@code beginNodeTrx}),
+   * otherwise classic synchronous intermediate auto-commits. Both bound memory by
    * {@code numberOfNodesBeforeAutoCommit}; the async variant overlaps leaf I/O with parsing and
    * produces a single import revision instead of parser-progress checkpoints.
    *
@@ -475,8 +514,19 @@ public final class BasicJsonDBStore implements JsonDBStore {
    * The decision reads the RESOURCE's configured storage type, not this store's default — per-call
    * options may override the backend, and the fallback contract is "unsupported backend → synchronous
    * auto-commits", never a failed import.
+   * </p>
+   *
+   * <p>
+   * Staged replacements follow
+   * {@code docs/STORE_LOAD_FUNCTIONS_SPEC.md#replace-replace-resource-and-replace-resource-from}
+   * instead, to avoid publishing parser-progress revisions as part of the new history.
+   * </p>
    */
-  private JsonNodeTrx beginImportTrx(final JsonResourceSession resourceSession) {
+  @Override
+  public JsonNodeTrx beginImportTrx(final JsonResourceSession resourceSession) {
+    if (ReplacementNames.isStagedName(resourceSession.getResourceConfig().getName())) {
+      return resourceSession.beginNodeTrx();
+    }
     final StorageType resourceStorageType = resourceSession.getResourceConfig().getStorageType();
     if (useAsyncFlushForImports
         && (resourceStorageType == StorageType.FILE_CHANNEL || resourceStorageType == StorageType.MEMORY_MAPPED)) {
@@ -488,7 +538,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public Options options() {
     return new Options(null, null, false, buildPathSummary, buildPathStatistics, storageType, useDeweyIDs, hashType,
-        versioningType, numberOfNodesBeforeAutoCommit, storeNodeHistory, null, true);
+        descendantCounts, versioningType, numberOfNodesBeforeAutoCommit, storeNodeHistory, null, true);
   }
 
   @Override
@@ -722,6 +772,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
   private JsonDBCollection createCollectionWithLoader(final String collName,
       final @Nullable String optionalResourceName, final @Nullable InitialJsonLoader loader, final Object options,
       final @Nullable ProjectionSpec projection) {
+    // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
+    final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     try (var gate = MutationGate.acquireDatabase(dbPath)) {
@@ -748,7 +800,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         resourceName = "resource" + (database.listResources().size() + 1);
       }
 
-      final var resourceOptions = createResource(collName, options, database, resourceName);
+      createResource(collName, resourceOptions, database, resourceName);
 
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
@@ -836,13 +888,11 @@ public final class BasicJsonDBStore implements JsonDBStore {
     throw (T) failure;
   }
 
-  private Options createResource(final String collName, final Object options,
+  private void createResource(final String collName, final Options resourceOptions,
       final Database<JsonResourceSession> database, final String resourceName) {
-    final Options resourceOptions = OptionsFactory.createOptions(options, options());
     if (!database.createResource(ResourceConfigurations.create(resourceName, resourceOptions))) {
       MutationAuthorization.requireStore(collName, resourceName, true);
     }
-    return resourceOptions;
   }
 
   /**
@@ -918,13 +968,14 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   private JsonDBCollection createCollection(final String collName,
       final List<? extends Callable<JsonReader>> partitions, final Object options) {
+    // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
+    final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     try (var gate = MutationGate.acquireDatabase(dbPath)) {
       createDatabase(collName, dbConf);
       final var database = Databases.openJsonDatabase(dbConf.getDatabaseFile());
       databases.add(database);
-      final Options resourceOptions = OptionsFactory.createOptions(options, options());
       int numberOfResources = database.listResources().size();
       final var resourceNames = new ArrayList<String>(partitions.size());
       for (int i = 0; i < partitions.size(); i++) {
@@ -1026,14 +1077,15 @@ public final class BasicJsonDBStore implements JsonDBStore {
       return null;
     }
 
+    // Resolve the options ONCE for all resources of this call, and before the first side effect:
+    // a refused option creates nothing (CONF-111).
+    final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     try (var gate = MutationGate.acquireDatabase(dbPath)) {
       createDatabase(collName, dbConf);
       final var database = Databases.openJsonDatabase(dbConf.getDatabaseFile());
       databases.add(database);
-      // Resolve the options ONCE for all resources of this call.
-      final Options resourceOptions = OptionsFactory.createOptions(options, options());
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
       int i = database.listResources().size() + 1;

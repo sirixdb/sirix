@@ -330,7 +330,7 @@
         "/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference": "balance_performance",
         "/sys/devices/system/cpu/intel_pstate/no_turbo": "0"
       },
-      "database": "/home/johannes/IdeaProjects/sirix/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
+      "database": "<sirix-checkout>/bundles/sirix-query/build/diagnostics/clickbench-seg100m-20260905-2328/db",
       "database_device": 61,
       "database_inode": 36446235,
       "score": "C6A hot min(try2,try3), +0.01 offset, unchanged board snapshot",
@@ -392,7 +392,7 @@
     "run_id": "15bcd09d-77c1-4ccd-b86d-45974423eb8c",
     "runtime_id": "bec1bad6bf9f3e3bffc0587fdd33db28c9703753037b52aba1734a610affc35c",
     "source_commit": "d8f275788a6ac6add83db3c9a15ab5edae95016f",
-    "runtime_manifest": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/q28-guarded-runtime/frozen/runtime.json",
+    "runtime_manifest": "<sirix-worktree>/build/q28-guarded-runtime/frozen/runtime.json",
     "suite_log_sha256": "ab4a5ddd4f6c1742a5124f39c58f17ca28055fd1b6899bee358737aa542a3af0",
     "observed_power": {
       "gated_limits_uw": 50000000,
@@ -477,6 +477,6 @@
         }
       ]
     },
-    "output": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/build/seg8t-guarded-score/leg"
+    "output": "<sirix-worktree>/build/seg8t-guarded-score/leg"
   }
 }

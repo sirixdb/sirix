@@ -31,6 +31,7 @@ import org.jspecify.annotations.Nullable;
  * @author Johannes Lichtenberger
  */
 public final class MutationAuthorization {
+  private static final String DATABASE_NAME = "databaseName";
   private static final ScopedValue<MutationAuthorizer> AUTHORIZER = ScopedValue.newInstance();
 
   public static ScopedValue.Carrier where(final MutationAuthorizer authorizer) {
@@ -69,7 +70,7 @@ public final class MutationAuthorization {
    *
    * @param ctx the query context the function was handed
    * @param document the item the mutation targets
-   * @throws RuntimeException if the caller may not mutate the resource
+   * @throws RuntimeException if the authorizer refuses the mutation
    */
   public static void requireWritable(final QueryContext ctx, final Item document) {
     Objects.requireNonNull(ctx, "ctx");
@@ -91,7 +92,7 @@ public final class MutationAuthorization {
 
   public static void requireWritable(final QueryContext ctx, final String databaseName, final String resourceName) {
     Objects.requireNonNull(ctx, "ctx");
-    Objects.requireNonNull(databaseName, "databaseName");
+    Objects.requireNonNull(databaseName, DATABASE_NAME);
     Objects.requireNonNull(resourceName, "resourceName");
     final MutationAuthorizer authorizer = authorizerOf(ctx);
     if (authorizer != null) {
@@ -99,10 +100,32 @@ public final class MutationAuthorization {
     }
   }
 
+  /**
+   * Authorize removing data from {@code databaseName} — a drop, or the history a replacement discards
+   * — through the context's store, as {@link #requireCreate} authorizes creation.
+   *
+   * <p>
+   * The {@link #requireDelete(String)} overload reads the scoped authorizer the REST decorators bind,
+   * which an embedded query does not have; a query function must therefore ask the context.
+   * </p>
+   *
+   * @param ctx the query context the function was handed
+   * @param databaseName the target's full collection name used for REST roles
+   * @throws RuntimeException if the authorizer refuses the removal
+   */
+  public static void requireDelete(final QueryContext ctx, final String databaseName) {
+    Objects.requireNonNull(ctx, "ctx");
+    Objects.requireNonNull(databaseName, DATABASE_NAME);
+    final MutationAuthorizer authorizer = authorizerOf(ctx);
+    if (authorizer != null) {
+      authorizer.authorizeDelete(databaseName);
+    }
+  }
+
   public static void requireCreate(final QueryContext ctx, final String databaseName,
       final @Nullable String resourceName) {
     Objects.requireNonNull(ctx, "ctx");
-    Objects.requireNonNull(databaseName, "databaseName");
+    Objects.requireNonNull(databaseName, DATABASE_NAME);
     final MutationAuthorizer authorizer = authorizerOf(ctx);
     if (authorizer != null) {
       authorizer.authorizeCreate(databaseName, resourceName);
@@ -110,7 +133,8 @@ public final class MutationAuthorization {
   }
 
   /**
-   * If both stores implement MutationAuthorizer, they must carry the same caller identity.
+   * If both stores implement MutationAuthorizer, they must answer for the same request: the same
+   * caller identity, and the same request-level refusals the authorizer carries.
    */
   private static MutationAuthorizer authorizerOf(final QueryContext ctx) {
     if (ctx.getJsonItemStore() instanceof MutationAuthorizer jsonAuthorizer) {

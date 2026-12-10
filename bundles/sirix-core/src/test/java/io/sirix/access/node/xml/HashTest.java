@@ -45,24 +45,6 @@ public final class HashTest {
   }
 
   @Test
-  public void testPostorderInsertRemove() throws SirixException {
-    final XmlNodeTrx wtx = createWtx();
-    testHashTreeWithInsertAndRemove(wtx);
-  }
-
-  @Test
-  public void testPostorderDeep() throws SirixException {
-    final XmlNodeTrx wtx = createWtx();
-    testDeepTree(wtx);
-  }
-
-  @Test
-  public void testPostorderSetter() throws SirixException {
-    final XmlNodeTrx wtx = createWtx();
-    testSetter(wtx);
-  }
-
-  @Test
   public void testRollingInsertRemove() throws SirixException {
     final XmlNodeTrx wtx = createWtx();
     testHashTreeWithInsertAndRemove(wtx);

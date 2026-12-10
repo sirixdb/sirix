@@ -2,9 +2,11 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.rest.crud.MissingPreconditionException
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerResponse
+import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
@@ -103,6 +105,9 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         // IllegalArgumentException — a client error. Only the message branch below
         // existed, so these still surfaced with a 500 status.
         failure is IllegalArgumentException -> HttpResponseStatus.BAD_REQUEST.code()
+        // REST-218: a missing If-Match/ETag on a hashed resource is a client error too, signalled
+        // by its own type so no other IllegalStateException is reclassified.
+        failure is MissingPreconditionException -> HttpResponseStatus.BAD_REQUEST.code()
         statusCode > 0 -> statusCode
         else -> HttpResponseStatus.INTERNAL_SERVER_ERROR.code()
     }
@@ -112,6 +117,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         httpFailure != null -> httpFailure.payload ?: HttpResponseStatus.valueOf(resolvedStatus).reasonPhrase()
         failure is QueryException -> failure.message ?: "Query error"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
+        failure is MissingPreconditionException -> failure.message ?: "Bad request"
         resolvedStatus == 404 -> "Not found"
         resolvedStatus == 401 -> "Unauthorized"
         resolvedStatus == 403 -> "Forbidden"
@@ -128,7 +134,8 @@ internal fun endWithErrorResponse(response: HttpServerResponse, statusCode: Int,
     }
     response.setStatusCode(statusCode)
         .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-    val safeMessage = message ?: "An error occurred"
-    val escapedMessage = safeMessage.replace("\\", "\\\\").replace("\"", "\\\"")
-    response.end("""{"statusCode":$statusCode,"message":"$escapedMessage"}""")
+    response.end(JsonObject()
+        .put("statusCode", statusCode)
+        .put("message", message ?: "An error occurred")
+        .encode())
 }

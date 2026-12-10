@@ -27,6 +27,6 @@
   "original_steering_legs_verified": 20,
   "all_43_answers_byte_identical_in_each_leg": true,
   "additional_100m_runs_after_fixed_comparison": 0,
-  "pipeline_status": "not started; Firstmate delivery gate is committed work before no-mistakes",
+  "pipeline_status": "not started; the campaign supervisor's delivery gate is committed work before no-mistakes",
   "ci_status": "campaign branch runs no checks"
 }

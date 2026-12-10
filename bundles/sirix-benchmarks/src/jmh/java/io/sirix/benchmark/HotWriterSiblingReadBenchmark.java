@@ -193,7 +193,18 @@ public class HotWriterSiblingReadBenchmark {
     }
   }
 
-  /** A fresh transaction and a fresh writer for every shot, against the same committed index. */
+  /**
+   * A fresh transaction and a fresh writer for every shot, against the same committed index.
+   *
+   * <p>
+   * The fixture is per invocation, not per iteration: a single-shot run with one call per iteration
+   * sees no difference, and an average-time run or a batch of several calls per shot (the nightly
+   * tier, spec/CONV-conventions.md CONV-305) puts the same keys into the same index on every call
+   * instead of re-putting keys a committed call left behind. A CPU-time profiler that counts the
+   * whole iteration also counts this fixture's begin, rollback and revert commit; the benchmark's own
+   * time does not.
+   * </p>
+   */
   @State(Scope.Thread)
   public static class PerShotTransaction extends CommittedIndex {
     JsonNodeTrx transaction;
@@ -205,14 +216,14 @@ public class HotWriterSiblingReadBenchmark {
       build(BATCH_GROUPS);
     }
 
-    @Setup(Level.Iteration)
+    @Setup(Level.Invocation)
     public void beginTransaction() {
       revisionBeforeShot = session.getMostRecentRevisionNumber();
       transaction = session.beginNodeTrx();
       writer = HOTLongIndexWriter.create(transaction.getStorageEngineWriter(), IndexType.PATH, INDEX_NUMBER);
     }
 
-    @TearDown(Level.Iteration)
+    @TearDown(Level.Invocation)
     public void discardTransaction() {
       transaction.rollback();
       transaction.close();

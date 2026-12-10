@@ -142,6 +142,16 @@ subprojects {
         }
     }
 
+    // Descendant-count tests (sirix-core io.sirix.counts.CountSteps): -Dsirix.counts.planned=run
+    // forces the planned tests on in every module, and the gate of their work counters is on in
+    // every test JVM.
+    tasks.withType(Test).configureEach {
+        systemProperty 'sirix.counts.workDiag', System.getProperty('sirix.counts.workDiag', 'true')
+        if (System.getProperty('sirix.counts.planned') != null) {
+            systemProperty 'sirix.counts.planned', System.getProperty('sirix.counts.planned')
+        }
+    }
+
     tasks.named('jacocoTestReport') {
         dependsOn tasks.named('test')
         reports {

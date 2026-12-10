@@ -113,11 +113,7 @@ constructor with `MissingReflectionRegistrationError` and the failure exit code;
 an unrelated build failure, crash or teardown timeout does not count as a killed mutation.
 
 Set `SIRIX_SMOKE_TEST_TEARDOWN_MUTATION=1` to additionally compile a C caller
-that omits the snapshot-pool shutdown hook against the same library. It must
-complete data work with 42, then hit the watchdog with the snapshot append
-workers explicitly reported as teardown laggards. This diagnostic failure is
-counted only for the deliberately mutated caller; the normal caller must exit
-successfully first.
-On the pinned 25i5 toolchain, the native diagnostic is `Teardown is taking too
-long` followed by the snapshot worker record. This control uses a direct SIGKILL
-watchdog (exit 137), so a stuck runtime's SIGTERM handling cannot affect the result.
+that omits the snapshot-pool shutdown hook against the same library. The
+[CI evidence contract](SMOKE.md#ci-evidence-contract) owns its required results,
+diagnostics and accepted termination signals. Run the checker regressions with
+`python3 -m unittest discover -s tests/native -p test_teardown.py`.

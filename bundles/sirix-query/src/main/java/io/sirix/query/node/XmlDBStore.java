@@ -33,6 +33,7 @@ import io.brackit.query.node.parser.NodeSubtreeParser;
 
 import java.time.Instant;
 import java.nio.file.Path;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Database store.
@@ -63,8 +64,31 @@ public interface XmlDBStore extends NodeStore, AutoCloseable {
   XmlDBCollection create(String collName, String optionalResourceName, NodeSubtreeParser parser, String commitMessage,
       Instant commitTimestamp);
 
+  /**
+   * Create a collection with one resource, created under the settings {@code options} chooses.
+   *
+   * @param collName the collection to create
+   * @param optionalResourceName the resource name, or {@code null} for an automatic one
+   * @param parser the document to store
+   * @param options the validated choices of the call, commit metadata included
+   * @return the created collection
+   */
+  XmlDBCollection create(String collName, @Nullable String optionalResourceName, NodeSubtreeParser parser,
+      XmlStoreOptions options);
+
   @Override
   XmlDBCollection create(String collName, Stream<NodeSubtreeParser> parsers);
+
+  /**
+   * Create a collection with one automatically named resource per parser, each created under the
+   * settings {@code options} chooses.
+   *
+   * @param collName the collection to create
+   * @param parsers the documents to store
+   * @param options the validated choices of the call
+   * @return the created collection
+   */
+  XmlDBCollection create(String collName, Stream<NodeSubtreeParser> parsers, XmlStoreOptions options);
 
   @Override
   void drop(String name);

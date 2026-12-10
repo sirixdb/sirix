@@ -1,7 +1,7 @@
 {
  "measurement_status": {
    "status": "provisional",
-   "reason": "measurement rig declared unreliable; exclusive 100M access held by the rig-repair lane (firstmate instructions 006 and 007)",
+   "reason": "measurement rig declared unreliable; exclusive 100M access held by the rig-repair lane (supervisor instructions 006 and 007)",
    "accepted_as_performance_result": false,
    "usable_for_scoring_tuning_or_delivery": false,
    "note": "every numeric observation and source identity in this file is unchanged; re-measure on the repaired rig before any use"
@@ -23,7 +23,7 @@
    "event": "leg-start",
    "tag": "exclusive2-base-c2",
    "pid": 547714,
-   "classpath_file": "/home/johannes/.treehouse/sirix-cdde48/2/sirix/bundles/sirix-query/build/diagnostics/strdec/baseline-classpath.txt",
+   "classpath_file": "<sirix-worktree>/bundles/sirix-query/build/diagnostics/strdec/baseline-classpath.txt",
    "other_database_jvms": [],
    "MemAvailable_KiB": 26479808
   },
@@ -39,7 +39,7 @@
    "event": "leg-start",
    "tag": "exclusive2-candidate-c2",
    "pid": 556587,
-   "classpath_file": "/home/johannes/.no-mistakes/worktrees/41ebe26a67ec/01M1ZDTGBGG95SZ0XSVXRRWCJH/bundles/sirix-query/build/diagnostics/strdec2/strdec2-candidate-classpath.txt",
+   "classpath_file": "<sirix-worktree>/bundles/sirix-query/build/diagnostics/strdec2/strdec2-candidate-classpath.txt",
    "other_database_jvms": [],
    "MemAvailable_KiB": 26450068
   },

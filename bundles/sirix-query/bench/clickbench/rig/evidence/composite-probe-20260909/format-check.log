@@ -5,7 +5,7 @@ Daemon will be stopped at the end of the build
 > Task :sirix-query:spotlessJava
 > Task :sirix-query:spotlessJavaCheck
 
-[Incubating] Problems report is available at: file:///home/johannes/.treehouse/sirix-cdde48/2/sirix/build/reports/problems/problems-report.html
+[Incubating] Problems report is available at: file://<sirix-worktree>/build/reports/problems/problems-report.html
 
 Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
 

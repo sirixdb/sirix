@@ -79,7 +79,8 @@ final class JsonIdentityReplayWorkBudgetTest {
                                 .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())
                                 .resolve("diffFromRev1toRev2.json");
       WorkCapture.of(REPLAY)
-                 .run(() -> JsonDiffSidecar.read(sidecar, "resource", 1, 2, false))
+                 .run(() -> JsonDiffSidecar.read(sidecar, "resource", source.getResourceConfig().getIncarnationId(), 1,
+                     2, false))
                  .assertExactly(REPLAY_SIDECAR_READS, 1, "the sidecar counter must observe an actual read");
       try (final var first = source.beginNodeReadOnlyTrx(1)) {
         final var initial =

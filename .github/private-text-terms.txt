@@ -1,0 +1,18 @@
+# Vocabulary that must not reach the repository in added content (PTG-103 of
+# .github/scripts/private_text_gate.py). One term per line; a line starting with # is a comment
+# and a blank line is ignored.
+#
+# Matching case-folds both sides and drops every character that is not alphanumeric - whitespace
+# included - so a hyphenated, underscored, dotted, capitalised or spaced spelling of a term all
+# match it. One term therefore covers every way of writing it, and the matching is deliberately
+# aggressive; .github/private-text-allowlist.txt is where a genuine false positive is allowed.
+#
+# The list covers the names of the local tooling and the directory name of its pooled
+# worktrees, which an absolute path rule alone would miss when the path is written relative.
+#
+# Extend this list by adding a line. To allow one exact occurrence instead, add the
+# "<path> <token>" pair to .github/private-text-allowlist.txt, where a reviewer sees it.
+firstmate
+secondmate
+crewmate
+treehouse

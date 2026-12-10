@@ -129,7 +129,7 @@ final class MutationGateTest {
   }
 
   /**
-   * The captain's case, and the reason the gate is per resource: two callers creating two
+   * The maintainer's case, and the reason the gate is per resource: two callers creating two
    * <em>different</em> resources in one database must both proceed without waiting on each other.
    * Both are inside their holds at the same time, which a per-database gate could not allow.
    */

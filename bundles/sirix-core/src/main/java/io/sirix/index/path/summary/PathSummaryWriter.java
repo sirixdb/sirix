@@ -1,6 +1,7 @@
 package io.sirix.index.path.summary;
 
 import io.sirix.access.Utils;
+import io.sirix.access.trx.node.DescendantCountMaintenance;
 import io.sirix.access.trx.node.NodeFactory;
 import io.sirix.api.Axis;
 import io.sirix.api.NodeCursor;
@@ -111,6 +112,12 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * Determines if number of children is stored or not.
    */
   private final boolean storeChildCount;
+
+  /**
+   * Descendant-count maintenance of the path nodes, owned by the write transaction; {@code null}
+   * until the transaction binds it.
+   */
+  private @Nullable DescendantCountMaintenance counts;
 
   /**
    * Determines if per-path value statistics (count, nullCount, sum, min, max, HLL) are maintained on
@@ -224,6 +231,21 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     if (!lazy) {
       pathSummaryReader = PathSummaryReader.getInstance(storageEngineWriter, resMgr);
     }
+  }
+
+  /**
+   * Binds the owning transaction's path-count maintenance. A path node that is created or removed
+   * reports its delta there; every node whose count is then stored replaces its cached instance.
+   *
+   * @param counts the transaction's path-summary count maintenance
+   */
+  public void setCountMaintenance(final DescendantCountMaintenance counts) {
+    this.counts = counts;
+    counts.setListener(this::cacheCountedPathNode);
+  }
+
+  private void cacheCountedPathNode(final StructNode pathNode) {
+    getPathSummary().putMapping(pathNode.getNodeKey(), pathNode);
   }
 
   /**
@@ -595,6 +617,10 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     pathSummaryReader.putMapping(node.getNodeKey(), node);
     pathSummaryReader.moveTo(node.getNodeKey());
     adaptForInsert(node);
+    if (counts != null) {
+      // One path node more below each of its path-summary ancestors (TXN-901).
+      counts.add(storageEngineWriter, parentKey, 1);
+    }
     pathSummaryReader.moveTo(node.getNodeKey());
     pathSummaryReader.putQNameMapping(node, name);
 
@@ -650,6 +676,28 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * @param rootNodeKey document key of the moved subtree, after pointer surgery
    */
   public void adaptPathForMovedSubtree(final long rootNodeKey) {
+    // The path nodes this creates and removes report their count deltas together (TXN-901).
+    beginCountedChange();
+    try {
+      remapMovedSubtree(rootNodeKey);
+    } finally {
+      endCountedChange();
+    }
+  }
+
+  private void beginCountedChange() {
+    if (counts != null) {
+      counts.begin();
+    }
+  }
+
+  private void endCountedChange() {
+    if (counts != null) {
+      counts.end(storageEngineWriter);
+    }
+  }
+
+  private void remapMovedSubtree(final long rootNodeKey) {
     if (!nodeRtx.moveTo(rootNodeKey)) {
       throw new IllegalArgumentException("Moved subtree does not exist: " + rootNodeKey);
     }
@@ -775,6 +823,17 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * @throws NullPointerException if {@code node} is null, or {@code name} is null for a rename
    */
   public void adaptPathForChangedNode(final ImmutableNameNode node, final QNm name, final int uriKey,
+      final int prefixKey, final int localNameKey, final OPType type) {
+    // The path nodes this creates and removes report their count deltas together (TXN-901).
+    beginCountedChange();
+    try {
+      adaptPathForRenamedOrMovedNode(node, name, uriKey, prefixKey, localNameKey, type);
+    } finally {
+      endCountedChange();
+    }
+  }
+
+  private void adaptPathForRenamedOrMovedNode(final ImmutableNameNode node, final QNm name, final int uriKey,
       final int prefixKey, final int localNameKey, final OPType type) {
     if (type != OPType.SETNAME) {
       adaptPathForMovedSubtree(node.getNodeKey());
@@ -1182,6 +1241,12 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   private void removePathSummaryNode(final RemoveSubtreePath remove) {
     final PathSummaryReader pathSummaryReader = getPathSummary();
     pathSummaryReader.clearCache();
+    // The removed node leaves with everything below it: its stored count plus itself (TXN-901).
+    final long removedParentKey = pathSummaryReader.getParentKey();
+    final PathNode removedNode = pathSummaryReader.getPathNode();
+    final long removedSize = removedNode == null
+        ? 1
+        : removedNode.getDescendantCount() + 1;
 
     // Remove all descendant nodes.
     if (remove == RemoveSubtreePath.YES) {
@@ -1250,6 +1315,9 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     pathSummaryReader.removeMapping(pathSummaryReader.getNodeKey());
     pathSummaryReader.removeQNameMapping(currentPathNode, pathSummaryReader.getName());
     storageEngineWriter.removeRecord(pathSummaryReader.getNodeKey(), IndexType.PATH_SUMMARY, 0);
+    if (counts != null) {
+      counts.add(storageEngineWriter, removedParentKey, -removedSize);
+    }
 
     // pathSummaryReader.moveToDocumentRoot();
     //

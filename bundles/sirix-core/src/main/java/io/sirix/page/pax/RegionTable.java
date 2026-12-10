@@ -3,6 +3,7 @@ package io.sirix.page.pax;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.cache.Allocators;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.io.SharedArenas;
 import io.sirix.page.PageSectionDiag;
@@ -439,7 +440,8 @@ public final class RegionTable implements AutoCloseable {
   }
 
   // Not a try-with-resources resource by design: the returned arena becomes this table's #arena
-  // field and is released by close()/closeLastOwnership() through SharedArenas.close(Arena).
+  // field. closeConfinedWriterTable() owns confined arenas; closeLastOwnership() owns shared ones.
+  // Keep the confined close independent of shared-arena strategy (see SharedArenas.close(Arena)).
   @SuppressWarnings("MustBeClosedChecker")
   private Arena newPayloadArena() {
     if (closed) {
@@ -627,6 +629,18 @@ public final class RegionTable implements AutoCloseable {
       }
     }
     return total;
+  }
+
+  public synchronized boolean releasesFrameOfClass(final int classIdx) {
+    if ((int) REFERENCE_COUNT.getAcquire(this) != 1) {
+      return false;
+    }
+    for (int i = 0; i < allocatorAllocationCount; i++) {
+      if (FrameSlotAllocator.indexForSize(allocatorAllocations[i].byteSize()) == classIdx) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Payloads read in deferred form and not yet materialized. */

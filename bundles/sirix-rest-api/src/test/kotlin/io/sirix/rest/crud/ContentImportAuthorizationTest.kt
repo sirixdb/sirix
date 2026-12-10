@@ -47,7 +47,7 @@ class ContentImportAuthorizationTest {
     lateinit var directory: Path
 
     @ParameterizedTest
-    @ValueSource(strings = ["jn:import", "jn:load", "xn:import", "xn:load"])
+    @ValueSource(strings = ["jn:import", "jn:load", "xn:import", "xn:load", "jn:replace-resource-from", "xn:replace-resource-from"])
     fun serverFilesAndUrlsAreRejectedBeforeAnyMutation(function: String) {
         val json = function.startsWith("jn:")
         val secret = if (json) "{\"secret\":true}" else "<secret>private</secret>"
@@ -182,60 +182,109 @@ class ContentImportAuthorizationTest {
         }
     }
 
+    /**
+     * A load never writes into an existing resource (#1384): with create-new false an existing name
+     * is refused as a client error whatever the caller may do, and nothing is written. Writing into
+     * an existing resource is xn:import's job, which needs MODIFY.
+     */
     @Test
-    fun xmlLoadIntoExistingResourceRequiresModify() {
-        val query = "xn:load('auth','doc','<added/>',false())"
-        withStore(false, arrayOf("view", "create")) { fixture ->
-            assertStatus(403) { fixture.run(query) }
-            assertEquals(1, fixture.revision())
-            assertFalse(fixture.hasWriter())
+    fun xmlLoadNeverWritesIntoAnExistingResource() {
+        val query = "xn:load('auth','doc','<added/>')"
+        for (roles in listOf(arrayOf("view", "create"), arrayOf("view", "create", "modify"))) {
+            withStore(false, roles) { fixture ->
+                assertStatus(400) { fixture.run(query) }
+                assertEquals(1, fixture.revision())
+                assertFalse(fixture.hasWriter())
+            }
         }
-        withStore(false, arrayOf("view", "create", "modify"), initialize = false) { fixture ->
-            fixture.run(query)
+        withStore(false, arrayOf("view", "create", "modify")) { fixture ->
+            fixture.run(call("xn:import", "doc", "<added/>"))
             assertEquals(2, fixture.revision())
         }
     }
 
     @Test
     fun repeatedXmlLoadInputsCloseEachWriter() {
-        withStore(false, arrayOf("view", "create", "modify")) { fixture ->
-            fixture.run("xn:load('auth','doc',('<a/>','<b/>'),false())")
-            assertEquals(3, fixture.revision())
-            assertFalse(fixture.hasWriter())
-            val names = fixture.run("string-join(for ${'$'}child in xn:doc('auth','doc')/* return local-name(${'$'}child),',')") as Str
-            assertEquals("b,a,root", names.stringValue())
+        withStore(false, arrayOf("view", "create")) { fixture ->
+            fixture.run("xn:load('auth','many',('<a/>','<b/>'))")
+            assertEquals(setOf("doc", "resource2", "resource3"), fixture.resources())
+            for ((resource, expected) in listOf("resource2" to "a", "resource3" to "b")) {
+                assertEquals(1, fixture.revision(resource))
+                assertFalse(fixture.hasWriter(resource))
+                val name = fixture.run("local-name(xn:doc('auth','$resource')/*)") as Str
+                assertEquals(expected, name.stringValue())
+            }
+            assertEquals(1, fixture.revision("doc"))
         }
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["doc", "fresh"])
     fun xmlLoadThenImportCanReuseTheSameContext(resource: String) {
-        withStore(false, arrayOf("view", "create", "modify")) { fixture ->
-            fixture.run(call("xn:load", resource, "<loaded/>"))
+        withStore(false, arrayOf("view", "create", "modify", "delete")) { fixture ->
+            if (resource == "doc") {
+                assertStatus(400) { fixture.run("xn:load('auth','$resource','<loaded/>')") }
+                assertEquals(1, fixture.revision(resource))
+                assertFalse(fixture.hasWriter(resource))
+            } else {
+                fixture.run("xn:load('auth','$resource','<loaded/>')")
+            }
             fixture.run(call("xn:import", resource, "<imported/>"))
-            assertEquals(if (resource == "doc") 3 else 2, fixture.revision(resource))
+            assertEquals(2, fixture.revision(resource))
             val name = fixture.run("local-name(xn:doc('auth','$resource')/*)") as Str
             assertEquals("imported", name.stringValue())
-            assertFalse(fixture.hasWriter())
+            assertFalse(fixture.hasWriter(resource))
         }
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["jn:load", "xn:load"])
-    fun replacingDatabaseRequiresDelete(function: String) {
+    /**
+     * A load into an existing database adds a free name; a taken name is refused without writes.
+     */
+    fun loadsRefuseTakenNamesAndAddingKeepsTheRest(function: String) {
         val json = function.startsWith("jn:")
         val content = if (json) "{}" else "<root/>"
         withStore(json, arrayOf("view", "create", "modify")) { fixture ->
-            assertStatus(403) { fixture.run("$function('auth','fresh','$content',true())") }
+            assertStatus(400) { fixture.run("$function('auth','doc','$content',true())") }
             assertEquals(setOf("doc"), fixture.resources())
+            assertEquals(1, fixture.revision())
+            fixture.run("$function('auth','fresh','$content')")
+            assertEquals(setOf("doc", "fresh"), fixture.resources())
             assertEquals(1, fixture.revision())
         }
     }
 
-    private fun call(function: String, resource: String, content: String): String {
-        val flag = if (function.endsWith(":load")) ",false()" else ""
-        return "$function('auth','$resource','${content.replace("'", "''")}'$flag)"
+    @Test
+    fun xmlNodeReplacementWorksThroughTheRestStore() {
+        withStore(false, arrayOf("view", "create", "modify", "delete")) { fixture ->
+            fixture.run("xn:replace-resource('auth','doc',<replacement/>)")
+            assertEquals(1, fixture.revision())
+            assertEquals(setOf("doc"), fixture.resources())
+            assertEquals("replacement",
+                (fixture.run("local-name(xn:doc('auth','doc')/*)") as Str).stringValue())
+            assertFalse(fixture.hasWriter())
+        }
     }
+
+    @Test
+    fun xmlReplacementFromUsesValidatedInlineContentThroughTheRestStore() {
+        withStore(false, arrayOf("view", "create", "modify", "delete")) { fixture ->
+            fixture.run("xn:replace-resource-from('auth','doc','<replacement/>')")
+            assertEquals(1, fixture.revision())
+            assertEquals("replacement",
+                (fixture.run("local-name(xn:doc('auth','doc')/*)") as Str).stringValue())
+            assertStatus(400) { fixture.run("xn:replace-resource-from('auth','doc','<broken')") }
+            assertEquals(1, fixture.revision())
+            assertEquals("replacement",
+                (fixture.run("local-name(xn:doc('auth','doc')/*)") as Str).stringValue())
+            assertFalse(fixture.hasWriter())
+        }
+    }
+
+    private fun call(function: String, resource: String, content: String): String =
+        "$function('auth','$resource','${content.replace("'", "''")}')"
+
 
     private class Fixture(
         val context: SirixQueryContext,
@@ -244,11 +293,11 @@ class ContentImportAuthorizationTest {
         val authz: AuthorizationProvider,
         val revision: (String) -> Int,
         val resources: () -> Set<String>,
-        val writer: () -> Boolean
+        val writer: (String) -> Boolean
     ) {
         fun run(query: String) = PermissionCheckingQuery(chain, query, Mockito.mock(OAuth2Auth::class.java), user, authz).evaluate(context)
         fun revision(resource: String = "doc") = revision.invoke(resource)
-        fun hasWriter() = writer()
+        fun hasWriter(resource: String = "doc") = writer(resource)
     }
 
     private fun withStore(json: Boolean, roles: Array<String>, initialize: Boolean = true, empty: Boolean = false, body: (Fixture) -> Unit) {
@@ -267,14 +316,14 @@ class ContentImportAuthorizationTest {
                         store.create("auth", "doc", "{\"stable\":1,\"value\":1}")
                     }
                 }
-                val guarded = JsonSessionDBStore(routing, store, user, authz)
+                val guarded = JsonSessionDBStore(routing, store, user, authz, resultWindow = false)
                 SirixQueryContext.createWithJsonStore(guarded).use { context ->
                     SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                         val collection = store.lookup("auth")!!
                         body(Fixture(context, chain, user, authz,
                             { name -> collection.database.beginResourceSession(name).mostRecentRevisionNumber },
                             { collection.database.listResources().map { it.fileName.toString() }.toSet() },
-                            { collection.database.beginResourceSession("doc").nodeTrx.isPresent }))
+                            { name -> collection.database.beginResourceSession(name).nodeTrx.isPresent }))
                     }
                 }
             }
@@ -288,14 +337,14 @@ class ContentImportAuthorizationTest {
                         store.create("auth", "doc", DocumentParser("<root><stable>1</stable><value>1</value></root>"))
                     }
                 }
-                val guarded = XmlSessionDBStore(routing, store, user, authz)
+                val guarded = XmlSessionDBStore(routing, store, user, authz, resultWindow = false)
                 SirixQueryContext.createWithNodeStore(guarded).use { context ->
                     SirixCompileChain.createWithNodeStore(guarded).use { chain ->
                         val collection = store.lookup("auth")!!
                         body(Fixture(context, chain, user, authz,
                             { name -> collection.database.beginResourceSession(name).mostRecentRevisionNumber },
                             { collection.database.listResources().map { it.fileName.toString() }.toSet() },
-                            { collection.database.beginResourceSession("doc").nodeTrx.isPresent }))
+                            { name -> collection.database.beginResourceSession(name).nodeTrx.isPresent }))
                     }
                 }
             }

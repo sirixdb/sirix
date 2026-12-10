@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<fsml st_ctime="1312370885" st_mtime="1312370885" name="/home/johannes/workspace/treetank/bundles/treetank-gui/src/main/java" st_nlink="4" st_gid="1000" st_dev="2053" st_size="4096" st_mode="040755" st_uid="1000" st_atime="1321242205">
+<fsml st_ctime="1312370885" st_mtime="1312370885" name="/home/user/workspace/treetank/bundles/treetank-gui/src/main/java" st_nlink="4" st_gid="1000" st_dev="2053" st_size="4096" st_mode="040755" st_uid="1000" st_atime="1321242205">
     <dir st_ctime="1312370885" st_mtime="1312370885" name="treetank" st_nlink="4" st_gid="1000" st_dev="2053" st_size="4096" st_mode="040755" st_uid="1000" st_atime="1321242205">
       <dir st_ctime="1314890057" st_mtime="1314890057" name="gui" st_nlink="4" st_gid="1000" st_dev="2053" st_size="4096" st_mode="040755" st_uid="1000" st_atime="1321242205">
         <file st_ctime="1317737251" st_mtime="1317737251" name="ExceptionReporting.java" st_nlink="1" st_gid="1000" st_dev="2053" st_size="2103" st_mode="0100644" st_uid="1000" st_atime="1321242930" suffix=".java"/>

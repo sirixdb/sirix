@@ -1,5 +1,7 @@
 package io.sirix.format;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.sirix.access.Databases;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.axis.DescendantAxis;
@@ -18,7 +20,10 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-/** Store written by unchanged 7cd676bcd, with five indexes and three revisions. */
+/**
+ * Store written by the 1.0 format writer (u16 HOT leaf directories), with five indexes and three
+ * revisions.
+ */
 public final class LegacyPageReadersFixtureTest {
   @Rule
   public final TemporaryFolder temporary = new TemporaryFolder();
@@ -26,7 +31,7 @@ public final class LegacyPageReadersFixtureTest {
   @Test
   public void baseStoreReadsEveryRevisionAndAppendsWithoutRewritingOldPages() throws Exception {
     final Path directory = temporary.getRoot().toPath().resolve("database");
-    try (final InputStream resource = getClass().getResourceAsStream("/format/readers-base-7cd676bcd.zip");
+    try (final InputStream resource = getClass().getResourceAsStream("/format/readers-1-0-format.zip");
         final ZipInputStream archive = new ZipInputStream(resource)) {
       ZipEntry entry;
       while ((entry = archive.getNextEntry()) != null) {
@@ -40,6 +45,15 @@ public final class LegacyPageReadersFixtureTest {
         }
       }
     }
+    // This pre-freeze archive is a page-reader oracle, not an old settings-schema contract.
+    // Supply FMT-209's required metadata only in the extracted copy; retain every frozen page byte.
+    final Path settingsFile = directory.resolve("resources/fixture/ressetting.obj");
+    final JsonObject settings = JsonParser.parseString(Files.readString(settingsFile)).getAsJsonObject();
+    settings.addProperty("incarnationId", "0123456789abcdef");
+    // The archive predates CONF-110's required member too. Its resource has hashKind NONE, which
+    // under the earlier rule meant that no counts were maintained: descendantCounts false.
+    settings.addProperty("descendantCounts", false);
+    Files.writeString(settingsFile, settings.toString());
     final Path data = directory.resolve("resources/fixture/data/sirix.data");
     final byte[] before = Files.readAllBytes(data);
     int usedEnd = before.length;
@@ -49,6 +63,7 @@ public final class LegacyPageReadersFixtureTest {
     try (final var database = Databases.openJsonDatabase(directory);
         final var session = database.beginResourceSession("fixture")) {
       assertTrue(session.getResourceConfig().verifyChecksumsOnRead);
+      assertEquals(0x0123456789abcdefL, session.getResourceConfig().getIncarnationId());
       assertEquals(3, session.getMostRecentRevisionNumber());
       final String[] expected = {"first", "revised", "third"};
       for (int revision = 1; revision <= 3; revision++) {
@@ -78,6 +93,7 @@ public final class LegacyPageReadersFixtureTest {
         final var original = session.beginNodeReadOnlyTrx(1)) {
       assertEquals("fourth", firstString(current));
       assertEquals("first", firstString(original));
+      assertEquals(0x0123456789abcdefL, session.getResourceConfig().getIncarnationId());
     }
   }
 

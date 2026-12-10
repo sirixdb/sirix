@@ -7,8 +7,9 @@ is pinned by golden tests
 (`io.sirix.format.GoldenFormatTest`, `io.sirix.format.GoldenCompositePageTest`): an accidental
 change to any pinned structure fails CI. Intentional layout changes update the golden constants
 and this contract. SirixDB has no released consumers: unreleased layouts evolve in place using
-the original V0 value, without a migration reader. The 1.0 compatibility baseline and migration
-policy are owned by [FMT-401–402](../spec/FMT-disk-format.md#fmt-401--10-compatibility-baseline-and-beta-refusal);
+the original V0 value, without a migration reader. The single-format baseline and the
+export/import path are owned by
+[FMT-401–402](../spec/FMT-disk-format.md#fmt-401--10-format-baseline);
 that chapter records the remaining release implementation gaps. This guide describes current V0
 bytes. Format-version mechanisms include `BinaryEncodingVersion` (page bodies/records), the page-envelope
 flags byte (additive page features), `LAYOUT_VERSION` (file layout), or a sub-structure version
@@ -30,7 +31,7 @@ A resource directory contains:
 |---|---|
 | `data/sirix.data` | Append-only page store + dual uber-page beacons |
 | `data/sirix.revisions` | Fixed-slot revision index: 32-byte records (`IOStorage.revisionsFileOffset`) |
-| resource settings JSON | Format identity: `binaryVersion`, byte-pipeline classes, `storageType`, `hashAlgorithm`, `verifyChecksumsOnRead` |
+| resource settings JSON | Format settings; schema owned by [CONF-102](../spec/CONF-configuration.md#persisted-resource-schema-conf-102) |
 
 Both binary files open with the 64-byte superblock (magic, layout version, endianness check,
 file role, geometry, resource UUID, XXH3 checksum — see below); the *rest* of the format
@@ -38,16 +39,27 @@ identity — compression pipeline, hash-function id, binary encoding version —
 whose settings contract is described below. It is
 cross-linked to the binary files by the **resource UUID**: the JSON persists it, both
 superblocks embed it, and opening a data file with a different resource's settings (wrong-backup
-restore) fails fast. A zero UUID on either side (legacy dev files) skips the cross-check.
+restore) fails fast. A stored zero UUID is refused outright; the cross-check itself is skipped only
+on recovery paths that run before the settings identity is known. The enforced compatibility
+checks before repair and recovery, incomplete-tail recovery rule and remaining discovery gap
+are owned by [FMT-401](../spec/FMT-disk-format.md#fmt-401--10-format-baseline).
 
 The resource settings file (`ressetting.obj`) requires the fields through `storeChildCount` in
-writer order. Later optional fields are dispatched by name: they may be omitted or reordered
-without shifting the interpretation of subsequent fields. Unknown fields are refused with a
-message naming the field, including unknown members of `revisioning` and `validTimeConfig`.
+writer order. Tail fields are dispatched by name and may be reordered without shifting the
+interpretation of subsequent fields; required members and omitted-field defaults are owned by
+[CONF-102](../spec/CONF-configuration.md#persisted-resource-schema-conf-102).
+Unknown fields are refused with a message naming the field, including unknown members of
+`revisioning` and `validTimeConfig`.
 The sole skip namespace is a top-level `"extensions"` **object**: its entire contents, including
 nested values, are ignored. A non-object value is refused. Do not put settings required to
 interpret or safely rewrite a resource there; skipped contents are not retained on rewrite.
 See `ResourceSettingsExtensionsTest` for independent settings mutations.
+
+The required `incarnationId` tail member follows the
+[CONF-102 schema](../spec/CONF-configuration.md#persisted-resource-schema-conf-102).
+Its generation, lifecycle and settings-rewrite invariants are owned by
+[FMT-209](../spec/FMT-disk-format.md#fmt-209--conditional-write-resource-metadata);
+its publication on truncate and restore is a durable settings replace (TXN-616).
 
 ### sirix.data (FILE_CHANNEL, the default)
 
@@ -66,7 +78,7 @@ Page keys (`PageReference.getKey()`) are absolute byte offsets of the record's l
 The header region stays a sparse hole until the first commit writes it (`IOStorage.exists()`
 checks size > 0 to distinguish fresh resources). Beacon recovery validates
 `[len][payload][XXH3]` bounds and checksum before decoding the root. The crash-window contract
-below defines beacon selection. Storage open validates the superblock
+below defines beacon selection. Ordinary storage open validates the superblock
 (magic/version/endianness/role/checksum) and fails fast with an
 actionable message on any mismatch. The three spare bytes at offsets 13–15 must be zero;
 nonzero values are refused even when the checksum is valid. Their future use requires a
@@ -78,6 +90,10 @@ this refusal.
 flush the buffered page tail → write missing superblocks → stage the revision-record tail log
 in both beacon slots → force the data file (write-ahead barrier) → write SECONDARY then
 PRIMARY beacon images → make the beacons durable before acknowledging the commit.
+
+The required directory-entry publication is owned by
+[TXN-616](../spec/TXN-transactions-durability.md#txn-616--directory-entry-durability);
+the file-content forces described here do not replace those barriers.
 
 The defaults are `sirix.commit.preallocated=true`, `sirix.commit.bufferedBeacons=true`
 and `sirix.commit.lazyRevisionRecord=true`. With preallocation and buffered beacons,
@@ -122,8 +138,10 @@ a separate revisions-file force on every steady-state commit. The invariants tha
   ring ONLY when the file record is missing or fails its checksum; an intact record is never
   second-guessed. The [tombstone safeguards below](#sirixrevisions) further restrict salvage and
   healing. A salvaged record is written back into the revisions file (self-heal) only when the
-  [store feature policy](#uberpage-store-feature-words) permits writes; read-only opens serve
-  the recovered value without healing. A record that is neither intact in the file nor recoverable
+  [store feature policy](#uberpage-store-feature-words) permits writes and the
+  [format compatibility gate](../spec/FMT-disk-format.md#fmt-401--10-format-baseline)
+  authorizes the repair; read-only opens serve the recovered value without healing.
+  A record that is neither intact in the file nor recoverable
   from an entry that passes its own XXH3 is a hard error naming the exhausted salvage source, never a
   silently-served garbage offset.
 - **Writer handoff.** Writers are per-transaction, so the ring image and the write frontiers are
@@ -145,9 +163,11 @@ PRIMARY is issued. Neither profile permits a visible beacon to reference an unfo
 Recovery truncation repairs both slots to the recovered revision, so a stale-forward
 secondary cannot later resurrect a discarded revision; see
 [`CrashRecoveryTest.staleForwardSecondaryBeacon_isRepairedOnRecovery`](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java).
-Explicit rollback has a different ordering: `NodeStorageEngineWriter.truncateTo` first
-publishes the target uber page, retaining the committed store feature words, through the durable
-dual-beacon protocol, then truncates the discarded tail. A crash leaves either the original or target revision,
+Explicit rollback has a different ordering: after the
+[format preflight](../spec/FMT-disk-format.md#fmt-401--10-format-baseline),
+`NodeStorageEngineWriter.truncateTo` publishes the target uber page, retaining the committed
+store feature words, through the durable dual-beacon protocol, then truncates the discarded tail.
+A crash leaves either the original or target revision,
 not a beacon pointing past truncated files. See
 [`ExplicitRollbackCrashSimulationTest`](../bundles/sirix-core/src/test/java/io/sirix/crash/ExplicitRollbackCrashSimulationTest.java)
 and [`NodeStorageEngineWriter.truncateTo`](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java).
@@ -258,8 +278,9 @@ unchanged body:
 stop-bit encoding (seven low data bits per byte, high bit means continue). Tags are unsigned,
 strictly ascending and unique. Tag bit 7 (`0x80`) marks a required entry; bit 6 (`0x40`)
 selects kind-local rather than shared meaning. Entries must be independent of other entries
-and pages so skipping is safe. The only assigned entry is specified in
-[UberPage store feature words](#uberpage-store-feature-words).
+and pages so skipping is safe. Assigned entries are specified in
+[UberPage store feature words](#uberpage-store-feature-words) and the
+[FMT-209 last-revert wire table](../spec/FMT-disk-format.md#wire-tables-fmt-102-fmt-104-fmt-106-fmt-209).
 Readers skip unknown optional entries by length and refuse unknown required entries. Truncated or overflowing
 lengths, lengths outside the block/page boundary, duplicate tags and descending tags are
 refused. Readers accept blocks larger than the writer limit when they fit the page.
@@ -285,9 +306,29 @@ retired ids 7 and 14 are rejected.
 Metadata readers require whole-image consumption after the body: Name, Uber, Indirect,
 RevisionRoot, PathSummary, CAS, Path, DeweyID, Vector, ProjectionIndex, ValidTimeIndex,
 TemporalAggregateIndex, ChangeLogIndex and HOTIndirect pages refuse trailing bytes. This is
-not a blanket rule for opaque overflow payloads or bounded record/HOT-leaf reads.
+not a blanket rule for opaque overflow payloads or bounded record reads. HOT leaves also
+require whole-image consumption under [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-directory-and-slot-framing).
 `PageEnvelopeContractTest` pins the skip/refuse, boundary and rewrite rules;
 `LegacyEnvelopeImagesTest` uses immutable base-writer images for every active page kind.
+
+### HOT leaves (kind 12, V0)
+
+The normative kind-12 envelope, u16 directory, packed body modes, slot and trailer
+bounds, and golden images are owned by
+[FMT-210 through FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes);
+the drafted FMT-213 and FMT-215 were retired before adoption ([RETIRED.md](../spec/RETIRED.md)).
+Writer selection is owned by
+[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
+The resource byte-handler pipeline still wraps the whole page; kind 12 has no
+kind-local compressor.
+
+### Projection overflow payloads (kind 9, V0)
+
+The normative kind-9 projection flags, codec registry, token grammar, frame bounds
+and golden images are owned by
+[FMT-216](../spec/FMT-disk-format.md#fmt-216--projection-overflow-envelope-and-codecs).
+Projection compression selection is owned by
+[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
 
 **Format evolution mechanism:** unreleased node-record/page-body layouts currently evolve in
 place under V0. The hook for a future released-format version decision is `BinaryEncodingVersion`:
@@ -300,7 +341,10 @@ byte (PIXD/PIXS/PIX1, PIXM). Enum-typed bytes on disk are always explicit stable
 fail-fast lookups, never ordinals.
 
 - **UberPage**: [store feature words and revision count](#uberpage-store-feature-words).
-- **RevisionRootPage**: delegate refs + revision, maxNodeKeys, commit timestamp/message, user.
+- **RevisionRootPage**: delegate refs + revision, maxNodeKeys, commit timestamp/message, user,
+  plus the optional last-revert envelope entry defined by the
+  [FMT-209 wire table](../spec/FMT-disk-format.md#wire-tables-fmt-102-fmt-104-fmt-106-fmt-209).
+  `LastRevertRevisionEntryTest` pins its bytes.
   The delegate's reference count and offsets are defined by
   [`RevisionRootPage`](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java).
   Its bitmap delegate refuses slots beyond that known reference count;
@@ -437,6 +481,41 @@ fail-fast lookups, never ordinals.
   page-wide when all zero); the primitive-leaf exception is specified in the V0 contract above.
   Per-kind field counts and indices are defined by
   [`NodeFieldLayout`](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java).
+- **Descendant count** ([FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records)):
+  on a resource whose settings say `descendantCounts: true`, every container record (JSON `OBJECT`,
+  `ARRAY`, `OBJECT_NAMED_OBJECT`, `OBJECT_NAMED_ARRAY`, `JSON_DOCUMENT`; XML `ELEMENT`,
+  `XML_DOCUMENT`) and every path-summary record (`PATH`) carries one count field: the number of
+  records below it, as an unsigned LEB128 varint of minimal length (seven value bits per byte, low
+  group first; the largest count, 2^63 - 1, takes nine bytes). With `descendantCounts: false` the field takes
+  zero bytes, and a leaf record never has one. The setting alone decides; the hash kind does not.
+  In the slotted-heap images of `OBJECT`, `ARRAY`, `OBJECT_NAMED_OBJECT` and `OBJECT_NAMED_ARRAY`
+  the count is the last field and ends where the record ends: on a page the slot directory gives
+  that end, and a record held outside the page heap carries its own length. In the images of
+  `JSON_DOCUMENT`, `XML_DOCUMENT` and `ELEMENT` other fields follow the count, and the count ends
+  where the next field starts, which the record's field offset table gives. A
+  processing-instruction record stores no descendant count; it keeps its child-count field.
+- **Number type tags** ([FMT-219](../spec/FMT-disk-format.md#fmt-219--number-type-tags)): every
+  number payload starts with one tag byte, and one table numbers the types for every encoding: the
+  record codec (`NodeKind.serializeNumber`), the slotted-heap images of `NUMBER_VALUE` and
+  `OBJECT_NAMED_NUMBER`, and every page-level reader. The constants live in
+  [`NumberTypeTag`](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java). The table
+  is frozen at 1.0; no value is renumbered or reused.
+
+  | Tag | Number type |
+  | --- | --- |
+  | 0 | `Double` |
+  | 1 | `Float` |
+  | 2 | `Integer` |
+  | 3 | `Long` |
+  | 4 | `BigInteger` |
+  | 5 | `BigDecimal` |
+  | 0x7F | not a number type: an `OBJECT_NAMED_NUMBER` heap image whose number lives in the same-key overflow page |
+
+  Any other tag is refused with an error that names it. The body after the tag is the same bytes
+  in every encoding: Double and Float as their raw little-endian IEEE 754 bits, Integer and Long as
+  zigzag varints, BigInteger as an unsigned varint length followed by `toByteArray()`, and BigDecimal
+  as the BigInteger body of its unscaled value followed by its zigzag varint scale. For example,
+  `19.99` is `05 02 07 cf 04`.
 - **PathStats trailer** (`NodeKind.PATH`, present iff the resource has `withPathStatistics`):
   `[i64 count][i64 nullCount][i64 sum][i64 sumHi][i64 min][i64 max]`
   `[minBytes][maxBytes][hll][u8 minDirty][u8 maxDirty][f64 sumFraction][u8 sumDirty]`
@@ -467,6 +546,8 @@ PAX-region + `structuralFlags` extension points without a format break.
 A logical posting list is split into chunks of 65,536 node keys. A base slot uses
 `logicalPrefix || chunkIndex_BE4`; its ordinary `NodeReferences` payload holds the low 16 bits.
 The chunk index is unsigned, preserving node keys throughout `[0, 2^48)`.
+Packed leaf posting representations follow
+[FMT-214](../spec/FMT-disk-format.md#fmt-214--hot-posting-frames-of-reference).
 
 CAS prefixes have a fixed 10-byte header (sign-flipped path class, type id), followed by the
 atomic value's existing order-preserving encoding with `00` escaped as `00 FF`, then `00 00`.
@@ -545,11 +626,16 @@ defines the access policy for unknown bits:
 | `readOnlyCompat` | Permit read-only access | Refuse, including revert, truncate and index creation | Refuse |
 | `compat` | Ignore | Ignore | Refuse |
 
-This build implements the words but assigns no supported feature bits. Feature-word refusal raises
+Supported feature assignments and their publication rules are owned by
+[FMT-205](../spec/FMT-disk-format.md#fmt-205--uber-feature-encoding).
+Feature-word refusal raises
 `UnsupportedStoreFeatureException`, naming the word and hexadecimal mask and requesting an upgrade.
-Unknown UberPage versions, flags and required entries also raise this exception.
-Compatibility refusal from either selected beacon propagates immediately, preserving the
-store's requirements. Recovery must preserve unsupported derived stores.
+Unknown UberPage versions raise its `UnsupportedFormatVersionException` subtype with the plain
+"unsupported format version" diagnostic and the value found; unknown flags and required entries
+raise `UnsupportedStoreFeatureException`.
+Store-feature refusal from either selected beacon propagates immediately, preserving the
+store's feature requirements. Format-version protection follows
+[FMT-401](../spec/FMT-disk-format.md#fmt-401--10-format-baseline).
 An unknown read-only-compatible bit also forbids implicit file creation, record healing and
 orphan-spill cleanup. Reads still require intact or recoverable revision metadata; a missing
 revisions file cannot be created to make such an open succeed.
@@ -606,8 +692,9 @@ through the same `FileChannelWriter` (superblock + UUID stamping included) and b
 run the same superblock validation (magic/version/endianness/role/geometry/UUID) at open. This
 is proven end-to-end by `io.sirix.io.StorageBackendInteropTest`: a resource written by either
 backend reads back byte-identically AND accepts further commits under the other, and a
-swapped-in foreign data file fails the resource-UUID cross-check under both. `IN_MEMORY`
-(RAMStorage) persists nothing and is exercised by `StorageTest` alongside the file-backed
+swapped-in foreign data file fails the resource-UUID cross-check under both. FILE_CHANNEL can
+salvage lost revision records from the beacon tail log; MEMORY_MAPPED does not salvage them.
+`IN_MEMORY` (RAMStorage) persists nothing and is exercised by `StorageTest` alongside the file-backed
 backends. The legacy `FILE` backend is removed (`StorageType.FILE` throws with a pointer to
 FILE_CHANNEL — it wrote an incompatible layout under the same version); `IO_URING`/`S3`
 resolve enterprise providers via SPI and fail fast with actionable errors when absent (also
@@ -648,8 +735,8 @@ explicitly decided; **nothing remains open**:
 
 - **Resource UUID** — implemented. Generated per resource, persisted in `ressetting.obj`
   (`resourceUuid`), embedded in both superblocks (bytes [40, 56), checksum-covered), validated
-  at storage open in both backends; zero on either side = legacy, cross-check skipped
-  (`SuperblockResourceUuidTest`).
+  at storage open in both backends; a stored zero UUID is refused, and the cross-check is skipped
+  only where the settings identity is not yet known (`SuperblockResourceUuidTest`).
 - **fsync-order/write-loss validation** — covered. `PowerLossSimulationTest` (opt-in
   `-Dsirix.crash.run=true`) records every channel write and `force()` barrier of real commits,
   then materializes post-power-loss states where unforced writes are lost, applied, or torn in
@@ -683,13 +770,18 @@ explicitly decided; **nothing remains open**:
 ## JSON revision-diff sidecars
 
 `update-operations/diffFromRev<old>toRev<new>.json` is a rebuildable cache written after the
-authoritative storage commit. Version 1 sidecars add three top-level fields:
+authoritative storage commit. Version 1 sidecars add four top-level fields:
 
 ```text
+"incarnation-id": <16 lowercase hexadecimal characters>
 "sirix-diff-format": 1
 "operation-count": <number of entries in "diffs">
 "operations-sha256": <64 lowercase hexadecimal characters>
 ```
+
+The incarnation identity, truncate/restore lifecycle, retained-pair restamping, REST enriched-cache
+format and response boundaries, and concurrent publication contract are owned by
+[FMT-218](../spec/FMT-disk-format.md#fmt-218--update-diff-sidecar-identity).
 
 An ordinary subtree insertion is represented by its inserted root; descendants are carried by
 that fragment. When ingestion skips the input root, each inserted sibling subtree has its own
@@ -704,7 +796,7 @@ object-field order, names, values, and numeric lexical forms; it is computed inc
 Gson tree without creating another whole-file string or byte array. The writer first creates a
 unique sibling temp file and then publishes it by same-directory atomic move where supported.
 
-The core reader performs one strict JSON read and validates resource/revision identity, Unicode
+The core reader performs one strict JSON read and validates resource/revision/incarnation identity, Unicode
 scalar values, format version, count, digest, and the required schema of every operation before
 hydrating fragment data. Missing or invalid sidecars are cache misses: `jn:diff` computes the
 revision diff, while `getUpdateOperations()` uses the historically named
@@ -854,21 +946,11 @@ RevisionRootPage → ProjectionIndexPage (PageKind 16) → per-definition HOT su
     subId is always 0 here — a referenced blob or segment slot owns exactly one page, since
     the slot IS the segment. |ownerSlotKey| < 2^47 is enforced by the composite encoder.
   OverflowPage (PageKind 9): offset identity, no fragments, whole-page last-writer-wins;
-    integrity = descriptor/marker byteLen + xxh3 (its only checksum). TWO bodies, selected by
-    envelope flag 0x01 (FLAG_OVERFLOW_PAYLOAD_COMPRESSED):
-      flag clear: { i32 dataLength; bytes[dataLength] }
-      flag set:   { i32 dataLength; i32 storedLength; u8 codec; bytes[storedLength] }
-                  codec 0 = ZeroRunByte, 2 = ByteRun, 3 = SirixLZ77 (1 is not used here).
-                  dataLength is the DECODED size; the decoder refuses a frame that produces
-                  anything else rather than returning a short payload.
-    The COMPRESSED body is the DEFAULT. A payload of OVERFLOW_COMPRESSION_MIN_BYTES = 64 bytes or
-    more is offered to a codec bake-off on write, and takes the flag only when the winner beats the
-    raw payload by more than the 5 bytes of extra framing (storedLength + codec byte); payloads
-    under 64 bytes, and payloads no codec shrinks by that margin, keep the flag-clear body. Since
-    overflow pages carry oversized records, projection column segments and value-dictionary blocks,
-    the flag-set form is the common case on a real resource.
-    `-Dsirix.page.overflow.compress=false` skips the bake-off and reproduces the flag-clear bytes
-    exactly, which is also what every resource written before the flag existed carries.
+    integrity = descriptor/marker byteLen + xxh3 (its only checksum).
+    Envelope, codec framing and projection writer selection: see "Projection overflow
+    payloads (kind 9, V0)" above and its normative FMT-216/FMT-217 references.
+    `-Dsirix.page.overflow.compress=false` disables the write-time codec bake-off;
+    projection payloads retain their typed marker. Readers still accept compressed pages.
     (Reused for referenced segments AND referenced blobs; the bespoke ProjectionSegmentPage was retired.)
 
 Segment ids: 0 = KEYS, 4c+1 = BODY(c), 4c+2 = DICT(c), 4c+3 = SET_COUNTS(c),

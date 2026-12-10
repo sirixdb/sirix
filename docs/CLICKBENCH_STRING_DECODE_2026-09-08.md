@@ -6,7 +6,7 @@ being delivered on correctness evidence. **Its performance effect is unverified
 pending measurement resolution; no timing, speedup, rank improvement or delivered
 ln gain is claimed.**
 
-Firstmate's instrument study, communicated on 2026-09-08, measured this harness's
+The campaign supervisor's instrument study, communicated on 2026-09-08, measured this harness's
 detection floor; that floor — in both its paired and its unpaired form — and the power
 cap now in force are recorded in the
 [rig README](../bundles/sirix-query/bench/clickbench/rig/README.md). That floor,
@@ -16,8 +16,8 @@ effect. Both are properties of the measurement process, not results for this cha
 Continuing JIT compilation during timed tries remains an unresolved hypothesis;
 the study has not established the cause of the harness variability.
 
-Firstmate has released the box for builds, tests and reviews. This lane still has
-**no authorization for further 100M work**, and **Firstmate holds the merge**
+The campaign supervisor has released the box for builds, tests and reviews. This lane still has
+**no authorization for further 100M work**, and **the campaign supervisor holds the merge**
 pending measurement resolution. A released rig lock does not authorize a run.
 These delivery constraints also apply to validation agents: complete correctness
 checks and the PR, without adding a benchmark run or a performance claim.
@@ -137,10 +137,10 @@ it does not exercise the same string-key canonicalisation as q13, q28, q33 and
 q34. Excluding q31's unattributed movement was necessary for an evidence-based
 decision. This lane claims no q31 or q32 performance effect.
 
-Firstmate declined adding a query-shape gate or extending this change to resolve
+The campaign supervisor declined adding a query-shape gate or extending this change to resolve
 suite-history sensitivity. The retained algorithm is being reviewed on its
 correctness while measurement resolution and the merge decision remain with
-Firstmate. An isolated observation must not be substituted into a full-suite
+the campaign supervisor. An isolated observation must not be substituted into a full-suite
 score or selected from different JVMs to construct a favorable result.
 
 ## Preserved records
@@ -168,7 +168,7 @@ correctness-only delivery instruction.
 ## Deferred follow-up
 
 `docs/README.md` does not index the segment-lane arm of the campaign, this report
-included, and 26 of the 79 `docs/*.md` files are unindexed in all. Firstmate declined
+included, and 26 of the 79 `docs/*.md` files are unindexed in all. The campaign supervisor declined
 widening this delivery to fix it: one added row would make the index less consistent,
 not more, and the sweep needs its own editorial pass over the whole index. The index
 makes no completeness claim, so nothing in it is currently false. Recorded here so the

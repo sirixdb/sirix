@@ -30,7 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** CONV-301 / Firstmate097: ownership work must not walk the stored document at commit/close. */
+/**
+ * CONV-301 / campaign round 097: ownership work must not walk the stored document at commit/close.
+ */
 @Isolated
 final class LifecycleWorkBudgetTest {
   private static final WorkCapture CAPTURE = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS,

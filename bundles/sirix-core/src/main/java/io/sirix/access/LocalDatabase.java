@@ -1,8 +1,8 @@
 package io.sirix.access;
 
 import io.sirix.cache.ShardedPageCache;
-
-import io.sirix.page.UberPage;
+import io.sirix.io.ResourceFormatCompatibility.Proof;
+import io.sirix.exception.UnsupportedFormatVersionException;
 import io.sirix.utils.ToStringHelper;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.api.json.JsonResourceSession;
@@ -18,16 +18,19 @@ import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.Transaction;
 import io.sirix.api.TransactionManager;
 import io.sirix.cache.BufferManager;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixRuntimeException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.UnsupportedStoreFeatureException;
+import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
-import io.sirix.io.InterruptedFirstCommitRecovery;
+import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.page.StoreFeatures;
 import io.sirix.io.StorageType;
 import io.sirix.index.projection.ProjectionIndexCatalog;
@@ -87,6 +90,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    */
   private volatile boolean isClosed;
   private volatile boolean closing;
+  private final AtomicReference<RuntimeException> replacementFailure = new AtomicReference<>();
 
   private @Nullable DerivedIndexMaintainer derivedMaintainer;
 
@@ -127,6 +131,13 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   private final Set<String> hiddenInMemoryLeftovers = ConcurrentHashMap.newKeySet();
 
   private volatile boolean retirementScanPending;
+
+  /**
+   * Staged resource names of the replacements this instance has open, mapped to their target
+   * (TXN-405). A replacement name nothing reserves is a leftover: it can be neither created nor
+   * opened, and the recovery scan resolves it.
+   */
+  private final Map<String, String> reservedReplacements = new ConcurrentHashMap<>();
 
   private final Map<Path, ResourceConfiguration> knownInMemoryResources = new HashMap<>();
 
@@ -181,7 +192,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   record OpenedSession<S extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>>(S session,
-      @Nullable JsonResourceSession derivedSource) {
+      @Nullable JsonResourceSession derivedSource, boolean newlyAcquired) {
   }
 
   @Override
@@ -192,7 +203,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   private synchronized OpenedSession<T> beginResourceSession(final String resourceName,
-      final @Nullable UberPage openingUberPage) {
+      final @Nullable Proof compatibility) {
     assertAcceptingResources();
     ensureInMemoryLeftoversRetired();
     final String canonicalName = canonicalResourceName(resourceName);
@@ -200,13 +211,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     final Path resourcePath = dataDir.resolve(canonicalName);
 
     if (!Files.exists(resourcePath) || hiddenInMemoryLeftovers.contains(canonicalName)
-        || InMemoryResources.isRetiredResourceName(canonicalName)) {
+        || InMemoryResources.isRetiredResourceName(canonicalName)
+        || (ReplacementNames.isReplacementName(canonicalName) && !isReservedReplacement(canonicalName))) {
       throw new SirixUsageException("Resource could not be opened (since it was not created?) at location",
           resourcePath.toString());
     }
 
     if (resourceStore.hasOpenResourceSession(resourcePath)) {
-      return new OpenedSession<>(resourceStore.getOpenResourceSession(resourcePath), null);
+      final T session = resourceStore.getOpenResourceSession(resourcePath);
+      return new OpenedSession<>(session, prepareDerivedIndexes(session, canonicalName), false);
     }
 
     final ResourceConfiguration resourceConfig = ResourceConfiguration.deserialize(resourcePath);
@@ -224,32 +237,85 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
     // Use the global BufferManager for this resource session.
     // Cache keys include (databaseId, resourceId) to prevent collisions.
-    final T session = openingUberPage == null
+    final T session = compatibility == null
         ? resourceStore.beginResourceSession(resourceConfig, bufferManager, resourcePath)
-        : resourceStore.beginResourceSession(resourceConfig, bufferManager, resourcePath, openingUberPage);
+        : resourceStore.beginResourceSession(resourceConfig, bufferManager, resourcePath, compatibility);
     final StoreFeatures features = ((AbstractResourceSession<?, ?>) session).getStoreFeatures();
-    if (features.readOnlyCompat() == 0) {
+    if (!features.hasUnknownReadOnlyCompat()) {
       ProjectionSortedRunSpill.removeOrphanedRuns(resourceConfig);
     }
-    JsonResourceSession derivedSource = null;
-    if (features.readOnlyCompat() == 0 && DerivedIndexMaintainer.enabled(resourceConfig)
+    return new OpenedSession<>(session, prepareDerivedIndexes(session, canonicalName), true);
+  }
+
+  private @Nullable JsonResourceSession prepareDerivedIndexes(final T session, final String canonicalName) {
+    final ResourceConfiguration resourceConfig = session.getResourceConfig();
+    final StoreFeatures features = ((AbstractResourceSession<?, ?>) session).getStoreFeatures();
+    if (!features.hasUnknownReadOnlyCompat() && DerivedIndexMaintainer.enabled(resourceConfig)
         && resourceConfig.getValidTimeConfig() != null && session instanceof JsonResourceSession json
         && !DerivedIndexMaintainer.isDerivedResourceName(canonicalName)) {
       final AbstractResourceSession<?, ?> shared = (AbstractResourceSession<?, ?>) session;
-      shared.initializeDerivedIndexesWith(() -> enableDerivedIndexes(json, false));
-      derivedSource = json;
+      shared.initializeDerivedIndexesWith(() -> enableDerivedIndexes(json, DerivedActivation.DECLARED));
+      return json;
     }
-    return new OpenedSession<>(session, derivedSource);
+    return null;
   }
 
   void finishResourceOpen(final OpenedSession<?> opened) {
     final @Nullable JsonResourceSession source = opened.derivedSource();
     if (source != null) {
-      enableDerivedIndexes(source, true);
+      try {
+        enableDerivedIndexes(source, DerivedActivation.OPPORTUNISTIC);
+      } catch (final RuntimeException | Error failure) {
+        if (opened.newlyAcquired()) {
+          try {
+            opened.session().close();
+          } catch (final RuntimeException | Error cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
+          }
+        }
+        throw failure;
+      }
     }
   }
 
-  private void enableDerivedIndexes(final JsonResourceSession source, final boolean onlyIfDeclared) {
+  /**
+   * Why derived indexes are being installed, which is what a failure to install them means.
+   */
+  private enum DerivedActivation {
+    /**
+     * A caller declared a temporal aggregate, so installing the hidden derived resource IS the caller's
+     * request. A failure is the declaration's failure and must reach the caller: absorbing it would let
+     * {@code createIndexes} report success while the index it was asked to create does not exist, and
+     * the resource would serve the exact fallback for the rest of its session with nothing but a log
+     * line to say so.
+     */
+    DECLARED,
+
+    /**
+     * A resource is being opened and may carry derived indexes from an earlier session. Installing them
+     * is opportunistic: every query retains the exact fallback, so the named availability failures of
+     * {@link #enableDerivedIndexes} are absorbed. Format-version refusals still stop the open under
+     * FMT-401 in {@code spec/FMT-disk-format.md}.
+     */
+    OPPORTUNISTIC
+  }
+
+  /**
+   * Installs the hidden derived resource and registers it with the maintainer.
+   *
+   * <p>
+   * {@link DerivedActivation#DECLARED} propagates every failure.
+   * {@link DerivedActivation#OPPORTUNISTIC} absorbs only the named exceptions that mean "this derived
+   * store is unusable" — a broken or forward-incompatible store ({@link SirixException},
+   * {@link SirixRuntimeException}, {@link UnsupportedStoreFeatureException}), a snapshot whose
+   * frontier has no durable mapping ({@link IllegalStateException}), or a derived subtree that cannot
+   * be walked or removed ({@link UncheckedIOException}), or an authorization policy that does not
+   * grant writes to the hidden derived resource ({@link SecurityException}) — and lets anything else
+   * through. Foreign format versions always propagate. Runtime failures outside these named types are
+   * not treated as an optional fallback.
+   */
+  private void enableDerivedIndexes(final JsonResourceSession source, final DerivedActivation activation) {
+    final boolean onlyIfDeclared = activation == DerivedActivation.OPPORTUNISTIC;
     try {
       synchronized (this) {
         assertAcceptingResources();
@@ -275,7 +341,13 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
           shared.setDerivedResource(derivedMaintainer.register(source, derived));
         }
       }
-    } catch (final RuntimeException unavailable) {
+    } catch (final UnsupportedFormatVersionException unsupported) {
+      throw unsupported;
+    } catch (final SirixException | SirixRuntimeException | UnsupportedStoreFeatureException | IllegalStateException
+        | UncheckedIOException | SecurityException unavailable) {
+      if (activation == DerivedActivation.DECLARED) {
+        throw unavailable;
+      }
       logger.error("Derived resource unavailable for {}; queries retain exact fallback", source.getResourcePath(),
           unavailable);
     }
@@ -299,11 +371,11 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     final List<ByteHandler> sourceHandlers = source.getResourceConfig().byteHandlePipeline.getComponents();
     final boolean encrypted = sourceHandlers.stream().anyMatch(Encryptor.class::isInstance);
     if (Files.exists(derivedPath)) {
-      UberPage derivedUberPage = null;
+      ResourceConfiguration derivedConfig = null;
       try {
-        final ResourceConfiguration derivedConfig = ResourceConfiguration.deserialize(derivedPath);
-        derivedUberPage = InterruptedFirstCommitRecovery.probeUberPage(derivedConfig);
-        derivedUberPage.getFeatures().requireWritable();
+        derivedConfig = ResourceConfiguration.deserialize(derivedPath);
+        final Proof derivedCompatibility = ResourceFormatCompatibility.verify(derivedConfig);
+        derivedCompatibility.uberPage().getFeatures().requireWritable();
         if (ResourceConfiguration.ResourcePaths.compareStructure(derivedPath) != 0) {
           throw new SirixIOException("Incomplete derived resource: " + name);
         }
@@ -315,22 +387,27 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
             }
           }
         }
-        final JsonResourceSession derived = (JsonResourceSession) beginResourceSession(name, derivedUberPage).session();
+        final JsonResourceSession derived =
+            (JsonResourceSession) beginResourceSession(name, derivedCompatibility).session();
         DerivedIndexMaintainer.validateSnapshot(derived);
         return derived;
       } catch (final UnsupportedStoreFeatureException unsupported) {
         throw unsupported;
       } catch (final RuntimeException unreadable) {
-        // A missing/broken settings file must not bypass the binary feature check before deletion.
+        // Missing settings must not bypass the side-effect-free compatibility gate before deletion.
         // Derived stores use the default pipeline, or the source's pipeline when encrypted.
-        if (derivedUberPage == null) {
+        final Proof compatibility;
+        if (derivedConfig != null) {
+          compatibility = ResourceFormatCompatibility.verify(derivedConfig);
+        } else {
           final ResourceConfiguration.Builder probe = ResourceConfiguration.newBuilder(name);
           if (encrypted) {
             probe.byteHandlerPipeline(new ByteHandlerPipeline(source.getResourceConfig().byteHandlePipeline));
           }
-          InterruptedFirstCommitRecovery.probeFeatures(probe.build().setDatabaseConfiguration(dbConfig))
-                                        .requireWritable();
+          compatibility =
+              ResourceFormatCompatibility.verifyWithoutSettings(probe.build().setDatabaseConfiguration(dbConfig));
         }
+        compatibility.uberPage().getFeatures().requireWritable();
         logger.warn("Rebuilding unreadable derived resource {} from the source log", name, unreadable);
         final Path path = source.getResourcePath().resolveSibling(name);
         final T existing = resourceStore.getOpenResourceSession(path);
@@ -387,9 +464,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     // The hidden database-owned session keeps storage warm, but is not a user of the resource.
     // The user session registration below is atomic with respect to removeResource's guard.
     resourceSessions.removeObject(shared.getResourcePath(), shared);
+    final boolean newlyAcquired = !userStore.hasOpenResourceSession(shared.getResourcePath());
     return new OpenedSession<>(
         userStore.beginResourceSession(shared.getResourceConfig(), bufferManager, shared.getResourcePath()),
-        opened.derivedSource());
+        opened.derivedSource(), newlyAcquired);
   }
 
   @Override
@@ -425,7 +503,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
     // A leftover of a former IN_MEMORY resource holds nothing: retry its removal (TXN-615 clause 7).
     final String name = path.getFileName().toString();
-    if (hiddenInMemoryLeftovers.contains(name) && path.equals(retireInMemoryResource(path, name))) {
+    if (hiddenInMemoryLeftovers.contains(name) && retireInMemoryResource(path, name) != null) {
       return false;
     }
 
@@ -433,42 +511,72 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     if (Files.exists(path)) {
       return false;
     }
-    boolean returnVal = createResourceStructure(resourceConfig, path);
+    boolean returnVal;
+    try {
+      returnVal = createResourceStructure(resourceConfig, path);
 
-    if (returnVal) {
-      // If everything was correct so far, initialize storage.
+      if (returnVal) {
+        // If everything was correct so far, initialize storage.
 
-      // Serialization of the config. Bump the persisted max resource ID BEFORE serializing:
-      // ResourceConfiguration.serialize() re-writes the database config as its last step, and the
-      // old ordering left dbConfig's max at the OLD value at that moment (setMaximumResourceID ran
-      // afterwards, in memory only). The on-disk counter therefore stayed one behind, so after a
-      // reopen the next createResource re-assigned the SAME id — colliding in the resource bimap
-      // and, because the GLOBAL BufferManager keys caches by (databaseId, resourceId), serving one
-      // resource's cached pages for another (cross-resource data leak).
-      resourceID.set(dbConfig.getMaxResourceID());
-      resourceConfig.setID(resourceID.getAndIncrement());
-      dbConfig.setMaximumResourceID(resourceID.get());
-      ResourceConfiguration.serialize(resourceConfig);
-      biMapForcePut(resourceConfig.getID(), resourceConfig.getResource().getFileName().toString());
+        // Serialization of the config. Bump the persisted max resource ID BEFORE serializing:
+        // ResourceConfiguration.serialize() re-writes the database config as its last step, and the
+        // old ordering left dbConfig's max at the OLD value at that moment (setMaximumResourceID ran
+        // afterwards, in memory only). The on-disk counter therefore stayed one behind, so after a
+        // reopen the next createResource re-assigned the SAME id — colliding in the resource bimap
+        // and, because the GLOBAL BufferManager keys caches by (databaseId, resourceId), serving one
+        // resource's cached pages for another (cross-resource data leak).
+        resourceID.set(dbConfig.getMaxResourceID());
+        resourceConfig.setID(resourceID.getAndIncrement());
+        dbConfig.setMaximumResourceID(resourceID.get());
+        // FMT-209: every creation, including a recreation under a former name, draws its own id.
+        resourceConfig.drawIncarnationIdForCreation();
+        ResourceConfiguration.serialize(resourceConfig);
 
-      returnVal = bootstrapResource(resourceConfig, userStore);
+        // The settings and folder names must be durable before revision 0 commits into the resource;
+        // the resource's own name becomes durable last, once it is complete (TXN-616).
+        DurableFiles.syncDirectory(path);
+        returnVal = bootstrapResource(resourceConfig, userStore);
+        if (returnVal) {
+          DurableFiles.syncDirectory(path.toAbsolutePath().getParent());
+        }
+      }
+    } catch (final RuntimeException | Error failure) {
+      try {
+        removeFailedResourceCreation(path);
+      } catch (final RuntimeException | Error cleanupFailure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+      throw failure;
     }
-
     if (!returnVal) {
-      // If something was not correct, delete the partly created substructure.
-      biMapInverseRemove(resourceConfig.getResource().getFileName().toString());
-      SirixFiles.recursiveRemove(resourceConfig.resourcePath);
+      removeFailedResourceCreation(path);
     }
-
-    // Note: With global BufferManager, no per-resource setup needed.
-    // Cache keys include (databaseId, resourceId) to prevent collisions.
-
     return returnVal;
   }
 
+  private void removeFailedResourceCreation(final Path path) {
+    // User-store admission can fail after the database session opens, before bootstrap owns it.
+    final T shared = resourceStore.getOpenResourceSession(path);
+    if (shared != null) {
+      shared.close();
+    }
+    discardInMemoryResourceState(path);
+    AbstractResourceSession.forgetCommitRecovery(path);
+    if (Files.exists(path)) {
+      removePersistentResourceDirectory(path);
+    }
+  }
+
+  private boolean isReservedReplacement(final String name) {
+    final String source = DerivedIndexMaintainer.isDerivedResourceName(name)
+        ? name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())
+        : name;
+    return reservedReplacements.containsKey(source);
+  }
+
   /**
-   * Refuse reserved resource names: derived-index names for a user store, and the retirement marker
-   * of IN_MEMORY tombstones (TXN-615).
+   * Refuse reserved resource names: derived-index names for a user store, retirement tombstones
+   * (TXN-615, TXN-616), and replacement names not reserved by this database (TXN-405).
    */
   private void requireCreatableResourceName(final ResourceConfiguration resourceConfig, final boolean hasUserStore) {
     if (hasUserStore && DerivedIndexMaintainer.isDerivedResourceName(canonicalResourceName(resourceConfig.getName()))) {
@@ -476,6 +584,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
     if (InMemoryResources.isRetiredResourceName(canonicalResourceName(resourceConfig.getName()))) {
       throw new SirixUsageException("Resource names containing " + InMemoryResources.RETIRED_MARKER + " are reserved");
+    }
+    final String name = canonicalResourceName(resourceConfig.getName());
+    if (ReplacementNames.isReplacementName(name) && !isReservedReplacement(name)) {
+      throw new SirixUsageException("Resource names of a replacement are reserved: " + name);
     }
   }
 
@@ -517,6 +629,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
             KeysetHandle.generateNew(PredefinedStreamingAeadParameters.AES256_CTR_HMAC_SHA256_4KB);
         final String keysetJson = TinkJsonProtoKeysetFormat.serializeKeyset(handle, InsecureSecretKeyAccess.get());
         Files.writeString(encryptionKeyPath, keysetJson);
+        // Without its keyset no page of the resource can be read again (TXN-616).
+        DurableFiles.forceFile(encryptionKeyPath);
+        DurableFiles.syncDirectory(createdPath);
       } catch (final GeneralSecurityException | IOException e) {
         throw new IllegalStateException(e);
       }
@@ -619,28 +734,14 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       // resource must never be served the removed store's decoded columns.
       ProjectionIndexCatalog.invalidateUnder(resourceFile.toAbsolutePath().toString());
 
-      // Instantiate the database for deletion.
-      SirixFiles.recursiveRemove(resourceFile);
+      removePersistentResourceDirectory(resourceFile);
       AbstractResourceSession.forgetCommitRecovery(resourceFile);
 
-      this.writeLocks.removeWriteLock(resourceFile);
-
-      // Construct the path used as key in the cache repositories
-      // This matches StorageType.getIntegerRevisionFileDataAsyncCache and getRevisionIndexHolder
-      final var cacheKey =
-          resourceFile.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(IOStorage.FILENAME);
-
-      final var cache = StorageType.CACHE_REPOSITORY.remove(cacheKey);
-      if (cache != null) {
-        cache.synchronous().invalidateAll();
-      }
-
-      // Clear the optimized revision index for this resource
-      StorageType.REVISION_INDEX_REPOSITORY.remove(cacheKey);
-
-      // Drop the name<->ID bimap entry — it used to survive removal, so getResourceID(name)
-      // kept answering with the dead resource's ID.
-      biMapInverseRemove(canonicalName);
+      forgetResource(resourceFile, canonicalName);
+    } else if (Files.notExists(resourceFile)) {
+      DurableFiles.syncDirectory(resourceFile.getParent());
+      AbstractResourceSession.forgetCommitRecovery(resourceFile);
+      forgetResource(resourceFile, canonicalName);
     }
 
     final String derivedName = resourceFile.getFileName() + DerivedIndexMaintainer.SUFFIX;
@@ -649,6 +750,437 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       removeResourceInternal(derivedName);
     }
     return this;
+  }
+
+  /**
+   * Remove a persistent resource directory so that a crash can never bring it back (TXN-616): rename
+   * it to a reserved tombstone name and make that rename durable, then delete the tombstone. A crash
+   * before the rename leaves the intact resource; after it, a tombstone that no listing shows and
+   * that the next open deletes. A failed deletion still reports the failure, but leaves only such a
+   * tombstone.
+   */
+  private void removePersistentResourceDirectory(final Path resourceFile) {
+    final Path tombstone = resourceFile.resolveSibling(InMemoryResources.RETIRED_MARKER + UUID.randomUUID());
+    try {
+      DurableFiles.rename(resourceFile, tombstone);
+    } catch (final IOException e) {
+      throw new SirixIOException("Could not remove resource " + resourceFile, e);
+    }
+    SirixFiles.recursiveRemove(tombstone);
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // Atomic resource replacement (TXN-405)
+  // -----------------------------------------------------------------------------------------------
+
+  @Override
+  public ResourceReplacement beginResourceReplacement(final String resourceName) {
+    assertAcceptingResources();
+    final String target = canonicalResourceName(requireNonNull(resourceName, "resourceName"));
+    if (DerivedIndexMaintainer.isDerivedResourceName(target) || ReplacementNames.isReplacementName(target)
+        || InMemoryResources.isRetiredResourceName(target)) {
+      throw new SirixUsageException("Internal resources cannot be replaced", target);
+    }
+    // The hold spans staging, writing and the publish, so a concurrent store, replacement or
+    // removal of the same name waits rather than racing the swap.
+    final MutationGate.Handle gate = MutationGate.acquireResource(dbConfig.getDatabaseFile(), target);
+    boolean handedOver = false;
+    try {
+      if (!existsResource(target)) {
+        throw new SirixUsageException("Resource could not be replaced (since it does not exist?)", target);
+      }
+      final Path targetPath = resourceDirectory(target);
+      if (knownInMemoryResources.containsKey(targetPath) || InMemoryResources.isInMemoryOwned(targetPath)) {
+        // An IN_MEMORY resource's committed state lives in this process keyed by its path, so it
+        // does not move with the directory and there is nothing to publish atomically (TXN-615).
+        throw new SirixUsageException("An in-memory resource cannot be replaced", target);
+      }
+      requireNoOpenResourceSessions(targetPath, target);
+      final String staged = ReplacementNames.stagedName(target);
+      reservedReplacements.put(staged, target);
+      handedOver = true;
+      return new StagedReplacement(target, staged, gate);
+    } finally {
+      if (!handedOver) {
+        gate.close();
+      }
+    }
+  }
+
+  /** One staged replacement: it owns the target's hold and the staging resource until it is done. */
+  private final class StagedReplacement implements ResourceReplacement {
+    private final String target;
+    private final String staged;
+    private final MutationGate.Handle gate;
+    private boolean published;
+    private boolean closed;
+
+    private StagedReplacement(final String target, final String staged, final MutationGate.Handle gate) {
+      this.target = target;
+      this.staged = staged;
+      this.gate = gate;
+    }
+
+    @Override
+    public String stagedResourceName() {
+      return staged;
+    }
+
+    @Override
+    public String targetResourceName() {
+      return target;
+    }
+
+    @Override
+    public void publish() {
+      if (closed || published) {
+        throw new SirixUsageException("The replacement of this resource is already finished", target);
+      }
+      publishResourceReplacement(target, staged);
+      published = true;
+    }
+
+    @Override
+    public void close() {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      try {
+        if (!published && replacementFailure.get() == null) {
+          discardStagedResource(staged);
+        }
+      } finally {
+        reservedReplacements.remove(staged);
+        gate.close();
+      }
+    }
+  }
+
+  /**
+   * Publish the staged content over its target: record the decision, move the replaced resource
+   * aside, move the staged one into its place and remove what the replacement superseded. A failure
+   * before the record leaves the replaced resource in place. A live relocation failure attempts
+   * restoration before releasing the monitor; a crash leaves a recorded decision for the next open to
+   * resolve (TXN-405).
+   */
+  private void publishResourceReplacement(final String target, final String staged) {
+    try (var retirement = notifications.retire()) {
+      synchronized (this) {
+        assertAcceptingResources();
+        final Path stagedPath = resourceDirectory(staged);
+        if (!Files.exists(stagedPath) || ResourceConfiguration.ResourcePaths.compareStructure(stagedPath) != 0) {
+          throw new SirixUsageException("No content was staged for the replacement of", target);
+        }
+        requireNoOpenResourceSessions(resourceDirectory(target), target);
+        closeResourceFamily(stagedPath);
+        requirePersistentStaging(stagedPath);
+        closeResourceFamily(resourceDirectory(target));
+        ReplacementNames.writePublishMarker(resourceDirectory(target), target);
+        ReplacementNames.writePublishMarker(stagedPath, target);
+        completeResourceReplacement(staged, target);
+      }
+    }
+  }
+
+  /**
+   * Carry a recorded publish through, from any point in its sequence: this runs both for a live
+   * publish and for one the recovery scan finds recorded on disk.
+   */
+  private void completeResourceReplacement(final String staged, final String target) {
+    final Path stagedPath = resourceDirectory(staged);
+    final Path targetPath = resourceDirectory(target);
+    reconcileReplacementCompanions(stagedPath, target);
+    final String superseded = Files.exists(targetPath)
+        ? ReplacementNames.supersededName(target)
+        : null;
+    try {
+      if (superseded != null) {
+        if (ReplacementNames.readPublishMarker(targetPath) == null) {
+          ReplacementNames.writePublishMarker(targetPath, target);
+        }
+        moveResource(target, superseded);
+      }
+      moveResource(staged, target);
+    } catch (final RuntimeException failure) {
+      if (replacementFailure.get() == null) {
+        try {
+          if (superseded != null && Files.exists(resourceDirectory(superseded))) {
+            moveResource(superseded, target);
+          }
+          if (Files.exists(targetPath)) {
+            ReplacementNames.removePublishMarker(stagedPath);
+            ReplacementNames.removePublishMarker(targetPath);
+          }
+        } catch (final RuntimeException restorationFailure) {
+          failure.addSuppressed(restorationFailure);
+          replacementFailure.set(failure);
+        }
+      }
+      throw failure;
+    }
+    ReplacementNames.removePublishMarker(targetPath);
+    removeSupersededResources(target);
+    reservedReplacements.remove(staged);
+  }
+
+  private void reconcileReplacementCompanions(final Path staged, final String target) {
+    reconcileResourceCompanion(staged);
+    final Path targetPath = resourceDirectory(target);
+    if (Files.exists(targetPath)) {
+      reconcileResourceCompanion(targetPath);
+      return;
+    }
+    final Path companion = derivedCompanion(targetPath);
+    if (!Files.exists(companion)) {
+      return;
+    }
+    final UUID identity = ResourceConfiguration.deserialize(companion).resourceUuid;
+    for (final Path resource : resourceDirectoryEntries()) {
+      final String name = resource.getFileName().toString();
+      if (ReplacementNames.isSupersededName(name) && !DerivedIndexMaintainer.isDerivedResourceName(name)) {
+        final var record = ReplacementNames.readPublishRecord(resource);
+        if (record != null && target.equals(record.target()) && identity.equals(record.companion())) {
+          reconcileResourceCompanion(resource);
+          return;
+        }
+      }
+    }
+    throw new SirixIOException("Replacement companion has no recorded owner: " + companion);
+  }
+
+  private void reconcileResourceCompanion(final Path source) {
+    final var record = ReplacementNames.readPublishRecord(source);
+    if (record == null) {
+      return;
+    }
+    final Path companion = derivedCompanion(source);
+    if (Files.exists(companion)) {
+      if (ResourceConfiguration.deserialize(companion).resourceUuid.equals(record.companion())) {
+        return;
+      }
+      throw new SirixIOException("Replacement companion has another owner: " + companion);
+    }
+    if (record.companion() == null) {
+      return;
+    }
+    for (final Path candidate : resourceDirectoryEntries()) {
+      if (DerivedIndexMaintainer.isDerivedResourceName(candidate.getFileName().toString())
+          && record.companion().equals(ResourceConfiguration.deserialize(candidate).resourceUuid)) {
+        forgetResourcePath(candidate, candidate.getFileName().toString());
+        // moveResource retires the destination path before admitting the relocated source.
+        moveDirectory(candidate, companion);
+        return;
+      }
+    }
+    throw new SirixIOException("Missing replacement companion for " + source);
+  }
+
+  private void requirePersistentStaging(final Path stagedPath) {
+    if (ResourceConfiguration.deserialize(stagedPath).storageType == StorageType.IN_MEMORY
+        || knownInMemoryResources.containsKey(stagedPath) || InMemoryResources.isInMemoryOwned(stagedPath)) {
+      throw new SirixUsageException("An in-memory resource cannot be published", stagedPath.toString());
+    }
+  }
+
+  /** Discard an unpublished staging resource and its derived state. */
+  private void discardStagedResource(final String staged) {
+    try (var retirement = notifications.retire()) {
+      synchronized (this) {
+        final Path stagedPath = resourceDirectory(staged);
+        if (Files.notExists(stagedPath)) {
+          return;
+        }
+        closeResourceFamily(stagedPath);
+        if (knownInMemoryResources.containsKey(stagedPath) || InMemoryResources.isInMemoryOwned(stagedPath)) {
+          retireInMemoryResource(stagedPath, staged);
+        } else {
+          removeResourceDirectory(stagedPath);
+        }
+      }
+    }
+  }
+
+  /**
+   * Rename one resource, with the derived resource paired with it, dropping the state this process
+   * caches under the old path first: a directory rename moves content that path-keyed caches, buffers
+   * and locks would otherwise still answer for.
+   */
+  private void moveResource(final String from, final String to) {
+    final Path fromPath = resourceDirectory(from);
+    final Path toPath = resourceDirectory(to);
+    final Path fromDerived = derivedCompanion(fromPath);
+    final Path toDerived = derivedCompanion(toPath);
+    final long id = ResourceConfiguration.deserialize(fromPath).getID();
+    final boolean hasDerived = Files.exists(fromDerived);
+    try {
+      forgetResourcePath(fromPath, from);
+      if (hasDerived) {
+        forgetResourcePath(fromDerived, fromDerived.getFileName().toString());
+        forgetResourcePath(toDerived, toDerived.getFileName().toString());
+        moveDirectory(fromDerived, toDerived);
+      }
+      forgetResourcePath(toPath, to);
+      moveDirectory(fromPath, toPath);
+      biMapForcePut(id, to);
+    } catch (final RuntimeException failure) {
+      try {
+        if (Files.notExists(fromPath) && Files.exists(toPath)) {
+          moveDirectory(toPath, fromPath);
+        }
+        if (hasDerived && Files.notExists(fromDerived) && Files.exists(toDerived)) {
+          moveDirectory(toDerived, fromDerived);
+        }
+        biMapForcePut(id, from);
+      } catch (final RuntimeException restorationFailure) {
+        failure.addSuppressed(restorationFailure);
+        replacementFailure.set(failure);
+      }
+      throw failure;
+    }
+  }
+
+  /**
+   * Rename one resource directory to an absent sibling name, durable on return (TXN-616): after a
+   * crash the old name holds the complete resource or the new name does, never both and never half of
+   * either, which is what makes the publish of a replacement recoverable from disk alone.
+   */
+  private void moveDirectory(final Path from, final Path to) {
+    try {
+      DurableFiles.rename(from, to);
+    } catch (final IOException e) {
+      throw new SirixIOException("Could not move resource " + from + " to " + to, e);
+    }
+  }
+
+  /** Drop every cached state and registration keyed by one resource path. */
+  private void forgetResourcePath(final Path resourceFile, final String canonicalName) {
+    if (Files.exists(resourceFile)) {
+      discardResourceState(resourceFile);
+    }
+    AbstractResourceSession.forgetCommitRecovery(resourceFile);
+    forgetResource(resourceFile, canonicalName);
+  }
+
+  /** Retire a source and its companion before recording publication or discarding staging. */
+  private void closeResourceFamily(final Path resourceFile) {
+    if (derivedMaintainer != null) {
+      derivedMaintainer.remove(resourceFile);
+    }
+    closeResourceSessions(resourceFile);
+    closeResourceSessions(derivedCompanion(resourceFile));
+  }
+
+  private void closeResourceSessions(final Path resourceFile) {
+    final Set<ResourceSession<?, ?>> users = resourceSessions.asMap().get(resourceFile);
+    if (users != null) {
+      for (final ResourceSession<?, ?> session : new ArrayList<>(users)) {
+        session.close();
+      }
+    }
+    final T shared = resourceStore.getOpenResourceSession(resourceFile);
+    if (shared != null) {
+      shared.close();
+    }
+  }
+
+  /** Remove every resource a published replacement of {@code target} superseded. */
+  private void removeSupersededResources(final String target) {
+    for (final Path resource : resourceDirectoryEntries()) {
+      final String name = resource.getFileName().toString();
+      if (ReplacementNames.isSupersededName(name) && !DerivedIndexMaintainer.isDerivedResourceName(name)
+          && !Files.notExists(resource) && target.equals(ReplacementNames.readPublishMarker(resource))) {
+        removeResourceDirectory(resource);
+      }
+    }
+  }
+
+  private void removeResourceDirectory(final Path resourceFile) {
+    final String name = resourceFile.getFileName().toString();
+    final Path derived = derivedCompanion(resourceFile);
+    if (!DerivedIndexMaintainer.isDerivedResourceName(name) && Files.exists(derived)) {
+      removeResourceDirectory(derived);
+    }
+    forgetResourcePath(resourceFile, name);
+    // The same durable removal ordinary resource removal uses (TXN-616): a crash in the middle
+    // leaves a tombstone no listing shows and the next open deletes, never a half-removed resource
+    // that recovery could mistake for the only surviving copy of a replaced one.
+    removePersistentResourceDirectory(resourceFile);
+  }
+
+  /**
+   * Resolve what an interrupted publish left on disk, once per database open (TXN-405): a staged
+   * resource whose publish was recorded is published, one without a record is discarded, and a
+   * superseded resource is removed when its target is back or restored when it is the only copy.
+   */
+  synchronized void recoverInterruptedReplacements() {
+    final List<Path> entries = resourceDirectoryEntries();
+    for (final Path resource : entries) {
+      final String name = resource.getFileName().toString();
+      if (!ReplacementNames.isStagedName(name) || DerivedIndexMaintainer.isDerivedResourceName(name)) {
+        continue;
+      }
+      final String recordedTarget = ReplacementNames.readPublishMarker(resource);
+      if (recordedTarget == null) {
+        // Nothing was decided: the content was never published, so it never existed.
+        removeResourceDirectory(resource);
+      } else {
+        completeResourceReplacement(name, recordedTarget);
+      }
+    }
+    for (final Path resource : resourceDirectoryEntries()) {
+      final String name = resource.getFileName().toString();
+      if (!ReplacementNames.isSupersededName(name) || DerivedIndexMaintainer.isDerivedResourceName(name)) {
+        continue;
+      }
+      final String target = ReplacementNames.readPublishMarker(resource);
+      if (target == null) {
+        throw new SirixIOException("Missing replacement target record in " + resource);
+      }
+      if (Files.exists(resourceDirectory(target))) {
+        // The publish got through: what it moved aside is the history it replaced.
+        removeResourceDirectory(resource);
+      } else {
+        // The replaced resource was moved aside and no replacement was published: it comes back.
+        reconcileResourceCompanion(resource);
+        moveResource(name, target);
+      }
+    }
+    for (final Path resource : resourceDirectoryEntries()) {
+      final String name = resource.getFileName().toString();
+      if (!ReplacementNames.isReplacementName(name)
+          && Files.exists(resource.resolve(ReplacementNames.PUBLISH_MARKER_FILE))) {
+        ReplacementNames.removePublishMarker(resource);
+      }
+    }
+  }
+
+  private Path dataDirectory() {
+    return dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile());
+  }
+
+  private Path resourceDirectory(final String canonicalName) {
+    return dataDirectory().resolve(canonicalName);
+  }
+
+  private Path derivedCompanion(final Path resourceFile) {
+    return resourceFile.resolveSibling(resourceFile.getFileName() + DerivedIndexMaintainer.SUFFIX);
+  }
+
+  private List<Path> resourceDirectoryEntries() {
+    final Path data = dataDirectory();
+    try (final Stream<Path> entries = Files.list(data)) {
+      return entries.toList();
+    } catch (final IOException e) {
+      throw new SirixIOException("Could not list the resources of " + dbConfig.getDatabaseFile(), e);
+    }
+  }
+
+  private void requireNoOpenResourceSessions(final Path resourceFile, final String name) {
+    if (resourceSessions.containsAnyEntry(resourceFile)) {
+      throw new SirixUsageException(
+          "Resource '" + name + "' is held by open resource sessions, which must be closed first", name);
+    }
   }
 
   /** Drop what this process caches for a resource's content, before its files go. */
@@ -709,7 +1241,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * hidden from this instance. Retirement renames it to {@code $retired-<uuid>}, independently of the
    * original name length.
    *
-   * @return the original directory or tombstone that remains, or {@code null} if neither remains
+   * @return the original directory if it could not be renamed, or {@code null} once its public name
+   *         is absent; any retained tombstone is tracked in {@code pendingCleanup}
    */
   private @Nullable Path retireInMemoryResource(final Path resourceFile, final String name) {
     rememberCleanup(resourceFile);
@@ -731,7 +1264,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     // recursive delete could empty the directory and then fail to remove it, leaving an unprovable
     // leftover that TXN-615 clause 6 would have to treat as persistent.
     final Path remaining = retireDirectory(resourceFile);
-    if (!resourceFile.equals(remaining)) {
+    if (remaining == null) {
       hiddenInMemoryLeftovers.remove(name);
     } else {
       hiddenInMemoryLeftovers.add(name);
@@ -765,9 +1298,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       return resourceFile;
     }
     pendingCleanup.remove(resourceFile);
-    return removeTombstone(tombstone)
-        ? null
-        : tombstone;
+    removeTombstones(List.of(tombstone));
+    // Only the original name can block recreation or retain a derived resource's source proof.
+    // removeTombstones retains failed cleanup in pendingCleanup for close and reopen to report.
+    return null;
   }
 
   private void discardInMemoryResourceState(final Path resourceFile) {
@@ -804,7 +1338,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   synchronized void retryPendingCleanup(final boolean retireOriginals) {
+    pendingCleanup.keySet().removeIf(Files::notExists);
     final List<Path> paths = List.copyOf(pendingCleanup.keySet());
+    final List<Path> tombstones = new ArrayList<>();
+    for (final var entry : pendingCleanup.entrySet()) {
+      if (entry.getValue().source() == null) {
+        tombstones.add(entry.getKey());
+      }
+    }
+    removeTombstones(tombstones);
     for (int pass = 0; pass < 2; pass++) {
       for (final Path path : paths) {
         final CleanupProof proof = pendingCleanup.get(path);
@@ -813,9 +1355,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         }
         final String name = path.getFileName().toString();
         if (proof.source() == null) {
-          if (pass == 0) {
-            removeTombstone(path);
-          }
           continue;
         }
         if (DerivedIndexMaintainer.isDerivedResourceName(name) != (pass == 0)) {
@@ -842,24 +1381,29 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
   }
 
-  /**
-   * Delete a retired resource directory. Its reserved name keeps it out of every listing, so a
-   * failure only leaves garbage for the next cleanup.
-   *
-   * @return whether the tombstone is gone
-   */
-  private boolean removeTombstone(final Path tombstone) {
-    rememberCleanup(tombstone);
+  private void removeTombstones(final List<Path> tombstones) {
+    if (tombstones.isEmpty()) {
+      return;
+    }
+    for (final Path tombstone : tombstones) {
+      rememberCleanup(tombstone);
+    }
     try {
-      SirixFiles.recursiveRemove(tombstone);
-    } catch (final RuntimeException removalFailure) {
-      logger.warn("Could not delete retired resource directory {}", tombstone, removalFailure);
+      DurableFiles.syncDirectory(tombstones.getFirst().getParent());
+    } catch (final RuntimeException barrierFailure) {
+      logger.warn("Could not publish retired resource directories {}", tombstones, barrierFailure);
+      return;
     }
-    if (Files.notExists(tombstone)) {
-      pendingCleanup.remove(tombstone);
-      return true;
+    for (final Path tombstone : tombstones) {
+      try {
+        SirixFiles.recursiveRemove(tombstone);
+      } catch (final RuntimeException removalFailure) {
+        logger.warn("Could not delete retired resource directory {}", tombstone, removalFailure);
+      }
+      if (Files.notExists(tombstone)) {
+        pendingCleanup.remove(tombstone);
+      }
     }
-    return false;
   }
 
 
@@ -869,7 +1413,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * settings are the proof that they are in-memory state, so a source stays on disk (hidden) while
    * its derived resource could not be removed.
    *
-   * @return a failure naming every directory that could not be removed, or {@code null}
+   * @return a scan or original-name retirement failure; tombstones remain in {@code pendingCleanup}
    */
   private synchronized @Nullable SirixIOException retireInMemoryResources() {
     final Path resources = dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile());
@@ -895,18 +1439,17 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   /**
-   * Sort the entries of the resources folder: retirement tombstones are deleted at once (adding any
-   * that remain to {@code remaining}); provably IN_MEMORY resources are remembered for cleanup and
-   * collected as derived resources or sources.
+   * Sort the entries of the resources folder: retirement tombstones share a publication barrier
+   * before cleanup (adding any that remain to {@code remaining}); provably IN_MEMORY resources are
+   * remembered for cleanup and collected as derived resources or sources.
    */
   private void collectInMemoryResources(final Path resources, final List<Path> derived, final List<Path> sources,
       final List<Path> remaining) throws IOException {
+    final List<Path> tombstones = new ArrayList<>();
     try (final Stream<Path> stream = Files.list(resources)) {
       for (final Path resource : stream.toList()) {
         if (InMemoryResources.isRetiredResourceName(resource.getFileName().toString())) {
-          if (!removeTombstone(resource)) {
-            remaining.add(resource);
-          }
+          tombstones.add(resource);
         } else if (Files.isDirectory(resource) && InMemoryResources.isInMemoryOwned(resource)) {
           rememberCleanup(resource);
           if (DerivedIndexMaintainer.isDerivedResourceName(resource.getFileName().toString())) {
@@ -917,10 +1460,16 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         }
       }
     }
+    removeTombstones(tombstones);
+    for (final Path tombstone : tombstones) {
+      if (pendingCleanup.containsKey(tombstone)) {
+        remaining.add(tombstone);
+      }
+    }
   }
 
   /**
-   * Retire the derived resources first, adding what remains to {@code remaining}.
+   * Retire the derived resources first, adding original names that remain to {@code remaining}.
    *
    * @return the names of the sources whose settings must stay on disk as proof for a derived resource
    *         that could not leave its name
@@ -932,9 +1481,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       final Path leftover = retireInMemoryResource(resource, name);
       if (leftover != null) {
         remaining.add(leftover);
-        if (leftover.equals(resource)) {
-          keptSources.add(name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length()));
-        }
+        keptSources.add(name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length()));
       }
     }
     return keptSources;
@@ -1010,6 +1557,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   private void assertNotClosed() {
+    final RuntimeException failure = replacementFailure.get();
+    if (failure != null) {
+      throw new IllegalStateException("Database replacement requires recovery on reopen", failure);
+    }
     if (isClosed) {
       throw new IllegalStateException("Database is already closed.");
     }
@@ -1062,7 +1613,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   @Override
-  public List<Path> listResources() {
+  public synchronized List<Path> listResources() {
     assertNotClosed();
     ensureInMemoryLeftoversRetired();
     try (final Stream<Path> stream =
@@ -1070,7 +1621,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       return stream.filter(path -> {
         final String name = canonicalResourceName(path.getFileName().toString());
         return !DerivedIndexMaintainer.isDerivedResourceName(name) && !InMemoryResources.isRetiredResourceName(name)
-            && !hiddenInMemoryLeftovers.contains(name);
+            && !ReplacementNames.isReplacementName(name) && !hiddenInMemoryLeftovers.contains(name);
       }).toList();
     } catch (final IOException e) {
       throw new SirixIOException(e);

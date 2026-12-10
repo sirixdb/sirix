@@ -19,9 +19,9 @@ retain their page-copy path. Checksum views have independent positions and exact
 
 With an empty byte pipeline and input borrowing enabled, overflow decoding borrows its serialized
 input directly: both raw and compressed overflow decoders finish with independently owned payload arrays. This removes a
-temporary native-frame allocation, copy, and release. Ordinary record and HOT page decoding still
-uses the owned-buffer pipeline because those pages can retain that storage. Compact HOT fragment
-decoding is described below. Configured byte handlers always run.
+temporary native-frame allocation, copy, and release. Ordinary record and HOT page decoding
+uses the owned-buffer pipeline because those pages can retain that storage. Packed HOT leaves
+retain their metadata and slots under the same frame's lifetime. Configured byte handlers always run.
 
 Batches with multiple page references can submit Linux `POSIX_FADV_WILLNEED` hints for upcoming
 requested offsets before reading and decoding the current run: one hint per coalesced run, covering
@@ -59,14 +59,29 @@ The newest image supplies the side-page reference even when an older fragment su
 Every raw image is guarded through its use, and raw images have a separate cache from complete
 leaves. A requested-slot result never becomes a complete-leaf swizzle.
 
-`FileChannelReader` decodes these raw images into independently GC-owned packed native bytes and an
-exact-size offset directory, without allocating a writable native frame or building routing
-metadata. Scalar misses in one fragment-chain walk share one freshly captured committed file
-extent. Complete reconstruction retains coalesced batch I/O and copies older projection values
-straight into its private result. Compact images are immutable; copies restore full writable capacity.
+`FileChannelReader` decodes these images into compact-image pool blocks without allocating a
+writable allocator frame or building routing metadata. The page owns its block and returns it from
+its teardown, which publishes the page closed and invalidates its stamp binding first; the page sees
+exactly its image, never the slack of its block. When the pool's account refuses a block, the image
+is decoded into a scratch lease that the fragment cache does not retain
+([MEM-301](../spec/MEM-memory-pool.md#mem-301--one-account-for-the-compact-images)). Mode-zero images have an
+exact-size `char[]` directory; packed images retain the directory, metadata and slots together.
+Scalar misses in one fragment-chain walk share one freshly captured committed file extent. Complete reconstruction retains coalesced batch I/O and copies older projection values
+straight into its private result. Compact images are immutable; writable copies restore full
+writable capacity.
 A decoder-only image is never published as a canonical complete leaf: the complete-leaf cache only
 ever receives a fully built leaf, with its routing index, its off-heap frame accounting and its
-ordinary stamp binding. The persisted leaf layout and all four versioning policies are unchanged.
+ordinary stamp binding. The compact reader handles the persisted
+[leaf body modes](DISK_FORMAT.md#hot-leaves-kind-12-v0)
+under all four versioning policies.
+
+Cache accounting charges the entire native allocation a leaf retains and releases, including
+allocator size-class rounding and a transferred decompression buffer's bytes outside its parsed
+view. A compact image is charged its exact body bytes; its pool block, class slack included, is
+charged to the compact-image pool's own account in the allocator budget. Per-page heap
+accounting is additional. `HOTLeafPage.getActualMemorySize` implements this rule;
+`HOTCompactFragmentReadTest` checks both cache copies and transferred backing buffers against the
+allocator's allocation size.
 
 Segment-backed binary searches for eight-byte keys with a nonempty suffix prepare one masked
 probe word per search. When the stored suffix has the expected length and at least eight bytes
@@ -117,11 +132,11 @@ Group-tree reads use selective slot resolution and the same bounded retention.
 
 For self-contained HOT images, the file-channel backend can select the requested projection entry
 from the verified wire bytes without constructing or adopting a native leaf or a side-reference map.
-The complete frame still passes its normal checksum/decompression checks. For bounded uncompressed
-images, the owned heap copy feeds both checksum verification and selection. The immutable envelope
-and ordered side-reference trailer are validated once; each selection checks every slot header it
-visits. One read scope may own one image of at most 64 KiB plus aligned object/array headers, shared
-by that query's related logical reads. Database, resource, revision, durable offset/hash and
+The complete frame passes its normal checksum and byte-handler checks. Selection uses
+the owned wire image, its directory and its value references. The immutable envelope and ordered
+side-reference trailer are validated once; each selection checks every slot header it
+visits. One read scope may own one bounded image shared by related logical reads.
+Retained-byte accounting uses the owned image's actual length. Database, resource, revision, durable offset/hash and
 invalidation generation fence reuse, including snapshots restored from an admitted routing entry.
 No transaction, mutable page reference or guard is retained with that snapshot. Scope completion
 releases its ownership; cached routing remains under its entry's byte charge. Larger images are
@@ -145,29 +160,46 @@ HOT cache sweepers skip guarded images.
 The raw-fragment cache is split by allocation ownership. A committed fragment decodes
 into an allocator frame on every backend that does not implement the compact reads — `MEMORY_MAPPED`,
 anything reached through a plain `Reader` default — and on any byte pipeline whose handler has no
-memory-segment support; on `FILE_CHANNEL` with a segment-capable pipeline, it uses independently
-GC-owned packed native bytes. One budget cannot bound both honestly, so `HOTFragmentCache` holds two
+memory-segment support; on `FILE_CHANNEL` with a segment-capable pipeline, it uses a block of the
+compact-image pool. One budget cannot bound both honestly, so `HOTFragmentCache` holds two
 separately weighted halves and consults both on lookup, routing compact images and any heap-backed
 images to `compactImages()`, and allocator-frame images to `nativeImages()`. The allocator-frame half
 keeps the pre-existing off-heap fragment share in full, with the allocator pressure listener still
 behind it, so native capacity on `MEMORY_MAPPED` or a non-segment pipeline is
 unchanged. For a positive HOT allowance `q = maxRecordPageCacheWeight / 4`, the native fragment
 share is `min(q/2, max(q/4, 32 × 64 KiB))`; the remainder is the complete-leaf allowance before
-reserving mini pages and sorted payloads. The compact half retains GC-owned native bytes plus heap
+reserving mini pages and sorted payloads. The compact half retains pool-block native bytes plus heap
 metadata; the mini cache retains heap bytes. Each is charged its packed bytes plus the page's
 conservative fixed per-page heap estimate. Compact images and mini pages have disjoint shares
 of the shared heap envelope; `sirix.hotHeapCache.maxBytes` bounds compact images and also caps
 the mini share. Overrides accept non-negative decimal byte counts, are capped by their shares,
-and zero disables retention. Malformed values fail configuration. See
+and zero disables retention: the compact half retains nothing, and neither its sweeper nor the
+pool's relief is installed. A positive value below the pool's 256 KiB slab unit still funds every
+cache that owns no pool block, the compact half included, but the pool can carve no block from it,
+so native compact images are read through scratch without being retained and the configuration read
+warns.
+Malformed values fail configuration. See
 [Derived query-cache memory](DERIVED_QUERY_CACHES.md) for the allocation table. The compact half spends no native fragment allowance; the mini reservation comes from the
-complete-leaf share described above. Compact allocations have independent lifetimes, so retaining
-one image cannot pin unrelated images' storage. Neither compact fragments nor mini pages hold an
+complete-leaf share described above. The compact-image pool reserves its slabs from the allocator
+budget, in 256 KiB units and never above the same `HOT_IMAGES` share, and keeps them until the
+allocator shuts down; a block freed by an evicted image is reused by the next image of its size
+class. When a class has no free block and the account cannot grow, the decoder evicts one unguarded
+compact image of that class from the compact half and retries before it falls back to scratch.
+Retaining one image pins only its own block. Neither compact fragments nor mini pages hold an
 allocator frame, so these caches have their own clock sweepers rather than relying on allocator
 pressure. Point fragment walks,
 including walks answered from cached raw images, contribute to `EngineWorkCounters.HOT_LEAF_LOADS`;
 older point fragments contribute to `HOT_FRAGMENTS_WALKED`, and complete-leaf or mini-page hits
 contribute neither. A FULL-versioned resource still bypasses the merge and contributes nothing.
 Existing work-budget bounds are unchanged.
+
+Two budgets meet in this pool, and nothing relates them: its ceiling is the heap-derived
+`HOT_IMAGES` share, while the slabs it carves are charged to the allocator budget and stay mapped
+until the allocator shuts down
+([MEM-302](../spec/MEM-memory-pool.md#mem-302--pool-slabs-are-not-elastic-in-10)), so a read over
+many distinct compact fragments can leave the frame caches permanently smaller.
+[Derived query-cache memory](DERIVED_QUERY_CACHES.md#heap-envelope) owns how to size that pair and
+the clamp tracked as a follow-up.
 
 Regression coverage: `HOTProjectionEntryReadTest`, `HOTMiniPageCacheTest`, `HOTHeapCacheBudgetTest`,
 `HOTCompactFragmentReadTest`, `HOTCompactFragmentBatchReadTest`,

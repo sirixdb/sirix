@@ -2,7 +2,7 @@
 
 **The full-suite excess is concentrated in a set of short queries and shared run state; it is neither uniform across all 43 queries nor dominated by q33/q39.** q6 contributes 15.0%, q3 10.0%, and q42 7.6% of the observed suite variance. The top five account for 45.6%, and the top ten for 71.8%. Positive cross-query covariance accounts for 46.1% of the total variance. These are descriptive attributions, not identified causes or estimates of variance removable by fixing a query.
 
-Firstmate inbox 014 reports an independent DuckDB series on this same capped quiet machine: 20 legs, 1.592 ln range and MDE80 0.491 ln. Those results show that the earlier Sirix-only studies did not establish a universal hardware resolution floor. Our measured floor of about 1.35 ln is specific to the Sirix protocol/runtime in those cohorts. The DuckDB figures are supplied by Firstmate; this report does not reanalyze that lane’s raw data. The cache-drop arm is cancelled; there is no authorization to run it under the current plan, it never ran, and its harness code and `sudo` hook have since been removed rather than shipped unused — the authorization request preserved under `evidence/split50-20260908/` records what it would have done.
+Supervisor instruction 014 reports an independent DuckDB series on this same capped quiet machine: 20 legs, 1.592 ln range and MDE80 0.491 ln. Those results show that the earlier Sirix-only studies did not establish a universal hardware resolution floor. Our measured floor of about 1.35 ln is specific to the Sirix protocol/runtime in those cohorts. The DuckDB figures are supplied by the campaign supervisor; this report does not reanalyze that lane’s raw data. The cache-drop arm is cancelled; there is no authorization to run it under the current plan, it never ran, and its harness code and `sudo` hook have since been removed rather than shipped unused — the authorization request preserved under `evidence/split50-20260908/` records what it would have done.
 
 ## Method and identities
 
@@ -60,7 +60,7 @@ No new query JVM or cache operation was launched to produce this analysis. The 5
 
 ## Campaign practice
 
-Firstmate inbox 015 records that two lanes spent hours on an apparent 2.13× q33 regression, including four A-B-B-A repeats. In this quiet cohort q33 contributes only 0.77% of suite variance. That does not retroactively diagnose the earlier anomaly, but it establishes the campaign practice: decompose suite variance before choosing an individual query to investigate. Prioritize the contributions that affect the campaign’s measured score.
+Supervisor instruction 015 records that two lanes spent hours on an apparent 2.13× q33 regression, including four A-B-B-A repeats. In this quiet cohort q33 contributes only 0.77% of suite variance. That does not retroactively diagnose the earlier anomaly, but it establishes the campaign practice: decompose suite variance before choosing an individual query to investigate. Prioritize the contributions that affect the campaign’s measured score.
 
 The top-five share (45.6%) and the cross-query share (46.1%) overlap: Cov(q,S) already includes q’s covariance with other queries. They must not be added or treated as independent halves of the variance. These five queries total 0.333 s of mean hot time, about 0.9% of the 37.656 s full suite, so their large ln-noise weight is disproportionate to their wall-time cost.
 

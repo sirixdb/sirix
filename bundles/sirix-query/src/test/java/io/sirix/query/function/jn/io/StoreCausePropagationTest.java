@@ -9,6 +9,7 @@ import io.brackit.query.jdm.json.Object;
 import io.brackit.query.module.StaticContext;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.exception.SirixIOException;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.JsonDBCollection;
@@ -62,8 +63,9 @@ final class StoreCausePropagationTest {
     final SirixIOException asyncCommitFailure = new SirixIOException("Async commit failed", background);
     final FailingJsonDBStore store = new FailingJsonDBStore(asyncCommitFailure);
 
-    final QueryException thrown = assertThrows(QueryException.class, () -> new Store(true).execute(NO_STATIC_CONTEXT,
-        SirixQueryContext.createWithJsonStore(store), storeArguments()));
+    final QueryException thrown =
+        assertThrows(QueryException.class, () -> new Store(Store.STORE).execute(NO_STATIC_CONTEXT,
+            SirixQueryContext.createWithJsonStore(store), storeArguments()));
 
     assertNotNull(thrown.getCause(), "jn:store must attach a cause, not render the failure into its message");
     assertTrue(causeChainContains(thrown, asyncCommitFailure),
@@ -81,8 +83,9 @@ final class StoreCausePropagationTest {
     final SirixIOException storageFailure = new SirixIOException("could not append to the data file");
     final FailingJsonDBStore store = new FailingJsonDBStore(storageFailure);
 
-    final QueryException thrown = assertThrows(QueryException.class, () -> new Store(true).execute(NO_STATIC_CONTEXT,
-        SirixQueryContext.createWithJsonStore(store), storeArguments()));
+    final QueryException thrown =
+        assertThrows(QueryException.class, () -> new Store(Store.STORE).execute(NO_STATIC_CONTEXT,
+            SirixQueryContext.createWithJsonStore(store), storeArguments()));
 
     assertSame(storageFailure, deepestCause(thrown),
         "the storage failure must be the root of the reported cause chain");
@@ -124,6 +127,11 @@ final class StoreCausePropagationTest {
     }
 
     @Override
+    public JsonNodeTrx beginImportTrx(final JsonResourceSession resourceSession) {
+      throw unsupported();
+    }
+
+    @Override
     public JsonDBStore addDatabase(final JsonDBCollection collection, final Database<JsonResourceSession> database) {
       throw unsupported();
     }
@@ -138,9 +146,10 @@ final class StoreCausePropagationTest {
       throw unsupported();
     }
 
+    /** The collection is absent, so jn:store takes its create path (#1384 looks it up first). */
     @Override
     public JsonDBCollection lookup(final String name) {
-      throw unsupported();
+      return null;
     }
 
     @Override

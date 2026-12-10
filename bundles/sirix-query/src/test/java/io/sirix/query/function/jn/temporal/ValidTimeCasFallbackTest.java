@@ -136,8 +136,9 @@ final class ValidTimeCasFallbackTest {
     try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build();
         var context = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
-      new Query(chain, "jn:store('coverage','rows','" + json
-          + "',true(),{\"validFromPath\":\"vf\",\"validToPath\":\"vt\"})").evaluate(context);
+      new Query(chain,
+          "jn:store('coverage','rows','" + json + "',{\"validFromPath\":\"vf\",\"validToPath\":\"vt\"})").evaluate(
+              context);
     }
     final Path catalogues;
     final List<Instant> times = new ArrayList<>();

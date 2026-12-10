@@ -34,6 +34,8 @@ import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 import io.sirix.cache.ScratchLease;
 import io.sirix.cache.ScratchUse;
 import io.sirix.index.hot.page.HOTIndirectPage;
+import io.sirix.index.hot.page.HOTLeafBody;
+import io.sirix.index.hot.page.HOTLeafBodyWriter;
 import io.sirix.index.hot.page.HOTLeafEntry;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.node.LE;
@@ -42,6 +44,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.Allocators;
+import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.io.IOStorage;
 import io.sirix.index.IndexType;
@@ -63,6 +66,7 @@ import io.sirix.page.delegates.FullReferencesPage;
 import io.sirix.page.delegates.ReferencesPage4;
 import io.sirix.page.interfaces.Page;
 import io.sirix.node.DeltaVarIntCodec;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.StructuralKeyColumnCodec;
 import io.sirix.page.pax.BooleanRegion;
 import io.sirix.page.pax.DoubleRegion;
@@ -88,6 +92,7 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import io.sirix.node.BytesOut;
 import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.node.SegmentAccess;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -2431,7 +2436,6 @@ public enum PageKind {
           final byte[] slotValueDiskTypes = SLOT_VALUE_DISK_TYPE_SCRATCH.get();
           final short[] slotValueOffs = SLOT_VALUE_OFF_SCRATCH.get();
           final short[] slotValueWidths = SLOT_VALUE_WIDTH_SCRATCH.get();
-          final long[] slotValueLongs = SLOT_VALUE_LONG_SCRATCH.get();
           // Diagnostic-only mirror of the payload width, written for EVERY fused-primitive slot; the
           // production array above holds a width only for the slots elision actually covers. Null
           // unless the section diagnostic is on, so the disabled path acquires no ThreadLocal.
@@ -2648,21 +2652,16 @@ public enum PageKind {
                   // can elide (Float/Double/BigDecimal can't be reduced to a long
                   // and stay inline).
                   final byte typeByte = slottedPage.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fc + valueOff);
-                  if (typeByte == NUMBER_TYPE_INTEGER || typeByte == NUMBER_TYPE_LONG) {
-                    // Decode the long value; handles both INTEGER and LONG variants.
-                    final long longVal = (typeByte == NUMBER_TYPE_INTEGER)
-                        ? DeltaVarIntCodec.decodeSignedFromSegment(slottedPage, recordBase + 1 + fc + valueOff + 1)
-                        : DeltaVarIntCodec.decodeSignedLongFromSegment(slottedPage, recordBase + 1 + fc + valueOff + 1);
-                    // Defensive: skip Long.MIN_VALUE (the sentinel buildRegionTable
-                    // uses to tag "not long-decodable"). Storing it would create a
-                    // mismatch between elision-pass count and region count. This
-                    // only triggers for the pathological LONG=Long.MIN_VALUE case;
-                    // INTEGER cannot equal Long.MIN_VALUE since it's outside int range.
-                    if (longVal != Long.MIN_VALUE && slotRegionAbsIdx[slotBits[i] & 0xFFFF] >= 0) {
+                  if (typeByte == NumberTypeTag.INTEGER || typeByte == NumberTypeTag.LONG) {
+                    // The region is the authority: slotRegionAbsIdx holds an index only for slots
+                    // buildRegionTable admitted, which already requires
+                    // getFusedObjectNamedNumberValueLongFromSlot != Long.MIN_VALUE. That excludes a
+                    // stored LONG=Long.MIN_VALUE, whose decode collides with the column's
+                    // "not long-decodable" sentinel, so the value needs no second decode here.
+                    if (slotRegionAbsIdx[slotBits[i] & 0xFFFF] >= 0) {
                       slotValueElided[i] = (byte) (typeByte & 0x7F); // store type in low bits, never 0
                       slotValueOffs[i] = (short) valueOff;
                       slotValueWidths[i] = (short) valueWidth;
-                      slotValueLongs[i] = longVal;
                       valueElidableSlotCount++;
                       valueElidableTotalBytes += valueWidth;
                     }
@@ -4097,23 +4096,7 @@ public enum PageKind {
      * Build the PAX {@link RegionTable} for {@code page} by walking the compact slot descriptors that
      * the serializer's single bitmap pass already collected, collecting each fused OBJECT_NAMED_NUMBER
      * slot's value (long) and its parent OBJECT_KEY's nameKey, and encoding them via
-     * {@link NumberRegion}.
-     *
-     * <p>
-     * Values whose payload type is not int/long (BigDecimal, double, float) are skipped — the slow-path
-     * {@code getNumberValueLongFromSlot} returns {@link Long#MIN_VALUE} as a sentinel, and the caller
-     * still sees the correct answer via the inline-slot fallback path.
-     *
-     * <p>
-     * Values whose parent OBJECT_KEY is not on the same page are tagged with {@code -1} — the scan
-     * operator's fallback branch handles them.
-     *
-     * <p>
-     * Returns {@code null} when the page has no numeric values (common for path-summary and index
-     * pages).
-     */
-    /**
-     * Build the PAX region table and, when {@code slotRegionAbsIdx} is non-null, record for every
+     * {@link NumberRegion}. When {@code slotRegionAbsIdx} is non-null, also record for every
      * contributing fused-primitive slot the <em>absolute index</em> its value occupies in its region's
      * value sequence.
      *
@@ -4130,6 +4113,19 @@ public enum PageKind {
      * Indices are assigned by replaying the contributor lists against the <em>winning</em> payload's
      * tag layout, because the name-tagged and path-tagged encoders group values differently and only
      * one of them is kept.
+     *
+     * <p>
+     * Values whose payload type is not int/long (BigDecimal, double, float) are skipped — the slow-path
+     * {@code getFusedObjectNamedNumberValueLongFromSlot} returns {@link Long#MIN_VALUE} as a sentinel,
+     * and the caller still sees the correct answer via the inline-slot fallback path.
+     *
+     * <p>
+     * Values whose parent OBJECT_KEY is not on the same page are tagged with {@code -1} — the scan
+     * operator's fallback branch handles them.
+     *
+     * <p>
+     * Returns {@code null} when the page has no numeric values (common for path-summary and index
+     * pages).
      */
     private static RegionTable buildRegionTable(final KeyValueLeafPage page, final MemorySegment slottedPage,
         final ResourceConfiguration resourceConfig, final int populatedCount, final int[] slotKindIds,
@@ -5142,10 +5138,10 @@ public enum PageKind {
               : NumberRegion.decodeValueAt(numberPayload, numberHeader, absIdx);
           slottedPage.set(ValueLayout.JAVA_BYTE, valueAbsOff, typeByte);
           final int actualWidth;
-          if (typeByte == NUMBER_TYPE_INTEGER) {
+          if (typeByte == NumberTypeTag.INTEGER) {
             actualWidth = 1 + DeltaVarIntCodec.writeSignedToSegment(slottedPage, valueAbsOff + 1, (int) longVal);
           } else {
-            // NUMBER_TYPE_LONG (3)
+            // NumberTypeTag.LONG
             actualWidth = 1 + DeltaVarIntCodec.writeSignedLongToSegment(slottedPage, valueAbsOff + 1, longVal);
           }
           if (actualWidth != valueWidth) {
@@ -5523,12 +5519,21 @@ public enum PageKind {
     @Override
     public Page deserializePage(final ResourceConfiguration resourceConfiguration, final BytesIn<?> source,
         final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
-      final BinaryEncodingVersion binaryVersion = readVersionAndFlags(source);
+      final BinaryEncodingVersion binaryVersion = BinaryEncodingVersion.fromByte(source.readByte());
+      final byte flags = source.readByte();
+      // FMT-209: the only revision-root extension entry is the optional last-revert revision.
+      final int lastRevertRevision = flags == 0
+          ? 0
+          : PageExtensions.readRevisionRootLastRevert(source, flags);
 
       switch (binaryVersion) {
         case V0 -> {
           Page delegate = new BitmapReferencesPage(RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT, source, type);
           final int revision = source.readInt();
+          if (lastRevertRevision > revision) {
+            throw new IllegalStateException("Corrupt revision root " + revision + ": last-revert revision "
+                + lastRevertRevision + " lies after it");
+          }
           final long maxNodeKeyInDocumentIndex = source.readLong();
           final long maxNodeKeyInChangedNodesIndex = source.readLong();
           final long maxNodeKeyInRecordToRevisionsIndex = source.readLong();
@@ -5553,7 +5558,7 @@ public enum PageKind {
           return new RevisionRootPage(delegate, revision, maxNodeKeyInDocumentIndex, maxNodeKeyInChangedNodesIndex,
               maxNodeKeyInRecordToRevisionsIndex, revisionTimestampMicros, commitMessage,
               currentMaxLevelOfDocumentIndexIndirectPages, currentMaxLevelOfChangedNodesIndirectPages,
-              currentMaxLevelOfRecordToRevisionsIndirectPages, user);
+              currentMaxLevelOfRecordToRevisionsIndirectPages, user, lastRevertRevision);
         }
         default -> throw new IllegalStateException();
       }
@@ -5564,7 +5569,13 @@ public enum PageKind {
         final SerializationType type) {
       RevisionRootPage revisionRootPage = (RevisionRootPage) page;
       sink.writeByte(REVISIONROOTPAGE.id);
-      writeVersionAndFlags(sink);
+      final int lastRevertRevision = revisionRootPage.getLastRevertRevision();
+      if (lastRevertRevision == 0) {
+        // FMT-209: a resource that never reverted keeps its revision-root image unchanged.
+        writeVersionAndFlags(sink);
+      } else {
+        writeVersionAndFlags(sink, (byte) 0, PageExtensions.lastRevertRevision(lastRevertRevision));
+      }
 
       Page delegate = revisionRootPage.delegate();
       PageKind.serializeDelegate(sink, delegate, type);
@@ -5715,29 +5726,7 @@ public enum PageKind {
     @Override
     public Page deserializePage(final ResourceConfiguration resourceConfiguration, final BytesIn<?> source,
         final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
-      final byte flags = readVersionAndFlagsAllowing(source, FLAG_OVERFLOW_PAYLOAD_COMPRESSED);
-      final int length = source.readInt();
-      if (length < 0) {
-        throw new IllegalStateException("Corrupt OverflowPage length " + length);
-      }
-      if ((flags & FLAG_OVERFLOW_PAYLOAD_COMPRESSED) != 0) {
-        return deserializeCompressedOverflowPayload(source, length);
-      }
-      // Corruption guard bounded by what the source actually holds, NOT by a fixed ceiling: an
-      // overflow page legitimately carries an arbitrarily large node record, so any absolute cap
-      // would reject valid committed data. A garbled length, by contrast, cannot be covered by
-      // the remaining bytes — so this catches it before the allocation without ever rejecting an
-      // intact page.
-      final long remaining = source.remaining();
-      if (length > remaining) {
-        throw new IllegalStateException(
-            "Corrupt OverflowPage length " + length + " (only " + remaining + " bytes remain in the source)");
-      }
-      final byte[] data = new byte[length];
-      source.read(data);
-
-      // Store as byte array to avoid memory leaks from Arena.global()
-      return new OverflowPage(data);
+      return deserializeOverflowPage(source, OVERFLOW_DECODE_VALIDATED_MAX);
     }
 
     @Override
@@ -5745,19 +5734,22 @@ public enum PageKind {
         SerializationType type) {
       OverflowPage overflowPage = (OverflowPage) page;
       final int dataLength = overflowPage.dataLength();
+      final boolean projection = overflowPage.isProjectionPayload();
+      final int payloadFlags = projection
+          ? FLAG_OVERFLOW_PROJECTION_PAYLOAD
+          : 0;
 
       // Elect a codec BEFORE anything is written: the envelope flag has to say which layout follows,
       // and whether compression pays is only known once it has been tried.
       final OverflowPayloadCodecResult elected = OVERFLOW_ENCODE_RESULT.get();
       final boolean compressed = OVERFLOW_PAYLOAD_COMPRESSION_ENABLED && dataLength >= OVERFLOW_COMPRESSION_MIN_BYTES
           && electOverflowPayloadCodec(overflowPage.payloadSegmentForSerializer(),
-              overflowPage.payloadOffsetForSerializer(), dataLength, elected);
+              overflowPage.payloadOffsetForSerializer(), dataLength, elected)
+          && (!projection || keepsProjectionOverflowCodec(dataLength, elected.storedLength));
 
       sink.writeByte(OVERFLOWPAGE.id);
       if (!compressed) {
-        // Byte-for-byte the layout this page has always had, flags included, so the kill switch and
-        // every pre-existing resource stay readable and comparable.
-        writeVersionAndFlags(sink);
+        writeVersionAndFlags(sink, (byte) payloadFlags);
         // A staged projection page is a bounded view into the writer's fixed native reservoir. Write
         // that view directly: materialising it as byte[] here would recreate the promoted-garbage
         // slope the native staging path exists to remove. Ordinary overflow records remain heap
@@ -5766,7 +5758,7 @@ public enum PageKind {
         overflowPage.writeDataTo(sink);
         return;
       }
-      writeVersionAndFlags(sink, FLAG_OVERFLOW_PAYLOAD_COMPRESSED);
+      writeVersionAndFlags(sink, (byte) (payloadFlags | FLAG_OVERFLOW_PAYLOAD_COMPRESSED));
       sink.writeInt(dataLength);
       sink.writeInt(elected.storedLength);
       sink.writeByte((byte) elected.codec);
@@ -5860,106 +5852,7 @@ public enum PageKind {
     @Override
     public void serializePage(ResourceConfiguration resourceConfig, BytesOut<?> sink, Page page,
         SerializationType type) {
-      final HOTLeafPage hotLeaf = (HOTLeafPage) page;
-      final VersioningType versioningType = resourceConfig.versioningType;
-      final boolean sparseEmit =
-          versioningType != VersioningType.FULL && hotLeaf.getCompletePageRef() != null && hotLeaf.hasDirty();
-
-      // Segment-reference side map (projection segment pages, see
-      // docs/PROJECTION_INDEX_STORAGE_REDESIGN.md §2.3/§2.4). EVERY fragment —
-      // sparse or full — serializes the COMPLETE map: the writer-side page
-      // always holds the authoritative current map (copy() carries it across
-      // CoW; puts/removes mutate it), so the newest fragment is authoritative
-      // and the fragment merge never unions older fragments' refs (which
-      // would resurrect removed segments).
-      final boolean hasSegmentRefs = hotLeaf.segmentRefCount() > 0;
-
-      sink.writeByte(HOT_LEAF_PAGE.id);
-      writeVersionAndFlags(sink, hasSegmentRefs
-          ? HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS
-          : 0);
-
-      // Write header
-      Utils.putVarLong(sink, hotLeaf.getPageKey());
-      sink.writeInt(hotLeaf.getRevision());
-      sink.writeByte(hotLeaf.getIndexType().getID());
-
-      // Write common prefix
-      final byte[] prefix = hotLeaf.getCommonPrefix();
-      final int prefixLen = hotLeaf.getCommonPrefixLen();
-      sink.writeShort((short) prefixLen);
-      if (prefixLen > 0) {
-        sink.write(prefix, 0, prefixLen);
-      }
-
-      if (sparseEmit) {
-        final int dirtyCount = hotLeaf.getDirtyEntryCount();
-        final int dirtyUsed = hotLeaf.getDirtyEntriesUsedSize();
-        final int encodedDirtyCount = hotLeaf.isCompleteDump()
-            ? dirtyCount | 0x80000000
-            : dirtyCount;
-        sink.writeInt(encodedDirtyCount);
-        sink.writeInt(dirtyUsed);
-
-        if (dirtyCount == 0) {
-          if (hasSegmentRefs) {
-            serializeSegmentRefs(sink, hotLeaf);
-          }
-          return;
-        }
-
-        serializeSparseHOTLeafEntries(sink, hotLeaf, dirtyCount, dirtyUsed);
-        if (hasSegmentRefs) {
-          serializeSegmentRefs(sink, hotLeaf);
-        }
-        return;
-      }
-
-      final int entryCount = hotLeaf.getEntryCount();
-      final int usedSize = hotLeaf.getUsedSlotsSize();
-      final MemorySegment slots = hotLeaf.slots();
-      int liveSize = 0;
-      for (int i = 0; i < entryCount; i++) {
-        final int offset = hotLeaf.getSlotOffset(i);
-        final int size = hotLeaf.getSlotSize(i);
-        if (offset < 0 || size <= 0 || offset > usedSize - size) {
-          throw new IllegalStateException("Invalid full HOT-leaf slot " + i + ": offset=" + offset + ", size=" + size
-              + ", usedSlotBytes=" + usedSize);
-        }
-        liveSize = Math.addExact(liveSize, size);
-      }
-      if (liveSize > usedSize || usedSize > slots.byteSize()) {
-        throw new IllegalStateException("Invalid full HOT-leaf payload: live=" + liveSize + ", used=" + usedSize
-            + ", capacity=" + slots.byteSize());
-      }
-      final int encodedFullCount = hotLeaf.isCompleteDump()
-          ? entryCount | 0x80000000
-          : entryCount;
-      sink.writeInt(encodedFullCount);
-      sink.writeInt(liveSize);
-
-      if (liveSize == usedSize) {
-        // Already dense: preserve the physical order and copy in one bulk write.
-        for (int i = 0; i < entryCount; i++) {
-          sink.writeInt(hotLeaf.getSlotOffset(i));
-        }
-        sink.writeSegment(slots, 0L, usedSize);
-      } else {
-        // Growing/shrinking replacements and deletes leave retired records below the high-water
-        // mark. Pack only the serialized image; the source's offsets, dirty bits and native ownership
-        // must remain unchanged. Direct segment ranges need neither scratch nor per-slot arrays.
-        int packedOffset = 0;
-        for (int i = 0; i < entryCount; i++) {
-          sink.writeInt(packedOffset);
-          packedOffset += hotLeaf.getSlotSize(i);
-        }
-        for (int i = 0; i < entryCount; i++) {
-          sink.writeSegment(slots, hotLeaf.getSlotOffset(i), hotLeaf.getSlotSize(i));
-        }
-      }
-      if (hasSegmentRefs) {
-        serializeSegmentRefs(sink, hotLeaf);
-      }
+      serializeHOTLeaf(resourceConfig, sink, (HOTLeafPage) page, HOTLeafBodyWriter.DEFAULT_MODES);
     }
   },
 
@@ -6510,14 +6403,6 @@ public enum PageKind {
   }
 
   /**
-   * A leaf has at most {@link HOTLeafPage#MAX_ENTRIES} owners and each owner has a 16-bit sub-id
-   * namespace. This is the format-derived hard ceiling for the reusable serializer scratch, not an
-   * arbitrary operational limit.
-   */
-  private static final int MAX_HOT_LEAF_SIDE_REFERENCES =
-      HOTLeafPage.MAX_ENTRIES * (HOTLeafPage.MAX_OVERFLOW_PAGE_REF_SUB_ID + 1);
-
-  /**
    * Exactly-once owner for the copying HOT-leaf deserialization path.
    *
    * <p>
@@ -6576,6 +6461,145 @@ public enum PageKind {
   private static final int HOT_LEAF_SIDE_REFERENCE_INSERTION_SORT_THRESHOLD = 24;
 
   /**
+   * Write a kind-12 frame whose body may use only {@code enabledModes} (FMT-217); production passes
+   * {@link HOTLeafBodyWriter#DEFAULT_MODES}, conformance tests pass the policy they exercise.
+   */
+  static void serializeHOTLeaf(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
+      final HOTLeafPage hotLeaf, final int enabledModes) {
+    if (hotLeaf.hasPackedBody()) {
+      try (HOTLeafPage mutable = hotLeaf.copy()) {
+        mutable.setCompleteDump(hotLeaf.isCompleteDump());
+        serializeHOTLeaf(resourceConfig, sink, mutable, enabledModes);
+      }
+      return;
+    }
+    final VersioningType versioningType = resourceConfig.versioningType;
+    // A sparse fragment carries the dirty entries below the entry count. With none (no dirty bit, or
+    // only bits a caller set beyond the count), the leaf writes a full image, as a clean leaf does.
+    final int dirtyEntryCount = versioningType != VersioningType.FULL && hotLeaf.getCompletePageRef() != null
+        ? hotLeaf.getDirtyEntryCount()
+        : 0;
+    final boolean sparseEmit = dirtyEntryCount > 0;
+
+    // Segment-reference side map (projection segment pages, see
+    // docs/PROJECTION_INDEX_STORAGE_REDESIGN.md §2.3/§2.4). EVERY fragment —
+    // sparse or full — serializes the COMPLETE map: the writer-side page
+    // always holds the authoritative current map (copy() carries it across
+    // CoW; puts/removes mutate it), so the newest fragment is authoritative
+    // and the fragment merge never unions older fragments' refs (which
+    // would resurrect removed segments).
+    final boolean hasSegmentRefs = hotLeaf.segmentRefCount() > 0;
+    final int emittedEntryCount = sparseEmit
+        ? dirtyEntryCount
+        : hotLeaf.getEntryCount();
+    if (emittedEntryCount < 0 || emittedEntryCount > HOTLeafPage.MAX_ENTRIES || hotLeaf.getUsedSlotsSize() < 0
+        || hotLeaf.getUsedSlotsSize() > HOTLeafPage.DEFAULT_SIZE) {
+      throw new IllegalStateException("Invalid HOT leaf dimensions for serialization");
+    }
+    final HOTLeafBodyWriter packed = emittedEntryCount != 0 && enabledModes != 0
+        ? HOTLeafBodyWriter.prepare(hotLeaf, emittedEntryCount, sparseEmit, enabledModes)
+        : null;
+    final int mode = packed == null
+        ? 0
+        : packed.mode();
+
+    sink.writeByte(HOT_LEAF_PAGE.id);
+    int flags = hasSegmentRefs
+        ? HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS
+        : 0;
+    if (emittedEntryCount != 0) {
+      flags |= HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS;
+    }
+    if (mode != 0) {
+      flags |= HOTLeafBody.FLAG_BODY_MODE;
+    }
+    writeVersionAndFlags(sink, (byte) flags);
+    if (mode != 0) {
+      sink.writeByte((byte) mode);
+    }
+
+    // Write header
+    Utils.putVarLong(sink, hotLeaf.getPageKey());
+    sink.writeInt(hotLeaf.getRevision());
+    sink.writeByte(hotLeaf.getIndexType().getID());
+
+    // Write common prefix
+    final byte[] prefix = hotLeaf.getCommonPrefix();
+    final int prefixLen = hotLeaf.getCommonPrefixLen();
+    sink.writeShort((short) prefixLen);
+    sink.write(prefix, 0, prefixLen);
+
+    if (mode != 0) {
+      sink.writeInt(hotLeaf.isCompleteDump()
+          ? emittedEntryCount | Integer.MIN_VALUE
+          : emittedEntryCount);
+      sink.writeInt(packed.used());
+      packed.write(sink, hotLeaf, emittedEntryCount);
+    } else if (sparseEmit) {
+      final int dirtyCount = emittedEntryCount;
+      final int dirtyUsed = hotLeaf.getDirtyEntriesUsedSize();
+      final int encodedDirtyCount = hotLeaf.isCompleteDump()
+          ? dirtyCount | 0x80000000
+          : dirtyCount;
+      sink.writeInt(encodedDirtyCount);
+      sink.writeInt(dirtyUsed);
+      serializeSparseHOTLeafEntries(sink, hotLeaf, dirtyCount, dirtyUsed);
+    } else {
+      serializeFullHOTLeafEntries(sink, hotLeaf);
+    }
+    if (hasSegmentRefs) {
+      serializeSegmentRefs(sink, hotLeaf);
+    }
+  }
+
+  /** Validate and pack a full image without changing the source leaf's slots or ownership. */
+  private static void serializeFullHOTLeafEntries(final BytesOut<?> sink, final HOTLeafPage hotLeaf) {
+    final int entryCount = hotLeaf.getEntryCount();
+    final int usedSize = hotLeaf.getUsedSlotsSize();
+    final MemorySegment slots = hotLeaf.slots();
+    int liveSize = 0;
+    for (int i = 0; i < entryCount; i++) {
+      final int offset = hotLeaf.getSlotOffset(i);
+      final int size = hotLeaf.getSlotSize(i);
+      // The u16 directory holds no negative offset and every slot carries both length headers.
+      if (offset > usedSize - size) {
+        throw new IllegalStateException("Invalid full HOT-leaf slot " + i + ": offset=" + offset + ", size=" + size
+            + ", usedSlotBytes=" + usedSize);
+      }
+      liveSize = Math.addExact(liveSize, size);
+    }
+    if (liveSize > usedSize || usedSize > slots.byteSize()) {
+      throw new IllegalStateException(
+          "Invalid full HOT-leaf payload: live=" + liveSize + ", used=" + usedSize + ", capacity=" + slots.byteSize());
+    }
+    final int encodedFullCount = hotLeaf.isCompleteDump()
+        ? entryCount | 0x80000000
+        : entryCount;
+    sink.writeInt(encodedFullCount);
+    sink.writeInt(liveSize);
+
+    if (liveSize == usedSize) {
+      // Already dense: preserve the physical order and copy in one bulk write.
+      for (int i = 0; i < entryCount; i++) {
+        sink.writeShort((short) hotLeaf.getSlotOffset(i));
+      }
+      sink.writeSegment(slots, 0L, usedSize);
+    } else {
+      // Growing/shrinking replacements and deletes leave retired records below the high-water
+      // mark. Pack only the serialized image; the source's offsets, dirty bits and native ownership
+      // must remain unchanged. Direct segment ranges need neither scratch nor per-slot arrays.
+      int packedOffset = 0;
+      for (int i = 0; i < entryCount; i++) {
+        sink.writeShort((short) packedOffset);
+        packedOffset += hotLeaf.getSlotSize(i);
+      }
+      for (int i = 0; i < entryCount; i++) {
+        sink.writeSegment(slots, hotLeaf.getSlotOffset(i), hotLeaf.getSlotSize(i));
+      }
+    }
+  }
+
+  /**
    * Emit sparse slot offsets and payload in two bitmap passes. The old path first copied both into a
    * per-spill {@code int[]} and {@code byte[]}; writing offsets in pass one and exact slot segment
    * ranges in pass two retains the same packed order without either allocation.
@@ -6607,7 +6631,7 @@ public enum PageKind {
             throw new IllegalStateException("Invalid dirty HOT-leaf slot " + entryIndex + ": offset=" + slotOffset
                 + ", size=" + slotSize + ", usedSlotBytes=" + usedSlotBytes);
           }
-          sink.writeInt(packedOffset);
+          sink.writeShort((short) packedOffset);
           packedOffset += slotSize;
           emittedEntries++;
         }
@@ -6644,20 +6668,20 @@ public enum PageKind {
 
   /** Return reusable primitive scratch with an explicit format-derived capacity bound. */
   private static long[] hotLeafSideReferenceKeyScratch(final int required) {
-    if (required < 0 || required > MAX_HOT_LEAF_SIDE_REFERENCES) {
+    if (required < 0 || required > HOTLeafBody.MAX_SIDE_REFERENCES) {
       throw new IllegalStateException(
-          "HOT-leaf side-reference count " + required + " exceeds format limit " + MAX_HOT_LEAF_SIDE_REFERENCES);
+          "HOT-leaf side-reference count " + required + " exceeds format limit " + HOTLeafBody.MAX_SIDE_REFERENCES);
     }
-    return grownScratch(HOT_LEAF_SIDE_REFERENCE_KEYS, required, MAX_HOT_LEAF_SIDE_REFERENCES);
+    return grownScratch(HOT_LEAF_SIDE_REFERENCE_KEYS, required, HOTLeafBody.MAX_SIDE_REFERENCES);
   }
 
   /** Return reusable decoder scratch holding {@code count} interleaved side-reference pairs. */
   private static long[] hotLeafSideReferencePairScratch(final int count) {
-    if (count < 0 || count > MAX_HOT_LEAF_SIDE_REFERENCES) {
+    if (count < 0 || count > HOTLeafBody.MAX_SIDE_REFERENCES) {
       throw new IllegalStateException(
-          "HOT-leaf side-reference count " + count + " exceeds format limit " + MAX_HOT_LEAF_SIDE_REFERENCES);
+          "HOT-leaf side-reference count " + count + " exceeds format limit " + HOTLeafBody.MAX_SIDE_REFERENCES);
     }
-    return grownScratch(HOT_LEAF_SIDE_REFERENCE_PAIRS, 2 * count, 2 * MAX_HOT_LEAF_SIDE_REFERENCES);
+    return grownScratch(HOT_LEAF_SIDE_REFERENCE_PAIRS, 2 * count, 2 * HOTLeafBody.MAX_SIDE_REFERENCES);
   }
 
   /**
@@ -6833,22 +6857,19 @@ public enum PageKind {
    * from primitive pairs with a map sized once for the count.
    */
   private static void deserializeSegmentRefs(final BytesIn<?> source, final HOTLeafPage page) {
-    final long count = Utils.getVarLong(source);
-    if (count < 0L || count > MAX_HOT_LEAF_SIDE_REFERENCES) {
-      throw new IllegalStateException(
-          "HOT-leaf side-reference count " + count + " exceeds format limit " + MAX_HOT_LEAF_SIDE_REFERENCES);
-    }
-    if (count == 0L) {
+    final int count = HOTLeafBody.readSideReferenceCount(source);
+    if (count == 0) {
       return;
     }
-    final int referenceCount = (int) count;
-    final int longCount = 2 * referenceCount;
-    if ((long) longCount * Long.BYTES > source.remaining()) {
-      throw new IndexOutOfBoundsException("Truncated HOT-leaf side-reference trailer");
-    }
-    final long[] pairs = hotLeafSideReferencePairScratch(referenceCount);
+    final int longCount = 2 * count;
+    final long[] pairs = hotLeafSideReferencePairScratch(count);
     source.readLongs(pairs, 0, longCount);
-    page.readSideReferences(pairs, referenceCount);
+    for (int pair = 0; pair < longCount; pair += 2) {
+      if (pairs[pair + 1] < 0 || (pair != 0 && pairs[pair] <= pairs[pair - 2])) {
+        throw new IllegalStateException("Invalid or unordered HOT leaf side reference");
+      }
+    }
+    page.readSideReferences(pairs, count);
   }
 
   /**
@@ -6887,10 +6908,7 @@ public enum PageKind {
    * @return the flags byte (all bits within {@code allowedMask})
    */
   public static byte readVersionAndFlagsAllowing(final BytesIn<?> source, final byte allowedMask) {
-    final BinaryEncodingVersion version = BinaryEncodingVersion.fromByte(source.readByte());
-    if (version != BinaryEncodingVersion.V0) {
-      throw new IllegalStateException("Unknown binary encoding version: " + version);
-    }
+    BinaryEncodingVersion.fromByte(source.readByte());
     final byte flags = source.readByte();
     if ((flags & ~allowedMask) != 0) {
       return PageExtensions.readOrRefuse(source, flags, allowedMask);
@@ -6906,8 +6924,10 @@ public enum PageKind {
   static @Nullable HOTLeafEntry deserializeHOTProjectionEntry(final BytesIn<?> source, final byte[] key,
       final long sideReferenceKey) {
     Objects.requireNonNull(key);
-    final byte flags = readVersionAndFlagsAllowing(source, HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);
-    final long pageKey = Utils.getVarLong(source);
+    final byte flags = readVersionAndFlagsAllowing(source, HOTLeafPage.SLOT_DIRECTORY_FLAGS);
+    final int mode = HOTLeafBody.readMode(source, flags);
+    HOTLeafBody.requireIndexMode(mode, IndexType.PROJECTION);
+    final long pageKey = HOTLeafBody.readPageKey(source);
     final int revision = source.readInt();
     if (pageKey < 0 || revision < 0 || IndexType.getType(source.readByte()) != IndexType.PROJECTION) {
       throw new IllegalStateException("Invalid projection leaf header");
@@ -6920,21 +6940,22 @@ public enum PageKind {
     }
     final int count = source.readInt() & Integer.MAX_VALUE;
     final int used = source.readInt();
-    if (count > HOTLeafPage.MAX_ENTRIES || used < 0 || used > HOTLeafPage.DEFAULT_SIZE
-        || (long) count * Integer.BYTES + used > source.remaining()) {
-      throw new IllegalStateException("Invalid projection leaf dimensions");
+    HOTLeafBody.requireDirectory(flags, count, used, source.remaining());
+    if (mode != 0) {
+      final byte[] value = HOTLeafBody.selectBorrowed(source, mode, count, used, key, prefixLength, prefixMatches);
+      return readHOTProjectionSide(source, flags, value, sideReferenceKey);
     }
     final long offsets = source.position();
-    final long slots = offsets + (long) count * Integer.BYTES;
+    final long slots = offsets + (long) count * Short.BYTES;
     byte[] value = null;
     if (prefixMatches) {
       int low = 0;
       int high = count - 1;
       while (low <= high) {
         final int middle = (low + high) >>> 1;
-        source.position(offsets + (long) middle * Integer.BYTES);
-        final int offset = source.readInt();
-        if (offset < 0 || offset > used - 2 * Short.BYTES) {
+        source.position(offsets + (long) middle * Short.BYTES);
+        final int offset = Short.toUnsignedInt(source.readShort());
+        if (offset > used - 2 * Short.BYTES) {
           throw new IllegalStateException("Invalid projection slot offset");
         }
         source.position(slots + offset);
@@ -6971,19 +6992,22 @@ public enum PageKind {
       }
     }
     source.position(slots + used);
+    return readHOTProjectionSide(source, flags, value, sideReferenceKey);
+  }
+
+  private static @Nullable HOTLeafEntry readHOTProjectionSide(final BytesIn<?> source, final byte flags,
+      final byte @Nullable [] value, final long sideReferenceKey) {
     PageReference side = null;
     if ((flags & HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS) != 0) {
-      final long references = Utils.getVarLong(source);
-      if (references < 0 || references > MAX_HOT_LEAF_SIDE_REFERENCES
-          || references > source.remaining() / (2 * Long.BYTES)) {
-        throw new IllegalStateException("Invalid projection side-reference count");
-      }
-      for (long i = 0; i < references; i++) {
+      final int references = HOTLeafBody.readSideReferenceCount(source);
+      long previous = 0;
+      for (int i = 0; i < references; i++) {
         final long composite = source.readLong();
         final long diskKey = source.readLong();
-        if (diskKey < 0) {
-          throw new IllegalStateException("Invalid projection side-reference offset");
+        if (diskKey < 0 || (i != 0 && composite <= previous)) {
+          throw new IllegalStateException("Invalid or unordered HOT leaf side reference");
         }
+        previous = composite;
         if (value != null && composite == sideReferenceKey) {
           side = new PageReference().setKey(diskKey);
         }
@@ -6997,6 +7021,31 @@ public enum PageKind {
         : new HOTLeafEntry(value, side);
   }
 
+  /**
+   * Decode the mode-zero u16 slot directory and refuse any slot start past the last legal one. The
+   * in-memory directory is u16 like the wire, so segment input is one bounds-checked intrinsic copy;
+   * the bound is a heap-only max reduction and a single compare.
+   */
+  private static void readHOTLeafDirectory(final BytesIn<?> source, final char[] slotOffsets, final int count,
+      final int usedSlotBytes) {
+    if (source instanceof MemorySegmentBytesIn segmentSource) {
+      final long start = segmentSource.position();
+      MemorySegment.copy(segmentSource.getSource(), LE.CHAR, start, slotOffsets, 0, count);
+      segmentSource.position(start + (long) count * Character.BYTES);
+    } else {
+      for (int i = 0; i < count; i++) {
+        slotOffsets[i] = (char) source.readShort();
+      }
+    }
+    int maxOffset = 0;
+    for (int i = 0; i < count; i++) {
+      maxOffset = Math.max(maxOffset, slotOffsets[i]);
+    }
+    if (count != 0 && maxOffset > usedSlotBytes - 2 * Short.BYTES) {
+      throw new IllegalStateException("Invalid HOT slot offset");
+    }
+  }
+
   /** Read the existing HOT wire image without allocating writable capacity or routing metadata. */
   static HOTLeafPage deserializeHOTLeafFragment(final BytesIn<?> source) {
     return deserializeHOTLeaf(source, null, true);
@@ -7004,15 +7053,20 @@ public enum PageKind {
 
   private static HOTLeafPage deserializeHOTLeaf(final BytesIn<?> source,
       final ByteHandler.DecompressionResult decompressionResult, final boolean compactFragment) {
-    final byte envelopeFlags = readVersionAndFlagsAllowing(source, HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);
+    final byte envelopeFlags = readVersionAndFlagsAllowing(source, HOTLeafPage.SLOT_DIRECTORY_FLAGS);
+    final int bodyMode = HOTLeafBody.readMode(source, envelopeFlags);
 
     // Read header
-    final long recordPageKey = Utils.getVarLong(source);
+    final long recordPageKey = HOTLeafBody.readPageKey(source);
     final int revision = source.readInt();
     final IndexType indexType = IndexType.getType(source.readByte());
+    HOTLeafBody.requireIndexMode(bodyMode, indexType);
 
-    // Read common prefix (V2 format with prefix compression)
+    // Read the common page prefix.
     final int commonPrefixLen = Short.toUnsignedInt(source.readShort());
+    if (commonPrefixLen + 2L * Integer.BYTES > source.remaining()) {
+      throw new IllegalStateException("Truncated HOT prefix or dimensions");
+    }
     final byte[] commonPrefix;
     if (commonPrefixLen > 0) {
       commonPrefix = new byte[commonPrefixLen];
@@ -7025,19 +7079,21 @@ public enum PageKind {
     final boolean completeDump = (rawEntryCount & 0x80000000) != 0;
     final int entryCount = rawEntryCount & 0x7FFFFFFF;
     final int usedSlotMemorySize = source.readInt();
-
-    if (entryCount > HOTLeafPage.MAX_ENTRIES || usedSlotMemorySize < 0
-        || usedSlotMemorySize > HOTLeafPage.DEFAULT_SIZE) {
-      throw new IllegalStateException("Invalid HOT fragment dimensions");
+    HOTLeafBody.requireDirectory(envelopeFlags, entryCount, usedSlotMemorySize, source.remaining());
+    if (bodyMode != 0) {
+      final HOTLeafBody body = HOTLeafBody.read(source, bodyMode, entryCount, usedSlotMemorySize);
+      body.validate(commonPrefixLen, indexType);
+      return retainPackedHOTLeaf(source, decompressionResult, compactFragment, body, entryCount, usedSlotMemorySize,
+          recordPageKey, revision, indexType, commonPrefix, envelopeFlags, completeDump);
     }
 
     // Read slot offsets. An ordinary image keeps MAX_ENTRIES of capacity for insertions after
     // deserialization. An immutable compact raw image owns exactly its entries; HOTLeafPage restores
     // the full writable directory in every copy.
-    final int[] slotOffsets = new int[compactFragment
+    final char[] slotOffsets = new char[compactFragment
         ? entryCount
         : HOTLeafPage.MAX_ENTRIES];
-    source.readInts(slotOffsets, 0, entryCount);
+    readHOTLeafDirectory(source, slotOffsets, entryCount, usedSlotMemorySize);
 
     // Read slot memory (zero-copy when possible). The ownership variables deliberately cover the
     // entire acquisition-to-return interval: the optional side-reference trailer is parsed only
@@ -7060,10 +7116,13 @@ public enum PageKind {
         // a point lookup. This is a complete raw image in the existing fragment cache;
         // ranges still reconstruct it and writers take their ordinary full-capacity copy.
         //
-        // GcOwnedNativeMemory gives this image an independent lifetime: it stays readable while
-        // referenced, including by unguarded readers. Native storage keeps the shared leaf accessors
-        // on the native-only path; see PageLayout#getBitmapWord(byte[], int).
-        final MemorySegment owned = GcOwnedNativeMemory.allocate(usedSlotMemorySize);
+        // The image lives in a compact-image pool block this page owns outright and gives back from
+        // its teardown, which publishes closed and invalidates its stamp binding first, so a stale
+        // optimistic reader cannot certify bytes a later lease overwrote. A refused lease decodes into
+        // a scratch lease the fragment cache never retains (MEM-301). Native storage keeps the shared
+        // leaf accessors on the native-only path; see PageLayout#getBitmapWord(byte[], int).
+        acquiredFrameOwner = compactImageOwner(usedSlotMemorySize);
+        final MemorySegment owned = compactImageSegment(acquiredFrameOwner, usedSlotMemorySize);
         if (source instanceof MemorySegmentBytesIn segmentSource) {
           MemorySegment.copy(segmentSource.getSource(), source.position(), owned, 0L, usedSlotMemorySize);
           source.skip(usedSlotMemorySize);
@@ -7077,7 +7136,10 @@ public enum PageKind {
       } else if (canZeroCopy) {
         final MemorySegment sourceSegment = ((MemorySegmentBytesIn) source).getSource();
         slotMemory = sourceSegment.asSlice(source.position(), usedSlotMemorySize);
-        stampBase = sourceSegment;
+        // Parsing stays bounded to the decompressed view; ownership is of the buffer behind it. The
+        // releaser taken below frees the whole backing allocation — a pooled allocator frame rounded
+        // up to its size class — so that, not the view, is what this page retains and is charged.
+        stampBase = decompressionResult.backingBuffer();
         source.skip(usedSlotMemorySize);
         acquiredFrameOwner = Objects.requireNonNull(decompressionResult.transferOwnership(),
             "HOT-leaf decompression-frame ownership was already transferred");
@@ -7106,13 +7168,81 @@ public enum PageKind {
       // check for the page's whole lifetime.
       page.setStampBaseSegment(stampBase);
       page.setCompleteDump(completeDump);
-      if ((envelopeFlags & HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS) != 0) {
-        deserializeSegmentRefs(source, page);
-      }
+      readHOTLeafTrailer(source, envelopeFlags, page);
       return page;
     } catch (final RuntimeException | Error failure) {
       closeUnpublishedHOTLeaf(page, acquiredFrameOwner, failure);
       throw failure;
+    }
+  }
+
+  private static HOTLeafPage retainPackedHOTLeaf(final BytesIn<?> source,
+      final ByteHandler.@Nullable DecompressionResult decompressionResult, final boolean compactFragment,
+      final HOTLeafBody body, final int count, final int used, final long pageKey, final int revision,
+      final IndexType indexType, final byte[] prefix, final byte flags, final boolean completeDump) {
+    Runnable owner = null;
+    HOTLeafPage page = null;
+    try {
+      final HOTLeafBody retained;
+      final MemorySegment allocation;
+      if (compactFragment) {
+        // A pool block, or a scratch lease when the account refuses; see deserializeHOTLeaf.
+        allocation = null;
+        owner = compactImageOwner(body.byteSize());
+        retained = body.retainIn(compactImageSegment(owner, body.byteSize()));
+      } else if (decompressionResult != null && source instanceof MemorySegmentBytesIn) {
+        allocation = decompressionResult.backingBuffer();
+        owner = Objects.requireNonNull(decompressionResult.transferOwnership(),
+            "HOT-leaf decompression-frame ownership was already transferred");
+        retained = body;
+      } else {
+        final MemorySegmentAllocator allocator = Allocators.getInstance();
+        final HOTLeafAllocatedFrameOwner frame = new HOTLeafAllocatedFrameOwner(allocator);
+        owner = frame;
+        allocation = Objects.requireNonNull(allocator.allocate(body.byteSize()));
+        frame.bind(allocation);
+        retained = body.retainIn(allocation);
+      }
+      page = new HOTLeafPage(pageKey, revision, indexType, retained.slots(), owner, null, count, used, prefix,
+          prefix.length, compactFragment, retained);
+      page.setStampBaseSegment(allocation);
+      page.setCompleteDump(completeDump);
+      readHOTLeafTrailer(source, flags, page);
+      return page;
+    } catch (final RuntimeException | Error failure) {
+      closeUnpublishedHOTLeaf(page, owner, failure);
+      throw failure;
+    }
+  }
+
+  /**
+   * The owner of a compact image's storage: a compact-image pool block, or, when the account refuses
+   * it, a scratch lease (MEM-301). Either is the page's releaser, run once from its teardown.
+   */
+  private static Runnable compactImageOwner(final long bytes) {
+    final CompactImagePool.Block block = CompactImagePool.leaseImage(bytes);
+    return block != null
+        ? block
+        : CompactImagePool.scratchImage(bytes);
+  }
+
+  /**
+   * Exactly the {@code bytes} of the image in what {@link #compactImageOwner(long)} owns. The view
+   * ends with the image, so no read of a malformed image can reach the slack a block or a scratch
+   * buffer keeps from an earlier image: it fails the segment's bounds check instead.
+   */
+  private static MemorySegment compactImageSegment(final Runnable owner, final long bytes) {
+    final MemorySegment storage = owner instanceof CompactImagePool.Block block
+        ? block.segment()
+        : ((CompactImagePool.ScratchImage) owner).segment();
+    return storage.asSlice(0L, bytes);
+  }
+
+  private static void readHOTLeafTrailer(final BytesIn<?> source, final int flags, final HOTLeafPage page) {
+    if ((flags & HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS) != 0) {
+      deserializeSegmentRefs(source, page);
+    } else if (source.remaining() != 0) {
+      throw new IllegalStateException("Trailing HOT leaf bytes");
     }
   }
 
@@ -7585,21 +7715,13 @@ public enum PageKind {
   private static final ThreadLocal<long[]> DIAG_HEAP_BY_KIND_SCRATCH = ThreadLocal.withInitial(() -> new long[4 * 256]);
 
   /**
-   * Per-thread per-elided-slot type byte ({@code NUMBER_TYPE_INTEGER == 2} or
-   * {@code NUMBER_TYPE_LONG == 3}). Packed in slot-ascending order, length = number of elided slots
-   * on the page. Stored on disk so the reader can re-encode the original heap bytes byte-for-byte
-   * (the varint width depends on whether the value is decoded as int or long).
+   * Per-thread per-elided-slot type byte ({@link NumberTypeTag#INTEGER} or
+   * {@link NumberTypeTag#LONG}, FMT-219). Packed in slot-ascending order, length = number of elided
+   * slots on the page. Stored on disk so the reader can re-encode the original heap bytes
+   * byte-for-byte (the varint width depends on whether the value is decoded as int or long).
    */
   private static final ThreadLocal<byte[]> SLOT_VALUE_TYPE_PACKED_SCRATCH =
       ThreadLocal.withInitial(() -> new byte[PageLayout.SLOT_COUNT]);
-
-  /**
-   * Per-thread per-slot decoded long value scratch. Filled by the writer's pre-scan from
-   * {@link KeyValueLeafPage#getFusedObjectNamedNumberValueLongFromSlot} for fused-NUMBER slots;
-   * consumed by the reader on the inject path.
-   */
-  private static final ThreadLocal<long[]> SLOT_VALUE_LONG_SCRATCH =
-      ThreadLocal.withInitial(() -> new long[PageLayout.SLOT_COUNT]);
 
   /**
    * Per-thread re-encode buffer for the value bytes (1 type byte + up to 10 varint bytes = 11 max).
@@ -7640,21 +7762,14 @@ public enum PageKind {
   private static final ThreadLocal<long[]> NUMBER_VALUES_SCRATCH =
       ThreadLocal.withInitial(() -> new long[PageLayout.SLOT_COUNT]);
 
-  /**
-   * Type byte for {@code Integer} payloads (matches {@link io.sirix.node.NodeKind#serializeNumber}).
-   */
-  private static final byte NUMBER_TYPE_INTEGER = 2;
-
-  /** Type byte for {@code Long} payloads. */
-  private static final byte NUMBER_TYPE_LONG = 3;
 
   /**
    * Lever 3 elision marker stored in {@link #SLOT_VALUE_ELIDED_SCRATCH} for fused
    * {@code OBJECT_NAMED_STRING} (kindId 50) slots. Distinguishes the STRING-elided code path from
    * NUMBER (which stores 2 / 3) and BOOLEAN (which stores {@link #STRING_ELIDE_MARKER + 1}). Value
-   * chosen outside the NUMBER_TYPE_* range so a single equality check disambiguates per-slot kind in
-   * the writer pre-scan, while staying non-zero so the strip pass's {@code slotValueElided[i] != 0}
-   * guard still fires.
+   * chosen outside the {@link NumberTypeTag} range so a single equality check disambiguates per-slot
+   * kind in the writer pre-scan, while staying non-zero so the strip pass's
+   * {@code slotValueElided[i] != 0} guard still fires.
    */
   private static final byte STRING_ELIDE_MARKER = 0x70;
 
@@ -7731,7 +7846,7 @@ public enum PageKind {
    * <p>
    * The on-disk per-elided-slot metadata is 2 bytes:
    * <ul>
-   * <li>1 byte type ({@code NUMBER_TYPE_INTEGER}=2 or {@code NUMBER_TYPE_LONG}=3)</li>
+   * <li>1 byte type ({@link NumberTypeTag#INTEGER} or {@link NumberTypeTag#LONG})</li>
    * <li>1 byte original heap width ({@code 1 + varint bytes})</li>
    * </ul>
    * Storing the width avoids the need to parse the {@link NumberRegion} BEFORE the slottedPage is
@@ -8569,20 +8684,21 @@ public enum PageKind {
    * Envelope flag: this {@link OverflowPage}'s payload is codec-compressed.
    *
    * <p>
-   * Chosen over a bare added field so that the OFF state is byte-for-byte the layout this page kind
-   * has always had: a resource written before this change carries flags {@code 0} and still reads,
-   * and {@code -Dsirix.page.overflow.compress=false} reproduces today's bytes exactly. A resource
-   * written WITH the flag cannot be read by an older build — {@code readVersionAndFlags} refuses an
-   * unknown flag bit loudly rather than misparsing, which is the trade this bit exists to make.
+   * The flag selects the compressed body layout independently of the projection-payload flag.
+   * Disabling {@code sirix.page.overflow.compress} writes raw payload bytes but preserves the
+   * projection marker. The kind-9 wire contract is specified in FMT-216.
    * </p>
    */
   static final byte FLAG_OVERFLOW_PAYLOAD_COMPRESSED = 0x01;
+  static final byte FLAG_OVERFLOW_PROJECTION_PAYLOAD = 0x02;
+  private static final byte OVERFLOW_PAYLOAD_FLAGS =
+      FLAG_OVERFLOW_PAYLOAD_COMPRESSED | FLAG_OVERFLOW_PROJECTION_PAYLOAD;
 
   /**
    * Whether an {@link OverflowPage} payload is offered to the codec bake-off on write.
    *
    * <p>
-   * Overflow payloads were the last raw bytes in the file: leaf bodies compress internally, PAX
+   * Overflow payloads were the last raw bytes in the file: record bodies compress internally, PAX
    * regions compress internally, and the resource's default byte handler is {@code none}, so this
    * class — the projection's column segments, the value-dictionary value blocks and every record
    * above {@link io.sirix.settings.Constants#MAX_RECORD_SIZE} — reached the disk verbatim. Measured
@@ -8634,6 +8750,13 @@ public enum PageKind {
    */
   private static final int OVERFLOW_COMPRESSION_MIN_BYTES = 64;
 
+  static final int PAYLOAD_COMPRESSION_MARGIN = Integer.BYTES + 1;
+
+  /** Keep the outer codec only when it saves at least 20% of the already encoded projection bytes. */
+  static boolean keepsProjectionOverflowCodec(final int encodedLength, final int storedLength) {
+    return 5L * (storedLength + (long) PAYLOAD_COMPRESSION_MARGIN) <= 4L * encodedLength;
+  }
+
   /** Per-thread election result, so a page-sized decision allocates nothing. */
   private static final class OverflowPayloadCodecResult {
     private byte[] stored;
@@ -8652,10 +8775,10 @@ public enum PageKind {
    *
    * <p>
    * {@link SirixLZ77Codec#decode} requires output tail slack for native decoding, and an
-   * {@link OverflowPage} owns an exact-length heap array, so codecs 2 (byte-run) and 3 (LZ77) decode
-   * into padded native thread-local storage and copy the result into that array. Codec 0 (zero-run)
-   * decodes directly between byte arrays. Neither path wraps the output array as a heap segment; see
-   * PageLayout#getBitmapWord(byte[], int).
+   * {@link OverflowPage} owns an exact-length heap array, so a payload decodes into a padded native
+   * landing and the result is copied into that array. Only a zero-run payload (codec 0) larger than
+   * {@link #OVERFLOW_DECODE_VALIDATED_MAX} decodes directly between byte arrays. Neither path wraps
+   * the output array as a heap segment; see PageLayout#getBitmapWord(byte[], int).
    * </p>
    *
    * <p>
@@ -8667,7 +8790,7 @@ public enum PageKind {
   private static final ThreadLocal<ScratchLease> OVERFLOW_DECODE_NATIVE = ThreadLocal.withInitial(ScratchLease::new);
 
   /**
-   * Exhaustive pick-smallest over the same three codecs the leaf body uses, plus STORED.
+   * Exhaustive pick-smallest over the same three codecs the record body uses, plus STORED.
    *
    * <p>
    * Deliberately exhaustive rather than using {@link #emitSmallestBody}'s sticky election: overflow
@@ -8718,10 +8841,11 @@ public enum PageKind {
         : Integer.MAX_VALUE;
 
     final int bestLen = Math.min(v0Len, Math.min(v2Len, v3Len));
-    // The 5 bytes of compressed framing (stored length + codec byte) cost more than the 1 byte the
-    // stored form pays, so a codec must beat the raw payload by more than the difference to be worth
-    // electing. Tie order mirrors emitSmallestBody: LZ77 > ByteRun > ZeroRun.
-    if (bestLen >= totalBytes - (Integer.BYTES + 1)) {
+    // A compressed image carries five envelope bytes the raw one does not (the stored length and the
+    // codec byte), so a codec must shrink the payload by more than five bytes to make the page smaller.
+    // At exactly five both images are the same size and the raw one is kept: it reads back without a
+    // decode. Tie order mirrors emitSmallestBody: LZ77 > ByteRun > ZeroRun.
+    if (bestLen >= totalBytes - PAYLOAD_COMPRESSION_MARGIN) {
       return false;
     }
     if (bestLen == v3Len) {
@@ -8739,16 +8863,267 @@ public enum PageKind {
   }
 
   /**
+   * Capacity of the landing a payload is decoded into on the decode-validated route. One fixed size
+   * for every payload: no stored length chooses it, so borrowing it reserves nothing a corrupt page
+   * asked for. 64 KiB is what the stored-bytes scratch above starts with, and one of the capacities
+   * the allocator lends without touching a shared counter.
+   */
+  private static final int OVERFLOW_DECODE_LANDING_BYTES = 1 << 16;
+
+  /**
+   * Largest declared decoded length whose token stream the bounds-checked decode itself validates
+   * (FMT-216): the landing less the tail slack the native decoder stores into.
+   */
+  static final int OVERFLOW_DECODE_VALIDATED_MAX =
+      OVERFLOW_DECODE_LANDING_BYTES - SirixLZ77Codec.NATIVE_OUTPUT_TAIL_SLACK;
+
+  /**
+   * Token streams scanned ahead of their decode, one per compressed payload declaring more than the
+   * landing holds. Counted unconditionally: the scan walks every token of the frame, so a counter
+   * touch per frame is not measurable beside it, and a payload within the landing never reaches it.
+   */
+  private static final LongAdder OVERFLOW_TOKEN_SCANS = new LongAdder();
+
+  /**
+   * Compressed overflow payloads whose stored token stream was scanned before its decode. A payload
+   * within {@link #OVERFLOW_DECODE_VALIDATED_MAX} is validated by the decode and adds nothing here.
+   */
+  public static long overflowTokenScans() {
+    return OVERFLOW_TOKEN_SCANS.sum();
+  }
+
+  /**
+   * Read one kind-9 body, positioned after the kind byte (FMT-216).
+   *
+   * <p>
+   * {@code decodeValidatedMax} selects how a compressed payload's token stream is verified before a
+   * destination of the declared length exists. Up to that length the bounds-checked decode verifies
+   * it, in a fixed-size landing, and the payload array is allocated once the decode has produced
+   * exactly the declared length. Beyond it the stored tokens are scanned first, without allocating or
+   * writing output. Production passes {@link #OVERFLOW_DECODE_VALIDATED_MAX}; conformance tests pass
+   * the bound of the route they exercise, a negative one to scan every payload.
+   *
+   * @throws IllegalArgumentException if {@code decodeValidatedMax} exceeds what the landing holds
+   */
+  static Page deserializeOverflowPage(final BytesIn<?> source, final int decodeValidatedMax) {
+    if (decodeValidatedMax > OVERFLOW_DECODE_VALIDATED_MAX) {
+      throw new IllegalArgumentException("decodeValidatedMax " + decodeValidatedMax + " exceeds the decode landing");
+    }
+    final byte flags = readVersionAndFlagsAllowing(source, OVERFLOW_PAYLOAD_FLAGS);
+    final boolean projection = (flags & FLAG_OVERFLOW_PROJECTION_PAYLOAD) != 0;
+    final int length = source.readInt();
+    if (length < 0) {
+      throw new IllegalStateException("Corrupt OverflowPage length " + length);
+    }
+    final byte[] data;
+    if ((flags & FLAG_OVERFLOW_PAYLOAD_COMPRESSED) != 0) {
+      data = deserializeCompressedOverflowPayload(source, length, projection, decodeValidatedMax);
+    } else {
+      // Corruption guard bounded by what the source actually holds, NOT by a fixed ceiling: an
+      // overflow page legitimately carries an arbitrarily large node record, so any absolute cap
+      // would reject valid committed data. A garbled length, by contrast, cannot be covered by
+      // the remaining bytes — so this catches it before the allocation without ever rejecting an
+      // intact page.
+      final long remaining = source.remaining();
+      if (length > remaining) {
+        throw new IllegalStateException(
+            "Corrupt OverflowPage length " + length + " (only " + remaining + " bytes remain in the source)");
+      }
+      data = new byte[length];
+      source.read(data);
+    }
+    // Store as byte array to avoid memory leaks from Arena.global()
+    return projection
+        ? OverflowPage.forProjectionPayload(data)
+        : new OverflowPage(data);
+  }
+
+  private static long readOverflowCount(final byte[] frame, final int offset, final int storedLength) {
+    int position = offset;
+    int size = 0;
+    for (int shift = 0; shift <= 28; shift += 7) {
+      if (position == storedLength) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: truncated count");
+      }
+      final int value = frame[position++] & 0xff;
+      if (shift == 28 && (value & 0xf8) != 0) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: count overflows");
+      }
+      size |= (value & 0x7f) << shift;
+      if ((value & 0x80) == 0) {
+        return ((long) position << Integer.SIZE) | size;
+      }
+    }
+    throw new IllegalStateException("Corrupt OverflowPage payload: count overflows");
+  }
+
+  /**
+   * The codec frame's marker and declared size, which must be the page's decoded length.
+   *
+   * @return the offset of the frame's first token
+   */
+  private static int validateOverflowHeader(final byte[] frame, final int storedLength, final int codec,
+      final int decodedLength) {
+    final byte marker = switch (codec) {
+      case 0 -> ZeroRunByteCodec.FRAME_MARKER;
+      case 2 -> ByteRunCodec.FRAME_MARKER;
+      default -> SirixLZ77Codec.FRAME_MARKER;
+    };
+    if (frame[0] != marker) {
+      throw new IllegalStateException(
+          "Corrupt OverflowPage payload: codec " + codec + " frame marker 0x" + Integer.toHexString(frame[0] & 0xff));
+    }
+    final long header = readOverflowCount(frame, 1, storedLength);
+    final int size = (int) header;
+    if (size != decodedLength) {
+      throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " frame declares " + size
+          + " bytes, the page declares " + decodedLength);
+    }
+    return (int) (header >>> Integer.SIZE);
+  }
+
+  private static void validateOverflowRunTokens(final byte[] frame, final int offset, final int storedLength,
+      final int size, final int codec) {
+    int position = offset;
+    int produced = 0;
+    while (produced < size) {
+      if (position == storedLength) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: input exhausted");
+      }
+      final int tag = frame[position++] & 0xff;
+      final int length;
+      if (tag < 0x80) {
+        length = tag + 1;
+        // Advance, then bound the new position: a literal run is at most 128 bytes, so the sum
+        // cannot overflow, and a span that leaves the stored region is refused before the next token
+        // is read. The scan therefore never reads a byte past the frame it was handed.
+        position += length;
+        if (position > storedLength) {
+          throw new IllegalStateException("Corrupt OverflowPage payload: truncated literals");
+        }
+      } else {
+        final boolean repeated;
+        if (codec == 0) {
+          repeated = false;
+          if (tag == 0xff) {
+            final long count = readOverflowCount(frame, position, storedLength);
+            position = (int) (count >>> Integer.SIZE);
+            length = (int) count;
+          } else {
+            length = tag - 0x80 + 2;
+          }
+        } else if (tag < 0xc0) {
+          repeated = false;
+          length = tag - 0x80 + 2;
+        } else if (tag <= 0xfc) {
+          repeated = true;
+          length = tag - 0xc0 + 2;
+        } else if (tag <= 0xfe) {
+          repeated = tag == 0xfe;
+          final long count = readOverflowCount(frame, position, storedLength);
+          position = (int) (count >>> Integer.SIZE);
+          length = (int) count;
+        } else {
+          throw new IllegalStateException("Corrupt OverflowPage payload: reserved byte-run opcode");
+        }
+        if (length < 2) {
+          throw new IllegalStateException("Corrupt OverflowPage payload: run count below two");
+        }
+        if (repeated && (position == storedLength || frame[position++] == 0)) {
+          throw new IllegalStateException("Corrupt OverflowPage payload: missing or zero repeat byte");
+        }
+      }
+      if (length > size - produced) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: token exceeds decoded length");
+      }
+      produced += length;
+    }
+    if (position != storedLength) {
+      throw new IllegalStateException("Corrupt OverflowPage payload: trailing run-codec bytes");
+    }
+  }
+
+  private static void validateOverflowLz77Tokens(final byte[] frame, final int offset, final int storedLength,
+      final int size) {
+    int position = offset;
+    int produced = 0;
+    while (produced < size) {
+      if (position == storedLength) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: input exhausted");
+      }
+      final int token = frame[position++] & 0xff;
+      int literalLength = token >>> 4;
+      if (literalLength == 15) {
+        int extension;
+        do {
+          if (position == storedLength) {
+            throw new IllegalStateException("Corrupt OverflowPage payload: truncated literal extension");
+          }
+          extension = frame[position++] & 0xff;
+          if ((long) literalLength + extension > size - produced) {
+            throw new IllegalStateException("Corrupt OverflowPage payload: literal exceeds decoded length");
+          }
+          literalLength += extension;
+        } while (extension == 255);
+      }
+      if (literalLength > storedLength - position || literalLength > size - produced) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: literal span exceeds frame");
+      }
+      position += literalLength;
+      produced += literalLength;
+      if (produced == size) {
+        break;
+      }
+      if (storedLength - position < 2) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: truncated match distance");
+      }
+      final int distance = (frame[position] & 0xff) | ((frame[position + 1] & 0xff) << 8);
+      position += 2;
+      if (distance == 0 || distance > produced) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: invalid match distance");
+      }
+      int matchLength = (token & 0x0f) + 4;
+      if (matchLength == 19) {
+        int extension;
+        do {
+          if (position == storedLength) {
+            throw new IllegalStateException("Corrupt OverflowPage payload: truncated match extension");
+          }
+          extension = frame[position++] & 0xff;
+          if ((long) matchLength + extension > size - produced) {
+            throw new IllegalStateException("Corrupt OverflowPage payload: match exceeds decoded length");
+          }
+          matchLength += extension;
+        } while (extension == 255);
+      }
+      if (matchLength > size - produced) {
+        throw new IllegalStateException("Corrupt OverflowPage payload: match exceeds decoded length");
+      }
+      produced += matchLength;
+    }
+  }
+
+  /**
    * Reads a compressed {@link OverflowPage} payload back. {@code decodedLength} is the length the
    * writer recorded; the decoder must reproduce exactly that many bytes or the record is corrupt.
+   *
+   * <p>
+   * FMT-216 forbids reserving a destination of the declared length before the stored token stream is
+   * known to produce it. A payload declaring at most {@code decodeValidatedMax} bytes is verified by
+   * its bounds-checked decode, so a valid frame is walked once; a larger one has its tokens scanned
+   * first.
    */
-  private static Page deserializeCompressedOverflowPayload(final BytesIn<?> source, final int decodedLength) {
+  private static byte[] deserializeCompressedOverflowPayload(final BytesIn<?> source, final int decodedLength,
+      final boolean projection, final int decodeValidatedMax) {
     final int storedLength = source.readInt();
     final byte codec = source.readByte();
     final long remaining = source.remaining();
-    if (storedLength < 0 || storedLength > remaining) {
+    if (storedLength <= 0 || storedLength > remaining || (projection && storedLength != remaining)) {
       throw new IllegalStateException("Corrupt compressed OverflowPage payload length " + storedLength + " (only "
           + remaining + " bytes remain in the source)");
+    }
+    if (codec != 0 && codec != 2 && codec != 3) {
+      throw new IllegalStateException("Unknown OverflowPage payload codec " + codec);
     }
     // The LZ77 decoder's native fast path reads past the frame, so its input buffer carries the tail
     // slack the codec documents; the RLE decoders ignore it.
@@ -8759,6 +9134,17 @@ public enum PageKind {
       OVERFLOW_DECODE_SCRATCH.set(in);
     }
     source.read(in, 0, storedLength);
+
+    final int tokens = validateOverflowHeader(in, storedLength, codec, decodedLength);
+    if (decodedLength <= decodeValidatedMax) {
+      return decodeValidatedOverflowPayload(in, storedLength, codec, decodedLength);
+    }
+    OVERFLOW_TOKEN_SCANS.increment();
+    if (codec == 3) {
+      validateOverflowLz77Tokens(in, tokens, storedLength, decodedLength);
+    } else {
+      validateOverflowRunTokens(in, tokens, storedLength, decodedLength, codec);
+    }
 
     final byte[] data = new byte[decodedLength];
     final int produced;
@@ -8776,7 +9162,10 @@ public enum PageKind {
         final MemorySegment landing = lease.segment();
         produced = switch (codec) {
           case 2 -> ByteRunCodec.decode(in, 0, storedLength, landing, 0L);
-          case 3 -> SirixLZ77Codec.decode(in, 0, storedLength, landing, 0L);
+          // decodeChecked, not decode: these bytes come from disk, and decode is a trusted-frame
+          // entry point that would read the scratch tail as payload. The fast decoder is kept —
+          // decodeChecked carries its bounds inside the same native loop.
+          case 3 -> SirixLZ77Codec.decodeChecked(in, 0, storedLength, landing, 0L);
           default -> throw new IllegalStateException("Unknown OverflowPage payload codec " + codec);
         };
         if (produced == decodedLength) {
@@ -8790,7 +9179,40 @@ public enum PageKind {
       throw new IllegalStateException("Corrupt OverflowPage payload: codec " + codec + " produced " + produced
           + " bytes, expected " + decodedLength);
     }
-    return new OverflowPage(data);
+    return data;
+  }
+
+  /**
+   * Decode a frame whose header already declares {@code decodedLength}, at most
+   * {@link #OVERFLOW_DECODE_VALIDATED_MAX}, and let the decode be its validation.
+   *
+   * <p>
+   * Each decoder bounds every token, span, count and match by the stored frame and by the size the
+   * frame declares, and refuses a frame that does not produce exactly that size. Scanning the same
+   * tokens first would walk a valid frame twice, which cost the short cold reads of the native gate 2
+   * to 11 %. The landing is borrowed at one fixed size and holds no payload a caller can see; the
+   * payload array is allocated only after the decode has returned, so a refused frame reserves
+   * nothing of the length it declared.
+   */
+  private static byte[] decodeValidatedOverflowPayload(final byte[] in, final int storedLength, final int codec,
+      final int decodedLength) {
+    final ScratchLease lease = OVERFLOW_DECODE_NATIVE.get().acquire(OVERFLOW_DECODE_LANDING_BYTES, ScratchUse.CODEC);
+    try {
+      final MemorySegment landing = lease.segment();
+      switch (codec) {
+        case 0 -> ZeroRunByteCodec.decode(in, 0, storedLength, landing, 0L);
+        case 2 -> ByteRunCodec.decode(in, 0, storedLength, landing, 0L);
+        // decodeChecked, not decode: these bytes come from disk, and decode is a trusted-frame
+        // entry point that would read the scratch tail as payload. The fast decoder is kept —
+        // decodeChecked carries its bounds inside the same native loop.
+        default -> SirixLZ77Codec.decodeChecked(in, 0, storedLength, landing, 0L);
+      }
+      final byte[] data = new byte[decodedLength];
+      MemorySegment.copy(landing, ValueLayout.JAVA_BYTE, 0L, data, 0, decodedLength);
+      return data;
+    } finally {
+      lease.close();
+    }
   }
 
   /**

@@ -20,13 +20,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Pins {@code AbstractNodeReadOnlyTrx.moveTo}'s self-move short-circuit.
  *
- * <p>Re-anchoring at the node the cursor already sits on used to repeat the whole singleton bind --
+ * <p>
+ * Re-anchoring at the node the cursor already sits on used to repeat the whole singleton bind --
  * page lookup, slot lookup, kind decode, flyweight rebind -- to arrive back where it already was.
  * The query layer does exactly that on entry to every field access, which put
  * {@code JsonDBObject.moveRtx} at 71.8% inclusive of a warm filter scan.
  *
- * <p>The short-circuit is restricted to READ-ONLY transactions, and that restriction is the point
- * of this test. A write transaction must resolve through its transaction-intent log on every move:
+ * <p>
+ * The short-circuit is restricted to READ-ONLY transactions, and that restriction is the point of
+ * this test. A write transaction must resolve through its transaction-intent log on every move:
  * after an async epoch rotation the TIL container is copied on write to a new modified-page
  * instance while the superseded frozen instance stays OPEN for the background flush, so reusing a
  * binding on {@code !isClosed()} alone keeps serving the frozen page for the rest of the epoch and
@@ -34,14 +36,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code DiffFileCreationTest}, {@code HashTest} and {@code OverallTest} in exactly that way --
  * silently, as wrong hashes and a missing diff operation rather than an exception.
  *
- * <p><b>What these two cases do and do not catch.</b> Both PASS with the restriction removed, so
+ * <p>
+ * <b>What these two cases do and do not catch.</b> Both PASS with the restriction removed, so
  * neither detects the write-path corruption; verified by deleting the {@code cachedWriter == null}
  * guard and re-running. The detectors are the three suites named above -- {@code HashTest} fails
- * immediately on a rolling/postorder hash mismatch. What is pinned here is the read-only
- * short-circuit's own contract (a self-move keeps the cursor usable and navigable, not merely
- * returning cached scalars) and the writer's read-your-own-write behaviour. They are guard-rails
- * against a future change that breaks those, not a reproduction of #1077 -- reproducing it needs
- * an async epoch rotation mid-transaction, which is what the hash suites exercise incidentally.
+ * immediately on a rolling hash mismatch. What is pinned here is the read-only short-circuit's own
+ * contract (a self-move keeps the cursor usable and navigable, not merely returning cached scalars)
+ * and the writer's read-your-own-write behaviour. They are guard-rails against a future change that
+ * breaks those, not a reproduction of #1077 -- reproducing it needs an async epoch rotation
+ * mid-transaction, which is what the hash suites exercise incidentally.
  */
 @DisplayName("moveTo self-move short-circuit Tests")
 public final class SelfMoveShortCircuitTest {
@@ -63,7 +66,7 @@ public final class SelfMoveShortCircuitTest {
     try (final var database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
       try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-           final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
         wtx.commit();
       }
@@ -76,8 +79,8 @@ public final class SelfMoveShortCircuitTest {
     shred("{\"title\":\"Saleslady\",\"year\":1938,\"active\":true}");
 
     try (final var database = Databases.openJsonDatabase(PATHS.PATH1.getFile());
-         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-         final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
 
       assertTrue(rtx.moveToFirstChild(), "cursor must reach the object");
       assertTrue(rtx.moveToFirstChild(), "cursor must reach the first field");
@@ -110,12 +113,12 @@ public final class SelfMoveShortCircuitTest {
     shred("{\"title\":\"Saleslady\",\"year\":1938}");
 
     try (final var database = Databases.openJsonDatabase(PATHS.PATH1.getFile());
-         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-         final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx wtx = session.beginNodeTrx()) {
 
-      wtx.moveToFirstChild();          // object
-      wtx.moveToFirstChild();          // title
-      wtx.moveToRightSibling();        // year
+      wtx.moveToFirstChild(); // object
+      wtx.moveToFirstChild(); // title
+      wtx.moveToRightSibling(); // year
       final long yearKey = wtx.getNodeKey();
 
       wtx.setNumberValue(2026);
@@ -125,7 +128,7 @@ public final class SelfMoveShortCircuitTest {
       // page binding.
       assertTrue(wtx.moveTo(yearKey), "self-move must report success for a writer too");
       assertEquals(2026, wtx.getNumberValue().intValue(),
-                   "a writer re-anchoring at a node it just wrote must see the NEW value");
+          "a writer re-anchoring at a node it just wrote must see the NEW value");
 
       wtx.commit();
 

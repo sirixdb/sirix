@@ -33,7 +33,7 @@
   refuses.
 - Lifetime, removal, teardown failures and backup exclusions are specified in
   [TXN-615](../../spec/TXN-transactions-durability.md#txn-615--in-memory-state-lives-with-the-open-database)
-  (captain decisions of 20 November 2026).
+  (maintainer decisions of 20 November 2026).
 - Why tests missed it: no test committed through a real `IN_MEMORY` resource and read the value
   back; the only RAM tests drove `RAMStorage` directly with an uber page, or pinned the
   shared-instance behaviour itself (`DurableBatchReadFailureReleaseTest` asserted `assertSame` on a

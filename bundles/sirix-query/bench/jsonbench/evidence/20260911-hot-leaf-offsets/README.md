@@ -10,7 +10,7 @@ It does not walk, decode, or prefetch another leaf, change the disk format, or p
 Pinned ClickHouse/JSONBench revision: `e6c7c98dc766394d51f7d506a3dd2b5d51165d70`.
 The dashboard offers the requested 100M tier; its current default is actually 1B, hot, retaining
 structure. At 100M, the hot leader is ClickHouse 25.11 (score 1.0229245566). Cold has a different
-leader, StarRocks 4.0.1. The captain authorized ClickHouse **26.7.3.19** for an informal local
+leader, StarRocks 4.0.1. The maintainer authorized ClickHouse **26.7.3.19** for an informal local
 comparison: “no, the new version is ok, we just want an informal check”. This is not a submission
 claim or a version-identical reproduction of the published ClickHouse result.
 

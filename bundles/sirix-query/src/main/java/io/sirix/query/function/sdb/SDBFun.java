@@ -80,6 +80,12 @@ public final class SDBFun {
 
   public static final QNm ERR_INVALID_INDEX_TYPE = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF004");
 
+  /**
+   * A descendant count was asked of a resource that stores none (QRY-701). Raised by
+   * {@code sdb:descendant-count} and by nothing else.
+   */
+  public static final QNm ERR_NO_DESCENDANT_COUNTS = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF0007");
+
   public static void register() {
     // dummy function to cause static block
     // to be executed exactly once
@@ -112,11 +118,7 @@ public final class SDBFun {
 
     // get number of descendants
     Functions.predefine(new GetDescendantCount(GetDescendantCount.GET_DESCENDANT_COUNT,
-        new Signature(SequenceType.INTEGER, SequenceType.NODE)));
-
-    // get number of descendants
-    Functions.predefine(new GetDescendantCount(GetDescendantCount.GET_DESCENDANT_COUNT,
-        new Signature(SequenceType.INTEGER, SequenceType.NODE)));
+        new Signature(new SequenceType(new AtomicType(Type.LON), Cardinality.One), SequenceType.NODE)));
 
     // get number of children
     Functions.predefine(
@@ -129,17 +131,12 @@ public final class SDBFun {
     Functions.predefine(
         new GetRevisionTimestamp(GetRevisionTimestamp.TIMESTAMP, new Signature(SequenceType.ITEM, SequenceType.NODE)));
 
-    // store
-    Functions.predefine(new Store(false));
-    Functions.predefine(new Store(true));
-    Functions.predefine(new Store(Store.STORE, false));
-    Functions.predefine(new Store(Store.STORE, true));
+    // Store/load argument contracts: docs/STORE_LOAD_FUNCTIONS_SPEC.md.
+    Functions.predefine(new Store(Store.STORE));
+    Functions.predefine(new Store(Store.STORE, Store.commitMessageSignature()));
 
-    // load
-    Functions.predefine(new Load(false));
-    Functions.predefine(new Load(true));
-    Functions.predefine(new Load(Load.LOAD, false));
-    Functions.predefine(new Load(Load.LOAD, true));
+    Functions.predefine(new Load(Load.LOAD));
+    Functions.predefine(new Load(Load.LOAD, Load.commitMessageSignature()));
 
     // doc
     Functions.predefine(new Doc(Doc.DOC,

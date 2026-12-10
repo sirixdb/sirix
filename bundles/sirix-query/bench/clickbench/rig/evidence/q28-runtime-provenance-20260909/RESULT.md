@@ -13,7 +13,7 @@ The retained slow diagnostic's final numeric aggregation pass took 0.342 s of
 56.292 s wall time. That does not support the claim that the group merge caused the
 delay. The evidence identifies a stale/different binary and invalidates its claimed
 source attribution; it does not establish the exact earlier source of that binary.
-Firstmate accepted this correction and amended delivery to gate safeguards, a rig
+The campaign supervisor accepted this correction and amended delivery to gate safeguards, a rig
 provenance fix, and the remaining validation.
 
 ## The actual limit path

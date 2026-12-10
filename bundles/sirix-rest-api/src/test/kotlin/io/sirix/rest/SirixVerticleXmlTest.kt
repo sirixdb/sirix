@@ -114,7 +114,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -155,7 +155,7 @@ class SirixVerticleXmlTest {
                         .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml")
                         .putHeader(HttpHeaders.ETAG.toString(), hashCode).sendBuffer(Buffer.buffer(xml)).coAwait()
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -171,7 +171,7 @@ class SirixVerticleXmlTest {
                     ).putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").send().coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                 }
 
                 val expectDiffString = """
@@ -247,7 +247,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -260,7 +260,7 @@ class SirixVerticleXmlTest {
                 ).putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").send().coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -322,7 +322,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -363,7 +363,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ETAG.toString(), hashCode).sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -399,7 +399,7 @@ class SirixVerticleXmlTest {
                         """.trimIndent()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     val result =
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
                             .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
@@ -461,7 +461,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -478,7 +478,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ETAG.toString(), hashCode).sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -540,7 +540,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -564,7 +564,7 @@ class SirixVerticleXmlTest {
                     ).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     val result =
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
                             .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
@@ -630,7 +630,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -660,7 +660,7 @@ class SirixVerticleXmlTest {
                         .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").send().coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     val result =
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
                             .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
@@ -722,7 +722,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -749,7 +749,7 @@ class SirixVerticleXmlTest {
                         .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").send().coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     val result =
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
                             .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
@@ -811,7 +811,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -852,7 +852,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ETAG.toString(), hashCode).sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -914,7 +914,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -938,7 +938,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ETAG.toString(), hashCode).send().coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(204, httpResponse.statusCode())
                     testContext.completeNow()
                 }
 
@@ -1015,7 +1015,7 @@ class SirixVerticleXmlTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").sendBuffer(Buffer.buffer(xml)).coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
@@ -1042,7 +1042,7 @@ class SirixVerticleXmlTest {
                 ).putHeader(HttpHeaders.ACCEPT.toString(), "application/xml").send().coAwait()
 
                 testContext.verify {
-                    assertEquals(200, response.statusCode())
+                    assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectQueryResult.replace("\n", System.getProperty("line.separator")),
                         httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))

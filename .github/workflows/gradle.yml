@@ -49,17 +49,26 @@ jobs:
             **/build
           key: build-${{ github.run_id }}
 
+      - name: Cache mutation task history
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .gradle
+            **/.gradle
+          key: mutation-task-history-${{ github.run_id }}
+
   TestCore:
     name: Test sirix-core (${{ matrix.lane }})
     needs: Build
     runs-on: ubuntu-latest
     # Complementary class filters retain the full suite in concurrent jobs; baseline timings
     # and coverage verification are documented in docs/CI_CORE_HEADROOM.md.
-    # Keep both gating even when one fails; Deploy's TestCore dependency requires both.
+    # Keep all lanes gating even when one fails; Deploy's TestCore dependency requires all of them.
     strategy:
       fail-fast: false
       matrix:
-        lane: [hot-property, remaining]
+        lane: [hot-property, remaining-index, non-index]
     timeout-minutes: 35
     steps:
       - name: Checkout
@@ -97,7 +106,7 @@ jobs:
           retention-days: 3
 
   TestQuery:
-    name: Test sirix-query, sirix-kotlin-api, sirix-kotlin-cli
+    name: Test query, Kotlin, and PIT tooling
     needs: Build
     runs-on: ubuntu-latest
     # Instrumented tests exceeded 20 minutes before MCP/offline REST reporting could start.
@@ -121,18 +130,28 @@ jobs:
           path: |
             **/build
           key: build-${{ github.run_id }}
-      - name: Test sirix-query, sirix-kotlin-api, and sirix-kotlin-cli
+      - name: Test query, Kotlin, benchmarks, and PIT tooling
         run: >-
           ./gradlew :sirix-query:test :sirix-kotlin-api:test :sirix-kotlin-cli:test
+          :sirix-benchmarks:test :sirix-pit-changed-lines:test
           ${{ needs.Build.outputs.sonar-enabled == 'true' && '-Pcoverage' || '' }} --parallel --info --stacktrace
       # These also ran in the old Sonar build. Keep their probes, including offline REST's
       # contribution to the query report, without starting the Docker-backed REST suite.
-      - name: Test MCP and report offline REST coverage
+      - name: Test MCP and report offline REST and PIT tooling coverage
         if: needs.Build.outputs.sonar-enabled == 'true'
         run: >-
           ./gradlew :sirix-query:jacocoTestReport :sirix-kotlin-api:jacocoTestReport
           :sirix-kotlin-cli:jacocoTestReport :sirix-mcp:jacocoTestReport :sirix-rest-api:jacocoTestReport
+          :sirix-benchmarks:jacocoTestReport :sirix-pit-changed-lines:jacocoTestReport
           -x :sirix-rest-api:test --info --stacktrace
+      - name: Upload PIT tooling coverage
+        if: needs.Build.outputs.sonar-enabled == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-pit-tooling
+          path: tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: error
+          retention-days: 3
       - name: Upload query, Kotlin, MCP, and offline REST coverage
         if: needs.Build.outputs.sonar-enabled == 'true'
         uses: actions/upload-artifact@v4
@@ -145,11 +164,13 @@ jobs:
             bundles/sirix-kotlin-cli/build/reports/jacoco/test/jacocoTestReport.xml
             bundles/sirix-mcp/build/reports/jacoco/test/jacocoTestReport.xml
             bundles/sirix-rest-api/build/reports/jacoco/test/jacocoTestReport.xml
+            bundles/sirix-benchmarks/build/reports/jacoco/test/jacocoTestReport.xml
             bundles/sirix-query/build/test-results/**/*.xml
             bundles/sirix-kotlin-api/build/test-results/**/*.xml
             bundles/sirix-kotlin-cli/build/test-results/**/*.xml
             bundles/sirix-mcp/build/test-results/**/*.xml
             bundles/sirix-rest-api/build/test-results/offlineTest/*.xml
+            bundles/sirix-benchmarks/build/test-results/**/*.xml
           if-no-files-found: error
           retention-days: 3
 
@@ -203,11 +224,102 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 .github/scripts/changelog_fragments.py check --base-sha "$BASE_SHA"
 
+  PrivateText:
+    name: Private text gate
+    # Refuse private text - absolute user directories, pooled worktree paths, new top-level
+    # data/ files, tooling vocabulary - in what this pull request adds, including its title and
+    # body. The rules are PTG-101 to PTG-109: docs/VERIFICATION.md#private-text-gate.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout PR merge revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history so the merge base of the pull request is resolvable.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse private text in the added content
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Through the environment and a file: the title and body are untrusted text and never
+          # reach a shell command line.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_TITLE" > "$RUNNER_TEMP/pr-title.txt"
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.txt"
+          python3 .github/scripts/private_text_gate.py check --base-sha "$BASE_SHA" \
+            --pr-title-file "$RUNNER_TEMP/pr-title.txt" \
+            --pr-body-file "$RUNNER_TEMP/pr-body.txt"
+
+  EvidenceManifest:
+    name: Evidence manifest
+    # Every entry of an evidence manifest the pull request adds or changes must have been produced
+    # on the pull request's head, or on a commit that differs from it only in neutral paths
+    # (CONV-307). Nothing from the manifest is executed here: the head is only compared by commit.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The head itself, not the merge revision: evidence is judged against what was pushed.
+          # Full history so the merge base and every evidence commit are resolvable.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that cited evidence is fresh on the head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/evidence_manifest.py check --base-sha "$BASE_SHA" --head "$HEAD_SHA"
+
+  BenchTooling:
+    name: Benchmark protocol tooling
+    # The timed acceptance verdict, the results ledger and the kits' run record (CONV-302 to
+    # CONV-304). Nothing here is timed: the kit scripts run against stub engines.
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test the timed gate, the ledger and the kits' run record
+        working-directory: bundles/sirix-query/bench/common
+        run: python3 -B -m unittest discover -p 'test_*.py'
+      - name: Set up Python 3.12
+        # The Otava requirements are hash-pinned for CPython 3.12 wheels; the runner's default Python moves.
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install the pinned Apache Otava analysis
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --no-deps \
+            -r bundles/sirix-query/bench/nightly/requirements.txt
+      - name: Test the nightly tier (recorder, analysis, window, publisher, issues, dashboard)
+        working-directory: bundles/sirix-query/bench/nightly
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -B -m unittest discover -p 'test_*.py'
+
   MutationTesting:
     name: PIT changed-source mutation testing
+    env:
+      ORG_GRADLE_PROJECT_errorProne: 'true'
     needs: [Build, PythonTooling]
     if: github.event_name == 'pull_request'
     # Advisory rollout policy and blocking switch: docs/VERIFICATION.md#pr-mutation-testing.
+    # sirix-rest-api is analysed by MutationTestingRest, with Keycloak and a deadline of its own
+    # (CONV-204); each disposition entry is judged by the job that analyses its module.
     continue-on-error: ${{ vars.MUTATION_BLOCKING != 'true' }}
     permissions:
       contents: read
@@ -215,7 +327,7 @@ jobs:
       group: mutation-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - name: Checkout PR merge revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -245,11 +357,19 @@ jobs:
             **/build
           key: build-${{ github.run_id }}
           fail-on-cache-miss: true
+      - name: Restore mutation task history
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .gradle
+            **/.gradle
+          key: mutation-task-history-${{ github.run_id }}
+          fail-on-cache-miss: true
       - name: Run bounded PIT analysis
         # Always enforce internally so incomplete runs remain visible as a failed informational
         # job. The job-level rollout switch determines whether this fails the PR.
         run: >-
-          python3 .github/scripts/pr_mutation.py run --seconds 1320 --blocking
+          python3 .github/scripts/pr_mutation.py run --seconds 2400 --blocking --skip sirix-rest-api
           --output "$RUNNER_TEMP/pr-mutation"
       - name: Publish mutation summary
         if: always()
@@ -266,6 +386,84 @@ jobs:
         with:
           name: pr-mutation
           path: ${{ runner.temp }}/pr-mutation
+          if-no-files-found: warn
+          retention-days: 14
+
+  MutationTestingRest:
+    name: PIT changed-source mutation testing (REST with Keycloak)
+    env:
+      ORG_GRADLE_PROJECT_errorProne: 'true'
+    needs: [Build, PythonTooling]
+    if: github.event_name == 'pull_request'
+    # Advisory rollout policy and blocking switch: docs/VERIFICATION.md#pr-mutation-testing.
+    # CONV-204: REST's Keycloak-backed tests are selected like any other. Gradle starts the
+    # module's Docker Compose Keycloak before PIT and stops it afterwards.
+    continue-on-error: ${{ vars.MUTATION_BLOCKING != 'true' }}
+    permissions:
+      contents: read
+    concurrency:
+      group: mutation-rest-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout PR merge revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select changed main sources
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          python3 .github/scripts/pr_mutation.py select
+          --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/pr-mutation-rest"
+      - name: Install JDK
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-read-only: true
+      - name: Restore build output
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            **/build
+          key: build-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Restore mutation task history
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .gradle
+            **/.gradle
+          key: mutation-task-history-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Run bounded PIT analysis
+        # Always enforce internally so incomplete runs remain visible as a failed informational
+        # job. The job-level rollout switch determines whether this fails the PR.
+        run: >-
+          python3 .github/scripts/pr_mutation.py run --seconds 2400 --blocking --only sirix-rest-api
+          --output "$RUNNER_TEMP/pr-mutation-rest"
+      - name: Publish mutation summary
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/pr-mutation-rest/summary.md" ]]; then
+            cat "$RUNNER_TEMP/pr-mutation-rest/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Mutation analysis incomplete: setup/selection failed; see job logs.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload mutation reports and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pr-mutation-rest
+          path: ${{ runner.temp }}/pr-mutation-rest
           if-no-files-found: warn
           retention-days: 14
 
@@ -324,15 +522,21 @@ jobs:
         with:
           name: coverage-python
           path: build/reports/python
+      - name: Download PIT tooling coverage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: coverage-pit-tooling
+          path: tools/pit-changed-lines/build/reports/jacoco/test
       - name: Merge core coverage and verify reports
         run: |
           test -s build/reports/python/python-coverage.xml
-          for lane in hot-property remaining; do
+          test -s tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml
+          for lane in hot-property remaining-index non-index; do
             cp -a "build/sonar-coverage/coverage-core-$lane/test-results" bundles/sirix-core/build/
           done
           ./gradlew :sirix-core:jacocoMergedReport --info --stacktrace --max-workers=2 \
             '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g'
-          for module in sirix-core sirix-query sirix-kotlin-api sirix-kotlin-cli sirix-mcp sirix-rest-api; do
+          for module in sirix-core sirix-query sirix-kotlin-api sirix-kotlin-cli sirix-mcp sirix-rest-api sirix-benchmarks; do
             test -s "bundles/$module/build/reports/jacoco/test/jacocoTestReport.xml"
           done
       - name: Analyze and check quality gate
@@ -362,41 +566,53 @@ jobs:
     # whole workflow. The two groups are the natural cut — they were the two ~equal halves of that
     # 29 min — and they now run concurrently instead.
     #
-    # Windows sirix-core is cut again because excluding heavy tests makes the Linux cut unbalanced.
-    # Complementary filters partition :sirix-core:test; its isolated prerequisite tasks run in both
-    # jobs. See docs/CI_CORE_HEADROOM.md for the selection contract and measurements.
+    # sirix-core is cut again on every platform because excluding heavy tests makes the Linux cut
+    # unbalanced: core-index and core-non-index are complementary filters on :sirix-core:test, and
+    # their isolated prerequisite tasks run in both jobs. See docs/CI_CORE_HEADROOM.md for the
+    # selection contract and measurements.
+    #
+    # Linux arm64 is a first-class target (Sirix is an embedded engine), so it runs the same lanes
+    # on the hosted ubuntu-24.04-arm runner. Linux x86 keeps the full heavy suites in TestCore.
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-        lane:
-          - name: core
-            tasks: ':sirix-core:test'
-          - name: core-index
-            tasks: ':sirix-core:test -PcoreTestLane=index'
-          - name: core-non-index
-            tasks: ':sirix-core:test -PcoreTestLane=non-index'
-          - name: query
-            tasks: ':sirix-query:test :sirix-kotlin-api:test :sirix-kotlin-cli:test'
-        exclude:
-          - os: macos-latest
-            lane:
-              name: core-index
-              tasks: ':sirix-core:test -PcoreTestLane=index'
-          - os: macos-latest
-            lane:
-              name: core-non-index
-              tasks: ':sirix-core:test -PcoreTestLane=non-index'
-          - os: windows-latest
-            lane:
-              name: core
-              tasks: ':sirix-core:test'
-        # Heap budgets differ per runner: macOS arm64 has 7 GB total, windows-latest 16 GB.
+        # Heap budgets differ per runner: macOS arm64 has 7 GB total, the Windows and Linux arm64
+        # runners 16 GB.
         include:
           - os: macos-latest
+            lane: {name: core-index, tasks: ':sirix-core:test -PcoreTestLane=index'}
+            daemonHeap: 3g
+            testHeap: 3g
+          - os: macos-latest
+            lane: {name: core-non-index, tasks: ':sirix-core:test -PcoreTestLane=non-index'}
+            daemonHeap: 3g
+            testHeap: 3g
+          - os: macos-latest
+            lane: {name: query, tasks: ':sirix-query:test :sirix-kotlin-api:test :sirix-kotlin-cli:test'}
             daemonHeap: 3g
             testHeap: 3g
           - os: windows-latest
+            lane: {name: core-index, tasks: ':sirix-core:test -PcoreTestLane=index'}
+            daemonHeap: 4g
+            testHeap: 6g
+          - os: windows-latest
+            lane: {name: core-non-index, tasks: ':sirix-core:test -PcoreTestLane=non-index'}
+            daemonHeap: 4g
+            testHeap: 6g
+          - os: windows-latest
+            lane: {name: query, tasks: ':sirix-query:test :sirix-kotlin-api:test :sirix-kotlin-cli:test'}
+            daemonHeap: 4g
+            testHeap: 6g
+          - os: ubuntu-24.04-arm
+            lane: {name: core-index, tasks: ':sirix-core:test -PcoreTestLane=index'}
+            daemonHeap: 4g
+            testHeap: 6g
+          - os: ubuntu-24.04-arm
+            lane: {name: core-non-index, tasks: ':sirix-core:test -PcoreTestLane=non-index'}
+            daemonHeap: 4g
+            testHeap: 6g
+          - os: ubuntu-24.04-arm
+            lane: {name: query, tasks: ':sirix-query:test :sirix-kotlin-api:test :sirix-kotlin-cli:test'}
             daemonHeap: 4g
             testHeap: 6g
     timeout-minutes: 60
@@ -460,7 +676,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports-${{ matrix.os }}-${{ matrix.lane.name }}
-          path: '**/build/reports/tests/test'
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
           retention-days: 14
 
   TestRestApi:
@@ -504,6 +722,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: sirixdb/sirix-python-client
+          # Pinned: a contract shared with the client can then change on either side first without
+          # breaking this lane. This commit, the client's merged change for SirixDB 1.0, has tests
+          # that accept NONE and ROLLING and expect POSTORDER to be refused (CONF-111 / REST-216).
+          # Move the pin when the client changes.
+          ref: 3f69734b9b43232c32231b0689086a6c326c26a6
           path: ./sirix-python-client
       - name: Setup Python
         uses: actions/setup-python@v5

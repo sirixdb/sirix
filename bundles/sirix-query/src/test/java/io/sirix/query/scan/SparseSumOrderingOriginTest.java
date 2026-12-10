@@ -48,7 +48,7 @@ final class SparseSumOrderingOriginTest {
       new Query(chain,
           "jn:store('partial','mixed','[{\"g\":0},{\"g\":0},"
               + "{\"g\":1,\"value\":10},{\"g\":1},{\"g\":2,\"value\":-5},{\"g\":2},"
-              + "{\"g\":3,\"value\":0},{\"g\":3}]',false())").evaluate(ctx);
+              + "{\"g\":3,\"value\":0},{\"g\":3}]')").evaluate(ctx);
       new Query(chain, """
           let $doc := jn:doc('partial','records')
           let $index := jn:create-projection-index($doc, '/[]',

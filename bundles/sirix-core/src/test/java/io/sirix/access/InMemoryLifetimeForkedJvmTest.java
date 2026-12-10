@@ -98,12 +98,10 @@ final class InMemoryLifetimeForkedJvmTest {
     Files.setPosixFilePermissions(resources, PosixFilePermissions.fromString("--x--x--x"));
     try {
       assumeTrue(!Files.isReadable(resources), "running as a user who ignores permissions");
+      assertThrows(SirixIOException.class, () -> open(model, databasePath()),
+          "incomplete recovery must refuse database admission");
+      Files.setPosixFilePermissions(resources, readable);
       try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath())) {
-        try {
-          assertThrows(SirixIOException.class, () -> database.existsResource(VOLATILE));
-        } finally {
-          Files.setPosixFilePermissions(resources, readable);
-        }
         switch (admission) {
           case "exists" -> assertFalse(database.existsResource(VOLATILE));
           case "list" -> assertEquals(Set.of(DURABLE), resourceNames(database));

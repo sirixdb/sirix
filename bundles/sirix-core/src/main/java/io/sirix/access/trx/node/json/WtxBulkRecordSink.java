@@ -28,6 +28,9 @@ final class WtxBulkRecordSink implements BulkRecordSink {
   private final JsonNodeFactory factory;
   private final StorageEngineWriter storageEngineWriter;
   private final boolean storeChildCount;
+
+  /** The resource's descendantCounts setting: containers get their count at close only with it. */
+  private final boolean storeDescendantCounts;
   private final boolean useTextCompression;
   private final boolean notifyIndexes;
 
@@ -47,6 +50,7 @@ final class WtxBulkRecordSink implements BulkRecordSink {
     this.factory = wtx.bulkNodeFactory();
     this.storageEngineWriter = wtx.getStorageEngineWriter();
     this.storeChildCount = wtx.bulkStoreChildCount();
+    this.storeDescendantCounts = wtx.getResourceSession().getResourceConfig().hasDescendantCounts();
     this.useTextCompression = wtx.bulkUseTextCompression();
     this.notifyIndexes = notifyIndexes;
   }
@@ -185,13 +189,16 @@ final class WtxBulkRecordSink implements BulkRecordSink {
 
   @Override
   public void fixupContainer(final long containerKey, final long firstChildKey, final long lastChildKey,
-      final long childCount, final long rightSibKey) {
+      final long childCount, final long descendantCount, final long rightSibKey) {
     final StructNode container = storageEngineWriter.prepareRecordForModificationDocument(containerKey);
     if (childCount > 0) {
       container.setFirstChildKey(firstChildKey);
       container.setLastChildKey(lastChildKey);
       if (storeChildCount) {
         container.setChildCount(childCount);
+      }
+      if (storeDescendantCounts) {
+        container.setDescendantCount(descendantCount);
       }
     }
     if (rightSibKey != NULL_KEY) {
@@ -201,12 +208,15 @@ final class WtxBulkRecordSink implements BulkRecordSink {
 
   @Override
   public void fixupDocument(final long documentKey, final long firstChildKey, final long lastChildKey,
-      final long childCount) {
+      final long childCount, final long addedDescendants) {
     final StructNode document = storageEngineWriter.prepareRecordForModificationDocument(documentKey);
     document.setFirstChildKey(firstChildKey);
     document.setLastChildKey(lastChildKey);
     if (storeChildCount) {
       document.setChildCount(childCount);
+    }
+    if (storeDescendantCounts) {
+      document.setDescendantCount(document.getDescendantCount() + addedDescendants);
     }
   }
 
