@@ -306,7 +306,10 @@ CONV-304 asks `drift` to be answered with. Close it with the cause, never by wid
 Two rules are enforced in code and not by convention. Nothing public is committed, pushed, deployed or
 opened between 04:00 and 17:30 Europe/Berlin on a weekday: GitHub starts the evening cron 5 to 20 hours
 late, so the publishing code refuses inside the window, the run shows the deferral as a warning, and
-later runs merge the deferred night from its artifact and publish it within the day. And nothing is
+later runs merge the deferred night from its artifact and publish it at an allowed attempt. The
+publisher schedules hourly retries; GitHub may delay or drop them independently, so this is not
+a guaranteed delivery deadline. A dashboard left behind by a successful ledger push is retried too.
+And nothing is
 published from a fork, a pull request or a topic branch. The pieces, the files and how to run them by hand are in
 [bench/nightly/README.md](../bundles/sirix-query/bench/nightly/README.md).
 
