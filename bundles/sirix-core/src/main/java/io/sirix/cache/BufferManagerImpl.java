@@ -1,5 +1,7 @@
 package io.sirix.cache;
 
+import io.sirix.cache.CompactImagePool.Relief;
+import io.sirix.cache.HeapCacheBudget.Limit;
 import io.sirix.cache.HeapCacheBudget.Pool;
 import io.sirix.index.hot.cache.HOTFragmentCache;
 import io.sirix.index.hot.cache.HOTLookupCache;
@@ -249,6 +251,13 @@ public final class BufferManagerImpl implements BufferManager {
   private volatile boolean isShutdown = false;
 
   /**
+   * The compact-image relief this manager registered, or {@code null} when it registered none. Its
+   * {@link #close()} withdraws it again: the relief is the pool's only way back to a block (MEM-302),
+   * so a closed manager's emptied compact half must not keep answering for it.
+   */
+  private final @Nullable Relief engineRelief;
+
+  /**
    * Create a BufferManagerImpl with specified cache sizes.
    * <p>
    * Record cache sizes are in bytes. Metadata uses a legacy estimate of 1,000 bytes per entry; the
@@ -331,9 +340,10 @@ public final class BufferManagerImpl implements BufferManager {
     //
     // The record-page budget is derived from the allocator's OFF-HEAP budget, so it sizes every
     // cache of allocator frames correctly: the combined leaves, and the native half of the fragment
-    // cache, which keeps that share in full. Compact fragments own GC-managed native bytes and mini
-    // pages own heap bytes; neither can release allocator frames. Their separate heap-derived
-    // ceiling is documented with HOT_HEAP_CACHE_BYTES_PROPERTY and spends no allocator allowance.
+    // cache, which keeps that share in full. Compact fragments live in compact-image pool blocks and
+    // mini pages own heap bytes; neither can release allocator frames. Their separate heap-derived
+    // ceiling is documented with HOT_HEAP_CACHE_BYTES_PROPERTY; the pool reserves its slabs from the
+    // allocator budget, up to the same HOT_IMAGES share, as its own account (MEM-301).
     //
     // The split is 3:1 in favour of the combined leaves, not even. Combined leaves back every HOT
     // read, and their working set is the whole live index; fragments back only the copy-on-write
@@ -350,6 +360,20 @@ public final class BufferManagerImpl implements BufferManager {
     // reads a non-positive maximum as "unbounded" and a floor would create an uncapped cache.
     final long hotLeafBudget = maxRecordPageCacheWeight / 4;
     final long hotHeapBudget = heapBudget.bytes(Pool.HOT_IMAGES);
+    if (CompactImagePool.effectiveShareBytes(hotHeapBudget) != hotHeapBudget) {
+      final Limit hotImages = heapBudget.metrics().pools().get(Pool.HOT_IMAGES);
+      LOGGER.warn(
+          "Native compact HOT-leaf images are read through scratch without being retained: the compact-image share "
+              + "of {} B is below the {} B slab unit the pool grows in, so it funds no block. That share is the "
+              + "smaller of {}={} and the {} B heap-cache ceiling for HOT images, an unset request being no limit, "
+              + "so retaining compact images needs both to permit one slab unit; the ceiling follows {} and the "
+              + "heap size",
+          hotHeapBudget, CompactImagePool.slabUnitBytes(), HOT_HEAP_CACHE_BYTES_PROPERTY,
+          hotImages.configuredBytes() < 0
+              ? "not set"
+              : hotImages.configuredBytes() + " B",
+          hotImages.ceilingBytes(), HeapCacheBudget.MAX_BYTES_PROPERTY);
+    }
     final long hotFragmentBudget = hotLeafBudget <= 0
         ? hotLeafBudget
         : Math.min(hotLeafBudget / 2, Math.max(hotLeafBudget / 4, MIN_HOT_FRAGMENT_BUDGET_BYTES));
@@ -414,6 +438,17 @@ public final class BufferManagerImpl implements BufferManager {
     };
     if (registerPressureListener) {
       FrameSlotAllocator.setPressureListener(pressureListener);
+      // A compact-image lease the pool refuses evicts one compact image of the requested block class
+      // from this cache's compact half, the owner of the pool's images (MEM-301). A disabled compact
+      // half owns none, so it never becomes the pool's relief.
+      if (hotLeafFragmentCache.compactEnabled()) {
+        engineRelief = hotLeafFragmentCache.compactImages()::evictOneCompactImageOfClass;
+        CompactImagePool.setEngineRelief(engineRelief);
+      } else {
+        engineRelief = null;
+      }
+    } else {
+      engineRelief = null;
     }
 
     revisionRootPageCache = new RevisionRootPageCache(maxRevisionRootPageCache);
@@ -610,7 +645,7 @@ public final class BufferManagerImpl implements BufferManager {
     }
 
     // Start ClockSweeper for the compact (frame-less) half of HOTLeafFragmentCache (GLOBAL)
-    {
+    if (hotLeafFragmentCache.compactEnabled()) {
       final ShardedPageCache.Shard<HOTLeafPage> shard =
           hotLeafFragmentCache.compactImages().getShard(new PageReference());
       final ClockSweeper sweeper =
@@ -665,6 +700,11 @@ public final class BufferManagerImpl implements BufferManager {
   @Override
   public void close() {
     if (!isShutdown) {
+      // Withdraw the compact-image relief before the compact half it evicts from is torn down. Only
+      // this manager's own relief: a newer manager has taken over and keeps answering for the pool.
+      if (engineRelief != null && CompactImagePool.engineRelief() == engineRelief) {
+        CompactImagePool.setEngineRelief(null);
+      }
       stopClockSweepers();
       // Release the buffers. Without this, closing a manager only stopped its sweeper threads and
       // left every cached page alive: the caches went unreachable along with the manager, and their

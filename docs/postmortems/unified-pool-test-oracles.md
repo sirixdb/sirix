@@ -5,7 +5,7 @@
 - Trigger: Repeated release after writing a new pattern; returning a reusable scratch lease; closing the last lease in several slabs; allocating inside the frame-handle constructor; releasing 4 KiB slots on a 16/64 KiB-page OS; touching the first unmapped region while other regions remain live; enabling the planned allocation suites; supplying incompatible pressure-kind encodings.
 - Root cause: R1 is a stale expected-value defect. R2 confuses mapped capacity with outstanding ownership. R3 samples the oracle after the destructive transition. R4 derives an allowance from the measured constructor. R5 fails to establish release eligibility or require an actual return. R6 observes global teardown completion rather than target-region lifetime and lacks an in-flight interleaving. R7 omits the required clean worker. R8 duplicates an unspecified API through discovery alternatives.
 - Why tests missed it: Most MEM requirements are planned and their implementation does not exist yet; the acceptance harness itself needed review against the specification.
-- Regression tests: `MemTestOracleRegressionTest` exercises the MEM-106 content oracle with successive patterns and foreign bytes, and the MEM-107 recording boundary with a stale target while another region is live. The existing acceptance tests now observe scratch lent-buffer/byte deltas, pre-close mappings (see the [current charge checks](#follow-up-reservation-slack-and-post-recharge-residency)), a fixed 40-byte handle allowance plus an independent JDK slice control, page-sized stress slots with positive return counts before cleanup, and shutdown overlapping a gated release. Both allocation suites use `dictionaryReadViewAllocationTest`. Planned step-1/2/3 behavior remains conditional on the corresponding implementation; no platform or pool conformance pass is claimed.
+- Regression tests: `MemTestOracleRegressionTest` exercises the MEM-106 content oracle with successive patterns and foreign bytes, and the MEM-107 recording boundary with a stale target while another region is live. The existing acceptance tests now observe scratch lent-buffer/byte deltas, pre-close mappings (see the [current charge checks](#follow-up-reservation-slack-and-post-recharge-residency)), a fixed 40-byte handle allowance plus an independent JDK slice control, page-sized stress slots with positive return counts before cleanup, and shutdown overlapping a gated release. Both allocation suites use `dictionaryReadViewAllocationTest`. A step's behavior remains conditional on its implementation; the [MEM chapter](../../spec/MEM-memory-pool.md) owns which steps have landed and what their evidence claims, and [MemSteps](../../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns the enablement of their tests. The status sentences below record what was still planned when each round was written.
 - Lesson: [Lessons](../LESSONS.md) via [the fragment](../lessons.d/unified-pool-test-oracles.md): establish independent pre-transition observations and explicit witness conditions, and give every seam exactly one contract.
 
 The fixed handle allowance uses an explicitly configured clean-JVM layout: compressed references
@@ -47,8 +47,8 @@ they add no runtime behavior, persisted setting or default and preserve the inde
   transfer finishes. For the current growth-refusal oracle in
   `CompactImageAccountTest.refusedReservationMakesThePoolRefuseTheLease`, see
   [growth attribution below](#follow-up-charged-scratch-mappings-slab-watermarks-growth-attribution-and-resident-recharge).
-  These last two acceptance scenarios remain planned until their implementation lands; no runtime
-  conformance result for them is claimed.
+  These last two acceptance scenarios were still planned when this round was written, and no runtime
+  conformance result was claimed for them.
 - Lesson: Simulated geometry must have simulated effects; use protocol events rather than scheduler
   states for race coordination; exhaust warm capacity before attributing refusal to a new reservation.
 
@@ -160,8 +160,8 @@ macOS lane is still required; a successful Linux compilation is not evidence of 
   scratch borrow, no eviction while every entry is guarded), and prove the refused-reservation
   scenario by freeing only the frames and requiring the same lease to be admitted with a grown slab
   while every warm lease is still held; the share is grown until the pool leaves room for one more
-  slab unit, which MEM-301's incremental reservation implies. These acceptance scenarios remain
-  planned until step 3 lands.
+  slab unit, which MEM-301's incremental reservation implies. These acceptance scenarios were still
+  planned when this round was written.
 - Lesson: Read a gauge's definition before subtracting it from a charge; compare a preserved value
   against its watermark rather than its predecessor; change one condition between a refusal and its
   admission; and restrict a platform witness to the state the platform's own code can act on.
@@ -205,7 +205,7 @@ the pool by name and its presence would turn planned tests into a false conforma
   warm pool. The macOS test now samples residency after recharge and before any touch, so backing
   reclaimed before advice cannot activate the resident-only assertion. Both footprint delta checks
   retain their existing slack, and the first-touch check remains unconditional. Real macOS behavior
-  still requires the macOS lane; step-3 scenarios remain planned and gated.
+  still requires the macOS lane; the step-3 scenarios were still gated when this round was written.
 - Lesson: Preserve the specified resource, not unused reservation headroom; sample a prerequisite
   after the operation when that operation cannot recreate it; bound process-wide deltas without
   demanding exact monotonicity from unrelated memory owners.
