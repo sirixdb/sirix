@@ -193,10 +193,10 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
   @PlannedCoreDiffRead({"REST-303", "REST-304"})
   @Test
   void siblingsWithoutChangesBelowCollapseBesideADeeperChange() throws Exception {
-    for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
-      final String resource = "res" + hash.name();
+    for (final CountSetting setting : COUNT_SETTINGS) {
+      final String resource = "res" + setting.suffix();
       final long[] keys = new long[9];
-      history(resource, hash, true, "{\"a\":{\"b\":1,\"c\":[0]},\"x\":[1],\"d\":3,\"f\":[0]}", writer -> {
+      history(resource, setting, true, "{\"a\":{\"b\":1,\"c\":[0]},\"x\":[1],\"d\":3,\"f\":[0]}", writer -> {
         keys[ROOT] = at(writer);
         keys[A] = at(writer, 0);
         keys[B] = at(writer, 0, 0);
@@ -235,7 +235,7 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
       for (final JsonObject value : List.of(children(a).get(0), children(a).get(2), top.get(2))) {
         assertFields(meta(value), "collapsed", false, "size", 1, "descs", 0, "mods", 0, "exact", true);
       }
-      if (hash == HashType.NONE) {
+      if (!setting.counts()) {
         // One plus the node records serialized below; ghosts count on the old side only.
         assertFields(meta(root), "size", 8, "oldSize", 7, "descs", 8, "mods", 4, "exact", false);
         assertFields(meta(a), "size", 4, "oldSize", 3, "descs", 3, "mods", 2, "exact", false);

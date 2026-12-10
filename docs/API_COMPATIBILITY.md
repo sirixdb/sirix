@@ -140,10 +140,13 @@ before retrying.
   paginated read (`nextTopLevelNodes`, `startNodeKey`) carried
   `"descendantCount":0` for a leaf node, which the unbounded and
   `maxLevel`/`maxChildren` reads never did. With `descendantCounts` false no
-  response carries the field, at either hash kind. This covers the resource
-  reads of REST-215; a diff-annotated read (`diffAgainst`) still derives count
-  availability from the hash kind, so on an unhashed resource it reports lower
-  bounds and no `descendantCount` — see the
+  response carries the field, at either hash kind. A diff-annotated read
+  (`diffAgainst`) now derives count availability from the same setting: on the
+  default settings every container carries `descendantCount`, and `size`,
+  `oldSize`, `descs` and `mods` are the stored subtree sizes with `exact` true,
+  where that read used to report lower bounds with `exact` false and no
+  `descendantCount` on an unhashed resource. Only `descendantCounts` false still
+  gives those lower bounds — see the
   [count-source seam](DIFF_READ.md#sources-and-concurrency).
 * **`endResultSeqIndex` requires `startResultSeqIndex`.** The end bound alone
   used to be ignored, so a query answered with its whole result sequence (and an

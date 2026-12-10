@@ -45,6 +45,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the fixture. Every oracle here walks the stored nodes itself; none of them reads a stored count.
  */
 abstract class CoreDiffReadFixture {
+  /**
+   * CONF-110's three legal hash and descendant-count combinations; ROLLING without counts is refused
+   * at resource creation, and hashes off with counts on is the product default.
+   */
+  static final List<CountSetting> COUNT_SETTINGS = List.of(new CountSetting(HashType.ROLLING, true),
+      new CountSetting(HashType.NONE, true), new CountSetting(HashType.NONE, false));
+
+  /** One legal hash and count combination, with a suffix that names it in a resource name. */
+  record CountSetting(HashType hash, boolean counts) {
+    String suffix() {
+      return hash.name() + (counts
+          ? "Counted"
+          : "Uncounted");
+    }
+  }
+
   @TempDir
   Path directory;
 
@@ -58,27 +74,28 @@ abstract class CoreDiffReadFixture {
 
   /**
    * Shreds {@code initial} as revision one and then applies {@code edits}, which commit whenever they
-   * need a further revision.
+   * need a further revision. The resource stores descendant counts, as every resource created with
+   * the product defaults does (CONF-110); a case whose expectations depend on count availability
+   * names its configuration instead.
    */
   void history(final String resource, final HashType hash, final boolean storeChildCount, final String initial,
       final Consumer<JsonNodeTrx> edits) {
-    history(resource, hash, hash != HashType.NONE, storeChildCount, initial, edits);
+    history(resource, new CountSetting(hash, true), storeChildCount, initial, edits);
   }
 
   /**
-   * As {@link #history(String, HashType, boolean, String, Consumer)}, with the resource's
-   * {@code descendantCounts} setting stated (CONF-110): the short form stores counts exactly when the
-   * resource is hashed, the two configurations these tests were written for.
+   * As {@link #history(String, HashType, boolean, String, Consumer)}, with the resource's hash and
+   * {@code descendantCounts} settings stated (CONF-110).
    */
-  void history(final String resource, final HashType hash, final boolean descendantCounts,
-      final boolean storeChildCount, final String initial, final Consumer<JsonNodeTrx> edits) {
+  void history(final String resource, final CountSetting setting, final boolean storeChildCount, final String initial,
+      final Consumer<JsonNodeTrx> edits) {
     if (!Files.exists(databasePath())) {
       Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
     }
     try (var database = Databases.openJsonDatabase(databasePath())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                   .hashKind(hash)
-                                                   .descendantCounts(descendantCounts)
+                                                   .hashKind(setting.hash())
+                                                   .descendantCounts(setting.counts())
                                                    .storeDiffs(true)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .storeChildCount(storeChildCount)
