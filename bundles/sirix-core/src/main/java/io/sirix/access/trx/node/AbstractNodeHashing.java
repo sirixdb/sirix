@@ -9,6 +9,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -41,6 +42,12 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   private boolean bulkInsert;
 
   private boolean autoCommit;
+
+  /**
+   * Count maintenance of the owning transaction; it works only where no hash walk carries the counts
+   * (counts stored, hash kind NONE). Set by the transaction right after construction.
+   */
+  private DescendantCountMaintenance countMaintenance;
 
   private final BytesOut<?> bytes = Bytes.elasticOffHeapByteBuffer();
 
@@ -82,7 +89,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
 
   /**
    * Adapting the structure with a hash for all ancestors only with insert. Accepts the start node key
-   * directly, avoiding a moveTo to position the cursor.
+   * directly, avoiding a moveTo to position the cursor. With hash kind NONE this maintains the
+   * ancestors' descendant counts alone, so a counted resource without hashes is served by the same
+   * call.
    *
    * @param startNodeKey the node key to start hashing from
    * @throws SirixIOException if an I/O error occurs
@@ -91,14 +100,14 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (!bulkInsert || autoCommit) {
       switch (hashType) {
         case ROLLING -> rollingAdd(startNodeKey);
-        case NONE -> {
-        }
+        case NONE -> countsAdd(startNodeKey);
       }
     }
   }
 
   /**
-   * Adapting the structure with a hash for all ancestors only with remove.
+   * Adapting the structure with a hash for all ancestors only with remove. With hash kind NONE this
+   * maintains the ancestors' descendant counts alone, as the insert counterpart does.
    *
    * @throws SirixIOException if an I/O error occurs
    */
@@ -106,8 +115,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (!bulkInsert || autoCommit) {
       switch (hashType) {
         case ROLLING -> rollingRemove();
-        case NONE -> {
-        }
+        case NONE -> countsRemove();
       }
     }
   }
@@ -129,6 +137,42 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   protected abstract StructNode getStructuralNode();
+
+  /**
+   * Binds the owning transaction's count maintenance.
+   *
+   * @param countMaintenance the transaction's count maintenance
+   */
+  public void setCountMaintenance(final DescendantCountMaintenance countMaintenance) {
+    this.countMaintenance = countMaintenance;
+  }
+
+  /**
+   * Counts without hashes, insert: the subtree at {@code startNodeKey} joined its parent's chain.
+   * Attributes and namespaces are not counted (TXN-901) and report nothing.
+   */
+  private void countsAdd(final long startNodeKey) {
+    final DescendantCountMaintenance counts = countMaintenance;
+    if (counts == null || !counts.isEnabled()) {
+      return;
+    }
+    final DataRecord start = storageEngineWriter.getRecord(startNodeKey, IndexType.DOCUMENT, -1);
+    if (start instanceof StructNode subtreeRoot) {
+      counts.add(storageEngineWriter, subtreeRoot.getParentKey(), subtreeRoot.getDescendantCount() + 1);
+    }
+  }
+
+  /** Counts without hashes, remove: the subtree at the cursor leaves its parent's chain. */
+  private void countsRemove() {
+    final DescendantCountMaintenance counts = countMaintenance;
+    if (counts == null || !counts.isEnabled()) {
+      return;
+    }
+    final DataRecord start = storageEngineWriter.getRecord(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
+    if (start instanceof StructNode subtreeRoot) {
+      counts.add(storageEngineWriter, subtreeRoot.getParentKey(), -(subtreeRoot.getDescendantCount() + 1));
+    }
+  }
 
   private void persistNode(final Node node) {
     // Ensure the mutated node is stored in the TIL's modified page.
@@ -239,10 +283,30 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * @param startDescendantCount the descendant count of the removed node (pre-captured as local)
    * @param ancestorNode the ancestor node to update (from prepareRecordForModification)
    */
-  private static void setRemoveDescendants(final long startDescendantCount, final Node ancestorNode) {
+  private void setRemoveDescendants(final long startDescendantCount, final Node ancestorNode) {
     if (ancestorNode instanceof StructNode structAncestor) {
-      structAncestor.setDescendantCount(structAncestor.getDescendantCount() - startDescendantCount - 1);
+      final long count = structAncestor.getDescendantCount();
+      final long updated = count - startDescendantCount - 1;
+      if (updated < 0) {
+        throw negativeCount(ancestorNode.getNodeKey(), count, updated - count);
+      }
+      structAncestor.setDescendantCount(updated);
     }
+  }
+
+  /**
+   * The refusal of a count below zero (TXN-902), raised through the owning transaction's count
+   * maintenance so that every refusal, whichever walk carries the counts, marks that transaction
+   * rollback-only. The transaction binds its maintenance right after constructing this hashing and
+   * again after every reinstantiation, so a hash walk always has one.
+   *
+   * @param key the container whose count would become negative
+   * @param count its stored count
+   * @param delta the change asked for
+   * @return the failure to throw
+   */
+  public final IllegalStateException negativeCount(final long key, final long count, final long delta) {
+    return countMaintenance.refuseNegative(key, count, delta);
   }
 
   /**

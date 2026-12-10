@@ -62,6 +62,12 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
   private final int revisionNumber;
 
   /**
+   * The resource's descendantCounts setting: container records get their count field only with it
+   * (FMT-501).
+   */
+  private final boolean storeDescendantCounts;
+
+  /**
    * Transaction-local reusable proxies for selected hot-path JSON node kinds.
    */
   private final ObjectNode reusableObjectNode;
@@ -88,6 +94,7 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
     this.hashFunction = requireNonNull(hashFunction);
     this.storageEngineWriter = requireNonNull(storageEngineWriter);
     this.revisionNumber = storageEngineWriter.getRevisionNumber();
+    this.storeDescendantCounts = storageEngineWriter.getResourceSession().getResourceConfig().hasDescendantCounts();
     this.reusableObjectNode =
         new ObjectNode(0, 0, Constants.NULL_REVISION_NUMBER, revisionNumber, Fixed.NULL_NODE_KEY.getStandardProperty(),
             Fixed.NULL_NODE_KEY.getStandardProperty(), Fixed.NULL_NODE_KEY.getStandardProperty(),
@@ -187,7 +194,7 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
     }
     final int recordBytes = ArrayNode.writeNewRecord(kvl.getSlottedPage(), absOffset,
         reusableArrayNode.getHeapOffsets(), nodeKey, parentKey, rightSibKey, leftSibKey, NULL_KEY, NULL_KEY,
-        pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0, 0, 0);
+        pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0, 0, 0, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.ARRAY.getId(), nodeKey, slotOffset, recordBytes, deweyIdBytes);
     reusableArrayNode.bind(kvl.getSlottedPage(), absOffset, nodeKey, slotOffset);
     reusableArrayNode.setOwnerPage(kvl);
@@ -217,7 +224,7 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
     }
     final int recordBytes = ObjectNode.writeNewRecord(kvl.getSlottedPage(), absOffset,
         reusableObjectNode.getHeapOffsets(), nodeKey, parentKey, rightSibKey, leftSibKey, NULL_KEY, NULL_KEY,
-        Constants.NULL_REVISION_NUMBER, revisionNumber, 0, 0, 0);
+        Constants.NULL_REVISION_NUMBER, revisionNumber, 0, 0, 0, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.OBJECT.getId(), nodeKey, slotOffset, recordBytes, deweyIdBytes);
     reusableObjectNode.bind(kvl.getSlottedPage(), absOffset, nodeKey, slotOffset);
     reusableObjectNode.setOwnerPage(kvl);
@@ -642,7 +649,7 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
     }
     final int recordBytes = ObjectNamedObjectNode.writeNewRecord(kvl.getSlottedPage(), absOffset,
         reusableObjectNamedObjectNode.getHeapOffsets(), nodeKey, parentKey, rightSibKey, leftSibKey, NULL_KEY, NULL_KEY,
-        localNameKey, pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0L, 0L, 0L);
+        localNameKey, pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0L, 0L, 0L, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.OBJECT_NAMED_OBJECT.getId(), nodeKey, slotOffset, recordBytes, deweyIdBytes);
     reusableObjectNamedObjectNode.bind(kvl.getSlottedPage(), absOffset, nodeKey, slotOffset);
     reusableObjectNamedObjectNode.setOwnerPage(kvl);
@@ -677,7 +684,7 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
     }
     final int recordBytes = ObjectNamedArrayNode.writeNewRecord(kvl.getSlottedPage(), absOffset,
         reusableObjectNamedArrayNode.getHeapOffsets(), nodeKey, parentKey, rightSibKey, leftSibKey, NULL_KEY, NULL_KEY,
-        localNameKey, pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0L, 0L, 0L);
+        localNameKey, pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0L, 0L, 0L, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.OBJECT_NAMED_ARRAY.getId(), nodeKey, slotOffset, recordBytes, deweyIdBytes);
     reusableObjectNamedArrayNode.bind(kvl.getSlottedPage(), absOffset, nodeKey, slotOffset);
     reusableObjectNamedArrayNode.setOwnerPage(kvl);

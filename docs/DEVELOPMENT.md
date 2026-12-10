@@ -278,8 +278,11 @@ The per-change gate runs under these rules:
 
 The nightly tier is the third tier of the protocol, and a scheduled workflow
 ([nightly-bench.yml](../.github/workflows/nightly-bench.yml)) runs it every evening on a GitHub-hosted
-runner. It builds `main`, runs a curated set of JMH benchmarks in 20 fresh processes, and records three
-figures per benchmark in the results ledger as a single-arm run of tier `nightly`:
+runner. It builds `main`, runs a curated set of JMH benchmarks in 10 fresh processes, and records three
+figures per benchmark in the results ledger as a single-arm run of tier `nightly`. The same processes run
+whole JSONBench and ClickBench queries against stores loaded before the night and record the same three
+figures per query, each answer checked against a committed reference
+([CONV-305 Query legs](../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)):
 
 - **Allocation per operation** is judged. It does not depend on the CPU model, so its nights are
   pooled over every CPU class GitHub's runner pool hands out into one series per benchmark.

@@ -35,6 +35,7 @@ final class ResourceConfigurations {
                                 .storageType(options.storageType())
                                 .useDeweyIDs(options.useDeweyIDs())
                                 .hashKind(options.hashType())
+                                .descendantCounts(options.descendantCounts())
                                 .versioningApproach(options.versioningType())
                                 .storeNodeHistory(options.storeNodeHistory())
                                 .validTimeConfig(options.validTimeConfig())

@@ -44,6 +44,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.Allocators;
+import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.io.IOStorage;
 import io.sirix.index.IndexType;
@@ -7115,10 +7116,13 @@ public enum PageKind {
         // a point lookup. This is a complete raw image in the existing fragment cache;
         // ranges still reconstruct it and writers take their ordinary full-capacity copy.
         //
-        // GcOwnedNativeMemory gives this image an independent lifetime: it stays readable while
-        // referenced, including by unguarded readers. Native storage keeps the shared leaf accessors
-        // on the native-only path; see PageLayout#getBitmapWord(byte[], int).
-        final MemorySegment owned = GcOwnedNativeMemory.allocate(usedSlotMemorySize);
+        // The image lives in a compact-image pool block this page owns outright and gives back from
+        // its teardown, which publishes closed and invalidates its stamp binding first, so a stale
+        // optimistic reader cannot certify bytes a later lease overwrote. A refused lease decodes into
+        // a scratch lease the fragment cache never retains (MEM-301). Native storage keeps the shared
+        // leaf accessors on the native-only path; see PageLayout#getBitmapWord(byte[], int).
+        acquiredFrameOwner = compactImageOwner(usedSlotMemorySize);
+        final MemorySegment owned = compactImageSegment(acquiredFrameOwner, usedSlotMemorySize);
         if (source instanceof MemorySegmentBytesIn segmentSource) {
           MemorySegment.copy(segmentSource.getSource(), source.position(), owned, 0L, usedSlotMemorySize);
           source.skip(usedSlotMemorySize);
@@ -7182,8 +7186,10 @@ public enum PageKind {
       final HOTLeafBody retained;
       final MemorySegment allocation;
       if (compactFragment) {
+        // A pool block, or a scratch lease when the account refuses; see deserializeHOTLeaf.
         allocation = null;
-        retained = body.retainIn(GcOwnedNativeMemory.allocate(body.byteSize()));
+        owner = compactImageOwner(body.byteSize());
+        retained = body.retainIn(compactImageSegment(owner, body.byteSize()));
       } else if (decompressionResult != null && source instanceof MemorySegmentBytesIn) {
         allocation = decompressionResult.backingBuffer();
         owner = Objects.requireNonNull(decompressionResult.transferOwnership(),
@@ -7207,6 +7213,29 @@ public enum PageKind {
       closeUnpublishedHOTLeaf(page, owner, failure);
       throw failure;
     }
+  }
+
+  /**
+   * The owner of a compact image's storage: a compact-image pool block, or, when the account refuses
+   * it, a scratch lease (MEM-301). Either is the page's releaser, run once from its teardown.
+   */
+  private static Runnable compactImageOwner(final long bytes) {
+    final CompactImagePool.Block block = CompactImagePool.leaseImage(bytes);
+    return block != null
+        ? block
+        : CompactImagePool.scratchImage(bytes);
+  }
+
+  /**
+   * Exactly the {@code bytes} of the image in what {@link #compactImageOwner(long)} owns. The view
+   * ends with the image, so no read of a malformed image can reach the slack a block or a scratch
+   * buffer keeps from an earlier image: it fails the segment's bounds check instead.
+   */
+  private static MemorySegment compactImageSegment(final Runnable owner, final long bytes) {
+    final MemorySegment storage = owner instanceof CompactImagePool.Block block
+        ? block.segment()
+        : ((CompactImagePool.ScratchImage) owner).segment();
+    return storage.asSlice(0L, bytes);
   }
 
   private static void readHOTLeafTrailer(final BytesIn<?> source, final int flags, final HOTLeafPage page) {

@@ -1,5 +1,6 @@
 package io.sirix.query.node;
 
+import io.brackit.query.QueryException;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ReplacementNames;
 import io.sirix.api.xml.XmlNodeTrx;
@@ -18,8 +19,8 @@ import static java.util.Objects.requireNonNull;
  * resource gets its own configuration; commit timestamps remain specific to that resource.
  */
 record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boolean buildPathStatistics,
-    boolean storeDeweyIds, HashType hashType, VersioningType versioningType, boolean storeNodeHistory,
-    int numberOfNodesBeforeAutoCommit) {
+    boolean storeDeweyIds, HashType hashType, boolean descendantCounts, VersioningType versioningType,
+    boolean storeNodeHistory, int numberOfNodesBeforeAutoCommit) {
 
   XmlResourceOptions {
     requireNonNull(storageType);
@@ -36,13 +37,23 @@ record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boo
   /**
    * These settings with the choices of one store or load call applied; a choice the call does not
    * make keeps this store's setting.
+   *
+   * @throws QueryException if the call's choices and this store's settings together ask for node
+   *         hashes without descendant counts (CONF-110); the message names both settings
    */
   XmlResourceOptions with(final XmlStoreOptions call) {
-    final HashType chosen = call.hashType();
-    return chosen == null || chosen == hashType
-        ? this
-        : new XmlResourceOptions(storageType, buildPathSummary, buildPathStatistics, storeDeweyIds, chosen,
-            versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
+    final HashType chosenHashType = call.hashType() == null
+        ? hashType
+        : call.hashType();
+    final boolean chosenCounts = call.descendantCounts() == null
+        ? descendantCounts
+        : call.descendantCounts();
+    if (chosenHashType == hashType && chosenCounts == descendantCounts) {
+      return this;
+    }
+    XmlStoreOptions.requireCountsWithHashes(chosenHashType, chosenCounts);
+    return new XmlResourceOptions(storageType, buildPathSummary, buildPathStatistics, storeDeweyIds, chosenHashType,
+        chosenCounts, versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
   }
 
   ResourceConfiguration create(final String resourceName, final @Nullable Instant commitTimestamp) {
@@ -54,6 +65,7 @@ record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boo
                                 .storageType(storageType)
                                 .customCommitTimestamps(commitTimestamp != null)
                                 .hashKind(hashType)
+                                .descendantCounts(descendantCounts)
                                 .versioningApproach(versioningType)
                                 .storeNodeHistory(storeNodeHistory)
                                 .build();

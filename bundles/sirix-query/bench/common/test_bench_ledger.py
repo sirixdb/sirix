@@ -899,7 +899,7 @@ class RunDirectoryTest(unittest.TestCase):
     def test_a_single_arm_run_states_its_runtime_or_says_it_is_unavailable(self) -> None:
         nightly = json.loads((self.open_run("nightly", tier="nightly", night="2026-11-23") / "run.json").read_text())
         self.assertEqual("GraalVM 25.0.3, built 2026-11-20", nightly["arms"]["head"]["runtime"])
-        self.assertEqual(({"min_processes": 20, "benchmarks": None}, "2026-11-23"), (nightly["plan"], nightly["night"]))
+        self.assertEqual(({"min_processes": 10, "benchmarks": None}, "2026-11-23"), (nightly["plan"], nightly["night"]))
         control = json.loads(
             (
                 self.open_run("control", tier="control", arms=[f"head,commit={COMMIT_B},binary=jvm"]) / "run.json"

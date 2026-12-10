@@ -1,12 +1,14 @@
 package io.sirix.query.json;
 
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.Bool;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Sequence;
 import io.sirix.access.ValidTimeConfig;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.io.StorageType;
 
@@ -14,6 +16,7 @@ import java.time.Instant;
 
 import io.brackit.query.jdm.json.Object;
 import io.sirix.query.function.DateTimeToInstant;
+import io.sirix.query.function.jn.JNFun;
 import io.sirix.settings.VersioningType;
 
 class OptionsFactory {
@@ -28,6 +31,7 @@ class OptionsFactory {
   private static final QNm STORAGE_TYPE = new QNm("storageType");
   private static final QNm USE_DEWEY_IDS = new QNm("useDeweyIDs");
   private static final QNm HASH_TYPE = new QNm("hashType");
+  private static final String DESCENDANT_COUNTS = "descendantCounts";
   private static final QNm VERSION_TYPE = new QNm("versionType");
   private static final QNm NUMBER_OF_NODES_BEFORE_AUTO_COMMIT = new QNm("numberOfNodesBeforeAutoCommit");
   private static final QNm VALID_FROM_PATH = new QNm("validFromPath");
@@ -63,6 +67,8 @@ class OptionsFactory {
     final HashType hashType = hashTypeSequence == null
         ? defaultOptions.hashType()
         : toHashType(hashTypeSequence);
+    final boolean descendantCounts = toDescendantCounts(providedOptions, defaultOptions.descendantCounts());
+    requireCountsWithHashes(hashType, descendantCounts);
     final VersioningType versioningType = versioningTypeSequence == null
         ? defaultOptions.versioningType()
         : VersioningType.fromString(versioningTypeSequence.toString());
@@ -74,7 +80,7 @@ class OptionsFactory {
     final boolean autoCreateValidTimeIndex = toBoolean(providedOptions.get(AUTO_CREATE_VALID_TIME_INDEX),
         "autoCreateValidTimeIndex", defaultOptions.autoCreateValidTimeIndex());
     return new Options(commitMessage, commitTimestamp, useTextCompression, buildPathSummary, buildPathStatistics,
-        storageType, useDeweyIDs, hashType, versioningType, numberOfNodesBeforeAutoCommit,
+        storageType, useDeweyIDs, hashType, descendantCounts, versioningType, numberOfNodesBeforeAutoCommit,
         defaultOptions.storeNodeHistory(), validTimeConfig, autoCreateValidTimeIndex);
   }
 
@@ -88,6 +94,34 @@ class OptionsFactory {
       return HashType.fromString(value);
     } catch (final IllegalArgumentException unsupported) {
       throw new QueryException(unsupported, new QNm("Option hashType: " + unsupported.getMessage()));
+    }
+  }
+
+  /**
+   * Interpret the {@code descendantCounts} option (CONF-110). The value must be the boolean: a
+   * string, a number, null or an empty sequence is refused by name and never read as a boolean,
+   * because the choice fixes the record layout of the resource for good.
+   */
+  private static boolean toDescendantCounts(final Object providedOptions, final boolean defaultValue) {
+    for (int i = 0, members = providedOptions.len(); i < members; i++) {
+      if (DESCENDANT_COUNTS.equals(providedOptions.name(i).getLocalName())) {
+        if (providedOptions.value(i) instanceof Bool chosen) {
+          return chosen.bool;
+        }
+        throw new QueryException(JNFun.ERR_INVALID_ARGUMENT, "Option %s must be the boolean true() or false()",
+            DESCENDANT_COUNTS);
+      }
+    }
+    return defaultValue;
+  }
+
+  /** CONF-110: node hashes require descendant counts; refused before anything is created. */
+  private static void requireCountsWithHashes(final HashType hashType, final boolean descendantCounts) {
+    try {
+      DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts);
+    } catch (final IllegalArgumentException refused) {
+      throw new QueryException(refused, JNFun.ERR_INVALID_ARGUMENT, "Options hashType and %s: %s", DESCENDANT_COUNTS,
+          refused.getMessage());
     }
   }
 

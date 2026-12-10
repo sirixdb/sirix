@@ -19,9 +19,11 @@ import java.util.function.Function;
  * The raw HOT fragment cache, split by allocation ownership.
  *
  * <p>
- * Allocator-frame images can release frames under allocator pressure; compact images own their
- * native storage independently and need a separate budget and sweeper. Lookups consult both halves.
- * Backend selection, byte charges and budget controls are documented in
+ * Allocator-frame images can release frames under allocator pressure; compact images own blocks of
+ * the compact-image pool and need a separate budget and sweeper. The compact half is the owner of
+ * the pool's images: a lease the pool refuses evicts one of them up to the shortfall, and a scratch
+ * image the pool refused is never retained (MEM-301). Lookups consult both halves. Backend
+ * selection, byte charges and budget controls are documented in
  * {@code docs/PROJECTION_READ_PERFORMANCE.md}, under Versioned HOT projection slot reads.
  * </p>
  */
@@ -39,6 +41,16 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
     compactEnabled = heapMaxWeightBytes != 0;
   }
 
+  /**
+   * Whether the compact half may retain anything: only a zero allowance disables it. A positive
+   * allowance below the compact-image pool's slab unit arrives here in full and retains: the pool
+   * clamps that share for its own slabs, not for the caches that share the ceiling and hold heap
+   * bytes.
+   */
+  public boolean compactEnabled() {
+    return compactEnabled;
+  }
+
   /** The allocator-frame half, bounded by the off-heap-derived fragment budget. */
   public ShardedPageCache<HOTLeafPage> nativeImages() {
     return nativeImages;
@@ -53,8 +65,9 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
   }
 
   private ShardedPageCache<HOTLeafPage> cacheFor(final HOTLeafPage page) {
-    // The compact half holds what allocator pressure cannot reclaim: a compact decoded image (native
-    // memory it owns outright, see HOTLeafPage#isCompactImage) and any heap-resident image.
+    // The compact half holds what allocator pressure cannot reclaim: a compact decoded image (a
+    // compact-image pool block it owns outright, see HOTLeafPage#isCompactImage) and any
+    // heap-resident image.
     return page.isCompactImage() || !page.slots().isNative()
         ? compactImages
         : nativeImages;
@@ -81,7 +94,7 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
     if (loaded == null) {
       return null;
     }
-    if (!compactEnabled && cacheFor(loaded) == compactImages) {
+    if (!retainable(loaded)) {
       if (!loaded.acquireGuard()) {
         loaded.retire();
         return null;
@@ -103,14 +116,31 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
         : nativeImages.get(key);
   }
 
+  /**
+   * Takes over ownership of {@code value}: a half retains it as that entry, or, when neither half may
+   * retain it, it is retired at once. A caller must therefore not read {@code value} after a put
+   * unless it holds a guard of its own, which defers the teardown to its last release.
+   */
   @Override
   public void put(final PageReference key, final HOTLeafPage value) {
-    final ShardedPageCache<HOTLeafPage> destination = cacheFor(value);
-    if (compactEnabled || destination != compactImages) {
-      destination.put(key, value);
+    if (retainable(value)) {
+      cacheFor(value).put(key, value);
+    } else {
+      value.retire();
     }
   }
 
+  /**
+   * Whether a half may retain {@code page}: not a compact image while the compact half is disabled,
+   * and never an image in a scratch lease, which the compact-image account refused (MEM-301).
+   */
+  private boolean retainable(final HOTLeafPage page) {
+    return !page.holdsScratchImage() && (compactEnabled || cacheFor(page) != compactImages);
+  }
+
+  /**
+   * Every entry through {@link #put(PageReference, HOTLeafPage)}, its ownership transfer included.
+   */
   @Override
   public void putAll(final Map<? extends PageReference, ? extends HOTLeafPage> map) {
     map.forEach(this::put);

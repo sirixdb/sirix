@@ -1,10 +1,13 @@
 # Nightly benchmark tier (spec/CONV-conventions.md, CONV-303 and CONV-304; docs/DEVELOPMENT.md).
 #
 # Every evening this builds `main`, runs the curated set of
-# bundles/sirix-query/bench/nightly/benchmarks.json in 20 fresh JMH processes, and records allocation
+# bundles/sirix-query/bench/nightly/benchmarks.json in 10 fresh JMH processes, and records allocation
 # per operation (judged, pooled over the runner pool's CPU classes) and CPU and wall-clock time
 # (informational on a hosted runner, per CPU class) in the results ledger, a single-arm `head` run of
-# tier `nightly`. The ledger lives on the `nightly-data` branch, so the history outlives any artifact.
+# tier `nightly`. The set's query legs run whole JSONBench (1M Bluesky events) and ClickBench (1M
+# synthetic rows) queries in the same processes against stores loaded first, each answer checked against
+# its committed reference (CONV-305 Query legs); the cleaned JSONBench corpus is kept in the Actions
+# cache. The ledger lives on the `nightly-data` branch, so the history outlives any artifact.
 # CONV-304's trend rule judges each series; Apache Otava's change points are reported beside it. The
 # dashboard goes to the `gh-pages` branch; a confirmed upward change opens one labelled issue.
 #
@@ -51,7 +54,8 @@ jobs:
     name: Record the night and publish
     if: github.repository == 'sirixdb/sirix'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    # The recorder's 220 minutes, the stores of the query legs (about 10 minutes, at most 30) and the rest.
+    timeout-minutes: 270
     permissions:
       contents: write
       issues: write
@@ -82,6 +86,22 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --no-deps -r "$NIGHTLY_DIR/requirements.txt"
+      - name: Restore the JSONBench corpus
+        # The cleaned 1M-event corpus the JSONBench references were computed from (480 MB). Keyed by its
+        # SHA-256, which nightly_queries.py pins: a changed corpus is fetched again and refused if it differs.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/sirix-query-data/bluesky-1m-clean.ndjson
+          key: nightly-jsonbench-1m-clean-7beb29f6
+      - name: Load the stores of the query legs
+        # A store that cannot be prepared costs only its query legs: the recorder records the rest of the
+        # night, names the legs it could not run, and the night ends short (exit 4).
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          python3 "$NIGHTLY_DIR/nightly_queries.py" prepare \
+            --jar "$(find bundles/sirix-benchmarks/build/libs -name '*-jmh.jar' | head -n 1)" \
+            --java "$JAVA_HOME/bin/java" --data "$HOME/sirix-query-data" --stores "$RUNNER_TEMP/stores"
       - name: Pull the ledger
         run: |
           python3 "$NIGHTLY_DIR/nightly_publish.py" pull-data \
@@ -102,8 +122,9 @@ jobs:
       - name: Record the night
         id: record
         # The recorder's exit status is kept for the last step, so a short night is still published
-        # and analysed before the job reports it as failed. Its budget (130 minutes, a twentieth of it
-        # per process, CONV-305) leaves the other steps, about two minutes, twenty of the job's 150.
+        # and analysed before the job reports it as failed. Its budget (220 minutes, a tenth of it
+        # per process, CONV-305) holds the query legs too; the stores are loaded before it.
+        # The workload set of 2026-12-09 needs about 700-900 s a process (stated in CONV-305's PR).
         run: |
           set +e
           night="$(python3 "$NIGHTLY_DIR/nightly_window.py" night --schedule "$SCHEDULE")" || exit 1
@@ -115,7 +136,9 @@ jobs:
             --night "$night" \
             --commit "$GITHUB_SHA" \
             --runner "kind=hosted,provider=github,label=ubuntu-24.04,image=${ImageOS:-unknown}/${ImageVersion:-unknown}" \
-            --budget-seconds 7800 \
+            --budget-seconds 13200 \
+            --query-store jsonbench="$RUNNER_TEMP/stores/jsonbench" \
+            --query-store clickbench="$RUNNER_TEMP/stores/clickbench" \
             --out "$RUNNER_TEMP/night"
           status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
@@ -180,6 +203,7 @@ jobs:
           name: nightly-${{ steps.record.outputs.night }}
           path: |
             ${{ runner.temp }}/night
+            ${{ runner.temp }}/stores/*.log
             ${{ runner.temp }}/data/ledger.jsonl
             ${{ runner.temp }}/analysis.json
           if-no-files-found: warn
@@ -189,5 +213,5 @@ jobs:
       - name: Report an incomplete night
         if: steps.record.outputs.status != '0' && steps.record.outputs.status != ''
         run: |
-          echo "::error::The recorder ended with status ${{ steps.record.outputs.status }} (2 refused to start, 4 a series is short of its 20 processes, 5 the night is already in the ledger)."
+          echo "::error::The recorder ended with status ${{ steps.record.outputs.status }} (2 refused to start, 4 a series is short of its 10 processes or a query answered wrongly, 5 the night is already in the ledger)."
           exit 1

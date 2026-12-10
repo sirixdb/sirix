@@ -52,7 +52,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.JsonDiff` | stable | [JsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/api/JsonDiff.java) | `a792593b27516d93217f3dba5565de52e057fafbab604c0ec362d3cbd660fda2` |
 | `io.sirix.api.Movement` | stable | [Movement.java](../bundles/sirix-core/src/main/java/io/sirix/api/Movement.java) | `390d33db6a09cb19c94c83563dcfc9eeef5eeafffe25e598cc847dd6375db92c` |
 | `io.sirix.api.NodeCursor` | stable | [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java) | `e1936bfb304cbf6aa933959a11abfda8b508e00a2ac0b115626bb563dc7a1805` |
-| `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | `ef03e9eb5265e128ebe92570077d150d632b9aa5b8762350de05469ecf2ba626` |
+| `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | `636768587a6356d15f0f6bcc0896e4543d5b8d8469853e860eb276980ec7f60e` |
 | `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `df74accc678b7d190c1c4ba7aa6ba1c0726b26cbbab83682a1a8e1c2bf2d99b4` |
 | `io.sirix.api.PostCommitHook` | expert | [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java) | `56a830e10ceeaaff9466af87be1d404632b16653dcbd00bf2ce55cdc7f072e30` |
 | `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | `f439321ae821118266704dfa807bc293b5f15e0c3bb29cb8e5c64d3e61210a8f` |
@@ -73,12 +73,12 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.visitor.VisitResult` | expert | [VisitResult.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/VisitResult.java) | `8f38a1174209b2bcfdf77555d5a1238bca42c1ed89ae42914dae1d4f12e70c8c` |
 | `io.sirix.api.visitor.VisitResultType` | expert | [VisitResultType.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/VisitResultType.java) | `080cd417d13d2f00dbbfe0ba17a51443703bd13d81956e90026a2f0139b95d8e` |
 | `io.sirix.api.visitor.XmlNodeVisitor` | expert | [XmlNodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/XmlNodeVisitor.java) | `bf2550de6bb5b838bde2cd0c93241f1f5593a568df501c9bc5a3b42181fc6f6f` |
-| `io.sirix.api.xml.XmlNodeReadOnlyTrx` | stable | [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java) | `cea62cc0a12636548bb44039bfd960caf11e23ddabc51115f3b966ab3017397d` |
+| `io.sirix.api.xml.XmlNodeReadOnlyTrx` | stable | [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java) | `f65aefda9abcb55c58f849cebbe19a8d84504995f17af9beb3a13644b34de1aa` |
 | `io.sirix.api.xml.XmlNodeTrx` | stable | [XmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java) | `a4db928a4209c9210d1e3c9dbac3d18a5d98a936bb6fd20faa228600f42388ac` |
 | `io.sirix.api.xml.XmlResourceSession` | stable | [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java) | `fa6715d6ca104bbfc1bd951386f07899f295ea20d728647fe8a613d60f5bbca3` |
 | `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `9d9e542a788d79d99fe64894c010e51beb45b324e20ca3cf589c94f6695cab21` |
 | `io.sirix.access.DatabaseConfiguration` | stable | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | `237b09ddb88b9d0c4e2bbc1fa11af6ae19f712dbdefbdccdb04d79bc524fab3e` |
-| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `ddd7e412138229d61261cda771fdd78938538aee11c2d488acf03dfd1278a75f` |
+| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `b9cd4a05232ec8000e0623725bea0c385f6ccc7678ca53d4cfd4746a51b4824f` |
 | `io.sirix.access.DatabaseType` | stable | [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java) | `18193378a90740232020c9d63a3fde32e9da3a457512ffbdeac6ecd3d4699290` |
 | `io.sirix.access.User` | stable | [User.java](../bundles/sirix-core/src/main/java/io/sirix/access/User.java) | `641eff1314d825d395e9a5e8416fa4b5e1d404297179d6575f99460a75968857` |
 | `io.sirix.access.trx.node.AfterCommitState` | stable | [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java) | `d47399134850df4088e1c3b80289ca858cb3211a6862ebb5e46c55a451c6e681` |
@@ -94,8 +94,8 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `4dc1e47daced4b045793a897b8afa1866357e42d3c6771e41567261533667607` |
 | `io.sirix.query.json.JsonDBStore` | stable | [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) | `8ff003ee1fc93a0823ccb4d39488eaf9a089c62e259a095962f13c2c2012de63` |
 | `io.sirix.query.node.XmlDBStore` | stable | [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java) | `a05ac9d6d162d62b408779fd54cd561fc42c7fa52dbb78bbeec62bd536ba2541` |
-| `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | `96e88f666bc3255bb7b108238e6b1a288b55fba28ce8986e7c1d5315bf51b0a1` |
-| `io.sirix.query.node.BasicXmlDBStore` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | `f95cc50ccaa1fc86f210187c771c563bbb76423d65fb9b5a61a33bc5678b3102` |
+| `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | `597db14717f1f2ee67fe4780c292333eeb5942e2d8ed1f6bba99833ce781bff0` |
+| `io.sirix.query.node.BasicXmlDBStore` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | `d0c07b02d3258bedb50f80e15f171c5fd61549e47031f0fe2e76ed45144d1cec` |
 | `io.sirix.query.json.JsonDBCollection` | stable | [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java) | `2a9e90c550a2db649caa7dd7d2ab5e8c6381f5e93565872397d12a992d86cfbc` |
 | `io.sirix.query.node.XmlDBCollection` | stable | [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java) | `60353dfdea1ca914aa94abd487c6df49f1a52258abf59cba0f8e6e4401d36f1c` |
 | `io.sirix.service.json.BasicJsonDiff` | stable | [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java) | `fd4b95eb523d61f4cf5ad8de1a0ea6eb45c395d07045a51f42ed2495dc9bfc98` |
@@ -1105,6 +1105,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public boolean storeDiffs();
 [internal] public Path getConfigFile();
 [stable] public boolean storeChildCount();
+[stable] public boolean hasDescendantCounts();
 [stable] public boolean aggregateKernel();
 [stable] public boolean storeNodeHistory();
 [stable] public ValidTimeConfig getValidTimeConfig();
@@ -1144,6 +1145,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public Builder storeDiffs(final boolean storeDiffs);
 [stable] public Builder versioningApproach(final VersioningType versioning);
 [stable] public Builder hashKind(final HashType hashKind);
+[stable] public Builder descendantCounts(final boolean descendantCounts);
 [internal] public Builder byteHandlerPipeline(final ByteHandlerPipeline byteHandler);
 [stable] public Builder maxNumberOfRevisionsToRestore(final int revisionsToRestore);
 [stable] public Builder useDeweyIDs(final boolean useDeweyIDs);

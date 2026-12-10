@@ -400,7 +400,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
                 appendSeparator();
               }
               appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
-              if (hash != 0L) {
+              if (storesDescendantCounts(rtx)) {
                 appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
                     String.valueOf(rtx.getDescendantCount()));
               }
@@ -593,6 +593,15 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     return (visitor == null && hasChildren) || (visitor != null && hasChildren && currentLevel() + 1 <= maxLevel());
   }
 
+  /**
+   * REST-215: a container's {@code descendantCount} is emitted exactly when its resource stores
+   * counts, whatever its hash kind. Asked of the transaction's own resource, because a query result
+   * can come from another resource than the serializer's.
+   */
+  private static boolean storesDescendantCounts(final JsonNodeReadOnlyTrx rtx) {
+    return rtx.getResourceSession().getResourceConfig().hasDescendantCounts();
+  }
+
   private void emitMetaData(JsonNodeReadOnlyTrx rtx) throws IOException {
     if (withMetaDataField) {
       // One cursor read each for the kind and hash the block consults up to four times.
@@ -615,7 +624,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
           appendSeparator();
         }
         appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
-        if (hash != 0L && isStructural) {
+        if (isStructural && storesDescendantCounts(rtx)) {
           appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
               String.valueOf(rtx.getDescendantCount()));
         }

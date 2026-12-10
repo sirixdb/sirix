@@ -73,10 +73,21 @@ info:
     ## Errors
     Failures are returned as `{"statusCode": <int>, "message": "<reason>"}`
     with `Content-Type: application/json`. Malformed parameters, invalid query
-    expressions (`err:` codes) and stale node-hash update/delete preconditions
-    map to 400; failed resource PUT existence preconditions map to 412;
+    expressions (`err:` codes), stale node-hash update/delete preconditions and
+    a result window on a query that changes data or commits map to 400; failed
+    resource PUT existence preconditions map to 412;
     missing/invalid tokens to 401; missing roles to 403; unknown
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+
+    ## Cross-origin requests
+    A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
+    lists every response header declared in this schema in
+    `Access-Control-Expose-Headers`, so a browser client can read the `ETag`
+    and the `Sirix-*` headers. The preflight of such a request lists every
+    request header declared here as a header parameter in
+    `Access-Control-Allow-Headers`, so that client can send the `If-Match` and
+    `If-None-Match` preconditions back, together with the transport headers a
+    request needs anyway (`Authorization`, `Content-Type`, `Accept`).
   license:
     name: BSD 3-Clause
     url: https://github.com/sirixdb/sirix/blob/main/LICENSE
@@ -153,8 +164,12 @@ paths:
       description: |
         Executes the query in the JSON request body. Read-only queries return
         their result sequence; **updating queries auto-commit** (optionally
-        with `commitMessage` / `commitTimestamp`). Responses follow the
-        selected output format, as described below.
+        with `commitMessage` / `commitTimestamp`). A query that changes data or
+        commits cannot be paged: `startResultSeqIndex` on one is refused with
+        400 before any effect, because every window re-evaluates the query.
+        This covers an updating query and a mutating function call such as
+        `jn:store` or `sdb:commit`. Responses follow the selected output
+        format, as described below.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
@@ -189,8 +204,10 @@ paths:
         '200':
           description: |
             Query result. With `plan=true` (JSON output only) the result is
-            wrapped as `{"results": …, "plan": …}`. See the referenced result
-            schemas for empty-result handling.
+            wrapped as `{"results": …, "plan": …}`, except on a windowed
+            request: with `startResultSeqIndex` the plan parameters are ignored
+            and the response is the plain result envelope. See the referenced
+            result schemas for empty-result handling.
           content:
             application/json:
               schema:
@@ -435,6 +452,7 @@ paths:
       operationId: createMultipleResources
       parameters:
         - $ref: '#/components/parameters/hashType'
+        - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
       requestBody:
         required: true
@@ -636,6 +654,7 @@ paths:
       operationId: createResource
       parameters:
         - $ref: '#/components/parameters/hashType'
+        - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
@@ -743,6 +762,8 @@ paths:
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeId'
+        - $ref: '#/components/parameters/startResultSeqIndex'
+        - $ref: '#/components/parameters/endResultSeqIndex'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -1119,8 +1140,19 @@ components:
         `nodeKey` → metadata = `{nodeKey}`; `nodeKeyAndChildCount` → metadata =
         `{nodeKey, childCount}` (childCount on structural nodes); any other
         value (canonically `true`) → full metadata `{nodeKey, hash?, type,
-        descendantCount?, childCount}` (`hash`/`descendantCount` only when the
-        resource stores hashes).
+        descendantCount?, childCount}`. `hash` on a container node — an object,
+        an array, a fused named object or array, or the document root — is the
+        stored subtree hash, and is present only when the resource stores
+        hashes (`hashType` ≠ `NONE`); on a leaf value node it is computed from
+        the node's own content as the node is read, so it is present at any
+        hash kind, also on a resource created with `hashType=NONE`.
+        `descendantCount` is present on the container nodes
+        (objects, arrays, the fused named objects and arrays
+        `OBJECT_NAMED_OBJECT` and `OBJECT_NAMED_ARRAY`, and the document root)
+        of a resource created with descendant counts
+        (`descendantCounts=true`, the default), whatever its hash kind; it is
+        never present on a leaf node, nor on any node of a resource created
+        without counts.
       schema:
         type: string
         enum: ['true', nodeKey, nodeKeyAndChildCount]
@@ -1133,12 +1165,12 @@ components:
     startResultSeqIndex:
       name: startResultSeqIndex
       in: query
-      description: 'Queries: 0-based index of the first result-sequence item to return.'
+      description: 'Queries: 0-based index of the first result-sequence item to return; it is what selects a window. Each window re-evaluates the query, so a query that changes data or commits is refused with 400 before any effect.'
       schema: { type: integer, format: int64, minimum: 0 }
     endResultSeqIndex:
       name: endResultSeqIndex
       in: query
-      description: 'Queries: 0-based inclusive index of the last result-sequence item to return (requires `startResultSeqIndex`).'
+      description: 'Queries: 0-based inclusive index of the last result-sequence item to return. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.'
       schema: { type: integer, format: int64, minimum: 0 }
     commitMessage:
       name: commitMessage
@@ -1166,6 +1198,21 @@ components:
         type: string
         enum: [NONE, ROLLING]
         default: NONE
+    descendantCounts:
+      name: descendantCounts
+      in: query
+      description: |
+        Whether the new resource(s) store a descendant count in every container
+        node (object, array, element, document root). The count is exact, is
+        maintained on insert and delete, and is what `sdb:descendant-count` and
+        the `descendantCount` metadata field answer from. The value is fixed at
+        creation; a replacement through `PUT` takes the supplied or default
+        value and does not inherit the replaced resource's. `false` cannot be
+        combined with `hashType=ROLLING` (400), because node hashes require
+        descendant counts. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: true
     useDeweyIDs:
       name: useDeweyIDs
       in: query
@@ -1256,11 +1303,11 @@ components:
         startResultSeqIndex:
           type: integer
           format: int64
-          description: 0-based index of the first result item to serialize.
+          description: 0-based index of the first result item to serialize; it is what selects a window. Refused with 400 on a query that changes data or commits.
         endResultSeqIndex:
           type: integer
           format: int64
-          description: 0-based inclusive index of the last result item.
+          description: 0-based inclusive index of the last result item. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.
         commitMessage:
           type: string
           description: Commit message, when the query is updating.
@@ -1270,7 +1317,7 @@ components:
         plan:
           type: boolean
           default: false
-          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only).'
+          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only). Ignored together with `startResultSeqIndex`.'
         planStage:
           type: string
           enum: [parsed, optimized, both, candidates]
@@ -1284,8 +1331,9 @@ components:
         JSON document nodes are serialized from storage (annotated with
         `revisionNumber`/`revisionTimestamp` when they stem from a versioned
         resource). Atomics are serialized as JSON scalars. Empty result
-        sequences, including excluded pagination windows and updating queries
-        with no result, produce `{"rest":[]}`.
+        sequences, including a window that excludes every item of a query that
+        changes nothing, and an updating query with no result, produce
+        `{"rest":[]}`.
 
         XML nodes (including index-definition nodes returned by index-creation
         queries), function items and other unsupported result items cause a
@@ -1304,7 +1352,7 @@ components:
 
     QueryResultWithPlan:
       type: object
-      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only).'
+      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only); not used for a windowed request, which answers with the plain result envelope.'
       required: [results, plan]
       properties:
         results:
@@ -1330,7 +1378,14 @@ components:
           description: The node's unique, stable key.
         hash:
           type: string
-          description: Stable node hash (only when the resource stores hashes). Serialized as a string — it does not fit in a double.
+          description: |
+            The node's stable hash, serialized as a string — it does not fit
+            in a double. On a container node (an object, an array, a fused
+            named object or array, or the document root) this is the stored
+            subtree hash, and is present only when the resource stores hashes
+            (`hashType` ≠ `NONE`). On a leaf value node it is computed from the
+            node's own content as the node is read, so it is present at any
+            hash kind, also on a resource created with `hashType=NONE`.
         type:
           type: string
           description: |
@@ -1340,11 +1395,19 @@ components:
             OBJECT_BOOLEAN_VALUE, OBJECT_NULL_VALUE); fused object members
             (key + value stored as ONE node): OBJECT_NAMED_OBJECT,
             OBJECT_NAMED_ARRAY, OBJECT_NAMED_STRING, OBJECT_NAMED_NUMBER,
-            OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NULL.
+            OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NULL. JSON_DOCUMENT is the
+            document root, which appears as the parent wrapper of a
+            record-paginated read.
         descendantCount:
           type: integer
           format: int64
-          description: Number of descendant nodes (only with full metadata on hash-storing resources).
+          description: |
+            Number of descendant nodes of a container node (object, array,
+            fused named object or array — `OBJECT_NAMED_OBJECT`,
+            `OBJECT_NAMED_ARRAY` — or the document root), 0 for an empty
+            container. Present with full metadata on the container nodes of a
+            resource created with descendant counts; absent on leaf nodes and on
+            every node of a resource created without them.
         childCount:
           type: integer
           format: int64

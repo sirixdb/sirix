@@ -47,6 +47,29 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         /**
+         * The `descendantCounts` creation parameter (REST-214, CONF-110): true when omitted, otherwise
+         * exactly `true` or `false`. Every other value is a client error naming the parameter, and so
+         * is `false` together with `hashType=ROLLING`, because node hashes require descendant counts;
+         * neither is replaced by the default. The hash kind is validated first (REST-216).
+         */
+        internal fun requestedDescendantCounts(ctx: RoutingContext): Boolean {
+            val hashKind = requestedHashKind(ctx)
+            val descendantCounts = when (val value = ctx.queryParam("descendantCounts").getOrNull(0)) {
+                null, "true" -> true
+                "false" -> false
+                else -> throw IllegalArgumentException(
+                    "Unsupported descendantCounts '$value': the supported values are true and false"
+                )
+            }
+            if (hashKind == HashType.ROLLING && !descendantCounts) {
+                throw IllegalArgumentException(
+                    "descendantCounts=false cannot be combined with hashType=ROLLING: node hashes require descendant counts"
+                )
+            }
+            return descendantCounts
+        }
+
+        /**
          * Create [resPathName], or replace it when it already exists. Creating needs only the CREATE
          * role the route checked. Replacing discards the resource's history, so it also needs MODIFY
          * and DELETE on [databaseName], both checked before anything is removed (REST-210, #1477).
@@ -121,9 +144,10 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         if (resource != null) {
-            // REST-216: an unsupported hash kind is refused before the database, the resource or
-            // the request body is touched; insertResource reads the validated value again.
-            requestedHashKind(ctx)
+            // REST-216, REST-214: an unsupported hash kind or descendantCounts value is refused
+            // before the database, the resource or the request body is touched; insertResource
+            // reads the validated values again.
+            requestedDescendantCounts(ctx)
         }
 
         if (resource == null) {
@@ -152,12 +176,13 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      *
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
      * before accessing the database filesystem (REST-202). The operation declares `hashType`
-     * (REST-216) and `useDeweyIDs`; both are read before the database is created. A request refused
-     * for an unsupported value creates nothing, and both apply to every resource of the request. Files are
-     * imported in order under the create-or-replace policy of [createAndWriteResource], which
-     * removes a file's own half-built resource when its import fails. The route is therefore
-     * ordered rather than atomic across files: a file that replaced an existing resource has
-     * already discarded that resource's history, which no compensation can restore.
+     * (REST-216), `descendantCounts` (REST-214) and `useDeweyIDs`; all three are read before the
+     * database is created. A request refused for an unsupported value creates nothing, and all
+     * three apply to every resource of the request. Files are imported in order under the
+     * create-or-replace policy of [createAndWriteResource], which removes a file's own half-built
+     * resource when its import fails. The route is therefore ordered rather than atomic across
+     * files: a file that replaced an existing resource has already discarded that resource's
+     * history, which no compensation can restore.
      */
     suspend fun handleUploads(ctx: RoutingContext): Route {
         // The route binds `:database`, so the parameter is always present.
@@ -176,6 +201,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         val hashKind = requestedHashKind(ctx)
+        val descendantCounts = requestedDescendantCounts(ctx)
         val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
 
         val dbFile = location.resolve(databaseName)
@@ -190,6 +216,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                     val resConfigOf: (String) -> ResourceConfiguration = { name ->
                         ResourceConfiguration.Builder(name)
                             .hashKind(hashKind)
+                            .descendantCounts(descendantCounts)
                             .useDeweyIDs(useDeweyIDs)
                             .build()
                     }

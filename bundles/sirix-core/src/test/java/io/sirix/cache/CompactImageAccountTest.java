@@ -36,9 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * allocator keeps a returned buffer resident and charged for its next borrower.
  *
  * <p>
- * Planned (step 3): the pool does not exist yet, so every member is bound through
- * {@link MemCompactSeam}; the allocator is the real {@link FrameSlotAllocator}. No timing is
- * asserted.
+ * The allocator is the real {@link FrameSlotAllocator}, and no timing is asserted.
  */
 @MemPlanned(step = 3, value = {"MEM-301", "MEM-302"})
 @ResourceLock("FrameSlotAllocator.pressureListener")

@@ -24,14 +24,18 @@ import java.nio.file.Path
  * `jn:store(...)` calls directly on the collection object — bypassing the store-level checks. Every
  * read is delegated straight to [wrapped]; the mutating methods re-check the caller's role first,
  * so a VIEW-only token cannot mutate through a looked-up collection.
+ *
+ * [resultWindow] is the request's result-window marker, which the authorizer bound here answers
+ * with: a request served as a window re-evaluates its query per page and must not mutate (REST-219).
  */
 class AuthCheckingJsonDBCollection(
     private val wrapped: JsonDBCollection,
     private val user: User,
-    private val authz: AuthorizationProvider
+    private val authz: AuthorizationProvider,
+    resultWindow: Boolean
 ) : JsonDBCollection by wrapped {
 
-    private val mutationAuthorizer = SessionMutationAuthorizer(user, authz)
+    private val mutationAuthorizer = SessionMutationAuthorizer(user, authz, resultWindow)
 
     private val collectionName: String = wrapped.getName()
 

@@ -37,7 +37,7 @@ def commit_of(index: int) -> str:
 
 
 class LedgerBuilder:
-    """Builds the rows of nightly runs: one run per night, twenty processes per benchmark."""
+    """Builds the rows of nightly runs: one run per night, the tier's processes per benchmark."""
 
     def __init__(self, environment: dict[str, Any]) -> None:
         self.environment = environment
@@ -50,7 +50,7 @@ class LedgerBuilder:
         levels: dict[str, float],
         *,
         conditions: str = "box-1",
-        processes: int = 20,
+        processes: int = bench_trend.MIN_PROCESSES,
         runtime: str = "GraalVM 25.0.3",
         binary: str = "native",
         accepted: bool = True,
@@ -69,7 +69,7 @@ class LedgerBuilder:
             "started_at": f"{night_name(index)}T01:00:00Z",
             "tier": tier,
             "kit": "jsonbench",
-            "plan": {"min_processes": 20 if tier == "nightly" else 1, "benchmarks": None},
+            "plan": {"min_processes": bench_trend.MIN_PROCESSES if tier == "nightly" else 1, "benchmarks": None},
             "arms": {"head": {"commit": commit, "dirty": False, "binary": binary, "runtime": runtime}},
             "conditions": conditions,
             "fingerprint": bench_ledger.fingerprint(self.environment),
@@ -320,14 +320,23 @@ class SeriesTest(TrendTestCase):
         series = bench_trend.nightly_series(self.builder.rows)
         self.assertEqual([1, 1, 1, 16], sorted(len(nights) for nights in series.values()))
 
-    def test_a_night_with_fewer_than_twenty_accepted_processes_is_not_a_recorded_night(self) -> None:
+    def test_a_night_needs_ten_accepted_processes(self) -> None:
+        self.assertEqual(10, bench_trend.MIN_PROCESSES)
+
+    def test_a_night_recorded_with_twenty_processes_before_the_change_stays_recorded(self) -> None:
+        self.builder.night(0, {"q1": 1.0}, processes=20)
+        self.builder.night(1, {"q1": 1.0})
+        nights = next(iter(bench_trend.nightly_series(self.builder.rows).values()))
+        self.assertEqual([(night_name(0), 20), (night_name(1), 10)], [(n.night, n.processes) for n in nights])
+
+    def test_a_night_with_fewer_than_ten_accepted_processes_is_not_a_recorded_night(self) -> None:
         self.builder.nights(quiet(15))
-        self.builder.night(15, {"q1": 1.30}, processes=19)
+        self.builder.night(15, {"q1": 1.30}, processes=9)
         self.builder.night(16, {"q1": 1.30}, accepted=False)
         self.builder.night(17, {"q1": 1.0})
         nights = next(iter(bench_trend.nightly_series(self.builder.rows).values()))
         self.assertEqual([night_name(index) for index in list(range(15)) + [17]], [night.night for night in nights])
-        self.assertEqual({20}, {night.processes for night in nights})
+        self.assertEqual({10}, {night.processes for night in nights})
         self.assertEqual("steady", self.state(17).state)
         with self.assertRaisesRegex(TrendError, f"no series has a recorded night {night_name(15)}"):
             bench_trend.report(self.builder.rows, night_name(15))
@@ -335,8 +344,8 @@ class SeriesTest(TrendTestCase):
     def test_the_level_is_the_median_of_the_nights_processes(self) -> None:
         run = self.builder.night(0, {"q1": 2.0})
         for row in self.builder.rows:
-            if row["kind"] == "measurement" and row["process"] in (19, 20):
-                row["value"] = 500.0  # two wild processes do not move a median of twenty
+            if row["kind"] == "measurement" and row["process"] in (9, 10):
+                row["value"] = 500.0  # two wild processes do not move a median of ten
         night = next(iter(bench_trend.nightly_series(self.builder.rows).values()))[0]
         self.assertAlmostEqual(2.0, night.level, delta=0.002)
         self.assertEqual((run, commit_of(0)), (night.run, night.commit))
@@ -385,7 +394,7 @@ class ReportTest(TrendTestCase):
         self.assertIn("'night'", err.getvalue())
 
     def test_an_incomplete_latest_run_cannot_select_an_earlier_night(self) -> None:
-        for processes, accepted in ((19, True), (20, False), (0, True)):
+        for processes, accepted in ((9, True), (10, False), (0, True)):
             with self.subTest(processes=processes, accepted=accepted):
                 builder = LedgerBuilder(self.builder.environment)
                 builder.nights(quiet(16))
@@ -406,7 +415,7 @@ class ReportTest(TrendTestCase):
 
     def test_an_incomplete_series_is_missing_when_another_series_is_recorded(self) -> None:
         self.builder.night(0, {"q1": 1.0, "q2": 1.0})
-        self.builder.night(1, {"q1": 1.0, "q2": 1.0}, processes=19)
+        self.builder.night(1, {"q1": 1.0, "q2": 1.0}, processes=9)
         self.builder.night(1, {"q3": 1.0})
         trend = bench_trend.report(iter(self.builder.rows))
         self.assertEqual(night_name(1), trend.night)
@@ -417,7 +426,7 @@ class ReportTest(TrendTestCase):
             self.assertIn(f"not measured         jsonbench {benchmark} ", text)
 
     def test_a_latest_run_without_any_recorded_history_names_its_night(self) -> None:
-        self.builder.night(0, {"q1": 1.0}, processes=19)
+        self.builder.night(0, {"q1": 1.0}, processes=9)
         with self.assertRaisesRegex(TrendError, f"no series has a recorded night {night_name(0)}"):
             bench_trend.report(iter(self.builder.rows))
 

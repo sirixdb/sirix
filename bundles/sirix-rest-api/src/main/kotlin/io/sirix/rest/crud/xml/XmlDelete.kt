@@ -17,7 +17,9 @@ import java.nio.file.Path
 class XmlDelete(location: Path, private val authz: AuthorizationProvider) : AbstractDeleteHandler(location) {
 
     override fun createStore(ctx: RoutingContext): StructuredItemStore {
-        return XmlSessionDBStore(ctx, BasicXmlDBStore.newBuilder().build(), ctx.get("user") as User, authz)
+        return XmlSessionDBStore(
+            ctx, BasicXmlDBStore.newBuilder().build(), ctx.get("user") as User, authz, resultWindow = false
+        )
     }
 
     override fun database(dbFile: Path, sirixDBUser: io.sirix.access.User): Database<*> {

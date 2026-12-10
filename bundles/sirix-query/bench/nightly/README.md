@@ -9,10 +9,13 @@ and how to run them.
 
 | File | What it does |
 |---|---|
-| `benchmarks.json` | The curated set: JMH benchmark methods, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
-| `nightly_run.py` | Records one night: 20 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
+| `benchmarks.json` | The curated set: JMH benchmark methods, their dashboard group, their parameters and their allocation batch; what an entry must satisfy is [CONV-305](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark) |
+| `nightly_run.py` | Records one night: 10 fresh processes of the set, CPU time, wall-clock and allocation, into the ledger |
+| `nightly_queries.py` | The query legs: loads their stores before the night (`prepare`), builds the kit runner's command, turns its per-try probe into ledger rows and checks every answer against `references/` |
+| `references/` | The reference answers of the query legs and how they were computed ([its README](references/README.md)) |
 | `nightly_analysis.py` | CONV-304 states and Apache Otava change points for every series, merged into `analysis.json` |
-| `nightly_dashboard.py` | The static dashboard: inline SVG, no script, no request to another site; a series is headed by its short label, the full JMH name beside it ([CONV-304 Labels](../../../../spec/CONV-conventions.md#conv-304--nightly-trend-tier)) |
+| `nightly_dashboard.py` | The static dashboard, one card per workload of `dashboard.json`: inline SVG, no script, no request to another site, in the look of sirix.io (its header, footer, stylesheet and dark palette); a series is named by its short label, the full JMH name beside it ([CONV-304 Labels and Dashboard](../../../../spec/CONV-conventions.md#conv-304--nightly-trend-tier)) |
+| `dashboard.json` | The workload manifest: the groups of the page (point reads, range reads, the HOT indexes, queries, writes, time travel, diff, and the collapsed storage components) and, per workload, its title, the unit of one operation, its judged metrics and the JMH method whose series it claims |
 | `nightly_issues.py` | One issue per change point, deduplicated, labelled, linked |
 | `nightly_publish.py` | Pulls and pushes the `nightly-data` branch, replaces the `gh-pages` branch, merges the nights earlier runs deferred (`gather-pending`), asks sirix.io to deploy (`dispatch-site`) |
 | `download-pending.sh` | Downloads the artifacts of the latest nightly runs for `gather-pending` |
@@ -24,7 +27,7 @@ and how to run them.
 ## What is measured
 
 `:sirix-benchmarks` is built into its JMH jar, and each entry of `benchmarks.json` runs in its own JVM,
-`-f 1`, once per process, 20 processes per night (CONV-304):
+`-f 1`, once per process, 10 processes per night (CONV-304):
 
 | Metric | From | On a hosted runner |
 |---|---|---|
@@ -39,14 +42,85 @@ much as wall-clock time. So allocation is judged as one series over the pool, an
 per class, informational; the wall-clock series is kept in `analysis.json` for the dedicated machine of
 stage 2. An engine work counter recorded as `work_<counter>_per_op` would be judged like allocation.
 
-One process of the whole set must fit a twentieth of the recorder's budget (the workflow passes
-7800 seconds, so 390 seconds); the recorder stops a night whose first process does not. A change that
+Every entry names the workload group the dashboard shows it under: `point-reads`, `range-reads`,
+`index`, `writes`, `time-travel`, `diff`, or `storage-components` for the micro-benchmarks of
+single storage components (codecs, varints, page serialisation, reference merges), whose place on the
+dashboard is undecided. The group is not part of a series' identity. The read methods added for the
+groups run once each on small fixtures, without timing, with
+`./gradlew :sirix-benchmarks:verifyNightlyReadBenchmarks`.
+
+## Query legs
+
+The set's `queries` are whole benchmark queries, in the dashboard group `queries`: JSONBench Q1-Q5 on
+the 1M-event Bluesky corpus and ten ClickBench queries (Q0, Q2, Q4, Q7, Q12, Q15, Q20, Q23, Q29, Q36)
+on 1,000,000 synthetic rows ([CONV-305 Query legs](../../../../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)).
+Before the night the workflow loads one store per kit:
+
+```bash
+python3 bundles/sirix-query/bench/nightly/nightly_queries.py prepare \
+    --jar bundles/sirix-benchmarks/build/libs/*-jmh.jar --java "$JAVA_HOME/bin/java" \
+    --data ~/sirix-query-data --stores /tmp/stores
+```
+
+The cleaned JSONBench corpus (480 MB) is kept in the Actions cache under its SHA-256, which
+`nightly_queries.py` pins; a corpus with another checksum is refused, because the references were
+computed from that file. ClickBench's rows come from the loader's seeded generator. On four cores of a
+workstation the two loads took 61 s and 284 s.
+
+In every process, after the JMH entries, each leg runs the kit's runner (`JsonBenchRunMain`,
+`ClickBenchRunMain`) twice in a fresh JVM, every query five times, with `--probe`, which writes per try
+the wall-clock time, the process CPU time (`CLOCK_PROCESS_CPUTIME_ID`, in nanoseconds) and the bytes
+all threads allocated:
+
+| Leg | JVM | Records per query |
+|---|---|---|
+| timed | the runtime's defaults | `cpu_ns_per_op` and `ns_per_op`, the fastest of tries 2-5, informational |
+| alloc | as CONV-302's allocation leg: escape analysis off, C2, Epsilon (the process must fit its 4 GB heap) | `alloc_bytes_per_op`, the fifth try's bytes, judged |
+
+Each leg also writes every answer, and `compare-results.py` of the kit compares it with `references/`.
+A wrong or missing answer records that query's rows of the leg as rejected, so its series is short and
+the recorder exits 4; a missing store or a failed runner records nothing for the leg and is named.
+The last try's allocation repeated within 0.7 % between fresh processes for most queries; ClickBench
+Q12, Q15 and Q23, whose partial aggregates follow the scheduling of the four query threads, differed by
+up to 6 %, 1 % and 1.7 %.
+
+To run the legs by hand, pass the stores to the recorder:
+`nightly_run.py ... --query-store jsonbench=/tmp/stores/jsonbench --query-store clickbench=/tmp/stores/clickbench`.
+
+## Budget
+
+One process of the whole set must fit a tenth of the recorder's budget (the workflow passes
+13200 seconds, so 1320 seconds); the recorder stops a night whose first process does not. A change that
 adds entries states its estimate (CONV-305). In the allocation leg nothing is collected, so a process's
 whole allocation, setup included, must fit `allocation_heap`.
 
 The recorder works one process at a time across the whole set, so a time budget that ends a night early
-leaves every series with the same number of processes. A night with fewer than 20 processes is not a
+leaves every series with the same number of processes. A night with fewer than 10 processes is not a
 recorded night of that series (CONV-304) and the job fails.
+
+## The page
+
+`dashboard.json` decides what the page shows and in which order. A workload claims the series of one
+JMH method, and of only those parameter sets that carry every parameter it pins; the first workload
+in the file that claims a series gets it. A workload whose benchmark has no recorded night yet is a
+card marked *new – first nights pending*, so a benchmark added to `benchmarks.json` appears with its
+first night. Add its workload to `dashboard.json` in the same change: `test_nightly_dashboard.py`
+fails when an entry of `benchmarks.json` is claimed by no workload or by two, and a series nobody
+claims is shown at the end of the page under *Other benchmarks*.
+
+Each card shows the judged series first (on a hosted runner the allocation per operation, pooled over
+the CPU classes), then one informational chart of CPU time with a colour per CPU class and no line
+between classes. Every chart's value range spans at least 10 % of its midpoint, so a change of a few
+percent is never drawn as a cliff. The *Storage components* group is folded away and draws allocation
+only.
+
+The page is served at `https://sirix.io/dashboard/` and wears that site's header, navigation, footer
+and dark palette: it links the site's stylesheet `/css/main.css` and logo by root-relative paths, and
+repeats the site's colour tokens inline so that it keeps its palette when opened on its own. To
+preview it as served, copy the site's `css/`, `images/` and `favicon.ico` from `sirixdb.github.io`
+next to a `dashboard/` directory written by `nightly_dashboard.py --out`, and serve that directory
+(`python3 -m http.server`). The site's web fonts (Inter, from Google Fonts) are not loaded, because
+the page requests nothing from another site; it falls back to the same font stack as the site.
 
 ## Where the history lives
 
