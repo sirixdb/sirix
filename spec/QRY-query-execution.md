@@ -519,7 +519,7 @@ on whether its resource has counts.
 ### QRY-801 — One resolver answers every implicit revision
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java); the read sites listed below
+- **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java); [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java) and [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java), the one owner of every document a store's collection answers, REST-403's pinned documents included; the read sites listed below
 - **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. What remains open: the XQuery temporal axes on XML nodes - `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::` - are stepped by brackit's accessor through the node itself, with no query context, so no resolver bounds them: they read the most recent revision, the head, and not the pinned revision. Under a snapshot pin `future::`, `next::`, `last::` and `all-time::` therefore answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
@@ -552,6 +552,19 @@ store's resolver, and through nothing else:
   `jn:future` and `jn:all-times` MUST end their run at the resolved revision. The item's own
   revision is where the navigation starts, whether the query named it or not; the resolved revision
   bounds where it may arrive.
+
+The resolved revision MUST bound a read without first reading the most recent revision to decide
+whether it binds: a commit between that read and the read path's own read of the head would escape
+the bound. Resolving the most recent revision reads exactly what the unbounded path read.
+
+A resolved revision 0 means the resource held no document then: 0 is the internal empty revision a
+resource is created with, and the floor at an instant before the resource's first commit. The
+resource MUST contribute no document to its collection's document sequence and MUST NOT be the
+single document of a single-resource collection, in the JSON and in the XML collection alike, a
+`jn:doc` / `xn:doc` of it MUST answer the empty sequence, and a function that reads the resource's
+document - `jn:diff`, `xml:diff`, `jn:valid-at`, `jn:open-bitemporal` - MUST fail with a query
+error naming the resource, as for a resource that is not there, and never dereference the absent
+document. A selection that names revision 0 MUST still be served: it is explicit.
 
 `jn:first`, `jn:previous` and `jn:past` need no resolver: they never reach a revision later than the
 item's own.
@@ -604,7 +617,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-601 | `RegionPredicatedAggregateDifferentialTest` switch-off run; `RegionPredicatedAggregateStartupTest` fresh-JVM switches; default flip carries QRY-501 and QRY-504 evidence | proposed |
 | QRY-701 | See [QRY-701 verification](#qry-701--sdbdescendant-count-answers-or-refuses). | partial |
 | QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | partial |
-| QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table | partial |
+| QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table, `PinnedJsonCollectionTest` and `PinnedXmlCollectionTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

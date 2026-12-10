@@ -1594,23 +1594,3 @@ difference is one extra read-only transaction close and open at that one boundar
 which reads the revision root and costs the same at any data size: one extra constant-time
 step."""
 
-# REST-403: the effective boolean value of a snapshot-pinned JSON collection.
-[[mutant]]
-class = "io.sirix.rest.crud.json.SnapshotPinnedJsonDBCollection"
-method = "booleanValue"
-descriptor = "()Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
-indexes = [6]
-description = "replaced boolean return with false for io/sirix/rest/crud/json/SnapshotPinnedJsonDBCollection::booleanValue"
-kind = "equivalent"
-checked_at = "b43b6f076549ee79bdd928f526f302385fa5aaf2"
-justification = """booleanValue returns the effective boolean value of the pinned documents'
-ItemSequence. A JSON resource's document always begins with an array or object: the engine
-refuses any other top-level value (JsonNodeTrxImpl.insertSubtree throws "JSON to insert must
-begin with an array or object"). So the sequence holds no node and no atomic value, and its
-effective boolean value is false when it is empty and err:FOTY0012 otherwise
-(AbstractJsonDBArray.booleanValue, and likewise for objects and longer sequences). It never
-returns true, which is the only value this mutant replaces by false. The error propagates
-before the return in both programs, and the false result is identical. No result, error,
-persisted state or cost differs for any input the contract admits.
-SnapshotPinnedJsonDBCollectionTest checks both outcomes, the empty and the array case."""

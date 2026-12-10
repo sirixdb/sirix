@@ -1,6 +1,8 @@
 package io.sirix.query;
 
+import io.brackit.query.ErrorCode;
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintWriter;
@@ -29,6 +32,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
@@ -309,6 +313,72 @@ public final class ImplicitRevisionResolverTest {
     }
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
       assertEquals(head, runXml(store, query), "at the most recent revision");
+    }
+  }
+
+  /**
+   * A resolved revision of 0, the empty revision a resource is created with and what a floor at an
+   * instant before its first commit answers, means the resource held no document then: the
+   * collection answers none, in XML as in JSON and as the point-in-time path already did.
+   */
+  @Test
+  public void aResolvedEmptyRevisionAnswersNoDocument() throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> 0)
+                                                        .build()) {
+      assertEquals("0", run(store, "count(jn:doc('db','ages'))"));
+      assertEquals("0", run(store, "count(jn:collection('db'))"));
+    }
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+      runXml(store, "xn:store('xdb','res',<items><i>1</i></items>)");
+    }
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
+                                                      .location(directory)
+                                                      .implicitRevisions((database, resource, session) -> 0)
+                                                      .build()) {
+      assertEquals("0", runXml(store, "count(xn:doc('xdb','res'))"));
+      assertEquals("0", runXml(store, "count(collection('xdb'))"));
+      // fn:doc asks the collection for its single document and refuses when there is none.
+      final QueryException missing = assertThrows(QueryException.class, () -> runXml(store, "doc('xdb')"));
+      assertEquals(ErrorCode.ERR_DOCUMENT_NOT_FOUND, missing.getCode());
+    }
+  }
+
+  /**
+   * A function that reads "the document" of a resource must refuse a resolved empty revision as a
+   * missing resource, as {@code jn:valid-at} does, instead of dereferencing nothing: under a pin
+   * the document of a resource first committed after the pinned instant is absent.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"jn:diff('db','ages', 1, 2)",
+      "jn:valid-at('db','ages', xs:dateTime('2025-01-01T00:00:00Z'))"})
+  public void aDocumentReadRefusesAResolvedEmptyRevision(final String query) throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> 0)
+                                                        .build()) {
+      final QueryException failure = assertThrows(QueryException.class, () -> run(store, query));
+      assertTrue(failure.getMessage().contains("Resource not found"), failure.getMessage());
+    }
+  }
+
+  /** The XML diff reads the document the same way and refuses it the same way. */
+  @Test
+  public void theXmlDocumentReadRefusesAResolvedEmptyRevision() throws Exception {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+      runXml(store, "xn:store('xdb','res',<items><i>1</i></items>)");
+      runXml(store, "insert node <i>2</i> into xn:doc('xdb','res', 1)/items");
+    }
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
+                                                      .location(directory)
+                                                      .implicitRevisions((database, resource, session) -> 0)
+                                                      .build()) {
+      final QueryException failure =
+          assertThrows(QueryException.class, () -> runXml(store, "xn:diff('xdb','res', 1, 2)"));
+      assertTrue(failure.getMessage().contains("Resource not found"), failure.getMessage());
     }
   }
 

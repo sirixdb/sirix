@@ -774,11 +774,11 @@ tests = ["io.sirix.access.HashKindApiConformanceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
+tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.xml.PinnedXmlCollectionTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonSessionDBStore"
-tests = ["io.sirix.rest.crud.json.JsonSessionDBStoreAuthTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
+tests = ["io.sirix.rest.crud.json.JsonSessionDBStoreAuthTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.json.PinnedJsonCollectionTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCursor"
@@ -838,14 +838,6 @@ tests = ["io.sirix.page.ReservedEncryptionIdsConformanceTest"]
 [[association]]
 class = "io.sirix.rest.crud.QuerySnapshot"
 tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QuerySnapshotTest"]
-
-[[association]]
-class = "io.sirix.rest.crud.json.SnapshotPinnedJsonDBCollection"
-tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.json.SnapshotPinnedJsonDBCollectionTest"]
-
-[[association]]
-class = "io.sirix.rest.crud.xml.SnapshotPinnedXmlDBCollection"
-tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.xml.SnapshotPinnedXmlDBCollectionTest"]
 
 # QRY-801: every implicit-revision read site and function answers the store's resolver.
 [[association]]
@@ -923,4 +915,13 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.AllTimes"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+
+# QRY-801: a document read refuses a resolved empty revision instead of dereferencing nothing.
+[[association]]
+class = "io.sirix.query.function.jn.diff.Diff"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.diff.Diff"
 tests = ["io.sirix.query.ImplicitRevisionResolverTest"]

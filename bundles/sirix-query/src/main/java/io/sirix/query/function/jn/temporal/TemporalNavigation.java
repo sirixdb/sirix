@@ -54,7 +54,7 @@ final class TemporalNavigation {
 
   /** A navigation to at most one other revision. */
   enum Step {
-    FIRST, LAST, PREVIOUS, NEXT
+    FIRST, PREVIOUS, NEXT
   }
 
   /** A navigation over a run of revisions. */
@@ -99,16 +99,9 @@ final class TemporalNavigation {
     if (step == Step.NEXT && item.getTrx().getRevisionNumber() >= ImplicitRevisionResolver.forItem(context, item)) {
       return null;
     }
-    if (step == Step.LAST) {
-      final int ceiling = ImplicitRevisionResolver.forItem(context, item);
-      if (ceiling < item.getTrx().getResourceSession().getMostRecentRevisionNumber()) {
-        return inRevision(item, ceiling);
-      }
-    }
     if (item instanceof TemporalJsonDBItem<?> temporal) {
       return switch (step) {
         case FIRST -> temporal.getFirst();
-        case LAST -> temporal.getLast();
         case PREVIOUS -> temporal.getPrevious();
         case NEXT -> temporal.getNext();
       };
@@ -117,7 +110,6 @@ final class TemporalNavigation {
     final JsonResourceSession session = rtx.getResourceSession();
     final AbstractTemporalAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = switch (step) {
       case FIRST -> new FirstAxis<>(session, rtx);
-      case LAST -> new LastAxis<>(session, rtx);
       case PREVIOUS -> new PreviousAxis<>(session, rtx);
       case NEXT -> new NextAxis<>(session, rtx);
     };
@@ -125,6 +117,27 @@ final class TemporalNavigation {
       return JsonItemFactory.INSTANCE.getSequence(axis.next(), item.getCollection(), isFieldName(item));
     }
     return null;
+  }
+
+  /**
+   * The item's node in the last revision the query may read, the resolved implicit revision
+   * (QRY-801), or {@code null} (empty) when the node does not exist there.
+   *
+   * <p>
+   * The resolved revision is the ceiling, so the most recent revision is never read: reading it to
+   * decide whether the ceiling binds would let a commit between that read and the axis' own read of
+   * it escape the pin. When the resolver answers the most recent revision this is what
+   * {@link LastAxis} does, the revision it opens included.
+   * </p>
+   *
+   * @param function the function name, for the error message
+   * @param argument the function argument
+   * @param context the query context, for the resolved revision
+   * @return the node's item in the resolved revision, or {@code null} (empty) if absent there
+   */
+  static Sequence last(final QNm function, final Sequence argument, final QueryContext context) {
+    final JsonDBItem item = (JsonDBItem) requireStored(function, argument);
+    return inRevision(item, ImplicitRevisionResolver.forItem(context, item));
   }
 
   /**
@@ -144,13 +157,8 @@ final class TemporalNavigation {
     if (range == Range.PAST) {
       return revisions(range, argument, includeSelf);
     }
-    final JsonDBItem item = (JsonDBItem) argument;
-    final int ceiling = ImplicitRevisionResolver.forItem(context, item);
-    final boolean capped = ceiling < item.getTrx().getResourceSession().getMostRecentRevisionNumber();
-    final Stream<? extends Item> revisions = revisions(range, argument, includeSelf);
-    return capped
-        ? new CeilingStream(revisions, ceiling)
-        : revisions;
+    final int ceiling = ImplicitRevisionResolver.forItem(context, (JsonDBItem) argument);
+    return new CeilingStream(revisions(range, argument, includeSelf), ceiling);
   }
 
   @SuppressWarnings("java:S1452")
@@ -178,8 +186,7 @@ final class TemporalNavigation {
   }
 
   /**
-   * The item's node in {@code revision}, built as {@link LastAxis} builds it for the most recent
-   * revision: {@code null} (empty) when the node does not exist there.
+   * The item's node in {@code revision}: {@code null} (empty) when the node does not exist there.
    *
    * <p>
    * {@link JsonItemFactory} dispatches on the node kind alone, which answers an array node with the

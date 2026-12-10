@@ -197,6 +197,10 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         closeResourceSession(session);
         throw e;
       }
+      if (resolved == 0) {
+        // Revision 0 is the internal empty state, before the first committed document.
+        return null;
+      }
       return createXmlDBNode(resolved, session);
     }
     final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
@@ -440,8 +444,11 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final String resourceName = resourcePath.getFileName().toString();
       final XmlResourceSession resource = database.beginResourceSession(resourceName);
       try {
-        final XmlNodeReadOnlyTrx trx = resource.beginNodeReadOnlyTrx(implicitRevision(resourceName, resource));
-        documents.add(new XmlDBNode(trx, this));
+        final int resolved = implicitRevision(resourceName, resource);
+        // Revision 0 is the internal empty state: the resource held no document then.
+        if (resolved != 0) {
+          documents.add(new XmlDBNode(resource.beginNodeReadOnlyTrx(resolved), this));
+        }
       } catch (final SirixException e) {
         closeResourceSession(resource);
         throw new DocumentException(e.getCause());

@@ -31,7 +31,7 @@ class XmlSessionDBStore(
     private val user: User,
     private val authz: AuthorizationProvider,
     private val resultWindow: Boolean,
-    /** The snapshot implicit revision selections resolve through (REST-403); `null` without one. */
+    /** The snapshot this request reads under (REST-403); `null` without one. */
     private val snapshot: QuerySnapshot? = null
 ) : XmlDBStore by dbStore, MutationAuthorizer by SessionMutationAuthorizer(user, authz, resultWindow),
     ContentOnlyStore {
@@ -47,14 +47,11 @@ class XmlSessionDBStore(
         AuthCheckingXmlDBCollection(collection, user, authz, resultWindow)
 
     /**
-     * QRY-801 / REST-403: under a snapshot every selection that names no revision, on every route the
-     * optimizer chooses and in the functions that start from the most recent revision, reads the
-     * revision the snapshot pins. Without one, as the wrapped store answers.
+     * The wrapped store's QRY-801 resolver, the snapshot's under a pin (REST-403). Kotlin's `by`
+     * delegation forwards only abstract members, so a Java default method such as this one answers
+     * its default - the most recent revision - unless the forwarding is written out.
      */
-    private val pinnedRevisions: ImplicitRevisionResolver? =
-        snapshot?.let { pin -> ImplicitRevisionResolver { database, resource, session -> pin.revisionFor(database, resource, session) } }
-
-    override fun implicitRevisions(): ImplicitRevisionResolver = pinnedRevisions ?: dbStore.implicitRevisions()
+    override fun implicitRevisions(): ImplicitRevisionResolver = dbStore.implicitRevisions()
 
     override fun lookup(name: String): XmlDBCollection? {
         Auth.checkIfAuthorized(user, name, AuthRole.VIEW, authz)
@@ -69,8 +66,25 @@ class XmlSessionDBStore(
             }
             return null
         }
-        val checked = wrap(collection)
-        return if (snapshot == null) checked else SnapshotPinnedXmlDBCollection(checked, snapshot)
+        requireRecordedResources(name, collection)
+        return wrap(collection)
+    }
+
+    /**
+     * REST-403: a snapshot is gone once a resource it records no longer exists. The revisions a
+     * snapshot pins are answered by the store's QRY-801 resolver, which the collections ask; a
+     * resource that is not there is the one part of a pin no resolver can answer.
+     */
+    private fun requireRecordedResources(name: String, collection: XmlDBCollection) {
+        if (snapshot == null) {
+            return
+        }
+        val database = collection.getDatabase()
+        for (resource in snapshot.resourcesOf(name)) {
+            if (!database.existsResource(resource)) {
+                throw HttpException(410, "Snapshot is gone: resource '$name/$resource' no longer exists")
+            }
+        }
     }
 
     override fun create(name: String): XmlDBCollection {

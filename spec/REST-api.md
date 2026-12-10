@@ -1112,8 +1112,8 @@ most recent response.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [QuerySnapshot.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySnapshot.kt); `implicitRevisions` of [JsonSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSessionDBStore.kt) and [XmlSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlSessionDBStore.kt); [SnapshotPinnedJsonDBCollection.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/SnapshotPinnedJsonDBCollection.kt); [SnapshotPinnedXmlDBCollection.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/SnapshotPinnedXmlDBCollection.kt); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`get`
-- **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt)
+- **Code:** [QuerySnapshot.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySnapshot.kt); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`, which passes the snapshot to the query's stores as their QRY-801 resolver, and `openingPinned`; `requireRecordedResources` of [JsonSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSessionDBStore.kt) and [XmlSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlSessionDBStore.kt). Which revision a pinned selection reads is owned by QRY-801 alone.
+- **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [PinnedJsonCollectionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/json/PinnedJsonCollectionTest.kt); [PinnedXmlCollectionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/PinnedXmlCollectionTest.kt)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** A resource first selected after the first request resolves by its commit timestamps. A commit whose explicit `commitTimestamp` lies at or before the snapshot instant but which commits after it can therefore still enter a later page; revisions selected by an earlier request are not affected. The XQuery temporal axes on XML nodes read the most recent revision - the head - and not the pinned revision, so `future::`, `next::`, `last::` and `all-time::` under a token answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up (QRY-801's gap).
 
@@ -1147,8 +1147,9 @@ names both parameters, before the query is evaluated and without any effect.
 
 A resource whose implicit revision resolves to the internal empty revision 0, because no commit of
 it lies at or before the snapshot instant, held no document then: it contributes no document to the
-collection's document sequence, in the JSON and in the XML collection alike, and a `jn:doc`/`xn:doc`
-of it answers the empty sequence.
+collection's document sequence, in the JSON and in the XML collection alike, a `jn:doc`/`xn:doc` of
+it answers the empty sequence, and a function that reads the resource's document fails as for a
+resource that is not there, all three by QRY-801's rule.
 
 A token that is not one this server issued (not decodable, unknown version, a malformed field)
 MUST be refused with 400 before the query is evaluated. When the token records a resource whose

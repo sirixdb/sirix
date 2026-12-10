@@ -67,10 +67,6 @@ class QuerySnapshot private constructor(
         return revision
     }
 
-    /** Whether the snapshot records [resource] of [database]. */
-    @Synchronized
-    fun records(database: String, resource: String): Boolean = pins[database]?.containsKey(resource) == true
-
     /** Whether the snapshot records any resource of [database]. */
     @Synchronized
     fun recordsDatabase(database: String): Boolean = pins.containsKey(database)

@@ -40,9 +40,8 @@ class QuerySnapshotTest {
     fun aNewSnapshotReadsTheHeadAndRecordsIt() {
         val snapshot = QuerySnapshot.begin(began)
         assertEquals(7, snapshot.revisionFor("db", "res", session(head = 7, incarnation = 42L, atInstant = 3)))
-        assertTrue(snapshot.records("db", "res"))
+        assertEquals(listOf("res"), snapshot.resourcesOf("db"))
         assertTrue(snapshot.recordsDatabase("db"))
-        assertFalse(snapshot.records("db", "other"))
         assertFalse(snapshot.recordsDatabase("other"))
         // The recorded revision holds after the head moved.
         val continued = QuerySnapshot.decode(snapshot.encode())
@@ -56,7 +55,7 @@ class QuerySnapshotTest {
         val other = session(head = 5, incarnation = 1L, atInstant = 2)
         assertEquals(2, continued.revisionFor("db", "other", other))
         Mockito.verify(other).getRevisionNumber(began, 5)
-        assertTrue(continued.records("db", "other"))
+        assertEquals(listOf("other"), continued.resourcesOf("db"))
         val later = QuerySnapshot.decode(continued.encode())
         assertEquals(2, later.revisionFor("db", "other", session(head = 8, incarnation = 1L, atInstant = 6)))
     }

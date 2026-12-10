@@ -115,7 +115,11 @@
   from the most recent revision included. REST-403 passes its snapshot as that resolver, so under a
   token `sdb:most-recent-revision` answers the pinned revision, `jn:last-existing` and
   `sdb:item-history` stop at it, and `jn:next`, `jn:last`, `jn:future` and `jn:all-times` reach no
-  revision past it, answering the pinned revision in the item's own view. The XQuery temporal axes
+  revision past it, answering the pinned revision in the item's own view. A resolver answers the
+  bound without first reading the most recent revision, so no commit in between escapes it, and a
+  resolved revision 0, the empty revision, means the resource held no document then: its collection
+  answers no document and a function that reads its document fails as for a resource that is not
+  there. The XQuery temporal axes
   on XML nodes read the most recent revision, the head, and not the pinned revision: brackit steps
   them through the node with no query context to carry the resolver. QRY-801's note records that
   gap and its deferred follow-up.

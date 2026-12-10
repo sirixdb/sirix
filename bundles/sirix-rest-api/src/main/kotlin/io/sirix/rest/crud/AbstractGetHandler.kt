@@ -5,6 +5,7 @@ import io.sirix.api.NodeCursor
 import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.ResourceSession
 import io.sirix.access.trx.node.HashType
+import io.sirix.query.ImplicitRevisionResolver
 import io.sirix.query.SirixQueryContext
 import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.query.node.BasicXmlDBStore
@@ -152,10 +153,21 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             // REST-404: a snapshot reads the database as of an earlier instant and is accepted only
             // with a window, so the same marker refuses a mutating query under one.
             val mutationRefused = startResultSeqIndex != null
+            // QRY-801 / REST-403: the stores resolve every revision a query does not name, so the
+            // snapshot is their resolver. Without one they keep the most-recent-revision default.
+            val jsonStore = BasicJsonDBStore.newBuilder().location(location).storeDeweyIds(true)
+            val xmlStore = BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true)
+            if (snapshot != null) {
+                val pinnedRevisions = ImplicitRevisionResolver { database, resource, session ->
+                    snapshot.revisionFor(database, resource, session)
+                }
+                jsonStore.implicitRevisions(pinnedRevisions)
+                xmlStore.implicitRevisions(pinnedRevisions)
+            }
             // Initialize queryResource context and store.
             val jsonDBStore = JsonSessionDBStore(
                 routingContext,
-                BasicJsonDBStore.newBuilder().location(location).storeDeweyIds(true).build(),
+                jsonStore.build(),
                 user,
                 authz,
                 mutationRefused,
@@ -164,7 +176,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             val xmlDBStore =
                 XmlSessionDBStore(
                     routingContext,
-                    BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true).build(),
+                    xmlStore.build(),
                     user,
                     authz,
                     mutationRefused,
@@ -192,17 +204,34 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             var body: Buffer? = null
             queryCtx.use {
                 if (manager != null && dbCollection != null && contextRevision != null) {
-                    // Under a snapshot, a pinned context revision that retention pruned answers 410 (REST-403).
-                    @Suppress("UNCHECKED_CAST") val rtx = if (snapshot == null) {
-                        manager.beginNodeReadOnlyTrx(contextRevision[0])
-                    } else {
-                        QuerySnapshot.openPinned { manager.beginNodeReadOnlyTrx(contextRevision[0]) }
-                    } as R
+                    @Suppress("UNCHECKED_CAST") val rtx =
+                        openingPinned(snapshot) { manager.beginNodeReadOnlyTrx(contextRevision[0]) } as R
 
                     rtx.use {
                         val nodeHash = bindQueryContext(rtx, nodeId, manager, dbCollection, queryCtx, jsonDBStore)
 
-                        body = executeQueryAndSerialize(
+                        body = openingPinned(snapshot) {
+                            executeQueryAndSerialize(
+                                routingContext,
+                                xmlDBStore,
+                                jsonDBStore,
+                                createOutputStream(),
+                                startResultSeqIndex,
+                                query,
+                                queryCtx,
+                                endResultSeqIndex,
+                                manager,
+                                contextRevision,
+                                snapshot
+                            )
+                        }
+                        if (nodeHash != null) {
+                            routingContext.response().putHeader(HttpHeaders.ETAG, nodeHash.toString())
+                        }
+                    }
+                } else {
+                    body = openingPinned(snapshot) {
+                        executeQueryAndSerialize(
                             routingContext,
                             xmlDBStore,
                             jsonDBStore,
@@ -211,28 +240,11 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                             query,
                             queryCtx,
                             endResultSeqIndex,
-                            manager,
-                            contextRevision,
+                            null,
+                            null,
                             snapshot
                         )
-                        if (nodeHash != null) {
-                            routingContext.response().putHeader(HttpHeaders.ETAG, nodeHash.toString())
-                        }
                     }
-                } else {
-                    body = executeQueryAndSerialize(
-                        routingContext,
-                        xmlDBStore,
-                        jsonDBStore,
-                        createOutputStream(),
-                        startResultSeqIndex,
-                        query,
-                        queryCtx,
-                        endResultSeqIndex,
-                        null,
-                        null,
-                        snapshot
-                    )
                 }
             }
             if (snapshot != null) {
@@ -242,6 +254,14 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             body
         }, false).coAwait()
     }
+
+    /**
+     * Runs [open], which opens revisions a snapshot may pin: the context item and every document a
+     * selection reads. Under a snapshot a revision that retention pruned answers 410 (REST-403);
+     * without one the failure is served as it is for any named revision.
+     */
+    private fun <V> openingPinned(snapshot: QuerySnapshot?, open: () -> V): V =
+        if (snapshot == null) open() else QuerySnapshot.openPinned(open)
 
     /**
      * The one reader of a result-window bound: the query string first, then the JSON body, as
