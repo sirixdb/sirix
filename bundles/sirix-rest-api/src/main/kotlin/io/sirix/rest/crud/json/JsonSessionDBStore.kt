@@ -18,20 +18,29 @@ import io.sirix.query.json.JsonDBCollection
 import io.sirix.query.json.JsonDBStore
 import java.nio.file.Path
 
+/**
+ * The request-scoped JSON store a REST query runs against. [resultWindow] marks a request served as
+ * a window of the result sequence, which is evaluated once per page and therefore must not mutate:
+ * the authorizer this store hands to [MutationAuthorization] refuses every mutation (REST-219).
+ */
 class JsonSessionDBStore(
     private val ctx: RoutingContext,
     private val dbStore: JsonDBStore,
     private val user: User,
-    private val authz: AuthorizationProvider
-) : JsonDBStore by dbStore, MutationAuthorizer by SessionMutationAuthorizer(user, authz), ContentOnlyStore {
+    private val authz: AuthorizationProvider,
+    private val resultWindow: Boolean
+) : JsonDBStore by dbStore, MutationAuthorizer by SessionMutationAuthorizer(user, authz, resultWindow),
+    ContentOnlyStore {
 
     /**
      * Wrap a collection so that every mutating operation performed through it re-checks the
      * caller's authorization. Without this the store-level checks are bypassable: a VIEW token can
-     * [lookup] a collection (a read) and then call `add`/`remove`/`delete` directly on it.
+     * [lookup] a collection (a read) and then call `add`/`remove`/`delete` directly on it. The
+     * collection carries [resultWindow] too: it binds its own authorizer for the mutation guards
+     * inside the collection, which must answer for the same request as this store's.
      */
     private fun wrap(collection: JsonDBCollection): JsonDBCollection =
-        AuthCheckingJsonDBCollection(collection, user, authz)
+        AuthCheckingJsonDBCollection(collection, user, authz, resultWindow)
 
     override fun lookup(name: String): JsonDBCollection? {
         Auth.checkIfAuthorized(user, name, AuthRole.VIEW, authz)

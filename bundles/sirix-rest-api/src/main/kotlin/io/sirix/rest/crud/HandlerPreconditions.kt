@@ -3,6 +3,8 @@ package io.sirix.rest.crud
 import io.sirix.api.NodeCursor
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.http.HttpHeaders
+import io.vertx.core.json.JsonArray
+import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 
@@ -18,6 +20,41 @@ fun requireIntParam(name: String, value: String): Int =
 /** Parse-or-400 for long params. */
 fun requireLongParam(name: String, value: String): Long =
     value.toLongOrNull() ?: throw IllegalArgumentException("$name must be a long: '$value'")
+
+/**
+ * Parse-or-400 for a numeric field of a JSON request body, which the published schema declares an
+ * integer (REST-203). The refusal names the offending JSON type rather than the value: the value
+ * is as large as the request body, while its type is what the caller has to correct.
+ */
+fun requireLongField(name: String, value: Any): Long = when (value) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> throw IllegalArgumentException("$name must be a JSON integer but was ${jsonTypeOf(value)}")
+}
+
+private fun jsonTypeOf(value: Any): String = when (value) {
+    is String -> "a string"
+    is Boolean -> "a boolean"
+    is JsonObject -> "an object"
+    is JsonArray -> "an array"
+    is Number -> "a number that is not a 64-bit integer"
+    else -> "of another type"
+}
+
+/**
+ * The result window's two bounds are one pair: `endResultSeqIndex` bounds the window
+ * `startResultSeqIndex` opens, so on its own it describes no window at all and would leave the
+ * response unbounded. The published schema requires them together, so a lone end bound is a 400
+ * naming both parameters (REST-219).
+ */
+fun requireResultWindowPair(startResultSeqIndex: Long?, endResultSeqIndex: Long?) {
+    if (startResultSeqIndex == null && endResultSeqIndex != null) {
+        throw IllegalArgumentException(
+            "endResultSeqIndex requires startResultSeqIndex: it bounds the window startResultSeqIndex " +
+                "opens, and selects none on its own. Send both, or neither."
+        )
+    }
+}
 
 /**
  * Parses the `nodeId` of a DELETE strictly. It addresses one subtree, so it is only meaningful

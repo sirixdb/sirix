@@ -80,11 +80,8 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                     // The outer database scope owns this collection's database; xquery closes its stores.
                     val dbCollection = getDBCollection(databaseName, database)
                     val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)
-                    val startResultSeqIndex = ctx.queryParam("startResultSeqIndex").getOrNull(0)
-                    val endResultSeqIndex = ctx.queryParam("endResultSeqIndex").getOrNull(0)
                     xquery(
-                        manager, dbCollection, nodeId, revisionNumber, query, ctx, vertxContext, user,
-                        startResultSeqIndex?.toLong(), endResultSeqIndex?.toLong(), jsonBody
+                        manager, dbCollection, nodeId, revisionNumber, query, ctx, vertxContext, user, jsonBody
                     )
                 } else {
                     val revisions: IntArray =
@@ -105,27 +102,52 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         }
     }
 
+    /**
+     * Evaluates [query] and serializes its result, for the global and the resource-scoped query
+     * routes alike.
+     *
+     * The result window is read here, and only here: both routes pass through this function, so one
+     * reader is what keeps them from disagreeing about whether a request is windowed — the
+     * resource-scoped route used to ignore a window sent in the JSON body, which silently discarded
+     * the window and skipped the REST-219 refusal. The query string wins over the body, as it does
+     * for `query` and `commitMessage`.
+     */
     suspend fun xquery(
         manager: T?,
         dbCollection: W?,
         nodeId: Long?,
         revisionNumber: IntArray?, query: String, routingContext: RoutingContext, vertxContext: Context,
-        user: User, startResultSeqIndex: Long?, endResultSeqIndex: Long?, jsonBody: JsonObject?
+        user: User, jsonBody: JsonObject?
     ): Buffer? {
+        val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
+        val endResultSeqIndex = resultWindowBound("endResultSeqIndex", routingContext, jsonBody)
+        requireResultWindowPair(startResultSeqIndex, endResultSeqIndex)
+
         // ordered = false: the default (ordered = true) runs every blocking task of this verticle
         // context strictly serially server-wide, so one slow query stalled ALL concurrent requests.
         // Updating queries (CommitStrategy.AUTO) stay safe — per-resource exclusivity is enforced
         // by sirix's single-writer lock, and HTTP never guaranteed cross-request ordering anyway.
         return vertxContext.executeBlocking(Callable {
+            // REST-219: a window is served by evaluating the query again for every page, so the
+            // request must not mutate. The stores carry the marker, and every mutating function
+            // asks them before it takes effect.
+            val resultWindow = startResultSeqIndex != null
             // Initialize queryResource context and store.
             val jsonDBStore = JsonSessionDBStore(
                 routingContext,
                 BasicJsonDBStore.newBuilder().location(location).storeDeweyIds(true).build(),
                 user,
-                authz
+                authz,
+                resultWindow
             )
             val xmlDBStore =
-                XmlSessionDBStore(routingContext, BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true).build(), user, authz)
+                XmlSessionDBStore(
+                    routingContext,
+                    BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true).build(),
+                    user,
+                    authz,
+                    resultWindow
+                )
 
             val commitMessage = routingContext.queryParam("commitMessage").getOrElse(0) {
                 jsonBody?.getString("commitMessage")
@@ -186,6 +208,16 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             }
             body
         }, false).coAwait()
+    }
+
+    /**
+     * The one reader of a result-window bound: the query string first, then the JSON body, as
+     * `query` and `commitMessage` are read. A value that is not a decimal 64-bit integer answers
+     * 400 naming the parameter (REST-203), before the query is evaluated.
+     */
+    private fun resultWindowBound(name: String, routingContext: RoutingContext, jsonBody: JsonObject?): Long? {
+        routingContext.queryParam(name).getOrNull(0)?.let { return requireLongParam(name, it) }
+        return jsonBody?.getValue(name)?.let { requireLongField(name, it) }
     }
 
     private fun bindQueryContext(
