@@ -392,3 +392,19 @@ must all collect its first unreported failure before replacing the worker or clo
 Use first-close-only failures to distinguish worker error retention from a later close retry.
 Keep process-exit ordering with the embedding application through explicit shutdown.
 See [the cold-open and worker-failure postmortem](postmortems/lifecycle-cold-open-worker-failure.md).
+
+## Replace records in every held lookup
+
+When a transaction carries decoded records across commits, replacement must update every
+lookup representation at the shared publication boundary. Test payload changes through key,
+QName and local-name routes, including warmed indexes, borrowed readers and historical
+isolation. Updating an existing shared bucket preserves its consumers without rebuilding
+unrelated indexes. See [the carried-statistics postmortem](postmortems/carried-summary-statistics.md).
+
+## Traverse publicly accepted depths iteratively
+
+An internal traversal cannot assume shallow input when public iterative insertion accepts
+arbitrary nesting. Use reusable primitive scratch for reverse ancestor walks, and exercise
+both retained and removed records through synchronous and frozen commit paths. Check the
+published sidecar against the constructed document's path. See
+[the deep-path postmortem](postmortems/deep-epoch-paths.md).

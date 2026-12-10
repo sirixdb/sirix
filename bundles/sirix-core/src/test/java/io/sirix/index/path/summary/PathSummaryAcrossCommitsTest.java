@@ -1,5 +1,6 @@
 package io.sirix.index.path.summary;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -183,6 +184,55 @@ final class PathSummaryAcrossCommitsTest {
         assertEquals(destinationSummaries.getLast(), summaryOf(trx.getPathSummary()));
       }
     }
+  }
+
+  @Test
+  void statisticsLookupsFollowCommittedReplacements() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(directory));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory)) {
+      database.createResource(ResourceConfiguration.newBuilder("data")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .buildPathSummary(true)
+                                                   .buildPathStatistics(true)
+                                                   .build());
+      try (final JsonResourceSession session = database.beginResourceSession("data")) {
+        try (final JsonNodeTrx trx = session.beginNodeTrx()) {
+          trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"v\":1}"), JsonNodeTrx.Commit.NO);
+          trx.commit();
+        }
+        try (final PathSummaryReader old = session.openPathSummary(1);
+            final JsonNodeTrx trx = session.beginNodeTrx()) {
+          assertStatistics(old, 1);
+          assertStatistics(trx.getPathSummary(), 1);
+          for (int value = 2; value <= 3; value++) {
+            moveToField(trx, "v");
+            trx.setNumberValue(value);
+            trx.commit();
+            final PathSummaryReader held = trx.getPathSummary();
+            assertStatistics(held, value);
+            try (final PathSummaryReader borrowed = held.lendTo(session.createStorageEngineReader());
+                final PathSummaryReader stored = session.openPathSummary()) {
+              assertStatistics(borrowed, value);
+              assertStatistics(stored, value);
+            }
+            assertStatistics(old, 1);
+          }
+        }
+      }
+    }
+  }
+
+  private static void assertStatistics(final PathSummaryReader reader, final long expected) {
+    final List<PathNode> matches = reader.findPathsByLocalName("v");
+    assertEquals(1, matches.size());
+    final PathNode local = matches.getFirst();
+    final PathNode named = reader.matchLevel(new QNm("v"), 1, local.getPathKind()).orElseThrow();
+    assertTrue(reader.moveTo(local.getNodeKey()));
+    assertEquals(expected, reader.getPathNode().getStatsSum(), "JAPI-114: keyed statistics");
+    assertEquals(expected, local.getStatsSum(), "JAPI-114: local-name statistics");
+    assertEquals(expected, named.getStatsSum(), "JAPI-114: QName/level statistics");
+    assertEquals(1, local.getStatsValueCount());
+    assertEquals(1, named.getStatsValueCount());
   }
 
   private static ResourceConfiguration resourceWithPathSummary() {

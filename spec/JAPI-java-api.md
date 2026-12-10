@@ -195,6 +195,30 @@ naming the rejected input and the supported kinds, NONE and ROLLING. No resource
 or changed by that refusal. When the implementation lands, the stable manifest MUST drop the
 POSTORDER constant before the 1.0 API is frozen.
 
+### JAPI-114 — Path-summary epoch fidelity
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** `PathSummaryReader`, `PathSummaryWriter`, `JsonDiffSerializer`
+- **Verified by:** `PathSummaryAcrossCommitsTest.statisticsLookupsFollowCommittedReplacements`,
+  `DeepDeletedPathInUpdateDiffTest.deepDeletionKeepsItsOldPath`, and `DeletedPathInUpdateDiffTest`.
+- **Evidence class:** code+test (focused local execution; default-lane evidence pending)
+- **Gap/note:** Clarifies the existing expert path-summary and update-diff contracts; no new default.
+
+Every path-summary lookup by key, QName, level or local name MUST observe the same current
+record, including statistics, after a write transaction commits and continues. A summary lent
+for the just-committed revision MUST agree with a separately opened reader of that revision;
+readers pinned to older revisions MUST retain their older values. Record replacement MUST NOT
+scan unrelated paths or allocate per ancestor during count maintenance.
+
+An update-diff deletion MUST report the path from the older revision, including array positions
+and names changed during the epoch. Reconstructing that path MUST accept every depth accepted by
+public node insertion, with no stack consumption proportional to depth. This applies to held and
+removed path records and to synchronous and frozen asynchronous epochs. Missing epoch information
+MUST preserve the stored-summary fallback. Repeated reconstruction of a cached path MUST allocate
+nothing.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST

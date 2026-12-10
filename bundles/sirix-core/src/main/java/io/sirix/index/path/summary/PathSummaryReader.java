@@ -52,6 +52,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,7 +62,6 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -139,6 +139,8 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
 
   private boolean init = true;
 
+  private final LongArrayList epochStartAncestors = new LongArrayList();
+
   /** Imported ancestor renames must not reuse expressions cached on untouched descendant nodes. */
   private boolean importedPathExpressions;
 
@@ -193,7 +195,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
           pathNodeMapping[(int) pathNode.getNodeKey()] = pathNode;
           moveTo(pathNode.getNodeKey());
           assert this.getNodeKey() == pathNode.getNodeKey();
-          qnmMapping.computeIfAbsent(this.getName(), (unused) -> new HashSet<>()).add(pathNode);
+          qnmMapping.computeIfAbsent(this.getName(), (unused) -> new ObjectOpenHashSet<>()).add(pathNode);
 
           // Populate parent-child lookup cache for O(1) lookups
           childLookupCache.put(pathNode.getParentKey(), this.getName(), pathNode.getPathKind(), pathNode.getNodeKey());
@@ -356,40 +358,48 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
             : null;
   }
 
-  /**
-   * Appends the steps from the root down to {@code node} as they were when the epoch began. Recursion
-   * instead of a scratch array: a path is a few levels deep and this allocates nothing.
-   */
   private boolean appendStepsAtEpochStart(final Path<QNm> path, final PathNode node,
       final PathSummaryEpochChanges changes, final StorageEngineReader epochStart) {
-    final long parentKey = node.getParentKey();
-    if (parentKey != Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
-      PathNode parent = heldPathNode(parentKey);
-      if (parent == null) {
-        parent = changes.removedNode(parentKey);
+    epochStartAncestors.clear();
+    PathNode ancestor = node;
+    while (true) {
+      epochStartAncestors.add(ancestor.getNodeKey());
+      final long parentKey = ancestor.getParentKey();
+      if (parentKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        break;
       }
-      if (parent == null || !appendStepsAtEpochStart(path, parent, changes, epochStart)) {
+      ancestor = heldPathNode(parentKey);
+      if (ancestor == null) {
+        ancestor = changes.removedNode(parentKey);
+      }
+      if (ancestor == null) {
         return false;
       }
     }
-    final NodeKind kind = node.getPathKind();
-    if (kind == NodeKind.ARRAY) {
-      path.childArray();
-      return true;
-    }
-    QNm name = changes.formerName(node.getNodeKey());
-    if (name == null) {
-      name = node.getName();
-      if (name == null) {
-        if (heldPathNode(node.getNodeKey()) != node) {
-          // A removed node's name keys may be later ones than those the epoch began with.
-          return false;
-        }
-        // Held and not renamed: the name the epoch began with is still its name.
-        name = nameOf(node, epochStart);
+    for (int step = epochStartAncestors.size() - 1; step >= 0; step--) {
+      final long key = epochStartAncestors.getLong(step);
+      PathNode pathNode = heldPathNode(key);
+      final boolean held = pathNode != null;
+      if (!held) {
+        pathNode = changes.removedNode(key);
       }
+      final NodeKind kind = pathNode.getPathKind();
+      if (kind == NodeKind.ARRAY) {
+        path.childArray();
+        continue;
+      }
+      QNm name = changes.formerName(key);
+      if (name == null) {
+        name = pathNode.getName();
+        if (name == null) {
+          if (!held) {
+            return false;
+          }
+          name = nameOf(pathNode, epochStart);
+        }
+      }
+      appendStep(path, kind, name);
     }
-    appendStep(path, kind, name);
     return true;
   }
 
@@ -630,6 +640,13 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
           ? (int) pathNodeKey * 2
           : nodeCountTimes2);
     }
+    if (pathNodeMapping[(int) pathNodeKey] instanceof final PathNode previous
+        && node instanceof final PathNode replacement && previous != replacement) {
+      final Set<PathNode> named = qnmMapping.get(nameOf(previous));
+      if (named != null && named.remove(previous)) {
+        named.add(replacement);
+      }
+    }
     pathNodeMapping[(int) pathNodeKey] = node;
   }
 
@@ -640,19 +657,16 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
 
   // package private, only used in writer to keep the mapping always up-to-date
   void putQNameMapping(final PathNode node, final QNm name) {
-    final Set<PathNode> pathNodes = qnmMapping.computeIfAbsent(this.getName(), (unused) -> new HashSet<>());
+    final Set<PathNode> pathNodes = qnmMapping.computeIfAbsent(name, (unused) -> new ObjectOpenHashSet<>());
     pathNodes.add(node);
-    qnmMapping.put(name, pathNodes);
     localNameIndex.invalidate();
   }
 
   // package private, only used in writer to keep the mapping always up-to-date
   void removeQNameMapping(final PathNode node, final QNm name) {
-    final Set<PathNode> pathNodes = qnmMapping.computeIfAbsent(this.getName(), (unused) -> new HashSet<>());
-    if (pathNodes.size() == 1) {
+    final Set<PathNode> pathNodes = qnmMapping.get(name);
+    if (pathNodes != null && pathNodes.remove(node) && pathNodes.isEmpty()) {
       qnmMapping.remove(name);
-    } else {
-      pathNodes.remove(node);
     }
     localNameIndex.invalidate();
   }
@@ -1568,7 +1582,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
         putMapping(key, node);
         if (node instanceof final PathNode path) {
           final QNm name = nameOf(path);
-          qnmMapping.computeIfAbsent(name, ignored -> new HashSet<>()).add(path);
+          qnmMapping.computeIfAbsent(name, ignored -> new ObjectOpenHashSet<>()).add(path);
           childLookupCache.put(path.getParentKey(), name, path.getPathKind(), key);
         }
       }
