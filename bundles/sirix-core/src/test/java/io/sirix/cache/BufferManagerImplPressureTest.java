@@ -19,7 +19,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
-import java.util.Set;
+import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -408,7 +408,7 @@ final class BufferManagerImplPressureTest {
     final long fromHotFragments = before[3] - hotFragments.getCurrentWeightBytes();
     assertEquals(32 * SIXTY_FOUR_KIB, fromRecordPages + fromFragments + fromHotLeaves + fromHotFragments,
         "one batch of 2 MiB");
-    assertEquals(4, Set.of(fromRecordPages, fromFragments, fromHotLeaves, fromHotFragments).size(),
+    assertEquals(4L, LongStream.of(fromRecordPages, fromFragments, fromHotLeaves, fromHotFragments).distinct().count(),
         "every cache must free a different amount, or a swapped figure in the log goes unnoticed");
     assertEquals("Allocator pressure relieved: BYTES shortfall of 196608 for frame class 4; freed recordPage "
         + fromRecordPages + " B, fragment " + fromFragments + " B, hotLeaf " + fromHotLeaves + " B, hotFragment "

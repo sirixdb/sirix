@@ -3394,10 +3394,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         assert missKeys[adopted].revision() == fragment.getRevision()
             : "Revision mismatch: key=" + missKeys[adopted].revision() + ", page=" + fragment.getRevision();
         // Atomic cache-or-store with guard (handles the race with other threads). If another thread
-        // won, its instance is cached and guarded for us, and the cache has already retired ours in
-        // the "published meanwhile wins" block of ShardedPageCache.getOrLoadAndGuard, as
-        // Cache#getOrLoadAndGuard's contract states. The close below is a second, idempotent
-        // teardown kept as a safeguard (production builds have no Cleaner fallback).
+        // won, its instance is cached and guarded for us. When the cache answered from its up-front
+        // probe the loader never ran, so the cache never saw ours and the close below is the only
+        // release of its frame (production builds have no Cleaner fallback). Only when the loader ran
+        // has the cache retired ours already — in the "published meanwhile wins" block of
+        // ShardedPageCache.getOrLoadAndGuard when a mapping was published before the insert, or on
+        // the miss path when the loaded page could not be guarded, which answers null here — and the
+        // close is then a second, idempotent teardown.
         final KeyValueLeafPage cached = fragmentCache.getOrLoadAndGuard(misses[adopted], _ -> fragment);
         if (cached != fragment) {
           try {
@@ -4110,10 +4113,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     boolean handedOff = false;
     try {
       if (canonical != incoming) {
-        // The instance published meanwhile won, and the cache has already retired ours in the
-        // "published meanwhile wins" block of ShardedPageCache.getOrLoadAndGuard, as
-        // Cache#getOrLoadAndGuard's contract states; this retire is a second, idempotent teardown
-        // kept as a safeguard.
+        // Another instance won the key. When the cache answered from its up-front probe the loader
+        // never ran, so the cache never saw ours and this retire is the only release of its frame.
+        // Only when the loader ran and a mapping was published before the insert has the cache
+        // retired ours already, in the "published meanwhile wins" block of
+        // ShardedPageCache.getOrLoadAndGuard, and this retire is then a second, idempotent
+        // teardown.
         incoming.retire();
       }
       handoffReference.setPage(canonical);
@@ -4431,12 +4436,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return adopted; // adopted by the cache AND guarded for us
     }
     if (adopted != null) {
-      // Another thread's instance won the race, and the cache has already retired ours in the
-      // "published meanwhile wins" block of ShardedPageCache.getOrLoadAndGuard, as
-      // Cache#getOrLoadAndGuard's contract states; the retire below is a second, idempotent teardown
-      // kept as a safeguard. The winner is already guarded for the caller. If loser teardown fails,
-      // release that guard before propagating or the cache entry would remain permanently pinned
-      // with no caller to release it.
+      // Another thread's instance won the race. When the cache answered from its up-front probe the
+      // loader never ran, so the cache never saw ours and the retire below is the only release of its
+      // frame; only when the loader ran and a mapping was published before the insert has the cache
+      // retired ours already, in the "published meanwhile wins" block of
+      // ShardedPageCache.getOrLoadAndGuard, and the retire is then a second, idempotent teardown.
+      // The winner is already guarded for the caller. If loser teardown fails, release that guard
+      // before propagating or the cache entry would remain permanently pinned with no caller to
+      // release it.
       try {
         fragment.retire();
       } catch (final Throwable loserRetirementFailure) {
