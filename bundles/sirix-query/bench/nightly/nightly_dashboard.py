@@ -665,6 +665,8 @@ def _card(
     elif judged:
         out.append(_state_pill(judged[0]["nights"][-1]["state"]))
     out.append("</header>")
+    # The changes table lists every shown series, so one whose metric the group does not draw keeps an anchor here.
+    out.extend(f"<span id='s-{s['id']}'></span>" for s in members if metrics is not None and s["metric"] not in metrics)
     for key in keys:
         sample = next(s for s in members if nightly_analysis.group_key(s) == key)
         label, full = labels[key], nightly_analysis.full_name(sample)
@@ -712,7 +714,6 @@ def _card(
                 if latest
                 else ""
             )
-            prefix = f"{html.escape(label)} \u00b7 " if several else ""
             # Every class keeps its own anchor, so that links to a class series still land on its chart.
             anchors = "".join(f"<span id='s-{s['id']}'></span>" for s in group_members)
             out.append(

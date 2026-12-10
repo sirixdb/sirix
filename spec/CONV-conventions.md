@@ -595,9 +595,11 @@ not valid (an unknown group, a repeated id, a field of the wrong type) MUST make
 rather than drop a series. A group MAY be collapsed and MAY limit the metrics it draws. A hosted
 runner's CPU-time series of one benchmark, one per CPU class, share one chart with one colour per
 class and no line joining two classes. The visible value range of a chart spans at least 10 % of its
-midpoint, so that a change smaller than that is never drawn as a cliff. The page runs no script and
-requests nothing from another site; it MAY load the stylesheet, images and icon of the site that serves
-it, by root-relative paths, so that it looks like the rest of that site.
+midpoint, so that a change smaller than that is never drawn as a cliff. A link within the page MUST
+land on an element of it: a listed change of a metric its group does not draw links to the card of its
+workload. The page runs no script and requests nothing from another site; it MAY load the stylesheet,
+images and icon of the site that serves it, by root-relative paths, so that it looks like the rest of
+that site.
 
 **Window.** Nothing public MUST be committed, pushed, deployed or opened by the nightly tier between
 04:00 and 17:30 Europe/Berlin on Monday to Friday, local time, whatever the offset from UTC. GitHub
@@ -862,7 +864,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
 | `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
-| `sirix-core` `CompactImageAllocationBudgetTest` (planned, MEM step 3) | warm pool lease, release and decode | no top tier |
+| `sirix-core` `CompactImageAllocationBudgetTest` (MEM step 3) | warm pool lease, release and decode | no top tier |
 | `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
 | `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |

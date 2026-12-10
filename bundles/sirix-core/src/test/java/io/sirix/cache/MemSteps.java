@@ -33,7 +33,7 @@ final class MemSteps {
   static final boolean STEP_2_LANDED = false;
 
   /** Whether MEM-301, MEM-302 have landed. */
-  static final boolean STEP_3_LANDED = false;
+  static final boolean STEP_3_LANDED = true;
 
   private MemSteps() {}
 

@@ -316,7 +316,7 @@ class ContentImportAuthorizationTest {
                         store.create("auth", "doc", "{\"stable\":1,\"value\":1}")
                     }
                 }
-                val guarded = JsonSessionDBStore(routing, store, user, authz)
+                val guarded = JsonSessionDBStore(routing, store, user, authz, resultWindow = false)
                 SirixQueryContext.createWithJsonStore(guarded).use { context ->
                     SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                         val collection = store.lookup("auth")!!
@@ -337,7 +337,7 @@ class ContentImportAuthorizationTest {
                         store.create("auth", "doc", DocumentParser("<root><stable>1</stable><value>1</value></root>"))
                     }
                 }
-                val guarded = XmlSessionDBStore(routing, store, user, authz)
+                val guarded = XmlSessionDBStore(routing, store, user, authz, resultWindow = false)
                 SirixQueryContext.createWithNodeStore(guarded).use { context ->
                     SirixCompileChain.createWithNodeStore(guarded).use { chain ->
                         val collection = store.lookup("auth")!!

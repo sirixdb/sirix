@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend the Dashboard paragraph of
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
+  element of it, and a listed change of a metric its group does not draw links to the card of its
+  workload. A bug fix of the page, no new default.
+
 - Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
   with query legs (stage 1d of the nightly redesign) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) so that a query leg's allocation is a
@@ -31,6 +36,30 @@
   midpoint; and the page may load the stylesheet and images of the site that serves it. Requested by
   the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
   queries that looks like sirix.io).
+- Add [REST-219](REST-api.md#rest-219--no-result-window-on-a-mutating-query): a query request
+  with `startResultSeqIndex` fails with 400 before any effect whenever it would mutate — whether
+  the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`
+  or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once
+  per page. A caller without the required role still receives 403 first. `endResultSeqIndex` without
+  `startResultSeqIndex` describes no window and is refused with 400 naming both parameters, for any
+  query: it used to be ignored, so the whole result sequence was serialized and an updating query
+  committed once per request. Both query routes now read the window from
+  the query string first and, on the `POST` routes that read a request body, from the JSON body as a
+  fallback: the resource-scoped route used to ignore a body window, so such a request got the whole
+  result sequence and, when it mutated, committed once per request. The experimental
+  `plan`/`planStage` parameters are ignored on a windowed request, which answers with the plain
+  result envelope.
+- Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection): `startResultSeqIndex`
+  and `endResultSeqIndex` must be decimal 64-bit integers in the query string and, where a request
+  body is read, in the JSON body alike; a value of another type fails with 400 naming the parameter,
+  before the query is evaluated. In the body such a value used to become an internal error, or a
+  silently truncated window for a fraction; in the query string it already failed with 400, but the
+  message did not name the parameter. A body value is refused by its JSON type, not by quoting it.
+- Add [REST-220](REST-api.md#rest-220--cross-origin-header-access): an admitted cross-origin
+  request gets both halves of the schema's header contract — every response header `openapi.yaml`
+  declares is exposed, so a browser client can read `ETag` and `Sirix-Diff-Source`, and every
+  request header it declares is allowed by the preflight, so that client can send the `If-Match`
+  and `If-None-Match` preconditions back.
 
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
@@ -94,6 +123,13 @@
   instruction is placed below the cursor, a defect present before descendant counts; with
   `hashKind` NONE its counts are exact for the tree as stored, with ROLLING its counts and its
   ancestors' hashes are wrong until the placement is fixed.
+- Record step 3 of [MEM](MEM-memory-pool.md) (MEM-301, MEM-302) as implemented, moving both from
+  `proposed` to `partial` without changing requirement text: compact HOT-leaf images decode into
+  blocks of one compact-image pool whose slabs are reserved from the allocator budget in 256 KiB
+  units, never above the `HOT_IMAGES` share, and stay mapped and charged until the allocator shuts
+  down; a refused lease evicts one compact image of its class, then decodes into an uncached scratch
+  lease. Their *Verified by* entries name the spec-derived tests, which exist and pass, plus the
+  pool's and the engine's own tests. A note records that slabs keep their size class in 1.0.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:

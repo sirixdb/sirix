@@ -80,7 +80,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest"]
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
@@ -194,7 +194,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest"]
+tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -281,13 +281,13 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest"]
+tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]
 
 # MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
 [[association]]
 class = "io.sirix.cache.FrameSlotAllocator"
-tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.cache.OptimisticReaderReleaseStressTest", "io.sirix.cache.FrameSlotAllocatorSearchProgressTest", "io.sirix.cache.FrameSlotAllocatorFailureRollbackTest"]
+tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.cache.OptimisticReaderReleaseStressTest", "io.sirix.cache.FrameSlotAllocatorSearchProgressTest", "io.sirix.cache.FrameSlotAllocatorFailureRollbackTest", "io.sirix.cache.CompactImagePoolTest", "io.sirix.cache.CompactImageAccountTest"]
 
 [[association]]
 class = "io.sirix.cache.PosixVirtualMemory"
@@ -295,11 +295,11 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 
 [[association]]
 class = "io.sirix.cache.ShardedPageCache"
-tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest"]
+tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.cache.CacheablePage"
-tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest"]
+tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest"]
 
 [[association]]
 class = "io.sirix.cache.VirtualMemory"
@@ -339,7 +339,7 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest"]
+tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.page.CompactImageOwnershipTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]
@@ -473,7 +473,7 @@ tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadC
 
 [[association]]
 class = "io.sirix.rest.crud.GetHandler"
-tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest"]
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadSource"
@@ -481,7 +481,32 @@ tests = ["io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadHi
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonGet"
-tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest"]
+tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+# REST-219: a result window never mutates, on every query route and format.
+[[association]]
+class = "io.sirix.rest.crud.xml.XmlGet"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.PermissionCheckingQuery"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.QuerySerializer"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.AbstractGetHandler"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.HandlerPreconditionsKt"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.SessionMutationAuthorizer"
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCandidates"
@@ -748,7 +773,11 @@ tests = ["io.sirix.access.HashKindApiConformanceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest"]
+tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.json.JsonSessionDBStore"
+tests = ["io.sirix.rest.crud.json.JsonSessionDBStoreAuthTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCursor"
@@ -767,3 +796,12 @@ tests = ["io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.Columnar
 [[association]]
 class = "io.sirix.page.ElisionDeriver"
 tests = ["io.sirix.page.DerivedElisionSectionTest"]
+
+# MEM-301/302: the spec-derived account suite and the engine's ownership of an image's pool block.
+[[association]]
+class = "io.sirix.cache.CompactImagePool"
+tests = ["io.sirix.cache.CompactImageAccountTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest"]
+
+[[association]]
+class = "io.sirix.index.hot.cache.HOTFragmentCache"
+tests = ["io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]

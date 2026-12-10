@@ -83,11 +83,6 @@ class GetHandler(
         query: String,
         jsonBody: JsonObject?
     ) {
-        val startResultSeqIndex = ctx.queryParam("startResultSeqIndex").getOrNull(0)?.toLong()
-            ?: jsonBody?.getLong("startResultSeqIndex")
-        val endResultSeqIndex = ctx.queryParam("endResultSeqIndex").getOrNull(0)?.toLong()
-            ?: jsonBody?.getLong("endResultSeqIndex")
-
         val get = if (acceptHeader.contains("application/xml")) {
             XmlGet(location, keycloak, authz)
         } else {
@@ -95,8 +90,7 @@ class GetHandler(
         }
 
         val body = get.xquery(
-            null, null, null, null, query, ctx, context,
-            ctx.get("user") as User, startResultSeqIndex, endResultSeqIndex, jsonBody
+            null, null, null, null, query, ctx, context, ctx.get("user") as User, jsonBody
         )
 
         if (body != null) {

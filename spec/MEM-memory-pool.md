@@ -6,8 +6,8 @@ Code baseline: `bf3e95c7fbb61c2a054d0af90da3c3f20f6bd64c`
 conformance. Step 1 (MEM-101 to MEM-109, MEM-401, MEM-402) is implemented and `partial`: its
 acceptance tests in [the cache test package](../bundles/sirix-core/src/test/java/io/sirix/cache) are
 enabled and pass, and the status stays below `enforced` until the trace tooling of CONV-104 records a
-default-lane result. Steps 2 and 3 remain `proposed`; their planned scenarios still await
-implementation and passing evidence.
+default-lane result. Step 3 (MEM-301, MEM-302) is implemented and `partial` on the same terms.
+Step 2 remains `proposed`; its planned scenarios still await implementation and passing evidence.
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their step
 enablement and forced-execution option; test-source presence alone establishes no conformance.
 
@@ -261,11 +261,11 @@ fails, 1.0 ships step 1 with today's fixed shares; no runtime toggle between the
 
 ### MEM-301 — One account for the compact images
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
-- **Code:** compact-image pool (withdrawn from PR 1497, re-introduced here); `HOTFragmentCache` compact half
-- **Verified by:** **Planned:** `CompactImageAccountTest`: after every lease, release, slab map, fallback decode, eviction and shutdown of a seeded sequence, `pool slab bytes + fallback image bytes + pool metadata bytes ≤ share`, every byte of that account is included in `committedBytes`, and shutdown returns it to 0; at a full account a decode first evicts compact images up to the shortfall and, if the account still refuses, decodes uncached into a scratch lease that the cache does not retain. **Planned:** `CompactImageAllocationBudgetTest` (CONV-306's no-top-tier lane): zero bytes per decode with a warm pool. CONV-302 comparison on HOT read suites.
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [CompactImagePool.java](../bundles/sirix-core/src/main/java/io/sirix/cache/CompactImagePool.java) `reserveSlab`, `lease`, `decode`, `leaseImage`, `shutdown`; [FrameSlotAllocator.java](../bundles/sirix-core/src/main/java/io/sirix/cache/FrameSlotAllocator.java) `compactImages`, `requireNoLiveOwners`; [HOTFragmentCache.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/cache/HOTFragmentCache.java) compact half (`retainable`); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) `compactImageOwner`
+- **Verified by:** `CompactImageAccountTest`: after every lease, release, slab map, fallback decode, eviction and shutdown of a seeded sequence, `pool slab bytes + fallback image bytes + pool metadata bytes ≤ share`, every byte of that account is included in `committedBytes`, and shutdown returns it to 0; at a full account a decode first evicts compact images up to the shortfall and, if the account still refuses, decodes uncached into a scratch lease that the cache does not retain. `CompactImageAllocationBudgetTest` (CONV-306's no-top-tier lane): zero bytes per decode with a warm pool. `CompactImagePoolTest` and `CompactImageOwnershipTest` pin the pool's own contract and the engine's ownership of an image's block. CONV-302 comparison on HOT read suites.
 - **Evidence class:** doc-only
-- **Gap/note:** RocksDB `CacheReservationManager` precedent: reservations grow in fixed units as the account grows.
+- **Gap/note:** RocksDB `CacheReservationManager` precedent: reservations grow in fixed units as the account grows. A slab keeps its size class until shutdown (MEM-302), so a class with no free block and no room to grow evicts one compact image of its own class, then decodes into scratch; re-carving idle slabs for another class is not part of 1.0.
 
 The compact pool, its fallback images and its native metadata MUST be charged to one account that
 never exceeds the owner's share (today's heap-derived `HOT_IMAGES` ceiling, now also reserved from
@@ -277,7 +277,7 @@ memory outside the account. Lease and release on a warm pool MUST NOT allocate o
 
 ### MEM-302 — Pool slabs are not elastic in 1.0
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** as MEM-301
 - **Verified by:** MEM-301 test: idle slabs stay mapped and charged until shutdown.
 - **Evidence class:** doc-only

@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 import unittest
+import unittest.mock
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -785,6 +789,575 @@ class WorkloadTest(AnalysisTestCase):
         self.assertIn(f"/commit/{'04' * 20}\">{'04' * 6}</a>", panel)
         self.assertIn("<dt>CPU class</dt><dd><span title='gh-test'>gh-test</span></dd>", panel)
         self.assertIn("<dt>Page generated</dt><dd>2026-12-05 20:00 UTC</dd>", panel)
+
+
+STRUCTURAL = {"html", "head", "body", "main", "section", "article", "header", "nav", "ul", "ol", "table", "thead",
+              "tbody", "tr", "dl", "div", "figure", "svg", "g", "footer", "details"}  # fmt: skip
+TEXT_DIVS = {"banner", "site-footer__logo"}
+
+
+class Layout(HTMLParser):
+    """The ids, the in-page links, and any text lying directly in an element that only lays out other elements."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[tuple[str, str]] = []
+        self.loose: list[tuple[str, str]] = []
+        self.ids: set[str] = set()
+        self.anchors: list[str] = []
+
+    def note(self, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            if name == "id" and value is not None:
+                self.ids.add(value)
+            elif name == "href" and value is not None and value.startswith("#"):
+                self.anchors.append(value[1:])
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.note(attrs)
+        if tag not in VOID:
+            self.stack.append((tag, dict(attrs).get("class") or ""))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.note(attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag not in VOID and self.stack and self.stack[-1][0] == tag:
+            self.stack.pop()
+
+    def handle_data(self, data: str) -> None:
+        tag, klass = self.stack[-1] if self.stack else ("html", "")
+        if data.strip() and tag in STRUCTURAL and klass not in TEXT_DIVS:
+            self.loose.append((tag, data.strip()))
+
+
+def circles(svg: str) -> list[tuple[str, str]]:
+    """The class and radius of every state dot."""
+    return re.findall(r'<circle class="([^"]*)" cx="[^"]*" cy="[^"]*" r="([^"]*)">', svg)
+
+
+def captions(text: str) -> list[str]:
+    return re.findall(r"<figcaption>(.*?)</figcaption>", text)
+
+
+class RenderedTestCase(AnalysisTestCase):
+    """Series taken from a real analysis, with the fields a case is about set to exact values."""
+
+    BENCHMARK = "AlphaBenchmark.encode"
+
+    def analysed(self, levels: dict, runner: dict | None = HOSTED, **options: object) -> dict:
+        ledger = Ledger(self.environment, runner)
+        ledger.history(levels)
+        return nightly_analysis.analyse(ledger.rows, use_otava=False, **options)  # type: ignore[arg-type]
+
+    def series(self, metric: str, levels: list[float], **fields: object) -> dict:
+        """One series with exactly these levels, one per night from 2026-12-01, all steady and unchanged."""
+        series = self.analysed({(self.BENCHMARK, ALLOC): [64.0] * max(len(levels), 1)})["series"][0]
+        del series["nights"][len(levels) :]
+        for night, level in zip(series["nights"], levels):
+            night["level"], night["state"] = level, "steady"
+        series.update({"metric": metric, "id": f"id-{metric}", "changes": [], "pooled": False, "conditions": "gh-test"})
+        series["unit"] = "B/op" if metric == ALLOC else "ns/op" if metric in (CPU, WALL) else "count"
+        series.update(fields)
+        return series
+
+    def of(self, *series: dict, **fields: object) -> dict:
+        base = {"series": list(series), "releases": [], "otava": False, "first_night": "2026-12-01", "latest_night": "2026-12-16"}
+        return {**base, **fields}
+
+    def render(self, analysis: dict, **options: object) -> str:
+        options.setdefault("manifest", TEST_MANIFEST)
+        options.setdefault("generated", "2026-12-24 20:00 UTC")
+        return nightly_dashboard.render(analysis, **options)  # type: ignore[arg-type]
+
+    def card(self, text: str, anchor: str) -> str:
+        return re.search(rf"<article class='card[^']*' id='{anchor}'>(.*?)</article>", text, re.S).group(1)
+
+
+class PageLayoutTest(RenderedTestCase):
+    """CONV-304 Dashboard: whatever the ledger holds, the page's parts are in place and nothing leaks between them."""
+
+    def pages(self) -> dict[str, str]:
+        one = Ledger(self.environment, HOSTED, conditions="class-a")
+        one.history({
+            (self.BENCHMARK, CPU): stepped(20, 4, 1000.0, 1.05), (self.BENCHMARK, ALLOC): stepped(20, 4, 64.0, 1.25),
+            ("GammaBenchmark.scan", ALLOC): quiet(24, 8.0),
+        })  # fmt: skip
+        two = Ledger(self.environment, HOSTED, conditions="class-b", first_run=1000)
+        two.history({(self.BENCHMARK, CPU): quiet(24, 1500.0)})
+        full = nightly_analysis.analyse(one.rows + two.rows, use_otava=False,
+                                        releases=[{"tag": "sirix-1.0", "date": "2026-12-10"}])  # fmt: skip
+        component = {"id": "C1", "group": "parts", "title": "Encode a part", "benchmark": self.BENCHMARK, "unit": "op", "judged": [ALLOC]}
+        collapsed = {**TEST_MANIFEST, "workloads": [component]}
+        empty_series = self.series(ALLOC, [])
+        return {
+            "full": self.render(full, repository="sirixdb/sirix"),
+            "collapsed": self.render(full, manifest=collapsed),
+            "nothing recorded": self.render(nightly_analysis.analyse([], use_otava=False), manifest=None),
+            "nothing judged": self.render(self.of(empty_series), manifest=EMPTY),
+        }
+
+    def test_elements_that_lay_out_the_page_hold_no_text_of_their_own(self) -> None:
+        for name, text in self.pages().items():
+            with self.subTest(name):
+                layout = Layout()
+                layout.feed(text)
+                self.assertEqual([], layout.loose)
+                balance = Balance()
+                balance.feed(text)
+                self.assertEqual(([], []), (balance.problems, balance.stack))
+
+    def test_every_link_within_the_page_lands_on_an_element(self) -> None:
+        for name, text in self.pages().items():
+            with self.subTest(name):
+                layout = Layout()
+                layout.feed(text)
+                self.assertIn("changes", layout.anchors)
+                self.assertEqual([], [anchor for anchor in layout.anchors if anchor not in layout.ids])
+
+
+class ChartGeometryTest(RenderedTestCase):
+    """The reviewed layout of a chart. The plot runs from x 84 to 626 and from y 12 to 162."""
+
+    def test_the_value_labels_divide_the_visible_range_evenly_and_each_sits_on_its_gridline(self) -> None:
+        svg = nightly_dashboard.chart_svg(self.series(ALLOC, [100.0] * 8 + [200.0] * 8), [])
+        gridlines = re.findall(r'<line class="grid" x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)"/>', svg)
+        self.assertEqual([("84", y, "626", y) for y in ("162.0", "124.5", "87.0", "49.5", "12.0")], gridlines)
+        labels = re.findall(r'<text x="([^"]+)" y="([^"]+)" text-anchor="end">([^<]* B)</text>', svg)
+        # the visible range is 88 to 212; a label's baseline is 4 under its gridline and it ends 6 short of the plot
+        self.assertEqual([("78", "166.0", "88 B"), ("78", "128.5", "119 B"), ("78", "91.0", "150 B"),
+                          ("78", "53.5", "181 B"), ("78", "16.0", "212 B")], labels)  # fmt: skip
+        self.assertEqual(["182"] * 3, re.findall(r'<text x="[^"]+" y="([^"]+)" text-anchor="(?:start|middle|end)">2026-', svg))
+
+    def test_the_axis_names_the_amount_only(self) -> None:
+        for metric, level, amount in ((CPU, 1000.0, "µs"), (ALLOC, 2048.0, "KiB")):
+            svg = nightly_dashboard.chart_svg(self.series(metric, [level] * 4), [], per="move")
+            ticks = re.findall(r'text-anchor="end">([^<]* [^<]+)</text>', svg)
+            self.assertEqual(5, len(ticks))
+            self.assertTrue(all(tick.endswith(amount) or tick.endswith(" ns") for tick in ticks), ticks)
+            self.assertNotIn("/", "".join(ticks))
+
+    def test_release_and_change_lines_cross_the_whole_plot(self) -> None:
+        series = self.analysed({(self.BENCHMARK, ALLOC): stepped(20, 4, 64.0, 1.25)})["series"][0]
+        svg = nightly_dashboard.chart_svg(series, [{"tag": "sirix-9.9", "date": "2026-12-05"}])
+        lines = re.findall(r'<line class="(release|cp-conv-304)" x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)"', svg)
+        self.assertEqual(["release", "cp-conv-304"], [line[0] for line in lines])
+        for _klass, x1, y1, x2, y2 in lines:
+            self.assertEqual((x1, "12", "162"), (x2, y1, y2))
+        # the release is named just right of its line, at the top of the plot
+        label = re.search(r'<text x="([^"]+)" y="([^"]+)" >9\.9</text>', svg)
+        self.assertAlmostEqual(float(lines[0][1]) + 3, float(label.group(1)), places=1)
+        self.assertEqual("21", label.group(2))
+        self.assertIn("<title>conv-304: 141414141414..151515151515</title></line>", svg)
+
+    def test_a_dot_is_larger_and_classed_when_its_night_is_not_steady(self) -> None:
+        series = self.series(ALLOC, [64.0] * 7)
+        states = ["steady", "drift", "unconfirmed", "faster", "faster-unconfirmed", "unstable", "insufficient-history"]
+        for night, state in zip(series["nights"], states):
+            night["state"] = state
+        self.assertEqual(
+            [("dot", "2.6"), ("dot drift", "3.6"), ("dot unconfirmed", "3.6"), ("dot faster", "3.6"),
+             ("dot faster", "3.6"), ("dot unstable", "3.6"), ("dot", "2.6")],
+            circles(nightly_dashboard.chart_svg(series, [])),
+        )  # fmt: skip
+
+    def test_only_an_informational_chart_is_dimmed(self) -> None:
+        for informational, chart, group in ((False, "chart", "series"), (True, "chart info", "series info")):
+            svg = nightly_dashboard.chart_svg(self.series(ALLOC, [64.0] * 4, informational=informational), [])
+            self.assertEqual(chart, re.search(r'<svg [^>]*class="([^"]*)">', svg).group(1))
+            self.assertEqual(group, re.search(r'<g class="([^"]*)">', svg).group(1))
+
+    def test_a_chart_is_described_by_its_metric_and_the_series(self) -> None:
+        recorded = self.series(ALLOC, [64.0] * 4)
+        for series in (recorded, {**recorded, "nights": []}):
+            described = f"Allocation per operation, {series['name']}"
+            self.assertIn(f'aria-label="{described}"', nightly_dashboard.chart_svg(series, []))
+            self.assertIn('aria-label="Allocation per operation, short"', nightly_dashboard.chart_svg(series, [], "short"))
+        self.assertIn(f"<title>Allocation per operation, {recorded['name']}</title>", nightly_dashboard.chart_svg(recorded, []))
+        silent = self.series(CPU, [], informational=True)
+        self.assertIn('aria-label="CPU time per operation by CPU class, short"',
+                      nightly_dashboard.class_chart_svg([silent], [], {}, "short"))  # fmt: skip
+
+    def test_the_class_chart_names_the_unit_the_operation_the_class_and_the_commit(self) -> None:
+        series = self.series(CPU, [1000.0] * 4, informational=True)
+        svg = nightly_dashboard.class_chart_svg([series], [], {}, "x", "encode")
+        ticks = re.findall(r'text-anchor="end">([^<]+)</text>', svg)
+        self.assertEqual("1 µs", ticks[2])
+        self.assertIn("<title>2026-12-01: 1 µs/encode (median of 20), gh-test, commit 010101010101</title>", svg)
+
+    def test_a_class_without_a_colour_of_its_own_takes_the_last_one(self) -> None:
+        svg = nightly_dashboard.class_chart_svg([self.series(CPU, [1000.0] * 4, informational=True)], [], {}, "x")
+        self.assertIn(f'<g class="cpu-class" fill="{nightly_dashboard.CLASS_COLOURS[-1]}">', svg)
+
+
+class ValueRuleTest(unittest.TestCase):
+    """CONV-304 Dashboard: the visible range, the units, the colours and the titles."""
+
+    def test_the_visible_range_of_levels_of_any_sign_and_size(self) -> None:
+        cases = {
+            (100.0, 101.0): (94.269, 106.731),  # narrow: widened to a tenth of its midpoint, then the margin
+            (-50.0, 10.0): (-57.2, 17.2),  # a negative level keeps its margin below
+            (0.0, 10.0): (0.0, 11.2),  # nothing is shown below zero when no level is
+            (0.0, 1.0): (0.0, 1.12),  # a range of one is not flat
+            (0.0, 1e-12): (-1.0, 1.0 + 1e-12),  # apart by rounding noise only: flat
+        }
+        for levels, bounds in cases.items():
+            for expected, actual in zip(bounds, nightly_dashboard.value_bounds(*levels)):
+                self.assertAlmostEqual(expected, actual, places=9, msg=levels)
+
+    def test_a_level_is_divided_by_exactly_its_unit(self) -> None:
+        # a hair above the midpoint of the fourth digit: a divisor that is off by one rounds the other way
+        self.assertEqual("1.235 s/op", nightly_dashboard.format_value(1234500000.5, "ns/op"))
+        self.assertEqual("1.235 ms/op", nightly_dashboard.format_value(1234500.5, "ns/op"))
+
+    def test_a_metric_without_a_title_is_a_wall_clock_only_when_it_is_per_operation(self) -> None:
+        self.assertEqual("Wall-clock time per operation", nightly_dashboard.title_of("us_per_op"))
+        self.assertEqual("work_page_reads", nightly_dashboard.title_of("work_page_reads"))
+
+    def test_a_class_seen_in_several_series_is_coloured_by_its_earliest_night(self) -> None:
+        series = [
+            {"conditions": c, "informational": True, "runner": "hosted", "metric": CPU, "nights": [{"night": n}]}
+            for c, n in (("b-class", "2026-12-05"), ("a-class", "2026-12-01"), ("a-class", "2026-12-09"))
+        ]
+        self.assertEqual(["a-class", "b-class"], list(nightly_dashboard.class_colours(series)))
+
+    def test_classes_beyond_the_palette_share_its_last_colour(self) -> None:
+        series = [
+            {"conditions": f"class-{index}", "informational": True, "runner": "hosted", "metric": CPU,
+             "nights": [{"night": f"2026-12-0{index + 1}"}]}
+            for index in range(8)
+        ]  # fmt: skip
+        palette = list(nightly_dashboard.CLASS_COLOURS)
+        self.assertEqual(palette + [palette[-1]] * 2, list(nightly_dashboard.class_colours(series).values()))
+
+
+class CardRuleTest(RenderedTestCase):
+    """CONV-304 Dashboard: what a card says about its series, in which order."""
+
+    ENCODE = "w-a1"
+
+    def test_a_judged_figure_states_the_latest_level_and_state_of_its_operation(self) -> None:
+        alloc = self.series(ALLOC, [64.0, 64.0, 128.0], pooled=True)
+        alloc["nights"][-1]["state"] = "drift"
+        text = self.render(self.of(alloc))
+        card = self.card(text, self.ENCODE)
+        self.assertEqual(
+            ['<strong>Allocation per operation</strong> &mdash; 128 B/encode <span class="pill drift">drift</span>'
+             "<br>all CPU classes, pooled"],
+            captions(card),
+        )  # fmt: skip
+        self.assertIn(f'aria-label="Allocation per operation, {self.BENCHMARK}"', card)
+        self.assertIn("2026-12-03: 128 B/encode (median of 20), drift", card)
+
+    def test_an_informational_series_drawn_on_its_own_is_marked_as_such(self) -> None:
+        text = self.render(self.of(self.series(ALLOC, [64.0] * 3, informational=True)))
+        self.assertEqual(
+            ["<strong>Allocation per operation</strong> <span class='pill'>informational, not judged</span> &mdash; 64 B/encode "
+             '<span class="pill steady">steady</span><br>gh-test (informational)'],
+            captions(self.card(text, self.ENCODE)),
+        )  # fmt: skip
+
+    def test_the_card_pill_is_the_latest_state_of_the_judged_series(self) -> None:
+        alloc = self.series(ALLOC, [64.0] * 3)
+        cpu = self.series(CPU, [900.0] * 3, informational=True)
+        alloc["nights"][-1]["state"], cpu["nights"][-1]["state"] = "drift", "unstable"
+        header = self.card(self.render(self.of(alloc, cpu)), self.ENCODE).split("</header>")[0]
+        self.assertEqual(['<span class="pill drift">drift</span>'], re.findall(r'<span class="pill [^"]*">[^<]*</span>', header))
+
+    def test_a_series_without_a_night_draws_an_empty_chart_beside_the_recorded_ones(self) -> None:
+        alloc = self.series(ALLOC, [])
+        cpu = self.series(CPU, [900.0] * 3, informational=True)
+        card = self.card(self.render(self.of(alloc, cpu)), self.ENCODE)
+        self.assertNotIn("class=\"pill", card.split("</header>")[0])  # nothing judged has a state
+        self.assertEqual("<strong>Allocation per operation</strong><br>gh-test", captions(card)[0])
+        silent = self.series(CPU, [], informational=True)
+        card = self.card(self.render(self.of(self.series(ALLOC, [64.0] * 3), silent)), self.ENCODE)
+        self.assertEqual(
+            "<strong>CPU time per operation</strong> <span class='pill'>informational, not judged</span><br>one colour per CPU class",
+            captions(card)[1],
+        )
+
+    def test_a_card_without_a_recorded_night_says_when_its_charts_appear(self) -> None:
+        text = self.render(self.of(self.series(ALLOC, [64.0] * 3)))
+        self.assertIn("<p class='note'>No recorded night yet", self.card(text, "w-n1"))
+        unclaimed = self.render(self.of(self.series(ALLOC, [])), manifest=EMPTY)
+        self.assertIn("<p class='note'>No recorded night yet", unclaimed)
+
+    def test_the_series_of_a_card_come_allocation_then_work_then_cpu_then_wall_clock(self) -> None:
+        # the ids sort the other way round, so the order is the rank's and not theirs
+        series = [self.series(metric, [64.0] * 3, id=identifier, runner="dedicated")
+                  for metric, identifier in ((ALLOC, "z"), ("work_page_reads", "y"), (CPU, "x"), (WALL, "w"))]  # fmt: skip
+        card = self.card(self.render(self.of(*series)), self.ENCODE)
+        self.assertEqual(
+            ["Allocation per operation", "work_page_reads", "CPU time per operation", "Wall-clock time per operation"],
+            re.findall(r"<strong>([^<]*)</strong>", card),
+        )
+
+    def two_parameter_sets(self) -> list[dict]:
+        sets = []
+        for shape in ("DEEP", "WIDE"):
+            sets.append(self.series(ALLOC, [64.0] * 3, id=f"alloc-{shape}", params={"shape": shape}, pooled=True))
+            sets.append(self.series(CPU, [900.0] * 3, id=f"cpu-{shape}", params={"shape": shape}, informational=True))
+        return sets
+
+    def test_each_figure_of_a_workload_with_two_parameter_sets_names_its_set(self) -> None:
+        card = self.card(self.render(self.of(*self.two_parameter_sets())), self.ENCODE)
+        deep, wide = (f"{self.BENCHMARK}{{shape={shape}}}" for shape in ("DEEP", "WIDE"))
+        self.assertEqual(
+            [f"{deep} · all CPU classes, pooled", f"{wide} · all CPU classes, pooled",
+             f"{deep} · one colour per CPU class", f"{wide} · one colour per CPU class"],
+            [caption.split("<br>")[1] for caption in captions(card)],
+        )  # fmt: skip
+        for label in (deep, wide):
+            self.assertIn(f'aria-label="Allocation per operation, {label}"', card)
+            self.assertIn(f'aria-label="CPU time per operation by CPU class, {label}"', card)
+        self.assertEqual(6, card.count("900 ns/encode (median of 20)"))  # two sets of three nights
+        one = self.card(self.render(self.of(*self.two_parameter_sets()[:2])), self.ENCODE)
+        self.assertEqual(["all CPU classes, pooled", "one colour per CPU class"], [c.split("<br>")[1] for c in captions(one)])
+
+    def test_a_parameter_set_without_cpu_time_does_not_hide_the_next_ones_chart(self) -> None:
+        deep_alloc, _deep_cpu, wide_alloc, wide_cpu = self.two_parameter_sets()
+        card = self.card(self.render(self.of(deep_alloc, wide_alloc, wide_cpu)), self.ENCODE)
+        self.assertEqual(1, card.count('class="chart info classes"'))
+        self.assertIn(f"by CPU class, {self.BENCHMARK}{{shape=WIDE}}", card)
+
+    def test_the_class_chart_lists_the_series_it_draws(self) -> None:
+        classes = [self.series(CPU, [900.0] * 3, id=name, conditions=name, informational=True) for name in ("a", "b")]
+        card = self.card(self.render(self.of(*classes)), self.ENCODE)
+        self.assertIn("<figure data-series='s-a s-b'><span id='s-a'></span><span id='s-b'></span>", card)
+        self.assertIn("<span title='a'><b style='background:#42B6F0'></b>a</span><span title='b'>", self.render(self.of(*classes)))
+
+    def test_a_change_of_a_metric_the_group_does_not_draw_still_links_to_its_card(self) -> None:
+        component = {"id": "C1", "group": "parts", "title": "Encode a part", "benchmark": self.BENCHMARK, "unit": "op", "judged": [ALLOC]}
+        manifest = {**TEST_MANIFEST, "workloads": [component]}
+        stepped_cpu = {(self.BENCHMARK, CPU): stepped(20, 4, 1000.0, 1.05)}
+        # beside a drawn allocation chart, and on a card that has nothing to draw
+        for levels in ({**stepped_cpu, (self.BENCHMARK, ALLOC): quiet(24, 64.0)}, stepped_cpu):
+            analysis = self.analysed(levels)
+            cpu = next(series for series in analysis["series"] if series["metric"] == CPU)
+            text = self.render(analysis, manifest=manifest)
+            self.assertIn(f"<a href='#s-{cpu['id']}'", text)
+            card = self.card(text, "w-c1")
+            self.assertIn(f"<span id='s-{cpu['id']}'></span>", card)
+            self.assertNotIn("CPU time", card)  # the link lands on the card; the metric stays undrawn
+
+    def test_without_an_informational_series_there_is_no_class_legend(self) -> None:
+        self.assertNotIn("CPU classes:", self.render(self.of(self.series(ALLOC, [64.0] * 3))))
+
+    def test_every_group_with_a_summary_shows_it(self) -> None:
+        stray = self.series(ALLOC, [64.0] * 3, benchmark="GammaBenchmark.scan")
+        text = self.render(self.of(stray))
+        summaries = re.findall(r"<section class='group' id='g-(\w+)'>(?:(?!</section>).)*?<p class='group-summary'>", text)
+        self.assertEqual(["reads", "other"], summaries)  # the component group of the test manifest has none
+
+
+class PageTextRuleTest(RenderedTestCase):
+    """What the page states about the night, the judge and the detected changes."""
+
+    def test_the_summary_counts_the_latest_state_of_every_judged_series(self) -> None:
+        series = [self.series(ALLOC, [64.0] * 3, id=name) for name in ("one", "two", "three")]
+        series[0]["nights"][-1]["state"] = series[1]["nights"][-1]["state"] = "drift"
+        series[2]["nights"][-1]["state"] = "faster-unconfirmed"
+        series.append(self.series(ALLOC, []))  # judged, but with no night to count
+        text = self.render(self.of(*series), manifest=EMPTY)
+        strip = re.search(r"latest night:</p><div class='strip'>(.*?)</div>", text).group(1)
+        self.assertEqual(
+            [("drift", "drift", "2"), ("faster", "faster-unconfirmed", "1")],
+            re.findall(r'<span class="pill ([^"]+)">([^<]+)</span> <b>(\d+)</b>', strip),
+        )
+
+    def test_without_a_judged_night_the_summary_still_counts_the_pending_workloads(self) -> None:
+        silent = self.series(ALLOC, [])
+        self.assertIn("<b>3</b> workloads", self.render(self.of(silent)))
+        self.assertNotIn("class='strip'", self.render(self.of(silent), manifest=EMPTY))
+
+    def test_the_latest_night_panel_takes_the_newest_run_and_lists_every_class(self) -> None:
+        series = [self.series(ALLOC, [64.0], id=name) for name in ("undated", "older", "newer")]
+        runs = (None, "20261215T030000Z-x", "20261216T040500Z-x")
+        for item, run, commit, conditions in zip(series, runs, ("a" * 40, "b" * 40, "c" * 40), ("class-b", "class-a", "class-a")):
+            item["nights"][0].update({"night": "2026-12-16", "run": run, "commit": commit, "conditions": conditions})
+        panel = re.search(r"<dl class='latest'>(.*?)</dl>", self.render(self.of(*series), repository="sirixdb/sirix")).group(1)
+        self.assertIn("<dt>Measured</dt><dd>2026-12-16 04:05 UTC</dd>", panel)
+        self.assertIn(f">{'c' * 12}</a>", panel)
+        self.assertIn("<dd><span title='class-a'>class-a</span>, <span title='class-b'>class-b</span></dd>", panel)
+
+    def test_the_panel_leaves_out_what_the_ledger_does_not_say(self) -> None:
+        series = self.series(ALLOC, [64.0])
+        series["nights"][0].update({"night": "2026-12-16", "run": "local", "conditions": None})
+        panel = re.search(r"<dl class='latest'>(.*?)</dl>", self.render(self.of(series, first_night=None))).group(1)
+        self.assertEqual(["Latest night", "Commit", "Page generated"], re.findall(r"<dt>([^<]*)</dt>", panel))
+
+    def test_the_lead_names_the_judge_its_second_opinion_only_when_it_ran_and_links_the_rule(self) -> None:
+        link = ("<a href='https://github.com/sirixdb/sirix/blob/main/spec/CONV-conventions.md#conv-304--nightly-trend-tier'>"
+                "CONV-304</a>")  # fmt: skip
+
+        def lead(**options: object) -> str:
+            text = self.render(self.of(self.series(ALLOC, [64.0]), otava=options.pop("otava")), **options)
+            return re.search(r"<p class='lead'>(.*?)</p>", text).group(1)
+
+        self.assertIn(f"nightly trend rule ({link}) with Apache Otava as a second opinion, pooled",
+                      lead(otava=True, repository="sirixdb/sirix"))  # fmt: skip
+        self.assertIn("nightly trend rule (CONV-304), pooled", lead(otava=False, repository=None))
+
+    def test_a_row_of_the_changes_table_names_workload_detectors_size_and_whether_it_is_judged(self) -> None:
+        change = {"night": "2026-12-03", "detectors": ["conv-304", "otava"], "agreement": "both", "relative_change": 0.05,
+                  "direction": "upward", "previous_commit": "a" * 40, "commit": "b" * 40}  # fmt: skip
+        claimed = self.series(ALLOC, [64.0] * 3, id="claimed", changes=[change])
+        stray = self.series(ALLOC, [64.0] * 3, id="stray", benchmark="GammaBenchmark.scan", informational=True,
+                            changes=[{**change, "night": "2026-12-02", "detectors": ["otava"], "agreement": "otava-only"}])  # fmt: skip
+        text = self.render(self.of(claimed, stray, otava=True))
+        rows = [re.findall(r"<td(?: class='num')?>(.*?)</td>", row) for row in re.findall(r"<tr><td.*?</tr>", text)]
+        first, second = rows
+        self.assertTrue(first[1].startswith("Encode a page &middot; <a href='#s-claimed'"), first[1])
+        self.assertTrue(first[1].endswith("<span class='muted'>Allocation per operation</span>"), first[1])
+        self.assertEqual(("conv-304, otava", "+5.0%"), (first[3], first[4]))
+        self.assertTrue(second[1].startswith("<a href='#s-stray'"), second[1])
+        self.assertTrue(second[1].endswith("</span> <span class='muted'>(informational)</span>"), second[1])
+        self.assertEqual("otava <span class='muted'>otava-only</span>", second[3])
+
+    def test_dates_of_the_page_are_utc_and_the_footer_takes_the_year_of_the_stamp(self) -> None:
+        instant = datetime.datetime(2031, 12, 31, 23, 30, tzinfo=datetime.timezone.utc)
+
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls, tz: datetime.tzinfo | None = None) -> datetime.datetime:
+                if tz is not None:
+                    return instant.astimezone(tz)
+                ahead = datetime.timezone(datetime.timedelta(hours=14))  # a machine already in the new year
+                return instant.astimezone(ahead).replace(tzinfo=None)
+
+        analysis = self.of(self.series(ALLOC, [64.0]))
+        with unittest.mock.patch.object(nightly_dashboard.datetime, "datetime", Clock):
+            unstamped = self.render(analysis, generated=None)
+            undated = self.render(analysis, generated="x")
+        self.assertIn("<dt>Page generated</dt><dd>2031-12-31 23:30 UTC</dd>", unstamped)
+        self.assertIn("&copy; 2031 ", unstamped)
+        self.assertIn("&copy; 2031 ", undated)  # a stamp without a year: the current one
+        self.assertIn("&copy; 2029 ", self.render(analysis, generated="2029-01-02 03:04 UTC"))
+
+    def test_the_footer_has_its_three_columns_of_links(self) -> None:
+        columns = re.findall(r"<div class='site-footer__links'><h2 [^>]*>[^<]*</h2><ul>(.*?)</ul></div>", self.render(self.of()))
+        self.assertEqual([5, 4, 4], [column.count("<li><a href=") for column in columns])
+
+
+class SiteOutputTest(RenderedTestCase):
+    """The files of the site, and what the command says."""
+
+    NAMED = {"schema": 1, "groups": [READS], "workloads": [
+        {"id": "µ1", "group": "reads", "title": "Encode in µs", "benchmark": "AlphaBenchmark.encode", "unit": "encode", "judged": [ALLOC]}]}  # fmt: skip
+
+    def written(self) -> tuple[Path, Path]:
+        analysis = self.of(self.series(ALLOC, [64.0] * 3), note="µs")
+        source, manifest = self.base / "analysis.json", self.base / "manifest.json"
+        source.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
+        manifest.write_text(json.dumps(self.NAMED, ensure_ascii=False), encoding="utf-8")
+        return source, manifest
+
+    def run_main(self, *arguments: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = nightly_dashboard.main(list(arguments))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_site_is_written_with_the_options_given_and_again_over_itself(self) -> None:
+        analysis = self.of(self.series(ALLOC, [64.0] * 3))
+        out = self.base / "site"
+        for _ in range(2):
+            nightly_dashboard.write_site(analysis, out, repository="sirixdb/sirix", generated="2029-01-02 03:04 UTC",
+                                         manifest=self.NAMED)  # fmt: skip
+        page = (out / "index.html").read_text(encoding="utf-8")
+        self.assertIn("<dd>2029-01-02 03:04 UTC</dd>", page)
+        self.assertIn("<h3>Encode in µs</h3>", page)
+        self.assertIn("https://github.com/sirixdb/sirix/blob/main/", page)
+        self.assertEqual(0, (out / ".nojekyll").stat().st_size)
+
+    def test_the_data_file_does_not_depend_on_the_order_of_its_keys(self) -> None:
+        analysis = self.of(self.series(ALLOC, [64.0] * 3))
+        out = self.base / "site"
+        nightly_dashboard.write_site(dict(reversed(list(analysis.items()))), out, manifest=EMPTY)
+        self.assertEqual(json.dumps(analysis, indent=1, sort_keys=True) + "\n", (out / "analysis.json").read_text(encoding="utf-8"))
+
+    def test_the_command_passes_its_options_on_and_names_what_it_wrote(self) -> None:
+        source, manifest = self.written()
+        out = self.base / "site"
+        code, said, complained = self.run_main("--analysis", str(source), "--out", str(out), "--manifest", str(manifest),
+                                               "--repository", "SirixDB/Sirix.io-2_x")  # fmt: skip
+        self.assertEqual((0, f"wrote {out / 'index.html'}\n", ""), (code, said, complained))
+        page = (out / "index.html").read_text(encoding="utf-8")
+        self.assertIn("<h3>Encode in µs</h3>", page)
+        self.assertIn("https://github.com/SirixDB/Sirix.io-2_x/blob/main/", page)
+
+    def test_the_command_reads_and_writes_utf_8_whatever_the_locale(self) -> None:
+        source, manifest = self.written()
+        arguments = ["--analysis", str(source), "--manifest", str(manifest), "--out"]
+        self.assertEqual(0, self.run_main(*arguments, str(self.base / "here"))[0])
+        program = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import nightly_dashboard; "
+                   "sys.exit(nightly_dashboard.main(sys.argv[1:]))")  # fmt: skip
+        ascii_locale = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "PYTHONIOENCODING": "utf-8"}
+        script_directory = str(Path(nightly_dashboard.__file__).resolve().parent)
+        run = subprocess.run([sys.executable, "-B", "-c", program, script_directory, *arguments, str(self.base / "there")],
+                             env=ascii_locale, capture_output=True, encoding="utf-8", check=False)  # fmt: skip
+        self.assertEqual(0, run.returncode, run.stderr)
+        stamp = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d UTC")
+        here, there = ((self.base / name / "index.html").read_text(encoding="utf-8") for name in ("here", "there"))
+        self.assertEqual(stamp.sub("", here), stamp.sub("", there))
+
+    def test_a_refused_input_is_named_on_standard_error_only(self) -> None:
+        source, _manifest = self.written()
+        missing, out = self.base / "no-analysis.json", str(self.base / "site")
+        code, said, complained = self.run_main("--analysis", str(missing), "--out", out)
+        self.assertEqual((2, ""), (code, said))
+        self.assertTrue(complained.startswith("nightly_dashboard.py: "), complained)
+        self.assertIn("no-analysis.json", complained)
+        code, said, complained = self.run_main("--analysis", str(source), "--out", out, "--repository", "no-owner")
+        self.assertEqual((2, ""), (code, said))
+        self.assertIn("--repository", complained)
+
+
+class ManifestRefusalTest(unittest.TestCase):
+    """A refused manifest says which entry and which field is wrong."""
+
+    WORKLOAD = {"id": "A1", "group": "reads", "title": "t", "benchmark": "A.m", "unit": "op", "judged": [ALLOC]}
+    GOOD = {"schema": 1, "groups": [READS], "workloads": [WORKLOAD]}
+
+    def refusal(self, manifest: object) -> str:
+        with self.assertRaises(nightly_dashboard.ManifestError) as caught:
+            nightly_dashboard.parse_manifest(manifest)
+        return str(caught.exception)
+
+    def group(self, **changes: object) -> dict:
+        return {**self.GOOD, "groups": [{**READS, **changes}]}
+
+    def workload(self, **changes: object) -> dict:
+        return {**self.GOOD, "workloads": [{**self.WORKLOAD, **changes}]}
+
+    def test_the_refusal_names_the_entry_and_the_field(self) -> None:
+        lists = "manifest: 'groups' and 'workloads' must be lists"
+        cases = [
+            ({**self.GOOD, "schema": 2}, "manifest: expected an object with schema 1"),
+            ({**self.GOOD, "groups": {}}, lists),
+            ({**self.GOOD, "workloads": {}}, lists),
+            ({**self.GOOD, "groups": [READS, "x"]}, "group 1: must be an object"),
+            (self.group(id=""), "group 0: 'id'"),
+            (self.group(title=1), "group 0: 'title'"),
+            (self.group(metrics="x"), "group 0: 'metrics'"),
+            ({**self.GOOD, "groups": [READS, READS]}, "group 1: duplicate or reserved id 'reads'"),
+            ({**self.GOOD, "workloads": ["x"]}, "workload 0: must be an object"),
+            (self.workload(id=""), "workload 0: 'id'"),
+            ({**self.GOOD, "workloads": [self.WORKLOAD, self.WORKLOAD]}, "workload 1: duplicate id 'A1'"),
+            (self.workload(group=None), "workload 0: 'group'"),
+            (self.workload(group="writes"), "workload 0: unknown group 'writes'"),
+            (self.workload(unit=""), "workload 0: 'unit'"),
+            (self.workload(params=[]), "workload 0: 'params'"),
+            (self.workload(judged="x"), "workload 0: 'judged'"),
+        ]
+        for manifest, expected in cases:
+            self.assertIn(expected, self.refusal(manifest))
+
+    def test_the_refusal_of_a_file_names_it(self) -> None:
+        with self.assertRaises(nightly_dashboard.ManifestError) as caught:
+            nightly_dashboard.load_manifest(SHIPPED.parent / "no-such-manifest.json")
+        self.assertIn("no-such-manifest.json", str(caught.exception))
 
 
 if __name__ == "__main__":

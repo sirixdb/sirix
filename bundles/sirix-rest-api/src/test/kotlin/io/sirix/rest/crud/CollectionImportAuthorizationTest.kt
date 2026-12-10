@@ -39,7 +39,7 @@ class CollectionImportAuthorizationTest {
         val authz = Mockito.mock(AuthorizationProvider::class.java)
         if (xml) BasicXmlDBStore.newBuilder().location(directory).build().use { store ->
             val collection = store.create("auth", "keep", DocumentParser("<original/>"))
-            val decorated = AuthCheckingXmlDBCollection(collection, user, authz)
+            val decorated = AuthCheckingXmlDBCollection(collection, user, authz, resultWindow = false)
             val write = { decorated.importResource(target, DocumentParser("<loaded/>"), null, null) }
             if (allowed) {
                 write()
@@ -57,7 +57,7 @@ class CollectionImportAuthorizationTest {
             }
         } else BasicJsonDBStore.newBuilder().location(directory).build().use { store ->
             val collection = store.create("auth", "keep", "{\"original\":true}")
-            val decorated = AuthCheckingJsonDBCollection(collection, user, authz)
+            val decorated = AuthCheckingJsonDBCollection(collection, user, authz, resultWindow = false)
             JsonShredder.createStringReader("{\"loaded\":true}").use { reader ->
                 val write = { decorated.importResource(target, reader, ArrayObject(emptyArray<QNm>(), emptyArray<Sequence>())) }
                 if (allowed) {

@@ -814,7 +814,7 @@ why, and its instrument refuses any other JVM, so a suite run outside its fork f
 For only the HOT commit allocation checks, add
 `:sirix-core:topTierAllocationBudgetTest --tests 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'`;
 the [HOT specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing) owns their
-allocation contract. The zero-allocation fork also selects the planned MEM allocation suite; the
+allocation contract. The zero-allocation fork also selects the MEM allocation suite; the
 [MEM chapter](../spec/MEM-memory-pool.md) owns its evidence status and
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns its enablement.
 Both forks' JVM arguments pin the object layout required by
