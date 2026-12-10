@@ -32,6 +32,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import io.sirix.access.DatabasesInternals
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requireNoNameIndexes
 import io.sirix.rest.crud.CreateMultipleResources
 import io.sirix.rest.crud.DeleteHandler
 import io.sirix.rest.crud.RevertHandler
@@ -421,7 +422,12 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database")
             .consumes("multipart/form-data")
             .handler {
+                // REST-216, REST-214, REST-221: an unsupported hash kind, an unsupported
+                // descendantCounts value and a nameIndex this route cannot serve are refused before
+                // the body handler stages a single upload file. requestedDescendantCounts validates
+                // the hash kind first.
                 requestedDescendantCounts(it)
+                requireNoNameIndexes(it)
                 multipartBodyHandler.handle(it)
             }
             .coroutineHandler {

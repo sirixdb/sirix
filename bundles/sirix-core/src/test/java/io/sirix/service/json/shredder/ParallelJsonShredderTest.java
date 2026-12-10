@@ -10,6 +10,7 @@ import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixException;
@@ -32,6 +33,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
@@ -350,6 +352,52 @@ final class ParallelJsonShredderTest {
     };
     ParallelJsonShredder.shredPartitioned(database, List.of(partition), BASE, CONFIG, 0, 1);
     assertEquals("[1]", serialize("records-0"));
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Before-final-commit hook
+  // ---------------------------------------------------------------------------------------------
+
+  @Test
+  void aBeforeCommitHookWritesIntoEachShardsOnlyRevision() {
+    final AtomicInteger calls = new AtomicInteger();
+    final List<String> names = List.of("records-0", "records-1");
+    ParallelJsonShredder.shred(database, names, List.of(readerOf("[1]"), readerOf("[2]")), CONFIG, 0, 2,
+        AfterCommitState.KEEP_OPEN, wtx -> {
+          calls.incrementAndGet();
+          wtx.moveToDocumentRoot();
+          wtx.moveToFirstChild();
+          wtx.insertNumberValueAsLastChild(99);
+        });
+
+    assertEquals(2, calls.get(), "the hook runs once per resource");
+    for (int i = 0; i < names.size(); i++) {
+      assertEquals("[" + (i + 1) + ",99]", serialize(names.get(i)),
+          "the hook's write is in the resource with the shard's content");
+      try (final JsonResourceSession session = database.beginResourceSession(names.get(i))) {
+        assertEquals(1, session.getMostRecentRevisionNumber(), "content and hook write share the one commit");
+      }
+    }
+  }
+
+  @Test
+  void aFailingBeforeCommitHookRollsBackEveryCreatedResource() {
+    // A runtime failure keeps its type (the first worker failure is rethrown as-is).
+    final IllegalStateException ex = assertThrows(IllegalStateException.class,
+        () -> ParallelJsonShredder.shred(database, List.of("records-0", "records-1"),
+            List.of(readerOf("[1]"), readerOf("[2]")), CONFIG, 0, 2, AfterCommitState.KEEP_OPEN, wtx -> {
+              throw new IllegalStateException("hook failed");
+            }));
+
+    assertEquals("hook failed", ex.getMessage());
+    assertEquals(0, database.listResources().size(), "a failing hook rolls back every created resource");
+  }
+
+  @Test
+  void aNullHookIsRefusedBeforeAnyResourceIsCreated() {
+    assertThrows(NullPointerException.class, () -> ParallelJsonShredder.shred(database, List.of("records-0"),
+        List.of(readerOf("[1]")), CONFIG, 0, 1, AfterCommitState.KEEP_OPEN, null));
+    assertEquals(0, database.listResources().size());
   }
 
   // ---------------------------------------------------------------------------------------------

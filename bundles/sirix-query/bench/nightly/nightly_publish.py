@@ -4,13 +4,15 @@
     nightly_publish.py pull-data  --remote URL [--branch nightly-data] --dest FILE
     nightly_publish.py push-data  --remote URL [--branch nightly-data] --ledger FILE --night YYYY-MM-DD
                                   --canonical OWNER/NAME
-    nightly_publish.py push-pages --remote URL [--branch gh-pages]     --site DIR --canonical OWNER/NAME
+    nightly_publish.py push-pages --remote URL [--branch gh-pages] --site DIR --ledger FILE --canonical OWNER/NAME
+    nightly_publish.py publication-needed --remote URL [--branch gh-pages] --ledger FILE [--force]
     nightly_publish.py gather-pending --ledger FILE --pending DIR
     nightly_publish.py dispatch-site --repository OWNER/NAME --workflow FILE --ref BRANCH --canonical OWNER/NAME
 
 `nightly-data` holds one file, `ledger.jsonl`: the results ledger of CONV-303, append-only, one
 commit per night, so the history outlives any workflow artifact. `gh-pages` holds the generated
-dashboard as a single commit that every night replaces; it is a build product, not a history.
+dashboard as a single commit that every night replaces, including the SHA-256 of the ledger it
+represents; it is a build product, not a history.
 
 Publishing is something public, so it is judged here, in the code that does it:
 
@@ -26,11 +28,13 @@ A night whose publication the window refused is not lost (CONV-304 Window). Its 
 ledger file of that run's artifact, and every later run downloads the artifacts of the earlier
 nightly runs and merges what the data branch lacks (`gather-pending`) before it records or
 publishes, so the rows travel on in each later artifact until a run in an open hour publishes them.
-`nightly-publish.yml` does the same in the evening of every day without measuring anything.
+`nightly-publish.yml` retries hourly without measuring anything. It compares the exact
+ledger digest with the dashboard's marker, so a push of the ledger followed by a failed push of
+the dashboard is retried even when no artifact adds new rows.
 
 `dispatch-site` starts the deployment of the organisation site that serves the dashboard
-(sirix.io/dashboard), right after the Pages branch moved, with the token in the environment variable
-SIRIXDB_IO_DISPATCH_TOKEN. Without that token it says so and does nothing; it is guarded by the
+(sirix.io/dashboard), right after the Pages branch moved, with the short-lived installation token in
+SIRIX_BOT_SITE_TOKEN. Without that token it says so and does nothing; it is guarded by the
 window like every other public step.
 
 Standard library and the `git` command line tool.
@@ -41,6 +45,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -61,13 +66,14 @@ import nightly_window  # noqa: E402
 DATA_BRANCH = "nightly-data"
 PAGES_BRANCH = "gh-pages"
 LEDGER_NAME = "ledger.jsonl"
+LEDGER_DIGEST = "ledger.sha256"
 MARGIN = datetime.timedelta(minutes=20)  # a push that starts now must also be over before the window opens
 IDENTITY = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
 DATA_README = """# Nightly benchmark data
 
 `ledger.jsonl` is the results ledger of the nightly benchmark tier
 (spec/CONV-conventions.md, CONV-303): JSON Lines, append-only, one commit per recorded night.
-The workflow `nightly-bench.yml` on `main` is its only writer. Do not edit it by hand.
+The nightly workflows on `main` are its only writers. Do not edit it by hand.
 """
 
 
@@ -159,11 +165,34 @@ def push_data(
     return True
 
 
+def _ledger_digest(ledger: Path) -> str:
+    if not ledger.is_file():
+        raise PublishError(f"{ledger} is not a ledger file")
+    with ledger.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def publication_needed(
+    remote: str, branch: str, ledger: Path, *, force: bool = False, token: str | None = None
+) -> bool:
+    """Does the dashboard lack the exact ledger being published? This check never writes remotely."""
+    digest = _ledger_digest(ledger)
+    if not ledger.stat().st_size:
+        return False
+    if force or not _has_branch(remote, branch, token):
+        return True
+    with tempfile.TemporaryDirectory() as work:
+        _git(["clone", "--quiet", "--depth", "1", "--branch", branch, remote, work], token=token)
+        marker = Path(work) / LEDGER_DIGEST
+        return not marker.is_file() or marker.read_bytes() != (digest + "\n").encode("ascii")
+
+
 def push_pages(
     remote: str,
     branch: str,
     site: Path,
     *,
+    ledger: Path,
     token: str | None = None,
     now: datetime.datetime | None = None,
 ) -> None:
@@ -174,9 +203,11 @@ def push_pages(
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory) / "pages"
         shutil.copytree(site, work)
+        (work / LEDGER_DIGEST).write_text(_ledger_digest(ledger) + "\n", encoding="utf-8")
         _git(["init", "--quiet", "--initial-branch", branch], cwd=work)
         _git(["remote", "add", "origin", remote], cwd=work)
         _commit_all(work, "nightly: dashboard")
+        _guard(now, "pushing the dashboard")
         _git(["push", "--quiet", "--force", "origin", f"HEAD:refs/heads/{branch}"], cwd=work, token=token)
 
 
@@ -240,7 +271,7 @@ def pending_ledgers(directory: Path) -> list[Path]:
     return sorted(directory.rglob(LEDGER_NAME)) if directory.is_dir() else []
 
 
-SITE_TOKEN_ENV = "SIRIXDB_IO_DISPATCH_TOKEN"
+SITE_TOKEN_ENV = "SIRIX_BOT_SITE_TOKEN"
 API = "https://api.github.com"
 
 
@@ -261,7 +292,8 @@ def dispatch_site(
     if not token:
         return (
             f"::notice title=Site not dispatched::{SITE_TOKEN_ENV} is not set, so {repository} was not asked to "
-            f"deploy; its own schedule will copy the dashboard later. See the nightly README for the token."
+            f"deploy; its own schedule will copy the dashboard later. Configure SIRIX_BOT_APP_ID and "
+            f"SIRIX_BOT_PRIVATE_KEY for the sirix-bot App (see the nightly README)."
         )
     _guard(now, f"dispatching {repository}")
     request = urllib.request.Request(
@@ -303,6 +335,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.choices["push-data"].add_argument("--ledger", required=True, type=Path)
     commands.choices["push-data"].add_argument("--night", required=True)
     commands.choices["push-pages"].add_argument("--site", required=True, type=Path)
+    commands.choices["push-pages"].add_argument("--ledger", required=True, type=Path)
+    needed = commands.add_parser("publication-needed")
+    needed.add_argument("--remote", required=True)
+    needed.add_argument("--branch", default=PAGES_BRANCH)
+    needed.add_argument("--ledger", required=True, type=Path)
+    needed.add_argument("--force", action="store_true")
     gather = commands.add_parser("gather-pending")
     gather.add_argument("--ledger", required=True, type=Path)
     gather.add_argument("--pending", required=True, type=Path, help="a directory of downloaded nightly artifacts")
@@ -323,6 +361,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"::warning title=Pending run left out::{note}")
             print(f"merged {len(merged)} pending night(s){': ' + ', '.join(merged) if merged else ''}")
             return 0
+        if args.command == "publication-needed":
+            print("true" if publication_needed(
+                args.remote, args.branch, args.ledger, force=args.force, token=token
+            ) else "false")
+            return 0
         if args.command != "pull-data":
             allowed, reason = nightly_window.publish_context(os.environ, canonical=args.canonical)
             if not allowed:
@@ -334,7 +377,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             stored = push_data(args.remote, args.branch, args.ledger, args.night, token=token, now=now)
             print(f"ledger pushed to {args.branch}" if stored else "nothing new to store")
         elif args.command == "push-pages":
-            push_pages(args.remote, args.branch, args.site, token=token, now=now)
+            push_pages(args.remote, args.branch, args.site, ledger=args.ledger, token=token, now=now)
             print(f"dashboard pushed to {args.branch}")
         else:
             print(
