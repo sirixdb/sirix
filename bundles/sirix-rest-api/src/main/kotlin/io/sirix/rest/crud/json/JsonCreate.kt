@@ -128,7 +128,7 @@ class JsonCreate(
                     val manager = database.beginResourceSession(target)
 
                     manager.use {
-                        val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx)
+                        val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile?.fileName?.toString())
 
                         if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                             body = serializeResource(manager, ctx)
@@ -209,7 +209,8 @@ class JsonCreate(
 
     private suspend fun insertJsonSubtreeAsFirstChild(
         manager: JsonResourceSession,
-        ctx: RoutingContext
+        ctx: RoutingContext,
+        databaseName: String?
     ): Long {
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
         // Validated by handle before anything was touched (REST-221).
@@ -252,13 +253,13 @@ class JsonCreate(
             debugLog("shredder_completed")
             // #endregion
             // Auto-create the valid-time interval index and the requested name indexes (REST-221)
-            // in the SAME transaction as the shred, in one traversal, so the commit below stores
+            // in the SAME transaction as the shred, so the commit below stores
             // the document and its indexes in one revision — as the JSONiq jn:store path does. The
             // valid-time part is a no-op when the resource has no valid-time configuration or the
             // index already exists; opt out with ?autoCreateValidTimeIndex=false.
             val autoCreateValidTimeIndex =
                 ctx.queryParam("autoCreateValidTimeIndex").getOrNull(0)?.toBoolean() ?: true
-            CreationIndexes.createBeforeCommit(manager, wtx, autoCreateValidTimeIndex, nameIndexFields)
+            CreationIndexes.createBeforeCommit(manager, wtx, databaseName, autoCreateValidTimeIndex, nameIndexFields)
             wtx.commit(commitMessage, commitTimestamp)
             return@use wtx.maxNodeKey
         }

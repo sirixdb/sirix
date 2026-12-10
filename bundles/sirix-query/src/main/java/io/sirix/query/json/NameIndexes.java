@@ -61,8 +61,7 @@ public final class NameIndexes {
 
   /**
    * The definition of one name index per field, in field order, allocated against the transaction's
-   * current name page. Collecting is separate from creating so that {@link CreationIndexes} can build
-   * these together with the valid-time definitions in one traversal of the content.
+   * current name page. {@link CreationIndexes} builds them all in one {@code createIndexes} call.
    *
    * @param resourceSession the resource session the write transaction belongs to
    * @param wtx the open write transaction

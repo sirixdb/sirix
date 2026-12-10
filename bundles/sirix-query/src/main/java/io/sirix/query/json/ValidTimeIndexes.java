@@ -17,7 +17,6 @@ import io.sirix.settings.Constants;
 import org.jspecify.annotations.Nullable;
 
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
@@ -110,48 +109,26 @@ public final class ValidTimeIndexes {
 
   /**
    * Create the valid-time indexes within the given write transaction when the resource is configured
-   * with valid-time paths (idempotent per index kind): the persistent interval index plus one
-   * {@code xs:dateTime} CAS index per valid-time field. Delegates to {@link CreationIndexes}, the one
-   * place that turns creation-time definitions into indexes, so all definitions are created in ONE
-   * {@code createIndexes} call and the document is traversed once for every builder. Does not commit
-   * — the caller owns the transaction lifecycle, so data shred and index creation can land in one
-   * revision.
-   *
-   * <p>Invalidates no histogram statistics: this transaction is the one that writes the resource's
-   * content, so the catalogue records none for it yet. {@code jn:create-valid-time-index} on a
-   * resource that already holds data invalidates them through
-   * {@link #createIntervalIndex(JsonIndexController, JsonNodeTrx, Set, String, String)}.
+   * with valid-time paths (idempotent per index kind). Creates the persistent interval index plus one
+   * {@code xs:dateTime} CAS index per valid-time field — the semantically correct content type for
+   * timestamps (values that fail the xs:dateTime cast are skipped by the CAS builder, never aborting
+   * the insert). All definitions are created in ONE {@code createIndexes} call, so the document is
+   * traversed once for every builder. Does not commit — the caller owns the transaction lifecycle, so
+   * data shred and index creation can land in one revision.
    *
    * @param resourceSession the resource session the write transaction belongs to
    * @param wtx the open write transaction (data may already be inserted but not yet committed)
-   * @param databaseName the database (collection) name the resource belongs to, may be
-   *        {@code null}; not read, because this path invalidates no statistics
+   * @param databaseName the database (collection) name for statistics invalidation, may be
+   *        {@code null}
    */
   public static void createValidTimeIndexesIfConfigured(final JsonResourceSession resourceSession,
       final JsonNodeTrx wtx, final @Nullable String databaseName) {
-    CreationIndexes.createBeforeCommit(resourceSession, wtx, true, List.of());
-  }
-
-  /**
-   * The valid-time definitions to create for the given write transaction: the persistent interval
-   * index plus one {@code xs:dateTime} CAS index per valid-time field — the semantically correct
-   * content type for timestamps (values that fail the xs:dateTime cast are skipped by the CAS
-   * builder, never aborting the insert). Empty when the resource has no valid-time configuration or
-   * already carries the indexes. Collecting is separate from creating so {@link CreationIndexes} can
-   * build these together with the requested name indexes in one traversal of the content.
-   *
-   * @param resourceSession the resource session the write transaction belongs to
-   * @param wtx the open write transaction (data may already be inserted but not yet committed)
-   * @return the definitions to create, empty when there is nothing to create
-   */
-  static Set<IndexDef> validTimeIndexDefsIfConfigured(final JsonResourceSession resourceSession,
-      final JsonNodeTrx wtx) {
     requireNonNull(resourceSession, "resourceSession must not be null");
     requireNonNull(wtx, "wtx must not be null");
 
     final ValidTimeConfig validTimeConfig = resourceSession.getResourceConfig().getValidTimeConfig();
     if (validTimeConfig == null) {
-      return Set.of();
+      return;
     }
 
     final JsonIndexController controller = resourceSession.getWtxIndexController(wtx.getRevisionNumber());
@@ -182,6 +159,15 @@ public final class ValidTimeIndexes {
         }
       }
     }
-    return indexDefsToCreate;
+    if (indexDefsToCreate.isEmpty()) {
+      return;
+    }
+
+    controller.createIndexes(indexDefsToCreate, wtx);
+
+    // Invalidate cached query plans so the optimizer considers the new indexes.
+    PlanCache.signalIndexSchemaChange();
+
+    invalidateStatistics(databaseName, resourceSession.getResourceConfig().getName());
   }
 }

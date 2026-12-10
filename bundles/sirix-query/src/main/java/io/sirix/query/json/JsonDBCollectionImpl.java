@@ -358,7 +358,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       if (reader != null) {
         wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
       }
-      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx);
+      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, name);
       wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
     } catch (final Exception e) {
       resourceSession.close();
