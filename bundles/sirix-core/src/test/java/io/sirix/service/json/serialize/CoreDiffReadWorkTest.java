@@ -26,8 +26,8 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   private static final int DEPTH = 16;
 
   /** A branch of {@code WIDTH} deep subtrees beside one primitive that the edits update. */
-  private void branchFixture(final String resource, final CountModel.Settings settings,
-      final boolean storeChildCount, final boolean insert) {
+  private void branchFixture(final String resource, final CountModel.Settings settings, final boolean storeChildCount,
+      final boolean insert) {
     final String deep = nested(DEPTH);
     final StringBuilder children = new StringBuilder("[");
     for (int index = 0; index < WIDTH; index++) {
