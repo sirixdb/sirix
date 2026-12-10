@@ -1410,8 +1410,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   private void reInstantiateIndexes(final boolean preserveCurrentDefinitions) {
     // Get a new path summary instance.
     if (buildPathSummary) {
+      // After a commit the successor keeps the summary this transaction already holds. After a
+      // rollback or a revert the summary in memory is not the stored one and is read again.
       pathSummaryWriter = preserveCurrentDefinitions
-          ? PathSummaryWriter.createLazy(storageEngineWriter, resourceSession, nodeFactory, typeSpecificTrx)
+          ? PathSummaryWriter.createSuccessor(pathSummaryWriter, storageEngineWriter, resourceSession, nodeFactory,
+              typeSpecificTrx)
           : new PathSummaryWriter<>(storageEngineWriter, resourceSession, nodeFactory, typeSpecificTrx);
       pathSummaryWriter.setCountMaintenance(pathCountMaintenance);
     }

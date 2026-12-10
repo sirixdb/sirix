@@ -96,6 +96,18 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    */
   private @Nullable PathSummaryReader pathSummaryReader;
 
+  /**
+   * The reader of the committed epoch, held until this epoch's first path operation takes it over;
+   * see {@link #createSuccessor}. It still refers to the predecessor's storage.
+   */
+  private @Nullable PathSummaryReader carriedReader;
+
+  /**
+   * Whether path records were written to this epoch's storage without this writer; see
+   * {@link #pathRecordsWrittenDirectly()}.
+   */
+  private boolean writtenDirectly;
+
   private final ResourceSession<R, ? extends NodeTrx> resourceSession;
 
   /**
@@ -205,9 +217,45 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   }
 
   /**
-   * Prepare a successor's path summary without traversing it until the first path operation. The
-   * reader is always rebuilt from the successor's own storage; no predecessor nodes or caches are
-   * retained. Closing an unused writer releases its storage without constructing a reader.
+   * Prepare the path summary of the epoch that follows a successful commit. The successor takes over
+   * the reader its predecessor built, with every path node in it, so a transaction decodes its path
+   * summary once and not once per commit; see {@link PathSummaryReader#continueOn} for why the
+   * carried nodes equal the committed ones. Like a lazy writer the successor reads nothing until its
+   * first path operation, which moves the carried reader onto this epoch's storage. A predecessor
+   * that never built its reader, or whose epoch wrote path records without it
+   * ({@link #pathRecordsWrittenDirectly()}), hands over nothing, and the successor then reads the
+   * summary from its storage on its first path operation.
+   *
+   * @param predecessor the path summary writer of the committed epoch, or {@code null}
+   * @param storageEngineWriter the storage writer of the next epoch
+   * @param resMgr the resource session
+   * @param nodeFactory the node factory to create path nodes
+   * @param rtx the read-only trx
+   * @param <R> the cursor type
+   * @return the path summary writer of the next epoch
+   */
+  public static <R extends NodeCursor & NodeReadOnlyTrx> PathSummaryWriter<R> createSuccessor(
+      final @Nullable PathSummaryWriter<R> predecessor, final StorageEngineWriter storageEngineWriter,
+      final ResourceSession<R, ? extends NodeTrx> resMgr, final NodeFactory nodeFactory, final R rtx) {
+    final PathSummaryWriter<R> successor = createLazy(storageEngineWriter, resMgr, nodeFactory, rtx);
+    if (predecessor != null && !predecessor.writtenDirectly) {
+      final PathSummaryReader reader = predecessor.pathSummaryReader != null
+          ? predecessor.pathSummaryReader
+          : predecessor.carriedReader;
+      if (reader != null && !reader.isClosed()) {
+        // The predecessor gives the reader up: it is retired and must not use or close it again.
+        predecessor.pathSummaryReader = null;
+        predecessor.carriedReader = null;
+        successor.carriedReader = reader;
+      }
+    }
+    return successor;
+  }
+
+  /**
+   * Prepare a path summary without traversing it until the first path operation. The reader is built
+   * from this writer's own storage on first use. Closing an unused writer releases its storage
+   * without constructing a reader.
    */
   public static <R extends NodeCursor & NodeReadOnlyTrx> PathSummaryWriter<R> createLazy(
       final StorageEngineWriter storageEngineWriter, final ResourceSession<R, ? extends NodeTrx> resMgr,
@@ -267,10 +315,51 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       if (storageEngineWriter.isClosed()) {
         throw new IllegalStateException("Path summary storage is already closed.");
       }
-      reader = PathSummaryReader.getInstance(storageEngineWriter, resourceSession);
+      reader = carriedReader;
+      if (reader == null) {
+        reader = PathSummaryReader.getInstance(storageEngineWriter, resourceSession);
+      } else {
+        reader.continueOn(storageEngineWriter);
+        carriedReader = null;
+      }
       pathSummaryReader = reader;
     }
     return reader;
+  }
+
+  /**
+   * Declares that path records are about to be written to this epoch's storage without this writer,
+   * as the revision import does. Only records written through this writer are known to be mirrored by
+   * the reader, so a reader carried over from the committed epoch is given up here and the next
+   * access reads the summary from the storage, and the epoch after this one reads it again rather
+   * than taking this epoch's reader over.
+   */
+  public void pathRecordsWrittenDirectly() {
+    writtenDirectly = true;
+    final PathSummaryReader carried = carriedReader;
+    if (carried != null) {
+      carriedReader = null;
+      carried.discard();
+    }
+  }
+
+  /**
+   * The reader that holds this transaction's path nodes, if there is one, without reading anything:
+   * the reader in use, or else the one carried over from the committed epoch that no path operation
+   * of this epoch has taken over yet. Either holds the summary as this transaction last left it; the
+   * carried one still refers to closed storage and serves only {@link PathSummaryReader#lendTo}.
+   *
+   * @return the reader, or {@code null} if this transaction has not read its path summary or its
+   *         epoch wrote path records without this writer
+   */
+  public @Nullable PathSummaryReader getPathSummaryIfHeld() {
+    if (writtenDirectly) {
+      return null;
+    }
+    final PathSummaryReader reader = pathSummaryReader;
+    return reader != null
+        ? reader
+        : carriedReader;
   }
 
   @Override
@@ -286,7 +375,15 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     final PathSummaryReader reader = pathSummaryReader;
     if (reader != null) {
       reader.close();
-    } else if (!storageEngineWriter.isClosed()) {
+      return;
+    }
+    final PathSummaryReader carried = carriedReader;
+    if (carried != null) {
+      // Its storage is the predecessor's, which is not this writer's to close.
+      carriedReader = null;
+      carried.discard();
+    }
+    if (!storageEngineWriter.isClosed()) {
       storageEngineWriter.close();
     }
   }

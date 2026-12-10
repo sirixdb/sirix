@@ -4595,11 +4595,13 @@ final class JsonNodeTrxImpl extends
     }
     final var diffSerializer = new JsonDiffSerializer(this.databaseName, (JsonResourceSession) resourceSession,
         oldRevisionNumber, revisionNumber, updateOperationsUnordered.values());
+    // After the commit this transaction's path summary still is the new revision's: lend it rather
+    // than have the serializer decode every path node of the revision again.
     final var jsonDiff = revisionNumber > resourceSession.getMostRecentRevisionNumber()
         ? diffSerializer.serializeSidecarFromFrozenEpoch(this, ingestArrayPositions)
-        : ingestArrayPositions == null
-            ? diffSerializer.serializeSidecar()
-            : diffSerializer.serializeSidecar(ingestArrayPositions);
+        : diffSerializer.serializeSidecarAfterCommit(ingestArrayPositions, pathSummaryWriter == null
+            ? null
+            : pathSummaryWriter.getPathSummaryIfHeld());
     final Path diff = resourceSession.getResourceConfig()
                                      .getResource()
                                      .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())
@@ -4780,6 +4782,11 @@ final class JsonNodeTrxImpl extends
       moveToDocumentRoot();
       replayCheckpoint("links-installed");
       JsonReplayTransitionValidator.validate(this, delta);
+      if (pathSummaryWriter != null) {
+        // The import writes path records itself. From here this epoch reads its summary from the
+        // storage, and so does the epoch after it.
+        pathSummaryWriter.pathRecordsWrittenDirectly();
+      }
       final var importedPaths = JsonReplayPaths.importChanges(source, storageEngineWriter, manifest);
       JsonReplayHistory.importChanges(source, storageEngineWriter, manifest);
       if (pathSummaryWriter != null) {
