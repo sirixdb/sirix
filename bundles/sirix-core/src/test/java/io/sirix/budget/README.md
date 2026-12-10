@@ -443,6 +443,10 @@ regressed, not that the bound is wrong.
 - A change that makes a path cheaper should **tighten** its bound. A bound left loose after an
   improvement stops guarding it.
 - Deleting a budget needs the same justification as widening it.
+- Measuring a budget that compares one arm with another: the rule lives in the warm-up and
+  one-time-allocation entry of [Lessons](../../../../../../../../docs/LESSONS.md) ("Warm-up moved
+  a top-tier compile request outside checked windows"); its evidence is the
+  [one-time costs write-up](../../../../../../../../docs/postmortems/2026-12-diff-read-allocation-one-time-costs.md).
 
 `IntervalRangeJoinWorkBudgetTest` guards selective range masks, paired timestamp overlap residuals
 and distinct joined grouping after cold reopen on all four versioning types. It compares with the
