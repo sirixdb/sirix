@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.ResourceConfiguration
+import io.sirix.api.Database
 import io.sirix.api.ResourceSession
 import io.sirix.exception.SirixRevisionPrunedException
 import io.vertx.core.json.DecodeException
@@ -67,13 +68,21 @@ class QuerySnapshot private constructor(
         return revision
     }
 
-    /** Whether the snapshot records any resource of [database]. */
     @Synchronized
-    fun recordsDatabase(database: String): Boolean = pins.containsKey(database)
+    fun requireRecordedDatabaseExists(database: String, exists: Boolean) {
+        if (!exists && pins.containsKey(database)) {
+            throw HttpException(410, "Snapshot is gone: database '$database' no longer exists")
+        }
+    }
 
-    /** The resources the snapshot records for [database]; a copy, as a later pin still adds to it. */
     @Synchronized
-    fun resourcesOf(database: String): List<String> = pins[database]?.keys?.toList() ?: emptyList()
+    fun requireRecordedResourcesExist(database: String, open: Database<*>) {
+        for (resource in pins[database]?.keys ?: return) {
+            if (!open.existsResource(resource)) {
+                throw HttpException(410, "Snapshot is gone: resource '$database/$resource' no longer exists")
+            }
+        }
+    }
 
     /** The opaque token naming this snapshot (REST-402): unpadded base64url of a sorted JSON object. */
     @Synchronized

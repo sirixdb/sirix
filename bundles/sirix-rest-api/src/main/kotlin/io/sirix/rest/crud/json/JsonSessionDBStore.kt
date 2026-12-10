@@ -7,7 +7,6 @@ import io.brackit.query.jdm.json.Object
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.web.RoutingContext
-import io.vertx.ext.web.handler.HttpException
 import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
@@ -63,30 +62,11 @@ class JsonSessionDBStore(
         // through: a caller asking whether a target exists is entitled to the answer "it does not".
         val collection = dbStore.lookup(name)
         if (collection == null) {
-            if (snapshot != null && snapshot.recordsDatabase(name)) {
-                throw HttpException(410, "Snapshot is gone: database '$name' no longer exists")
-            }
+            snapshot?.requireRecordedDatabaseExists(name, exists = false)
             return null
         }
-        requireRecordedResources(name, collection)
+        snapshot?.requireRecordedResourcesExist(name, collection.getDatabase())
         return wrap(collection)
-    }
-
-    /**
-     * REST-403: a snapshot is gone once a resource it records no longer exists. The revisions a
-     * snapshot pins are answered by the store's QRY-801 resolver, which the collections ask; a
-     * resource that is not there is the one part of a pin no resolver can answer.
-     */
-    private fun requireRecordedResources(name: String, collection: JsonDBCollection) {
-        if (snapshot == null) {
-            return
-        }
-        val database = collection.getDatabase()
-        for (resource in snapshot.resourcesOf(name)) {
-            if (!database.existsResource(resource)) {
-                throw HttpException(410, "Snapshot is gone: resource '$name/$resource' no longer exists")
-            }
-        }
     }
 
     override fun create(name: String): JsonDBCollection {

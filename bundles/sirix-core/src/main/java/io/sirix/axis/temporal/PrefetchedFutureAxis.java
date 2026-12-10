@@ -32,12 +32,19 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor,
 
   public PrefetchedFutureAxis(final ResourceSession<R, W> resourceSession, final R rtx,
       final IncludeSelf includeSelf) {
+    this(resourceSession, rtx, includeSelf, resourceSession.getMostRecentRevisionNumber());
+  }
+
+  public PrefetchedFutureAxis(final ResourceSession<R, W> resourceSession, final R rtx,
+      final IncludeSelf includeSelf, final int maxRevision) {
+    if (maxRevision < 0) {
+      throw new IllegalArgumentException("maxRevision must be nonnegative");
+    }
     this.resourceSession = requireNonNull(resourceSession);
     final long nodeKey = rtx.getNodeKey();
     final int startRevision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() + 1;
-    final int maxRevision = resourceSession.getMostRecentRevisionNumber();
     final int[] cursor = new int[] {startRevision};
     this.prefetcher = new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
       final int next = cursor[0];

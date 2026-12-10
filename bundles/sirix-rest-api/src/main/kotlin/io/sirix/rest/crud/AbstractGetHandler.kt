@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.sirix.access.Databases
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
 import io.sirix.api.NodeReadOnlyTrx
@@ -71,9 +72,14 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
 
         var body: Buffer?
 
-        val database = openDatabase(location.resolve(databaseName))
+        val snapshot = if (query.isNullOrEmpty()) null else snapshotOf(ctx, jsonBody)
+        val databasePath = location.resolve(databaseName)
+        snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
+
+        val database = openDatabase(databasePath)
 
         database.use {
+            snapshot?.requireRecordedResourcesExist(databaseName, database)
             val manager = database.beginResourceSession(resource)
 
             manager.use {
@@ -83,7 +89,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                     val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)
                     xquery(
                         manager, dbCollection, nodeId, revisionNumber, query, ctx, vertxContext, user, jsonBody,
-                        contextRevisionImplicit = revision == null && revisionTimestamp == null
+                        snapshot, contextRevisionImplicit = revision == null && revisionTimestamp == null
                     )
                 } else {
                     val revisions: IntArray =
@@ -119,16 +125,11 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         dbCollection: W?,
         nodeId: Long?,
         revisionNumber: IntArray?, query: String, routingContext: RoutingContext, vertxContext: Context,
-        user: User, jsonBody: JsonObject?,
+        user: User, jsonBody: JsonObject?, snapshot: QuerySnapshot?,
         contextRevisionImplicit: Boolean = false
     ): Buffer? {
         val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
         val endResultSeqIndex = resultWindowBound("endResultSeqIndex", routingContext, jsonBody)
-        requireResultWindowPair(startResultSeqIndex, endResultSeqIndex)
-        val snapshotToken = QuerySnapshot.tokenOf(routingContext, jsonBody)
-        requireSnapshotResultWindow(startResultSeqIndex, snapshotToken)
-        // REST-402: the snapshot the request names, a new one when it is paged, none otherwise.
-        val snapshot = QuerySnapshot.fromRequest(snapshotToken, startResultSeqIndex != null)
         // REST-403: a snapshot always records the addressed resource; without revision or
         // revision-timestamp the context item is an implicit selection and reads the pinned revision.
         val contextRevision = if (snapshot != null && manager != null && revisionNumber != null) {
@@ -253,6 +254,14 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             }
             body
         }, false).coAwait()
+    }
+
+    fun snapshotOf(routingContext: RoutingContext, jsonBody: JsonObject?): QuerySnapshot? {
+        val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
+        requireResultWindowPair(startResultSeqIndex, resultWindowBound("endResultSeqIndex", routingContext, jsonBody))
+        val token = QuerySnapshot.tokenOf(routingContext, jsonBody)
+        requireSnapshotResultWindow(startResultSeqIndex, token)
+        return QuerySnapshot.fromRequest(token, startResultSeqIndex != null)
     }
 
     /**

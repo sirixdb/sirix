@@ -6,6 +6,10 @@
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
+- Clarify [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) reader ownership
+  and the prohibition on opening or prefetching beyond a temporal ceiling; clarify
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) that deleted recorded targets return
+  410 before resource-context opening, for JSON and XML routes alike. Restores the snapshot contract.
 
 - Add [FMT-222](FMT-disk-format.md#fmt-222--reserved-store-feature-bit-for-access-group-encryption)
   and [FMT-223](FMT-disk-format.md#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids),

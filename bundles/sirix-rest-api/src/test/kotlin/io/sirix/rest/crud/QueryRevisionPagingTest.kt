@@ -543,6 +543,42 @@ class QueryRevisionPagingTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "jsonResource, false", "jsonResource, true", "jsonDatabase, false", "jsonDatabase, true",
+        "xmlResource, false", "xmlResource, true", "xmlDatabase, false", "xmlDatabase, true"
+    )
+    fun aResourceScopedSnapshotOfATargetThatIsGoneAnswers410(shape: String, bodyWindow: Boolean) = runBlocking {
+        serve { client, port ->
+            val xml = shape.startsWith("xml")
+            val path = if (xml) "/xdb/xres" else "/db/res"
+            val query = if (xml) "\$\$//i" else "\$\$.items[]"
+            val accept = if (xml) "application/xml" else null
+            if (xml) createXmlItems(client, port) else createItems(client, port)
+
+            val first = resourceQuery(client, port, query, 0, 3, null, path, accept)
+            assertEquals(200, first.statusCode(), first.bodyAsString())
+            val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            assertNotNull(token)
+
+            val gone = if (shape.endsWith("Database")) path.substringBeforeLast('/') else path
+            val deleted = client.delete(port, "localhost", gone).send().coAwait()
+            assertTrue(deleted.statusCode() in 200..204, deleted.bodyAsString())
+
+            val response = if (bodyWindow) {
+                val request = client.post(port, "localhost", path).putHeader("content-type", "text/plain")
+                if (accept != null) request.putHeader("accept", accept)
+                val body = JsonObject().put("query", query).put("startResultSeqIndex", 4)
+                    .put("endResultSeqIndex", 7).put(QuerySnapshot.PARAMETER, token)
+                request.sendBuffer(Buffer.buffer(body.encode())).coAwait()
+            } else {
+                resourceQuery(client, port, query, 4, 7, token, path, accept)
+            }
+            assertEquals(410, response.statusCode(), response.bodyAsString())
+            assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+        }
+    }
+
     // REST-404 ----------------------------------------------------------------------------------
 
     @ParameterizedTest
@@ -661,11 +697,13 @@ class QueryRevisionPagingTest {
         client.post(port, "localhost", "/").putHeader("accept", "application/xml").sendJsonObject(body).coAwait()
 
     private suspend fun resourceQuery(
-        client: WebClient, port: Int, query: String, start: Long, end: Long, token: String?
+        client: WebClient, port: Int, query: String, start: Long, end: Long, token: String?,
+        path: String = "/db/res", accept: String? = null
     ): HttpResponse<Buffer> {
-        val request = client.get(port, "localhost", "/db/res").addQueryParam("query", query)
+        val request = client.get(port, "localhost", path).addQueryParam("query", query)
             .addQueryParam("startResultSeqIndex", start.toString()).addQueryParam("endResultSeqIndex", end.toString())
         if (token != null) request.addQueryParam(QuerySnapshot.PARAMETER, token)
+        if (accept != null) request.putHeader("accept", accept)
         return request.send().coAwait()
     }
 

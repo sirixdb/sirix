@@ -17,7 +17,10 @@ section: Added
   executor), and under a token `sdb:most-recent-revision` answers the pinned revision while
   `jn:last-existing`, `jn:first-existing`, `sdb:item-history` and `sdb:is-deleted` stop at it.
   Forward temporal navigation stops there too: `jn:next`, `jn:last`, `jn:future` and `jn:all-times`
-  answer nothing from a revision the snapshot does not include. On XML nodes the XQuery temporal
+  answer nothing from a revision the snapshot does not include. These histories never open or
+  prefetch readers beyond the pin, and early stream closure releases their pending readers.
+  Removed-target continuations answer 410 before opening resource-scoped JSON/XML query contexts.
+  On XML nodes the XQuery temporal
   axes are the exception: `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::`
   read the most recent revision, the head, and not the pinned revision; bounding them by the pin is
   a recorded follow-up.

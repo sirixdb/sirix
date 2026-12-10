@@ -19,14 +19,12 @@ import io.sirix.axis.temporal.PrefetchedFutureAxis;
 import io.sirix.axis.temporal.PrefetchedPastAxis;
 import io.sirix.axis.temporal.PreviousAxis;
 import io.sirix.query.ImplicitRevisionResolver;
-import io.sirix.query.StructuredDBItem;
 import io.sirix.query.function.jn.JNFun;
 import io.sirix.query.json.AbstractJsonDBArray;
 import io.sirix.query.json.FieldNameJsonDBItem;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonItemFactory;
 import io.sirix.query.json.TemporalJsonDBItem;
-import io.sirix.query.stream.json.TemporalSirixJsonItemStream;
 
 /**
  * The single dispatch point of the temporal navigation functions (spec:
@@ -154,22 +152,8 @@ final class TemporalNavigation {
   @SuppressWarnings("java:S1452")
   static Stream<? extends Item> range(final Range range, final Sequence argument, final boolean includeSelf,
       final QueryContext context) {
-    if (range == Range.PAST) {
-      return revisions(range, argument, includeSelf);
-    }
-    final int ceiling = ImplicitRevisionResolver.forItem(context, (JsonDBItem) argument);
-    return new CeilingStream(revisions(range, argument, includeSelf), ceiling);
-  }
-
-  @SuppressWarnings("java:S1452")
-  private static Stream<? extends Item> revisions(final Range range, final Sequence argument,
-      final boolean includeSelf) {
-    if (argument instanceof TemporalJsonDBItem<?> temporal) {
-      return switch (range) {
-        case PAST -> temporal.getEarlier(includeSelf);
-        case FUTURE -> temporal.getFuture(includeSelf);
-        case ALL_TIMES -> temporal.getAllTimes();
-      };
+    if (range == Range.PAST && argument instanceof TemporalJsonDBItem<?> temporal) {
+      return temporal.getEarlier(includeSelf);
     }
     final JsonDBItem item = (JsonDBItem) argument;
     final JsonNodeReadOnlyTrx rtx = positionedTrx(item);
@@ -179,10 +163,20 @@ final class TemporalNavigation {
         : IncludeSelf.NO;
     final AbstractTemporalAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = switch (range) {
       case PAST -> new PrefetchedPastAxis<>(session, rtx, include);
-      case FUTURE -> new PrefetchedFutureAxis<>(session, rtx, include);
-      case ALL_TIMES -> new PrefetchedAllTimeAxis<>(session, rtx);
+      case FUTURE -> new PrefetchedFutureAxis<>(session, rtx, include, ImplicitRevisionResolver.forItem(context, item));
+      case ALL_TIMES -> new PrefetchedAllTimeAxis<>(session, rtx, ImplicitRevisionResolver.forItem(context, item));
     };
-    return new TemporalSirixJsonItemStream(axis, item.getCollection(), isFieldName(item));
+    return new Stream<Item>() {
+      @Override
+      public Item next() {
+        return axis.hasNext() ? materialize(item, axis.next()) : null;
+      }
+
+      @Override
+      public void close() {
+        axis.close();
+      }
+    };
   }
 
   /**
@@ -202,6 +196,10 @@ final class TemporalNavigation {
       rtx.close();
       return null;
     }
+    return materialize(item, rtx);
+  }
+
+  private static Item materialize(final JsonDBItem item, final JsonNodeReadOnlyTrx rtx) {
     return item instanceof AbstractJsonDBArray<?> array
         ? array.createInstance(rtx, array.getCollection())
         : JsonItemFactory.INSTANCE.getSequence(rtx, item.getCollection(), isFieldName(item));
@@ -217,48 +215,5 @@ final class TemporalNavigation {
 
   private static boolean isFieldName(final JsonDBItem item) {
     return item instanceof FieldNameJsonDBItem;
-  }
-
-  /**
-   * A forward run of revisions cut at the ceiling. The temporal axes ascend, so the first item past
-   * it ends the run: the underlying stream is closed right there instead of being walked to the
-   * head, and only one wrapper per call is allocated, never one per revision.
-   */
-  private static final class CeilingStream implements Stream<Item> {
-
-    private final Stream<? extends Item> revisions;
-
-    private final int ceiling;
-
-    private boolean done;
-
-    CeilingStream(final Stream<? extends Item> revisions, final int ceiling) {
-      this.revisions = revisions;
-      this.ceiling = ceiling;
-    }
-
-    @Override
-    public Item next() {
-      if (done) {
-        return null;
-      }
-      final Item item = revisions.next();
-      if (item == null) {
-        done = true;
-        return null;
-      }
-      // Every item a temporal axis yields is a stored item: it carries the cursor it was read with.
-      if (((StructuredDBItem<?>) item).getTrx().getRevisionNumber() > ceiling) {
-        done = true;
-        revisions.close();
-        return null;
-      }
-      return item;
-    }
-
-    @Override
-    public void close() {
-      revisions.close();
-    }
   }
 }

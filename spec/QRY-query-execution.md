@@ -555,7 +555,11 @@ store's resolver, and through nothing else:
 
 The resolved revision MUST bound a read without first reading the most recent revision to decide
 whether it binds: a commit between that read and the read path's own read of the head would escape
-the bound. Resolving the most recent revision reads exactly what the unbounded path read.
+the bound. Resolving the most recent revision reads exactly what the unbounded path read. A forward
+run MUST NOT open or prefetch revisions beyond the resolved bound, including when its starting item
+is already at or beyond that bound. Every reader opened by the run MUST either be yielded to its
+consumer or closed by the run before it ends or is closed. Structural array views MUST retain their
+bounds and key/value representation in every yielded revision.
 
 A resolved revision 0 means the resource held no document then: 0 is the internal empty revision a
 resource is created with, and the floor at an instant before the resource's first commit. The

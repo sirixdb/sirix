@@ -6,12 +6,16 @@ import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
+import io.brackit.query.jdm.Item;
+import io.brackit.query.jdm.Iter;
+import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Array;
 import io.sirix.JsonTestHelper;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.query.scan.SirixVectorizedExecutor;
@@ -31,6 +35,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -379,6 +385,104 @@ public final class ImplicitRevisionResolverTest {
       final QueryException failure =
           assertThrows(QueryException.class, () -> runXml(store, "xn:diff('xdb','res', 1, 2)"));
       assertTrue(failure.getMessage().contains("Resource not found"), failure.getMessage());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      count(jn:future(jn:doc('db','ages', 1)))                       | 1 | 2
+      count(jn:future(jn:doc('db','ages', 1), true()))               | 2 | 3
+      count(jn:future(jn:doc('db','ages', 2)))                       | 0 | 1
+      count(jn:future(jn:doc('db','ages', 2), true()))               | 1 | 2
+      count(jn:future(jn:doc('db','ages', 3), true()))               | 0 | 1
+      count(jn:all-times(jn:doc('db','ages', 1)))                    | 2 | 3
+      count(jn:all-times(jn:doc('db','ages', 3)))                    | 2 | 3
+      count(jn:future(jn:doc('db','ages', 1)[0]))                    | 1 | 2
+      count(jn:future(jn:doc('db','ages', 1)[0].age))                | 1 | 2
+      count(jn:future(jn:doc('db','ages', 2)[0].age))                | 0 | 1
+      count(jn:all-times(jn:doc('db','ages', 1)[0].age))             | 2 | 3
+      count(jn:future(bit:fields(jn:doc('db','ages', 1)[0])[0]))      | 1 | 2
+      count(jn:all-times(bit:fields(jn:doc('db','ages', 1)[0])[0]))   | 2 | 3
+      """)
+  public void aRunTheCeilingCutsRetainsOnlyYieldedReaders(final String query, final String expected,
+      final int readers) throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
+      final int before = session.activeTrxCount();
+      assertEquals(expected, run(ctx, chain, query));
+      assertEquals(readers, session.activeTrxCount() - before, query);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"jn:future($view)", "jn:future($view, true())", "jn:all-times($view)"})
+  public void aBoundedRunPreservesArrayViews(final String navigation) throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      final Array array = (Array) new Query(chain, "jn:doc('db','ages', 1)").execute(ctx);
+      ctx.bind(new QNm("view"), array.range(new Int32(0), new Int32(1)));
+      final String values = "declare variable $view external; string-join(for $a in " + navigation
+          + " return string-join(for $r in $a[] return string($r.age), ' '), ';')";
+      final String repeated = navigation.equals("jn:future($view)") ? "1" : "1;1";
+      assertEquals(repeated, run(ctx, chain, values));
+      for (final String projection : List.of("fields", "values")) {
+        final String query = "let $view := bit:" + projection + "(jn:doc('db','people', 1).users[1]) "
+            + "return string-join(for $a in " + navigation
+            + " return string-join(for $v in $a[] return string($v), ' '), ';')";
+        final String one = projection.equals("fields") ? "age name" : "2 b";
+        assertEquals(navigation.equals("jn:future($view)") ? one : one + ";" + one, run(ctx, chain, query));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      jn:doc('db','ages', 1)                          | string-join(for $r in $accepted[] return string($r.age), ' ') | 1 2 | false
+      jn:doc('db','ages', 1)                          | string-join(for $r in $accepted[] return string($r.age), ' ') | 1   | true
+      jn:doc('db','ages', 1)[0]                       | string($accepted.age)                                       | 1   | false
+      jn:doc('db','ages', 1)[0].age                   | string($accepted)                                           | 1   | false
+      bit:fields(jn:doc('db','ages', 1)[0])[0]         | string($accepted) eq 'age'                                  | true | false
+      bit:fields(jn:doc('db','ages', 1)[0])            | string-join(for $v in $accepted[] return string($v), ' ')     | age | false
+      bit:values(jn:doc('db','ages', 1)[0])            | string-join(for $v in $accepted[] return string($v), ' ')     | 1   | false
+      """)
+  public void closingABoundedHistoryKeepsOnlyItsYieldedReader(final String selection, final String read,
+      final String expected, final boolean slice) throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> 3)
+                                                        .build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      final Sequence loaded = new Query(chain, selection).execute(ctx);
+      final Item source = slice ? (Item) ((Array) loaded).range(new Int32(0), new Int32(1)) : (Item) loaded;
+      ctx.bind(new QNm("source"), source);
+      final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
+      for (final String navigation : List.of("jn:future", "jn:all-times")) {
+        final int before = session.activeTrxCount();
+        final Sequence history = new Query(chain,
+            "declare variable $source external; " + navigation + "($source)").execute(ctx);
+        final Item accepted;
+        try (final Iter iterator = history.iterate()) {
+          accepted = iterator.next();
+          assertNotNull(accepted);
+        }
+        assertEquals(before + 1, session.activeTrxCount(), navigation);
+        assertFalse(((JsonDBItem) accepted).getTrx().isClosed());
+        ctx.bind(new QNm("accepted"), accepted);
+        assertEquals(expected, run(ctx, chain, "declare variable $accepted external; " + read));
+      }
     }
   }
 

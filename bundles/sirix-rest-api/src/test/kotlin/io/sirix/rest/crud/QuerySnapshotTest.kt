@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.ResourceConfiguration
+import io.sirix.api.Database
 import io.sirix.api.ResourceSession
 import io.sirix.exception.SirixRevisionPrunedException
 import io.vertx.core.MultiMap
@@ -8,7 +9,6 @@ import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
@@ -40,9 +40,21 @@ class QuerySnapshotTest {
     fun aNewSnapshotReadsTheHeadAndRecordsIt() {
         val snapshot = QuerySnapshot.begin(began)
         assertEquals(7, snapshot.revisionFor("db", "res", session(head = 7, incarnation = 42L, atInstant = 3)))
-        assertEquals(listOf("res"), snapshot.resourcesOf("db"))
-        assertTrue(snapshot.recordsDatabase("db"))
-        assertFalse(snapshot.recordsDatabase("other"))
+        // Recorded: the snapshot is gone with the resource and the database it read, and has
+        // nothing to say about a database it never read.
+        assertEquals(
+            "Snapshot is gone: resource 'db/res' no longer exists",
+            assertThrows(HttpException::class.java) {
+                snapshot.requireRecordedResourcesExist("db", emptyDatabase())
+            }.payload
+        )
+        assertEquals(
+            410,
+            assertThrows(HttpException::class.java) {
+                snapshot.requireRecordedDatabaseExists("db", exists = false)
+            }.statusCode
+        )
+        snapshot.requireRecordedDatabaseExists("other", exists = false)
         // The recorded revision holds after the head moved.
         val continued = QuerySnapshot.decode(snapshot.encode())
         assertEquals(7, continued.revisionFor("db", "res", session(head = 9, incarnation = 42L, atInstant = 9)))
@@ -55,7 +67,12 @@ class QuerySnapshotTest {
         val other = session(head = 5, incarnation = 1L, atInstant = 2)
         assertEquals(2, continued.revisionFor("db", "other", other))
         Mockito.verify(other).getRevisionNumber(began, 5)
-        assertEquals(listOf("other"), continued.resourcesOf("db"))
+        assertEquals(
+            "Snapshot is gone: resource 'db/other' no longer exists",
+            assertThrows(HttpException::class.java) {
+                continued.requireRecordedResourcesExist("db", emptyDatabase())
+            }.payload
+        )
         val later = QuerySnapshot.decode(continued.encode())
         assertEquals(2, later.revisionFor("db", "other", session(head = 8, incarnation = 1L, atInstant = 6)))
     }
@@ -208,26 +225,48 @@ class QuerySnapshotTest {
         assertEquals(400, failure.statusCode)
     }
 
-    /** The recorded resources of a database, as the pinned collections enumerate them. */
+    /**
+     * A target the snapshot records and that is gone makes the snapshot gone (410); a target it
+     * records nothing about is not its business, and its absence is answered as without a token.
+     */
     @Test
-    fun theRecordedResourcesOfADatabaseAreAnswered() {
+    fun aRecordedTargetThatIsGoneIsRefused() {
         val snapshot = QuerySnapshot.begin(began)
-        assertEquals(emptyList<String>(), snapshot.resourcesOf("db"))
         snapshot.revisionFor("db", "res", session(head = 2, incarnation = 1L, atInstant = 0))
-        val recorded = snapshot.resourcesOf("db")
-        assertEquals(listOf("res"), recorded)
         snapshot.revisionFor("db", "keep", session(head = 3, incarnation = 2L, atInstant = 0))
-        snapshot.revisionFor("other", "res", session(head = 4, incarnation = 3L, atInstant = 0))
-        // The answer is a copy: a later pin does not grow a list already handed out.
-        assertEquals(listOf("res"), recorded)
-        assertEquals(setOf("res", "keep"), snapshot.resourcesOf("db").toSet())
-        assertEquals(listOf("res"), snapshot.resourcesOf("other"))
+        val database = Mockito.mock(Database::class.java)
+        Mockito.`when`(database.existsResource(Mockito.anyString())).thenReturn(true)
+
+        snapshot.requireRecordedDatabaseExists("db", exists = true)
+        snapshot.requireRecordedDatabaseExists("other", exists = false)
+        snapshot.requireRecordedResourcesExist("db", database)
+        snapshot.requireRecordedResourcesExist("other", database)
+
+        Mockito.`when`(database.existsResource("keep")).thenReturn(false)
+        val resourceGone = assertThrows(HttpException::class.java) {
+            snapshot.requireRecordedResourcesExist("db", database)
+        }
+        assertEquals(410, resourceGone.statusCode)
+        assertEquals("Snapshot is gone: resource 'db/keep' no longer exists", resourceGone.payload)
+
+        val databaseGone = assertThrows(HttpException::class.java) {
+            snapshot.requireRecordedDatabaseExists("db", exists = false)
+        }
+        assertEquals(410, databaseGone.statusCode)
+        assertEquals("Snapshot is gone: database 'db' no longer exists", databaseGone.payload)
     }
 
     // Helpers -----------------------------------------------------------------------------------
 
     private fun encode(json: String): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(StandardCharsets.UTF_8))
+
+    /** A database that holds no resource: every resource a snapshot records for it is gone. */
+    private fun emptyDatabase(): Database<*> {
+        val database = Mockito.mock(Database::class.java)
+        Mockito.`when`(database.existsResource(Mockito.anyString())).thenReturn(false)
+        return database
+    }
 
     private fun session(head: Int, incarnation: Long, atInstant: Int): ResourceSession<*, *> {
         val configuration = Mockito.mock(ResourceConfiguration::class.java)

@@ -1154,7 +1154,10 @@ resource that is not there, all three by QRY-801's rule.
 A token that is not one this server issued (not decodable, unknown version, a malformed field)
 MUST be refused with 400 before the query is evaluated. When the token records a resource whose
 incarnation id differs from the resource's current one, that no longer exists, or whose recorded
-revision was pruned, the request MUST fail with 410 Gone and serialize nothing. A recorded revision
+revision was pruned, the request MUST fail with 410 Gone and serialize nothing. A recorded database
+or resource that no longer exists MUST answer that 410 before the request opens it, on the
+resource-scoped route as in a collection lookup: a request addressing it is refused as a gone
+snapshot, never as a failed open. A recorded revision
 beyond the resource's most recent revision MUST be refused with 400.
 
 ### REST-404 — No snapshot on a mutating query

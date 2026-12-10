@@ -38,9 +38,15 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
   private boolean drained;
 
   public PrefetchedAllTimeAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
+    this(resourceSession, rtx, resourceSession.getMostRecentRevisionNumber());
+  }
+
+  public PrefetchedAllTimeAxis(final ResourceSession<R, W> resourceSession, final R rtx, final int maxRevision) {
+    if (maxRevision < 0) {
+      throw new IllegalArgumentException("maxRevision must be nonnegative");
+    }
     this.resourceSession = requireNonNull(resourceSession);
     final long nodeKey = rtx.getNodeKey();
-    final int maxRevision = resourceSession.getMostRecentRevisionNumber();
     final int[] cursor = new int[] {1};
     this.prefetcher = new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
       final int next = cursor[0];
