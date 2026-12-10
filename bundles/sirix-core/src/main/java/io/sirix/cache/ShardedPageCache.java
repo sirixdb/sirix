@@ -389,16 +389,23 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
   }
 
-  /** Subtract exactly the charge recorded at insertion (safe for closed/grown pages). */
-  private void unchargeWeight(PageReference key, RetirementFailures failures) {
+  /**
+   * Subtract exactly the charge recorded at insertion (safe for closed/grown pages).
+   *
+   * @return the frame bytes of the dropped charge, the amount by which
+   *         {@link #getCurrentFrameBytes()} fell
+   */
+  private long unchargeWeight(PageReference key, RetirementFailures failures) {
     try {
       final CacheCharge previous = insertedWeights.remove(key);
       if (previous != null && previous.weight > 0) {
         adjustCurrentWeight(-previous.weight);
+        return Math.max(0L, previous.weight - previous.nonFrameBytes);
       }
     } catch (RuntimeException | Error accountingFailure) {
       failures.retain(accountingFailure);
     }
+    return 0L;
   }
 
   /** Forget only the key whose mapping no longer owns this page. */
@@ -453,7 +460,8 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * still disappear now. The page-local version is bumped only when no holder deferred the close.
    * </p>
    */
-  private void retireAndUnchargeEvictedPage(PageReference reference, CacheablePage page, RetirementFailures failures) {
+  private long retireAndUnchargeEvictedPage(PageReference reference, CacheablePage page, RetirementFailures failures) {
+    long frameBytes = 0L;
     try {
       retireDetachedPage(page, failures);
       if (page.isClosed()) {
@@ -467,10 +475,11 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       try {
         clearSwizzleIfSame(reference, page, failures);
       } finally {
-        unchargeWeight(reference, failures);
+        frameBytes = unchargeWeight(reference, failures);
       }
     }
     CACHE_EVICTIONS.increment();
+    return frameBytes;
   }
 
   /**
@@ -1431,17 +1440,18 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /**
-   * Byte relief (MEM-202): evict unguarded pages in clock order until the allocator frames they hold
-   * cover {@code bytes}, whatever this cache's own cap — the allocator's frame budget is shared by
-   * every frame cache, so a cache far below a cap of its own may still hold the frames a refused
-   * request needs. What a page weighs beyond its frames — the heap a HOT leaf retains, the chunks a
-   * record page still holds encoded — frees no frame and is not counted. Runs only on the allocator's
-   * refusal path.
+   * Byte relief (MEM-202): evict unguarded pages in clock order until the allocator frames charged
+   * for them cover {@code bytes}, whatever this cache's own cap — the allocator's frame budget is
+   * shared by every frame cache, so a cache far below a cap of its own may still hold the frames a
+   * refused request needs. What a page weighs beyond its frames — the heap a HOT leaf retains, the
+   * chunks a record page still holds encoded — frees no frame and is not counted. Runs only on the
+   * allocator's refusal path.
    *
    * @param bytes the bytes to free; the memory freed exceeds it by less than one page
-   * @return the allocator frames the evicted pages held; less than {@code bytes} only when the
-   *         unguarded pages do not hold that much. Frames of a region table another cached page still
-   *         retains are counted although this eviction released none of them (MEM-202's Gap/note)
+   * @return the frame bytes charged for the evicted pages, the amount by which
+   *         {@link #getCurrentFrameBytes()} fell; less than {@code bytes} only when the unguarded
+   *         pages do not hold that much. Frames of a region table another cached page still retains
+   *         are counted although this eviction released none of them (MEM-202's Gap/note)
    */
   public long evictBytesUnderPressure(final long bytes) {
     if (bytes <= 0 || map.isEmpty()) {
@@ -1460,9 +1470,10 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /**
-   * Evict unguarded pages from the clock hand on, until the allocator frames they hold cover
+   * Evict unguarded pages from the clock hand on, until the allocator frames charged for them cover
    * {@code bytes} or the cache weighs no more than {@code weightFloor}. The caller holds the eviction
-   * lock and takes what {@link #clockFailures} retained before releasing it.
+   * lock and takes what {@link #clockFailures} retained before releasing it. Nothing here reads the
+   * state of a page: a thread allocating one of its payloads can hold its locks (MEM-202).
    *
    * <p>
    * The hand stays where the previous eviction stopped, so successive evictions walk the whole cache
@@ -1474,7 +1485,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * </p>
    *
    * @param ignoreHotBits whether recently used pages are evicted from the first visit on
-   * @return the allocator frames the evicted pages held
+   * @return the allocator frames charged for the evicted pages
    */
   private long evictInClockOrder(final long bytes, final long weightFloor, final boolean ignoreHotBits) {
     clockIgnoresHotBits = ignoreHotBits;
@@ -1520,9 +1531,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       page.clearHot();
       return page;
     }
-    // Read before the page is retired: a closed page retains nothing.
-    clockFreedBytes = page.getActualMemorySize() - nonFrameInsideMemorySize(page);
-    retireAndUnchargeEvictedPage(reference, page, clockFailures);
+    clockFreedBytes = retireAndUnchargeEvictedPage(reference, page, clockFailures);
     return null;
   }
 

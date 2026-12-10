@@ -236,14 +236,23 @@ public final class RegionTable implements AutoCloseable {
 
   /**
    * Native bytes requested from this table's arena, including decoder tail slack and stale payloads.
+   * Written under this table's monitor and read without it by the caches (MEM-202).
    */
-  private long allocatedBytes;
+  private volatile long allocatedBytes;
 
   /** The part of {@link #allocatedBytes} this table took from an arena of its own. */
   private volatile long ownArenaBytes;
 
   /** Heap bytes of the wire buffers {@link #retainedFootprintBytes()} counts as deferred. */
   private volatile long deferredWireBytes;
+
+  /**
+   * Size classes of {@link #allocatorAllocations}, one bit each, so
+   * {@link #releasesFrameOfClass(int)} needs neither this table's monitor nor a walk. Allocations are
+   * only appended until the last owner releases them all at once, so a set bit stays exact for the
+   * table's life.
+   */
+  private volatile int allocatorClassMask;
 
   /** Live count — number of region slots whose payload is non-empty. */
   private int liveCount;
@@ -444,6 +453,10 @@ public final class RegionTable implements AutoCloseable {
       allocatorAllocations = retained;
     }
     retained[allocatorAllocationCount++] = allocation;
+    final int classIdx = FrameSlotAllocator.indexForSize(allocation.byteSize());
+    if (classIdx >= 0) {
+      allocatorClassMask |= 1 << classIdx;
+    }
   }
 
   // Not a try-with-resources resource by design: the returned arena becomes this table's #arena
@@ -625,18 +638,16 @@ public final class RegionTable implements AutoCloseable {
    * invalidation: an arena can reclaim those only as a group. Deferred wire buffers are heap arrays
    * and therefore count at their allocated length, including native-decoder input slack.
    * </p>
+   *
+   * <p>
+   * Read without this table's monitor, from two fields the mutators maintain, because a cache reads
+   * it while relieving or admitting and a thread allocating a payload holds that monitor (MEM-202).
+   * The two fields are read one after the other, so a caller can see a figure one update old; a cache
+   * charges the figure it sampled at admission anyway.
+   * </p>
    */
-  public synchronized long retainedFootprintBytes() {
-    long total = allocatedBytes;
-    final byte[][] deferred = deferredWire;
-    if (deferred != null) {
-      for (final byte[] wire : deferred) {
-        if (wire != null) {
-          total = Math.addExact(total, wire.length);
-        }
-      }
-    }
-    return total;
+  public long retainedFootprintBytes() {
+    return Math.addExact(allocatedBytes, deferredWireBytes);
   }
 
   /**
@@ -650,16 +661,13 @@ public final class RegionTable implements AutoCloseable {
     return ownArenaBytes + deferredWireBytes;
   }
 
-  public synchronized boolean releasesFrameOfClass(final int classIdx) {
-    if ((int) REFERENCE_COUNT.getAcquire(this) != 1) {
-      return false;
-    }
-    for (int i = 0; i < allocatorAllocationCount; i++) {
-      if (FrameSlotAllocator.indexForSize(allocatorAllocations[i].byteSize()) == classIdx) {
-        return true;
-      }
-    }
-    return false;
+  /**
+   * Whether releasing this table's last ownership returns a frame of {@code classIdx}. Read without
+   * this table's monitor, for the reason {@link #retainedFootprintBytes()} gives: slot relief asks
+   * this of a cached page under the cache's eviction lock (MEM-202).
+   */
+  public boolean releasesFrameOfClass(final int classIdx) {
+    return (int) REFERENCE_COUNT.getAcquire(this) == 1 && (allocatorClassMask & (1 << classIdx)) != 0;
   }
 
   /** Payloads read in deferred form and not yet materialized. */
@@ -784,6 +792,7 @@ public final class RegionTable implements AutoCloseable {
     arena = null;
     allocatorAllocations = null;
     allocatorAllocationCount = 0;
+    allocatorClassMask = 0;
     allocatedBytes = 0L;
     ownArenaBytes = 0L;
     liveCount = 0;

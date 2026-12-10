@@ -450,7 +450,7 @@ public final class BufferManagerImpl implements BufferManager {
   }
 
   /**
-   * Byte relief (MEM-202): evict unguarded entries until the frames they report cover
+   * Byte relief (MEM-202): evict unguarded entries until the frames charged for them cover
    * {@code shortfall} rounded up to whole batches. What an entry reports can overstate what its
    * eviction released, by the frames of a region table another cached page still retains, and the
    * frame bytes a cache reports can understate what it holds, by the frames one of its pages took

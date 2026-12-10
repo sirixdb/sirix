@@ -68,6 +68,13 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
+  relief never waits for a lock a thread requesting a frame can hold, and that relief and admission
+  complete while another owner of a cached page's region table holds that table's monitor. State in
+  the same requirement that the bytes a relief call reports as freed are the frame bytes charged for
+  the entries it evicted — the figure recorded at admission, which is the amount by which the
+  cache's frame bytes drop.
+
 - Record in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
   cache charges an entry's frames when it admits it, so the frames a cached record page takes
   afterwards — a region a query builds on first use — are missing from that cache's share until the

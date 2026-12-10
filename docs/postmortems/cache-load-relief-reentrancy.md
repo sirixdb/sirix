@@ -40,7 +40,14 @@ from 4,096 stripes, looks the key up again, runs the loader, and only then publi
 `compute`, whose function no longer reads or allocates anything. A key is still loaded by one thread
 at a time, and the other threads still take the page that thread published. Eviction takes no load
 lock, and no compute function takes the eviction lock or a load lock, so the order is always load
-lock, eviction lock, bin lock.
+lock, eviction lock, bin lock. A page's region table is allocated from under that table's monitor,
+which the refused thread therefore holds when it enters relief: the monitor precedes all three, and
+neither relief nor any compute function may take it. The follow-up below is where that was broken.
+A page's own monitor sits in the same place for the same reason — a page derives a region and
+allocates its payload under it — and there the order is still inverted: retiring an evicted page
+closes it under the eviction lock, and that close takes the page monitor. It predates one shared
+budget, closing it means moving the physical close out of the eviction lock or the allocation out of
+the page monitor, and MEM-202's Gap/note carries it as an open point.
 
 One behaviour is new. A page published under the same key by another path while the loader ran now
 wins, and the cache retires the loaded page unless it is the published instance; inside `compute`
@@ -80,3 +87,37 @@ is read through it, and its documentation now forbids a function that allocates 
   failure is what the caller sees.
 - Lesson: [the fragment](../lessons.d/undelivered-page-guard.md) — every guard a method takes is
   either handed to the caller or released on every path that does not return it.
+
+## Review follow-up: the eviction callback took a region table's monitor
+
+- Fix / issue: found reviewing the change above; `ShardedPageCache.evictAtClockHand`.
+- Symptom: a thread building a region on a cached page and a thread relieving a byte shortfall waited
+  for each other for ever. Every allocation refused afterwards queued behind the same eviction lock,
+  so the pool stopped handing out frames process-wide.
+- Trigger: a reader materializes a region of an unguarded cached record page — a column scan pins the
+  page's table with `tryRetain()` and reads a region through the optimistic fence instead of a guard
+  — and the pool refuses the frame for it, while another thread's relief reaches that same page.
+- Root cause: `evictAtClockHand` read `getActualMemorySize()` to report what it freed. For a record
+  page that calls `RegionTable.retainedFootprintBytes()`, which was `synchronized`, so the eviction
+  callback took the table's monitor while holding the eviction lock. A region materializer holds that
+  monitor across its allocator request, and a refused request enters relief, which wants the eviction
+  lock: the two orders are opposite. `RegionTable.releasesFrameOfClass`, the probe slot relief calls
+  under the same lock, was `synchronized` for the same reason, and the admission paths read the size
+  inside `compute`, under a bin lock.
+- Why tests missed it: every relief and admission test held no page lock. The scenarios that do hold
+  the table's monitor — materializing a deferred region — never ran against a full pool, because that
+  needs one shared frame budget the caches have filled.
+- Regression test: `ReliefUnderRegionTableMonitorTest` caches a lazily loaded record page, retains its
+  region table from a second thread as a scanning reader does, holds the table's monitor there, and
+  requires byte relief, slot relief and both admission paths to finish within a bounded wait. Each
+  waits for ever before the fix.
+- Lesson: [the fragment](../lessons.d/relief-takes-no-page-lock.md) — a pressure listener runs on the
+  thread the allocator refused, so nothing it reaches may take a lock that an allocating thread holds.
+
+The fix stops the cache reading page state under either lock. Relief reports the frame part of the
+charge it removes for the entry, which is the amount the cache's frame bytes drop and is what MEM-202
+now specifies; before, relief reported a live figure while the weight dropped by the recorded charge,
+so the two could disagree. The two reads the caches still perform on a region table — its retained
+footprint and its size-class probe — are lock-free, over fields the mutators maintain under the
+monitor, as `nonFrameRetainedBytes` already was. A reader can see a figure one update old, which is
+what admission charges anyway.
