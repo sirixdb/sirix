@@ -117,13 +117,16 @@ public interface NodeReadOnlyTrx extends AutoCloseable {
   String nameForKey(int key);
 
   /**
-   * Get the stored number of descendants of the current node.
+   * Get the number of counted records below the current node: the stored count of a container, and
+   * {@code 0} for a leaf, XML attributes and namespaces included.
    *
    * <p>
-   * Resources configured with {@code HashType.NONE} do not maintain this statistic; zero then does
-   * not imply that the subtree is empty.
+   * A resource created without descendant counts stores none. The call then refuses for every node
+   * kind, leaves the cursor where it was and the transaction usable; test
+   * {@code ResourceConfiguration.hasDescendantCounts()} first where a count is optional.
    *
-   * @return the stored descendant count, or {@code 0} when unavailable
+   * @return the descendant count of the current node
+   * @throws UnsupportedOperationException if the resource stores no descendant counts
    */
   long getDescendantCount();
 

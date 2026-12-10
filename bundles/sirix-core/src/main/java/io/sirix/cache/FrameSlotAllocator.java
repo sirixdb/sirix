@@ -464,6 +464,14 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   @SuppressWarnings("java:S3077")
   private volatile FrameScratch scratch;
 
+  /**
+   * The compact-image pool of this initialization (MEM-301): created on first use, its slabs reserved
+   * from this budget, shut down with the allocator. Written under this monitor.
+   */
+  // Volatile publishes the pool; its operations synchronize their own mutable state.
+  @SuppressWarnings("java:S3077")
+  private volatile @Nullable CompactImagePool compactImages;
+
   /** Idle scratch buffers to keep per capacity; {@code 0} selects the configured default. */
   private final int scratchIdleBuffers;
 
@@ -520,8 +528,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     pressureListener = listener;
   }
 
-  /** Test seam: the registered listener, so a test can restore it instead of dropping it. */
-  static PressureListener pressureListener() {
+  /**
+   * The registered listener, or {@code null}: what a caller that installs its own has to put back,
+   * like {@link CompactImagePool#engineRelief()}.
+   */
+  public static PressureListener pressureListener() {
     return pressureListener;
   }
 
@@ -1204,6 +1215,27 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   /** The last bytes of the budget, which only scratch buffers may commit. */
   long scratchReserveBytes() {
     return scratchReserveBytes;
+  }
+
+  /**
+   * The compact-image pool charged to this allocator, with the {@code HOT_IMAGES} share of the
+   * process heap-cache budget as its ceiling. Handing the pool out initializes nothing; its first
+   * slab reservation initializes this allocator, like any allocation.
+   */
+  CompactImagePool compactImages() {
+    final CompactImagePool pool = compactImages;
+    return pool != null
+        ? pool
+        : createCompactImages();
+  }
+
+  private synchronized CompactImagePool createCompactImages() {
+    CompactImagePool pool = compactImages;
+    if (pool == null) {
+      pool = new CompactImagePool(this, HeapCacheBudget.global().bytes(HeapCacheBudget.Pool.HOT_IMAGES));
+      compactImages = pool;
+    }
+    return pool;
   }
 
   static VirtualMemory virtualMemory() {
@@ -2728,6 +2760,18 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     if (liveSlabBytes != 0L) {
       throw new IllegalStateException("FrameSlotAllocator shutdown with " + liveSlabBytes
           + " live slab bytes; clear the derived caches that own them before shutdown");
+    }
+    // Compact images live in blocks of the pool's slabs; a leased block may still be read. The pool's
+    // slabs are refunded only once no image holds one (MEM-302: they stay charged until shutdown).
+    final CompactImagePool images = compactImages;
+    if (images != null) {
+      final int leasedImages = images.leasedBlockCount();
+      if (leasedImages != 0) {
+        throw new IllegalStateException("FrameSlotAllocator shutdown with " + leasedImages
+            + " compact images holding pool blocks; clear the HOT fragment cache that owns them before shutdown");
+      }
+      compactImages = null;
+      images.shutdown();
     }
   }
 

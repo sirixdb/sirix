@@ -255,6 +255,31 @@ jobs:
             --pr-title-file "$RUNNER_TEMP/pr-title.txt" \
             --pr-body-file "$RUNNER_TEMP/pr-body.txt"
 
+  EvidenceManifest:
+    name: Evidence manifest
+    # Every entry of an evidence manifest the pull request adds or changes must have been produced
+    # on the pull request's head, or on a commit that differs from it only in neutral paths
+    # (CONV-307). Nothing from the manifest is executed here: the head is only compared by commit.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The head itself, not the merge revision: evidence is judged against what was pushed.
+          # Full history so the merge base and every evidence commit are resolvable.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that cited evidence is fresh on the head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/evidence_manifest.py check --base-sha "$BASE_SHA" --head "$HEAD_SHA"
+
   BenchTooling:
     name: Benchmark protocol tooling
     # The timed acceptance verdict, the results ledger and the kits' run record (CONV-302 to
@@ -698,9 +723,10 @@ jobs:
         with:
           repository: sirixdb/sirix-python-client
           # Pinned: a contract shared with the client can then change on either side first without
-          # breaking this lane. This commit's tests accept NONE and ROLLING and expect POSTORDER
-          # to be refused (CONF-111 / REST-216). Move the pin when the client changes.
-          ref: 72ceaf98c8d4beaa34ed0e50da92279b0f8cb927
+          # breaking this lane. This commit, the client's merged change for SirixDB 1.0, has tests
+          # that accept NONE and ROLLING and expect POSTORDER to be refused (CONF-111 / REST-216).
+          # Move the pin when the client changes.
+          ref: 3f69734b9b43232c32231b0689086a6c326c26a6
           path: ./sirix-python-client
       - name: Setup Python
         uses: actions/setup-python@v5

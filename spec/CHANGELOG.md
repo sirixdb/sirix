@@ -2,6 +2,76 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend the Dashboard paragraph of
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
+  element of it, and a listed change of a metric its group does not draw links to the card of its
+  workload. A bug fix of the page, no new default.
+
+- Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
+  with query legs (stage 1d of the nightly redesign) and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) so that a query leg's allocation is a
+  judged machine-independent figure. The set gains whole JSONBench and ClickBench queries, one series
+  per query: in every process a timed leg records the CPU and wall-clock time of the fastest later try
+  (informational) and an allocation leg, measured under CONV-302's JVM conditions, records the bytes
+  all threads allocated in the last try (judged). Every answer is compared with a committed reference
+  by the kit's differential, and a wrong answer records the query's rows as rejected. The stores are
+  loaded before the night, the JSONBench corpus only when its pinned checksum matches. Requested by the
+  maintainer on 2026-12-06 (query results of ClickBench and JSONBench on the dashboard).
+
+- Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
+  and [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) for the workload benchmark set of
+  the nightly redesign (stage 1c). Every entry of the set names its dashboard group (point reads,
+  range reads, index reads, writes, time travel, diff, storage components); the recorder refuses an
+  entry without one. The document-read benchmark gains a child axis scan over the top-level array and
+  a following axis scan from the middle record, and needs at least two records; the new HOT
+  index-read benchmark measures a CAS range scan of 1,000 keys, a PATH index scan and a NAME index
+  point lookup on `movies.json`. A night needs 10 accepted processes instead of 20, and one process
+  of the set fits a tenth of the recorder's budget instead of a twentieth; nights recorded with 20
+  stay recorded. Needs the maintainer's confirmation before merge.
+- Amend [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) with a Dashboard paragraph: the
+  page is organised by the workloads of the manifest `dashboard.json` (group, title, unit, judged
+  metrics); a workload without a recorded night is shown as pending, never as an empty chart; a series
+  no workload claims is still shown; a hosted runner's CPU time of one benchmark is one chart with a
+  colour per CPU class and no line across classes; a chart's value range spans at least 10 % of its
+  midpoint; and the page may load the stylesheet and images of the site that serves it. Requested by
+  the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
+  queries that looks like sirix.io).
+- Add [REST-219](REST-api.md#rest-219--no-result-window-on-a-mutating-query): a query request
+  with `startResultSeqIndex` fails with 400 before any effect whenever it would mutate — whether
+  the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`
+  or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once
+  per page. A caller without the required role still receives 403 first. `endResultSeqIndex` without
+  `startResultSeqIndex` describes no window and is refused with 400 naming both parameters, for any
+  query: it used to be ignored, so the whole result sequence was serialized and an updating query
+  committed once per request. Both query routes now read the window from
+  the query string first and, on the `POST` routes that read a request body, from the JSON body as a
+  fallback: the resource-scoped route used to ignore a body window, so such a request got the whole
+  result sequence and, when it mutated, committed once per request. The experimental
+  `plan`/`planStage` parameters are ignored on a windowed request, which answers with the plain
+  result envelope.
+- Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection): `startResultSeqIndex`
+  and `endResultSeqIndex` must be decimal 64-bit integers in the query string and, where a request
+  body is read, in the JSON body alike; a value of another type fails with 400 naming the parameter,
+  before the query is evaluated. In the body such a value used to become an internal error, or a
+  silently truncated window for a fraction; in the query string it already failed with 400, but the
+  message did not name the parameter. A body value is refused by its JSON type, not by quoting it.
+- Add [REST-220](REST-api.md#rest-220--cross-origin-header-access): an admitted cross-origin
+  request gets both halves of the schema's header contract — every response header `openapi.yaml`
+  declares is exposed, so a browser client can read `ETag` and `Sirix-Diff-Source`, and every
+  request header it declares is allowed by the preflight, so that client can send the `If-Match`
+  and `If-None-Match` preconditions back.
+
+- Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
+  on a hosted runner the machine-independent metrics, allocation per operation and the engine's work
+  counters, are judged and pooled over every CPU class of the runner pool, computed when the ledger is
+  read and without rewriting a row; CPU time is informational per CPU class and hosted wall-clock time
+  is no longer drawn. A scheduled night is named by the cron firing it belongs to. The Window paragraph
+  no longer asks the schedule to keep a run out of the window, which 5-20 hour start delays make
+  impossible: a deferred night must not be lost, is merged by every later run and tried at least every
+  six hours, a deferral is a warning on the run, and a publish asks the site that serves the dashboard
+  to deploy it. The 14-night trend rule is unchanged.
+
 - Correct the test mapping of [MEM-106](MEM-memory-pool.md#mem-106--platform-release-primitives)
   item (5): the macOS re-charge test also witnesses per page through `mach_vm_page_range_query`
   that the release reached every page of the run and that `MADV_FREE_REUSE` left none reusable, it
@@ -11,6 +81,55 @@
   give it item (5)'s allowance is recorded in MEM-106's Gap/note as the chapter's one open
   question. No requirement text changes.
 
+- Add [FMT-219](FMT-disk-format.md#fmt-219--number-type-tags): one number type tag table (Double 0,
+  Float 1, Integer 2, Long 3, BigInteger 4, BigDecimal 5, and 0x7F as the fused overflow descriptor)
+  for the record codec and every slotted-heap image, frozen at 1.0. The `NUMBER_VALUE` heap image's
+  own numbering is retired before the freeze (maintainer decision of 2026-12-06), and every decoder
+  refuses a tag outside the table. FMT-219 also defines the body after each tag, one byte sequence
+  in every encoding; the `NUMBER_VALUE` heap image's `BigInteger` and `BigDecimal` bodies now match
+  the record codec's.
+- [CONF-110](CONF-configuration.md#conf-110--descendant-count-setting),
+  [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records),
+  [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal),
+  [TXN-901](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness),
+  [TXN-902](TXN-transactions-durability.md#txn-902--per-operation-maintenance-in-ordinary-transactions),
+  [REST-214](REST-api.md#rest-214--descendant-count-creation-parameter),
+  [REST-215](REST-api.md#rest-215--descendant-counts-in-serialized-metadata),
+  [QRY-701](QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses) and
+  [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter)
+  are implemented: the `descendantCounts` setting and its creation surfaces, the count field of
+  container and path-summary records, per-operation maintenance, the refusing
+  `getDescendantCount()`, the counts-gated metadata field, `sdb:SIRIXDBF0007` and the planner
+  fallbacks.
+  [TXN-906](TXN-transactions-durability.md#txn-906--rollback-crash-and-revert-carry-counts-with-their-records)
+  and [TXN-907](TXN-transactions-durability.md#txn-907--count-maintenance-work-and-allocation-budgets)
+  are implemented for ordinary transactions; their cases after an exhausted import reservation,
+  clause 4 and the import half of clause 5 wait for step 3. Their tests are enabled
+  (descendant-count step 2) and their statuses move from proposed to partial. The requirement
+  text changes in two places. REST-215 is limited to resource reads: query results carry no
+  per-node metadata. Decided by the maintainer on 2026-12-05: REST-215 covers resource reads; a
+  read with query ignores withMetaData and emits no per-node metadata, because query results have
+  no metadata mode. TXN-902's negative-count sentence was clarified on 2026-12-05 from "MUST
+  fail before it changes any record" to "MUST fail without storing the negative value and MUST
+  mark the transaction rollback-only, so nothing the transaction changed is committed". Decided by
+  the maintainer on 2026-12-05: the guarantee is that a negative count is never stored and nothing
+  the transaction changed can commit; checking every ancestor before the change would break
+  TXN-907 clause 1. TXN-908's note now records that its timed comparison is split by step:
+  benchmarks 1 and 3 run before step 2 merges, benchmark 2 and the hashed import before step 3.
+  TXN-308's test mapping names `AbstractNodeTrxImplTest.onlyARollbackLetsAWriterWorkAfterAFailedRemoval`
+  and `XmlImportFailureRollbackTest.anImportThatFailsPartWayCommitsNothing` for its rollback-only
+  sentence; no requirement text changes. TXN-901's note records a known gap:
+  an XML import asked for a sibling position whose text starts with a comment or a processing
+  instruction is placed below the cursor, a defect present before descendant counts; with
+  `hashKind` NONE its counts are exact for the tree as stored, with ROLLING its counts and its
+  ancestors' hashes are wrong until the placement is fixed.
+- Record step 3 of [MEM](MEM-memory-pool.md) (MEM-301, MEM-302) as implemented, moving both from
+  `proposed` to `partial` without changing requirement text: compact HOT-leaf images decode into
+  blocks of one compact-image pool whose slabs are reserved from the allocator budget in 256 KiB
+  units, never above the `HOT_IMAGES` share, and stay mapped and charged until the allocator shuts
+  down; a refused lease evicts one compact image of its class, then decodes into an uncached scratch
+  lease. Their *Verified by* entries name the spec-derived tests, which exist and pass, plus the
+  pool's and the engine's own tests. A note records that slabs keep their size class in 1.0.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:

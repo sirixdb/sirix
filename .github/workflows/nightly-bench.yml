@@ -1,18 +1,29 @@
 # Nightly benchmark tier (spec/CONV-conventions.md, CONV-303 and CONV-304; docs/DEVELOPMENT.md).
 #
 # Every evening this builds `main`, runs the curated set of
-# bundles/sirix-query/bench/nightly/benchmarks.json in 20 fresh JMH processes, and records CPU time
-# and allocation per operation (judged) and wall-clock time (informational: a shared runner's
-# neighbours move it) in the results ledger, a single-arm `head` run of tier `nightly`. The
-# ledger lives on the `nightly-data` branch, so the history outlives any artifact. CONV-304's trend
-# rule judges each series; Apache Otava's change points are reported beside it. The dashboard goes to
-# the `gh-pages` branch; a confirmed upward change opens one labelled issue.
+# bundles/sirix-query/bench/nightly/benchmarks.json in 10 fresh JMH processes, and records allocation
+# per operation (judged, pooled over the runner pool's CPU classes) and CPU and wall-clock time
+# (informational on a hosted runner, per CPU class) in the results ledger, a single-arm `head` run of
+# tier `nightly`. The set's query legs run whole JSONBench (1M Bluesky events) and ClickBench (1M
+# synthetic rows) queries in the same processes against stores loaded first, each answer checked against
+# its committed reference (CONV-305 Query legs); the cleaned JSONBench corpus is kept in the Actions
+# cache. The ledger lives on the `nightly-data` branch, so the history outlives any artifact.
+# CONV-304's trend rule judges each series; Apache Otava's change points are reported beside it. The
+# dashboard goes to the `gh-pages` branch; a confirmed upward change opens one labelled issue.
 #
 # The reserved window: nothing is committed, pushed, deployed or opened on a weekday between 04:00 and
-# 17:30 Europe/Berlin. The cron fires at 20:17 UTC (21:17 or 22:17 Berlin) and the whole job is
-# bounded to 150 minutes, so it ends before 01:50 Berlin even when GitHub starts it two hours late
-# (test_nightly_workflow.py checks this for every day of the year). The cron is the first guard;
-# nightly_window.py, called by the code that pushes and opens, is the second and does not trust it.
+# 17:30 Europe/Berlin. The cron fires at 20:17 UTC (21:17 or 22:17 Berlin), but GitHub starts scheduled
+# runs 5 to 20 hours late, so the schedule cannot keep a run out of the window. nightly_window.py,
+# called by the code that pushes, deploys and opens, is the guard. A night it defers is not lost: its
+# rows stay in this run's artifact, every later run merges the artifacts of earlier runs before it
+# records (and carries them on in its own artifact), and nightly-publish.yml publishes them in the
+# evening (CONV-304 Window). A deferral is a warning on the run, not a plain success. The night is
+# named by the cron firing the run belongs to, not by the late date it starts on, so a late run and the
+# next night's run never claim one night.
+#
+# After a publish the run starts the deployment of sirix.io/dashboard in sirixdb/sirixdb.github.io
+# (workflow_dispatch of jekyll.yml) with the secret SIRIXDB_IO_DISPATCH_TOKEN; without the secret it says
+# so and the site's own schedule copies the dashboard later.
 #
 # A fork neither runs this job nor could publish from it: both the job and the code that publishes
 # check the canonical repository.
@@ -34,16 +45,21 @@ env:
   CANONICAL_REPOSITORY: sirixdb/sirix
   DASHBOARD_URL: https://sirix.io/dashboard/
   NIGHTLY_DIR: bundles/sirix-query/bench/nightly
+  SITE_REPOSITORY: sirixdb/sirixdb.github.io
+  SITE_WORKFLOW: jekyll.yml
+  SITE_REF: master
 
 jobs:
   nightly:
     name: Record the night and publish
     if: github.repository == 'sirixdb/sirix'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    # The recorder's 220 minutes, the stores of the query legs (about 10 minutes, at most 30) and the rest.
+    timeout-minutes: 270
     permissions:
       contents: write
       issues: write
+      actions: read  # the artifacts of earlier runs: the nights the window deferred
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -70,20 +86,48 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --no-deps -r "$NIGHTLY_DIR/requirements.txt"
+      - name: Restore the JSONBench corpus
+        # The cleaned 1M-event corpus the JSONBench references were computed from (480 MB). Keyed by its
+        # SHA-256, which nightly_queries.py pins: a changed corpus is fetched again and refused if it differs.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/sirix-query-data/bluesky-1m-clean.ndjson
+          key: nightly-jsonbench-1m-clean-7beb29f6
+      - name: Load the stores of the query legs
+        # A store that cannot be prepared costs only its query legs: the recorder records the rest of the
+        # night, names the legs it could not run, and the night ends short (exit 4).
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          python3 "$NIGHTLY_DIR/nightly_queries.py" prepare \
+            --jar "$(find bundles/sirix-benchmarks/build/libs -name '*-jmh.jar' | head -n 1)" \
+            --java "$JAVA_HOME/bin/java" --data "$HOME/sirix-query-data" --stores "$RUNNER_TEMP/stores"
       - name: Pull the ledger
         run: |
           python3 "$NIGHTLY_DIR/nightly_publish.py" pull-data \
             --remote "https://github.com/$GITHUB_REPOSITORY.git" --dest "$RUNNER_TEMP/data/ledger.jsonl"
         env:
           NIGHTLY_PUSH_TOKEN: ${{ github.token }}
+      - name: Merge the nights earlier runs could not publish
+        # A night the window deferred lives in its run's artifact; merging it here also carries it on in
+        # this run's artifact, so it outlives the artifact it was first stored in. A failure here must not
+        # cost tonight's night: the step reports it and the next run gathers again.
+        continue-on-error: true
+        run: |
+          bash "$NIGHTLY_DIR/download-pending.sh" "$RUNNER_TEMP/pending"
+          python3 "$NIGHTLY_DIR/nightly_publish.py" gather-pending \
+            --ledger "$RUNNER_TEMP/data/ledger.jsonl" --pending "$RUNNER_TEMP/pending"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Record the night
         id: record
         # The recorder's exit status is kept for the last step, so a short night is still published
-        # and analysed before the job reports it as failed. Its budget (130 minutes, a twentieth of it
-        # per process, CONV-305) leaves the other steps, about two minutes, twenty of the job's 150.
+        # and analysed before the job reports it as failed. Its budget (220 minutes, a tenth of it
+        # per process, CONV-305) holds the query legs too; the stores are loaded before it.
+        # The workload set of 2026-12-09 needs about 700-900 s a process (stated in CONV-305's PR).
         run: |
           set +e
-          night="$(date -u +%F)"
+          night="$(python3 "$NIGHTLY_DIR/nightly_window.py" night --schedule "$SCHEDULE")" || exit 1
           echo "night=$night" >> "$GITHUB_OUTPUT"
           python3 "$NIGHTLY_DIR/nightly_run.py" \
             --jar "$(find bundles/sirix-benchmarks/build/libs -name '*-jmh.jar' | head -n 1)" \
@@ -92,7 +136,9 @@ jobs:
             --night "$night" \
             --commit "$GITHUB_SHA" \
             --runner "kind=hosted,provider=github,label=ubuntu-24.04,image=${ImageOS:-unknown}/${ImageVersion:-unknown}" \
-            --budget-seconds 7800 \
+            --budget-seconds 13200 \
+            --query-store jsonbench="$RUNNER_TEMP/stores/jsonbench" \
+            --query-store clickbench="$RUNNER_TEMP/stores/clickbench" \
             --out "$RUNNER_TEMP/night"
           status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
@@ -101,6 +147,8 @@ jobs:
             python3 bundles/sirix-query/bench/common/bench_ledger.py fingerprint --runner "kind=hosted,provider=github,label=ubuntu-24.04" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           exit 0
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
       - name: Analyse
         if: steps.record.outputs.status == '0' || steps.record.outputs.status == '4'
         run: |
@@ -116,11 +164,11 @@ jobs:
         id: publish
         if: steps.record.outputs.status == '0' || steps.record.outputs.status == '4'
         # Each command checks the reserved window itself and exits 3 inside it; the night's rows then stay in
-        # the artifact below and the job says so instead of publishing.
+        # the artifact below, the run shows a warning, and a later run publishes them.
         run: |
-          if ! python3 "$NIGHTLY_DIR/nightly_window.py" check --margin-minutes 20 --canonical "$CANONICAL_REPOSITORY"; then
+          if ! python3 "$NIGHTLY_DIR/nightly_window.py" check --margin-minutes 20 --canonical "$CANONICAL_REPOSITORY" --annotate; then
             echo "published=false" >> "$GITHUB_OUTPUT"
-            echo "Publication deferred: the reserved window or a non-canonical context. The ledger is in the artifact." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Publication deferred: the reserved window or a non-canonical context. The ledger is in the artifact; nightly-publish.yml or the next night publishes it." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           python3 "$NIGHTLY_DIR/nightly_publish.py" push-data \
@@ -132,6 +180,14 @@ jobs:
           echo "published=true" >> "$GITHUB_OUTPUT"
         env:
           NIGHTLY_PUSH_TOKEN: ${{ github.token }}
+      - name: Deploy the dashboard to sirix.io
+        if: steps.publish.outputs.published == 'true'
+        shell: bash
+        run: |
+          python3 "$NIGHTLY_DIR/nightly_publish.py" dispatch-site --repository "$SITE_REPOSITORY" \
+            --workflow "$SITE_WORKFLOW" --ref "$SITE_REF" --canonical "$CANONICAL_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          SIRIXDB_IO_DISPATCH_TOKEN: ${{ secrets.SIRIXDB_IO_DISPATCH_TOKEN }}
       - name: Open regression issues
         if: steps.publish.outputs.published == 'true'
         run: |
@@ -147,12 +203,15 @@ jobs:
           name: nightly-${{ steps.record.outputs.night }}
           path: |
             ${{ runner.temp }}/night
+            ${{ runner.temp }}/stores/*.log
             ${{ runner.temp }}/data/ledger.jsonl
             ${{ runner.temp }}/analysis.json
           if-no-files-found: warn
-          retention-days: 30
+          # The longest a public repository keeps an artifact. A deferred night is merged by the next run
+          # and carried on in its artifact, so this bounds only a stretch of nights that all failed.
+          retention-days: 90
       - name: Report an incomplete night
         if: steps.record.outputs.status != '0' && steps.record.outputs.status != ''
         run: |
-          echo "::error::The recorder ended with status ${{ steps.record.outputs.status }} (2 refused to start, 4 a series is short of its 20 processes, 5 the night is already in the ledger)."
+          echo "::error::The recorder ended with status ${{ steps.record.outputs.status }} (2 refused to start, 4 a series is short of its 10 processes or a query answered wrongly, 5 the night is already in the ledger)."
           exit 1

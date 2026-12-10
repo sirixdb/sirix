@@ -1846,6 +1846,11 @@ It also explains the two symptoms. A cold scan gives the clean refusal; the
 (so built lazily) while its neighbours came through the eager path — a mixed population, which reads as
 garbage rather than refusing.
 
+That message, quoted here and in 2b below, is the message as it then read. Since
+[FMT-219](../spec/FMT-disk-format.md#fmt-219--number-type-tags) every number decoder refuses a tag
+outside the one table with `SirixIOException: Unknown number type tag <n> (FMT-219)`, so a rerun shows
+that refusal instead.
+
 **Consequence: the lane is not one bug away from working.** It needs every read path that can touch a
 converted page to be lazy, scans included — a change to how record pages are LOADED, not to the lane.
 

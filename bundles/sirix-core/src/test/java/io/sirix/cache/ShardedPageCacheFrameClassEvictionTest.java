@@ -53,6 +53,25 @@ final class ShardedPageCacheFrameClassEvictionTest {
   }
 
   @Test
+  @DisplayName("MEM-301: compact-image relief never takes a page that holds a frame or heap bytes")
+  void compactImageReliefNeverTakesOtherPages() {
+    final ShardedPageCache<CacheablePage> cache = cache();
+    final FramePageStub frame = FramePageStub.ofFrame(1, SIXTY_FOUR_KIB).cachedIn(cache);
+    final HOTMiniPage mini = HOTMiniPage.append(null, 2L, 1, new byte[] {1}, 0L, null);
+    try {
+      cache.put(new PageReference().setKey(2L).revisionCacheKey(1), mini);
+      for (int classIndex = 0; classIndex < CompactImagePool.CLASS_COUNT; classIndex++) {
+        assertFalse(cache.evictOneCompactImageOfClass(classIndex), "class " + classIndex);
+      }
+      assertFalse(frame.isClosed());
+      assertFalse(mini.isClosed());
+      assertEquals(2L, cache.size());
+    } finally {
+      cache.close();
+    }
+  }
+
+  @Test
   @DisplayName("MEM-103: exactly one unguarded frame of the class is evicted; guarded pages and other classes stay")
   void exactlyOneUnguardedFrameOfTheClassIsEvicted() {
     final ShardedPageCache<CacheablePage> cache = cache();

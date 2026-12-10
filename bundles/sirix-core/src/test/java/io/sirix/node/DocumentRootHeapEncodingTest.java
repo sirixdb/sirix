@@ -37,12 +37,12 @@ final class DocumentRootHeapEncodingTest {
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment heap = arena.allocate(64);
       for (int iteration = 0; iteration < 20_000; iteration++) {
-        encodedSize = root.serializeToHeap(heap, 0);
+        encodedSize = root.serializeToHeap(heap, 0, true);
       }
       final long threadId = Thread.currentThread().threadId();
       final long start = accounting.getThreadAllocatedBytes(threadId);
       for (int iteration = 0; iteration < 20_000; iteration++) {
-        encodedSize = root.serializeToHeap(heap, 0);
+        encodedSize = root.serializeToHeap(heap, 0, true);
       }
       final long allocated = accounting.getThreadAllocatedBytes(threadId) - start;
       assertEquals(23, encodedSize);
@@ -88,16 +88,17 @@ final class DocumentRootHeapEncodingTest {
   private static void verifyRoot(final AbstractDocumentRootNode root) {
     final StructNode fields = (StructNode) root;
     fields.setHash(0x0807060504030201L);
-    // Persisted heap record contract: kind, seven byte offsets, varints, little-endian hash.
+    // Persisted heap record contract: kind, seven byte offsets, varints, little-endian hash. The
+    // descendant count is an unsigned LEB128 (FMT-501): 3 is the single byte 03.
     final byte[] expected =
-        {root.getKind().getId(), 0, 1, 3, 4, 5, 6, 7, 3, (byte) 0x83, 2, 4, 6, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8};
+        {root.getKind().getId(), 0, 1, 3, 4, 5, 6, 7, 3, (byte) 0x83, 2, 4, 3, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8};
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment heap = arena.allocate(64);
-      final int size = root.serializeToHeap(heap, 3);
+      final int size = root.serializeToHeap(heap, 3, true);
       assertEquals(expected.length, size);
       assertArrayEquals(expected, heap.asSlice(3, size).toArray(ValueLayout.JAVA_BYTE));
       final int[] scratch = root.getHeapOffsets();
-      root.serializeToHeap(heap, 3);
+      root.serializeToHeap(heap, 3, true);
       assertSame(scratch, root.getHeapOffsets());
       assertFalse(root.isWriteSingleton());
       root.setWriteSingleton(true);

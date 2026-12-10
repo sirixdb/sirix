@@ -688,6 +688,45 @@ python3 -B -m unittest discover -s .github/scripts/tests -p 'test_private_text_g
 python3 .github/scripts/private_text_gate.py check --base-sha "$(git rev-parse origin/main)"
 ```
 
+## Evidence manifest
+
+`Evidence manifest` in [gradle.yml](../.github/workflows/gradle.yml) binds evidence that is not a
+CI check to the commit it was produced on. A pull request may carry manifests under
+`.github/evidence/`: JSON files whose entries each name a command (with its exit status), a timed
+run of the results ledger, or a fail-before proof, and the full commit it ran on. The job judges
+the manifests the pull request adds or changes against the pull request's **head** (not the merge
+revision): an entry is fresh when it was produced on the head, or on a commit that differs from it
+only in neutral paths - `docs/`, `changelog.d/`, `.github/evidence/`, Markdown outside source
+trees, and Java or Python files whose tokens without comments are unchanged. Anything else makes
+the entry stale and the job red, naming every path that is not neutral. A pull request without a
+manifest passes.
+
+[`evidence_manifest.py`](../.github/scripts/evidence_manifest.py) implements
+[CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check), and
+[`fail_before.py`](../.github/scripts/fail_before.py) implements
+[CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof): a named regression
+test must pass at the head and fail at the merge base with only the head's test sources applied, and
+a run that leaves no JUnit results (a compile failure, a filter that matches nothing) is no
+failure. The job executes nothing from a manifest; cheap commands are re-run by `check --rerun` on
+the operator's machine - it executes the commands the manifest names, so run it only where you
+would build the change itself - and timed runs are never re-run, only compared by commit and, where the
+ledger is readable, against its run row. Both scripts fail closed (exit 2) on input they cannot
+judge, and treat their command line as untrusted
+([CONV-309](../spec/CONV-conventions.md#conv-309--command-line-input-of-the-evidence-scripts)): a
+revision must be a commit ID or an allow-listed ref name and reaches git after `--end-of-options`, a
+manifest must lie inside the repository, and a ledger inside the repository or the ledger state
+directory `${XDG_STATE_HOME:-$HOME/.local/state}/sirix-bench/`, each judged after links resolve. Their tests run in the `Python mutation tooling` lane, and both are mutation-tested with
+mutmut; the record is
+[`MUTATION_DISPOSITIONS_EVIDENCE.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md).
+The workflow for contributors is in
+[DEVELOPMENT.md](DEVELOPMENT.md#evidence-that-is-not-a-ci-check). Locally:
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_evidence_manifest.py'
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_fail_before.py'
+python3 .github/scripts/evidence_manifest.py check --base-sha "$(git rev-parse origin/main)"
+```
+
 ## DCO sign-off check
 
 `DCO sign-off` in [dco.yml](../.github/workflows/dco.yml) requires every commit of a pull request
@@ -775,7 +814,7 @@ why, and its instrument refuses any other JVM, so a suite run outside its fork f
 For only the HOT commit allocation checks, add
 `:sirix-core:topTierAllocationBudgetTest --tests 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'`;
 the [HOT specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing) owns their
-allocation contract. The zero-allocation fork also selects the planned MEM allocation suite; the
+allocation contract. The zero-allocation fork also selects the MEM allocation suite; the
 [MEM chapter](../spec/MEM-memory-pool.md) owns its evidence status and
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns its enablement.
 Both forks' JVM arguments pin the object layout required by
@@ -860,10 +899,10 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # either task alone to isolate it. See CONV-306 for the lane each budget names and checks.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
-# The core test task runs the planned TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
-# way, via :sirix-core:descendantCountAllocationTest. The descendant-count work budgets
-# (DescendantCountWorkBudgetTest, StreamingImportReReadBudgetTest) are planned until their
-# CountSteps step lands; -Dsirix.counts.planned=run runs them now.
+# The core test task runs the TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
+# way, via :sirix-core:descendantCountAllocationTest, and DescendantCountWorkBudgetTest with the
+# other count tests. StreamingImportReReadBudgetTest (TXN-904) is planned until step 3 of
+# CountSteps lands; -Dsirix.counts.planned=run runs it now.
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \

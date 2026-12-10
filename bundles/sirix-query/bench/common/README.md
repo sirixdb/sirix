@@ -34,8 +34,13 @@ Commands on this page run from the repository root.
 To make a run a protocol result, name a results ledger:
 
 ```bash
-export SIRIX_BENCH_LEDGER="$HOME/.local/state/sirix-bench/ledger.jsonl"   # any durable path outside a worktree
+export SIRIX_BENCH_LEDGER="${XDG_STATE_HOME:-$HOME/.local/state}/sirix-bench/ledger.jsonl"
 ```
+
+Keep the ledger in that state directory, `${XDG_STATE_HOME:-$HOME/.local/state}/sirix-bench/`: it is
+durable, outside every worktree, and it is where the evidence manifest check
+([CONV-309](../../../../spec/CONV-conventions.md#conv-309--command-line-input-of-the-evidence-scripts))
+reads a ledger from; a ledger anywhere else outside the repository is refused there.
 
 The run then also
 
@@ -175,7 +180,7 @@ python3 bundles/sirix-query/bench/common/bench_trend.py report --night 2026-12-2
 ```
 
 A nightly run is a single-arm run with `SIRIX_BENCH_TIER=nightly` and `SIRIX_BENCH_NIGHT` set, with
-at least 20 fresh processes per benchmark. The night must be a real calendar date written exactly
+at least 10 fresh processes per benchmark. The night must be a real calendar date written exactly
 as `YYYY-MM-DD`; invalid dates are refused before opening a run and on ledger append or read.
 The report compares each series' level tonight (the
 median of its processes) with the median of the 7 oldest of the 14 nights before, and with the
@@ -183,7 +188,8 @@ series' own night-to-night noise. A change above 2% and above that noise is `unc
 first night and `drift` when the next night repeats it. The report exits 1 when a series is in
 `drift`. It is an alarm to investigate, never a verdict on a change. A scheduled workflow records the
 nightly on a GitHub-hosted runner; see [`../nightly/README.md`](../nightly/README.md). On a hosted runner
-only CPU time and allocation are judged, and the wall-clock series are listed as informational.
+only allocation (and any engine work counter) is judged, as one series over every CPU class of the
+runner pool; CPU-time and wall-clock series are listed per CPU class as informational.
 The default date is the latest nightly run's date, including an aborted or rejected run. If that
 night has no series with enough accepted processes, the report names the night and exits 2;
 it never substitutes an earlier night. When other series are usable, missing series with earlier

@@ -9,6 +9,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
+import io.sirix.node.NodeKind;
 import io.sirix.node.StructuralKeyColumnCodec;
 import io.sirix.node.json.ObjectNamedBooleanNode;
 import io.sirix.node.json.ObjectNamedNumberNode;
@@ -382,6 +383,39 @@ final class DerivedElisionSectionTest {
   }
 
   @Test
+  @DisplayName("a stored Long.MIN_VALUE keeps its own slot inline while its neighbours elide")
+  void aStoredLongMinValueIsNotElided() {
+    PageKind.DERIVED_ELISION_SECTIONS = true;
+    final ResourceConfiguration config = newConfig(false);
+    final KeyValueLeafPage page = newPage(config);
+    KeyValueLeafPage back = null;
+    try {
+      buildLongMinValueBesideOrdinaryNumbers(page);
+      serialize(config, page);
+      final ElisionDeriver deriver = PageKind.writerElisionDeriverForTesting();
+      assertEquals(MIN_VALUE_FIXTURE_SLOTS - 1, deriver.elidedCount(),
+          "every fused number but the Long.MIN_VALUE slot is region-backed and elides");
+      assertFalse(deriver.allCandidatesElided(),
+          "the Long.MIN_VALUE slot is a candidate the integral column cannot carry, so the bitmap must say so");
+
+      back = roundTrip(config, page);
+      for (int slot = 0; slot < MIN_VALUE_FIXTURE_SLOTS; slot++) {
+        assertArrayEquals(page.getSlotAsByteArray(slot), back.getSlotAsByteArray(slot), "slot " + slot);
+      }
+      assertEquals(Long.valueOf(Long.MIN_VALUE), payloadNumber(back, MIN_VALUE_SLOT),
+          "the value the column declines must still read back exactly");
+      assertEquals(NUMBER_TYPE_LONG, payloadTypeByte(back, MIN_VALUE_SLOT), "and keep its stored Long subtype");
+      assertEquals(Integer.valueOf(7), payloadNumber(back, 0), "an elided Integer neighbour reads back unchanged");
+      assertEquals(Long.valueOf(1L << 40), payloadNumber(back, 1), "and so does an elided Long neighbour");
+    } finally {
+      if (back != null) {
+        back.close();
+      }
+      page.close();
+    }
+  }
+
+  @Test
   @DisplayName("a page without the tag source its regions need takes index exceptions, and fails loudly without them")
   void anUnderivableIndexTakesAnIndexException() {
     PageKind.DERIVED_ELISION_SECTIONS = true;
@@ -470,6 +504,12 @@ final class DerivedElisionSectionTest {
   /** Slots the underivable-tag fixture populates. */
   private static final int UNDERIVABLE_SLOTS = 8;
 
+  /** Slots the Long.MIN_VALUE fixture populates. */
+  private static final int MIN_VALUE_FIXTURE_SLOTS = 40;
+
+  /** The one slot of that fixture holding {@code Long.MIN_VALUE}. */
+  private static final int MIN_VALUE_SLOT = 2;
+
   /**
    * The shapes the two readers are compared on. Each is a page the writer can actually produce, and
    * each stresses a different corner of the derivation.
@@ -553,6 +593,20 @@ final class DerivedElisionSectionTest {
     }
   }
 
+  /**
+   * Ordinary Integer and Long values around one slot holding {@code Long.MIN_VALUE}, whose decode
+   * collides with the integral column's "not long-decodable" sentinel, so the number region declines
+   * it and no index exists for the elision to point at.
+   */
+  private void buildLongMinValueBesideOrdinaryNumbers(final KeyValueLeafPage page) {
+    writeNumber(page, 0, FIRST_NAME_KEY, -1L, Integer.valueOf(7));
+    writeNumber(page, 1, FIRST_NAME_KEY + 1, -1L, Long.valueOf(1L << 40));
+    writeNumber(page, MIN_VALUE_SLOT, FIRST_NAME_KEY + 2, -1L, Long.valueOf(Long.MIN_VALUE));
+    for (int i = 3; i < MIN_VALUE_FIXTURE_SLOTS; i++) {
+      writeNumber(page, i, FIRST_NAME_KEY + (i % 6), -1L, Integer.valueOf(i * 13));
+    }
+  }
+
   private void buildUnderivableTags(final KeyValueLeafPage page) {
     for (int i = 0; i < UNDERIVABLE_SLOTS; i++) {
       // A distinct pathNodeKey per slot makes the column's own dictionary cost more than the varints
@@ -613,6 +667,16 @@ final class DerivedElisionSectionTest {
     final int fieldCount = NodeFieldLayout.fieldCountForKind(kindId);
     final int payloadOffset = record[1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD] & 0xFF;
     return record[1 + fieldCount + payloadOffset];
+  }
+
+  /** The slot's number payload, decoded by the record codec of FMT-219 rather than by a column. */
+  private static Number payloadNumber(final KeyValueLeafPage page, final int slot) {
+    final byte[] record = page.getSlotAsByteArray(slot);
+    final int kindId = record[0] & 0xFF;
+    final int fieldCount = NodeFieldLayout.fieldCountForKind(kindId);
+    final int payloadOffset = record[1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD] & 0xFF;
+    return NodeKind.deserializeNumber(
+        Bytes.wrapForRead(Arrays.copyOfRange(record, 1 + fieldCount + payloadOffset, record.length)));
   }
 
   private static String hex(final byte[] bytes) {

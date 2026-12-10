@@ -18,6 +18,7 @@ import java.time.Instant;
  * @param storageType the storage backend
  * @param useDeweyIDs whether DeweyIDs are generated
  * @param hashType the hash type used for integrity hashes
+ * @param descendantCounts whether container records store descendant counts (CONF-110)
  * @param versioningType the page versioning approach
  * @param numberOfNodesBeforeAutoCommit auto-commit threshold during imports
  * @param storeNodeHistory whether the record-to-revisions index is maintained (store-level setting,
@@ -28,10 +29,9 @@ import java.time.Instant;
  *        when {@code validTimeConfig} is set (default {@code true})
  */
 public record Options(String commitMessage, Instant commitTimestamp, boolean useTextCompression,
-    boolean buildPathSummary, boolean buildPathStatistics,
-    StorageType storageType, boolean useDeweyIDs, HashType hashType,
-    VersioningType versioningType, int numberOfNodesBeforeAutoCommit, boolean storeNodeHistory,
-    ValidTimeConfig validTimeConfig, boolean autoCreateValidTimeIndex) {
+    boolean buildPathSummary, boolean buildPathStatistics, StorageType storageType, boolean useDeweyIDs,
+    HashType hashType, boolean descendantCounts, VersioningType versioningType, int numberOfNodesBeforeAutoCommit,
+    boolean storeNodeHistory, ValidTimeConfig validTimeConfig, boolean autoCreateValidTimeIndex) {
 
   /**
    * Whether the valid-time interval index should be auto-created for a resource built from these

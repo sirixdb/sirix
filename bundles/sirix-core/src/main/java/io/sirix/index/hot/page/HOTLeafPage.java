@@ -31,6 +31,7 @@ package io.sirix.index.hot.page;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.cache.CacheablePage;
+import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.FrameReusedException;
 import io.sirix.settings.VersioningType;
 import io.sirix.node.LE;
@@ -5005,10 +5006,11 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /**
    * Whether this leaf is an immutable compact read image. The slot bytes and any retained wire
-   * metadata live on GC-owned native memory. Writers take an independent writable copy. The fragment
-   * cache keeps such images in the half allocator pressure cannot reclaim, with the heap-resident
-   * ones: every decoded HOT leaf image is native now, so that the segment accessors shared by all
-   * pages only ever see native receivers (see
+   * metadata live in a compact-image pool block, or in a scratch lease when the pool's account
+   * refused one ({@link #holdsScratchImage()}); the page releases either from its teardown. Writers
+   * take an independent writable copy. The fragment cache keeps such images in the half allocator
+   * pressure cannot reclaim, with the heap-resident ones: every decoded HOT leaf image is native now,
+   * so that the segment accessors shared by all pages only ever see native receivers (see
    * {@link io.sirix.page.PageLayout#getBitmapWord(byte[], int)}).
    */
   public boolean isCompactImage() {
@@ -5498,7 +5500,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     // allocation this page will release — an allocator frame rounded up to its size class, or a
     // transferred decompression frame — stampBaseSegment is that allocation, and the cache has to be
     // charged all of it or eviction frees more than the budget ever counted. A page whose memory IS
-    // its slot memory, and a GC-owned compact image, leave that override null and stay exact.
+    // its slot memory, and a compact image, leave that override null and stay exact: a compact image's
+    // pool block is charged to the compact-image pool's own account (MEM-301), class slack included.
     final MemorySegment retained = stampBaseSegment;
     if (retained != null) {
       return retained.byteSize();
@@ -5515,6 +5518,20 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public boolean holdsFrameOfClass(final int classIdx) {
     final long coordinates = stampCoordinates;
     return !closed.get() && coordinates >= 0L && (int) (coordinates >>> 32) == classIdx;
+  }
+
+  @Override
+  public boolean holdsCompactImageBlockOfClass(final int classIndex) {
+    return !closed.get() && releaser instanceof CompactImagePool.Block block && block.classIndex() == classIndex;
+  }
+
+  /**
+   * Whether this compact image lives in a scratch lease because the compact-image account refused it
+   * (MEM-301). A cache must not retain such an image: the lease is lent memory, held only while a
+   * reader uses the page.
+   */
+  public boolean holdsScratchImage() {
+    return releaser instanceof CompactImagePool.ScratchImage;
   }
 
   @Override

@@ -80,6 +80,12 @@ public final class SDBFun {
 
   public static final QNm ERR_INVALID_INDEX_TYPE = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF004");
 
+  /**
+   * A descendant count was asked of a resource that stores none (QRY-701). Raised by
+   * {@code sdb:descendant-count} and by nothing else.
+   */
+  public static final QNm ERR_NO_DESCENDANT_COUNTS = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF0007");
+
   public static void register() {
     // dummy function to cause static block
     // to be executed exactly once
@@ -112,11 +118,7 @@ public final class SDBFun {
 
     // get number of descendants
     Functions.predefine(new GetDescendantCount(GetDescendantCount.GET_DESCENDANT_COUNT,
-        new Signature(SequenceType.INTEGER, SequenceType.NODE)));
-
-    // get number of descendants
-    Functions.predefine(new GetDescendantCount(GetDescendantCount.GET_DESCENDANT_COUNT,
-        new Signature(SequenceType.INTEGER, SequenceType.NODE)));
+        new Signature(new SequenceType(new AtomicType(Type.LON), Cardinality.One), SequenceType.NODE)));
 
     // get number of children
     Functions.predefine(

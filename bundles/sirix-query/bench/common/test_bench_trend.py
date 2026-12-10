@@ -37,7 +37,7 @@ def commit_of(index: int) -> str:
 
 
 class LedgerBuilder:
-    """Builds the rows of nightly runs: one run per night, twenty processes per benchmark."""
+    """Builds the rows of nightly runs: one run per night, the tier's processes per benchmark."""
 
     def __init__(self, environment: dict[str, Any]) -> None:
         self.environment = environment
@@ -50,7 +50,7 @@ class LedgerBuilder:
         levels: dict[str, float],
         *,
         conditions: str = "box-1",
-        processes: int = 20,
+        processes: int = bench_trend.MIN_PROCESSES,
         runtime: str = "GraalVM 25.0.3",
         binary: str = "native",
         accepted: bool = True,
@@ -69,7 +69,7 @@ class LedgerBuilder:
             "started_at": f"{night_name(index)}T01:00:00Z",
             "tier": tier,
             "kit": "jsonbench",
-            "plan": {"min_processes": 20 if tier == "nightly" else 1, "benchmarks": None},
+            "plan": {"min_processes": bench_trend.MIN_PROCESSES if tier == "nightly" else 1, "benchmarks": None},
             "arms": {"head": {"commit": commit, "dirty": False, "binary": binary, "runtime": runtime}},
             "conditions": conditions,
             "fingerprint": bench_ledger.fingerprint(self.environment),
@@ -320,14 +320,23 @@ class SeriesTest(TrendTestCase):
         series = bench_trend.nightly_series(self.builder.rows)
         self.assertEqual([1, 1, 1, 16], sorted(len(nights) for nights in series.values()))
 
-    def test_a_night_with_fewer_than_twenty_accepted_processes_is_not_a_recorded_night(self) -> None:
+    def test_a_night_needs_ten_accepted_processes(self) -> None:
+        self.assertEqual(10, bench_trend.MIN_PROCESSES)
+
+    def test_a_night_recorded_with_twenty_processes_before_the_change_stays_recorded(self) -> None:
+        self.builder.night(0, {"q1": 1.0}, processes=20)
+        self.builder.night(1, {"q1": 1.0})
+        nights = next(iter(bench_trend.nightly_series(self.builder.rows).values()))
+        self.assertEqual([(night_name(0), 20), (night_name(1), 10)], [(n.night, n.processes) for n in nights])
+
+    def test_a_night_with_fewer_than_ten_accepted_processes_is_not_a_recorded_night(self) -> None:
         self.builder.nights(quiet(15))
-        self.builder.night(15, {"q1": 1.30}, processes=19)
+        self.builder.night(15, {"q1": 1.30}, processes=9)
         self.builder.night(16, {"q1": 1.30}, accepted=False)
         self.builder.night(17, {"q1": 1.0})
         nights = next(iter(bench_trend.nightly_series(self.builder.rows).values()))
         self.assertEqual([night_name(index) for index in list(range(15)) + [17]], [night.night for night in nights])
-        self.assertEqual({20}, {night.processes for night in nights})
+        self.assertEqual({10}, {night.processes for night in nights})
         self.assertEqual("steady", self.state(17).state)
         with self.assertRaisesRegex(TrendError, f"no series has a recorded night {night_name(15)}"):
             bench_trend.report(self.builder.rows, night_name(15))
@@ -335,8 +344,8 @@ class SeriesTest(TrendTestCase):
     def test_the_level_is_the_median_of_the_nights_processes(self) -> None:
         run = self.builder.night(0, {"q1": 2.0})
         for row in self.builder.rows:
-            if row["kind"] == "measurement" and row["process"] in (19, 20):
-                row["value"] = 500.0  # two wild processes do not move a median of twenty
+            if row["kind"] == "measurement" and row["process"] in (9, 10):
+                row["value"] = 500.0  # two wild processes do not move a median of ten
         night = next(iter(bench_trend.nightly_series(self.builder.rows).values()))[0]
         self.assertAlmostEqual(2.0, night.level, delta=0.002)
         self.assertEqual((run, commit_of(0)), (night.run, night.commit))
@@ -385,7 +394,7 @@ class ReportTest(TrendTestCase):
         self.assertIn("'night'", err.getvalue())
 
     def test_an_incomplete_latest_run_cannot_select_an_earlier_night(self) -> None:
-        for processes, accepted in ((19, True), (20, False), (0, True)):
+        for processes, accepted in ((9, True), (10, False), (0, True)):
             with self.subTest(processes=processes, accepted=accepted):
                 builder = LedgerBuilder(self.builder.environment)
                 builder.nights(quiet(16))
@@ -406,7 +415,7 @@ class ReportTest(TrendTestCase):
 
     def test_an_incomplete_series_is_missing_when_another_series_is_recorded(self) -> None:
         self.builder.night(0, {"q1": 1.0, "q2": 1.0})
-        self.builder.night(1, {"q1": 1.0, "q2": 1.0}, processes=19)
+        self.builder.night(1, {"q1": 1.0, "q2": 1.0}, processes=9)
         self.builder.night(1, {"q3": 1.0})
         trend = bench_trend.report(iter(self.builder.rows))
         self.assertEqual(night_name(1), trend.night)
@@ -417,7 +426,7 @@ class ReportTest(TrendTestCase):
             self.assertIn(f"not measured         jsonbench {benchmark} ", text)
 
     def test_a_latest_run_without_any_recorded_history_names_its_night(self) -> None:
-        self.builder.night(0, {"q1": 1.0}, processes=19)
+        self.builder.night(0, {"q1": 1.0}, processes=9)
         with self.assertRaisesRegex(TrendError, f"no series has a recorded night {night_name(0)}"):
             bench_trend.report(iter(self.builder.rows))
 
@@ -557,8 +566,8 @@ class HostedRunnerTest(TrendTestCase):
         self.assertIn("(informational, not judged)", text)
         self.assertNotIn("alarm", text)
 
-    def test_hosted_cpu_time_and_allocation_are_judged(self) -> None:
-        for metric in ("cpu_ns_per_op", bench_ledger.timed_gate.ALLOCATION_METRIC):
+    def test_hosted_allocation_and_work_counters_are_judged(self) -> None:
+        for metric in (bench_ledger.timed_gate.ALLOCATION_METRIC, "work_page_reads_per_op"):
             with self.subTest(metric):
                 self.setUp()
                 self.builder.nights(quiet(16) + quiet(4, level=1.2, start=16), metric=metric)
@@ -566,6 +575,21 @@ class HostedRunnerTest(TrendTestCase):
                 trend = bench_trend.report(self.builder.rows, night_name(19))
                 self.assertEqual(1, len(trend.drifting))
                 self.assertFalse(bench_trend.is_informational(trend.drifting[0]))
+
+    def test_hosted_cpu_time_is_reported_but_never_alarms(self) -> None:
+        self.builder.nights(quiet(16) + quiet(4, level=1.2, start=16), metric="cpu_ns_per_op")
+        self.hosted()
+        trend = bench_trend.report(self.builder.rows, night_name(19))
+        (key,) = trend.states
+        self.assertEqual("drift", trend.states[key].state)
+        self.assertTrue(bench_trend.is_informational(key))
+        self.assertEqual([], trend.drifting)
+        self.assertIn("(informational, not judged)", bench_trend.format_report(trend))
+
+    def test_cpu_time_on_a_dedicated_machine_is_judged(self) -> None:
+        self.builder.nights(quiet(16) + quiet(4, level=1.2, start=16), metric="cpu_ns_per_op")
+        trend = bench_trend.report(self.builder.rows, night_name(19))
+        self.assertEqual(1, len(trend.drifting))
 
     def test_the_same_wall_clock_series_on_a_dedicated_machine_is_judged(self) -> None:
         self.builder.nights(quiet(16) + quiet(4, level=1.2, start=16), metric="ns_per_op")
@@ -596,6 +620,86 @@ class HostedRunnerTest(TrendTestCase):
         with mock.patch.object(bench_ledger, "read_ledger", return_value=self.builder.rows):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(0, bench_trend.main(["report", "--ledger", str(ledger)]))
+
+
+RECORDED = Path(__file__).resolve().parents[1] / "nightly" / "fixtures" / "ledger-published-2026-12-06.jsonl"
+POOL = "pooled-github-ubuntu-24-04"
+ALLOC = bench_ledger.timed_gate.ALLOCATION_METRIC
+
+
+class PooledSeriesTest(TrendTestCase):
+    """CONV-304 as decided on 2026-12-06: a machine-independent metric of a hosted runner is one series
+    over every CPU class of the pool; time stays one series per CPU class and is informational."""
+
+    HOSTED = {"kind": "hosted", "provider": "github", "label": "ubuntu-24.04"}
+
+    def classes(self, levels: Sequence[float], metric: str, classes: Sequence[str]) -> None:
+        """One night per level, on the CPU classes in turn, as GitHub's pool hands them out."""
+        for index, level in enumerate(levels):
+            self.builder.night(index, {"q1": level}, metric=metric, conditions=classes[index % len(classes)])
+        for row in self.builder.rows:
+            if row["kind"] == "run":
+                row["runner"] = dict(self.HOSTED)
+
+    def test_the_recorded_nights_of_three_cpu_classes_are_one_allocation_series_without_rewriting_a_row(self) -> None:
+        text = RECORDED.read_text(encoding="utf-8")
+        rows = bench_ledger.read_ledger(RECORDED)
+        series = bench_trend.nightly_series(rows)
+        by_metric: dict[str, list[bench_trend.SeriesKey]] = {}
+        for key in series:
+            by_metric.setdefault(key[4], []).append(key)
+        (alloc,) = by_metric[ALLOC]
+        self.assertEqual(POOL, alloc[0])
+        self.assertTrue(bench_trend.is_pooled(alloc))
+        self.assertEqual(
+            ["2026-11-28", "2026-11-29", "2026-12-02", "2026-12-03", "2026-12-05", "2026-12-06"],
+            [night.night for night in series[alloc]],
+        )
+        # CPU and wall-clock time stay one series per CPU class, as the rows record it: 3 + 2 + 1 nights.
+        for metric in ("cpu_ns_per_op", "ns_per_op"):
+            self.assertEqual(
+                [1, 2, 3], sorted(len(series[key]) for key in by_metric[metric]), metric
+            )
+            self.assertTrue(all(not key[0].startswith("pooled-") for key in by_metric[metric]))
+        # The key is computed when the ledger is read: the recorded rows still carry their CPU class.
+        self.assertEqual(text, RECORDED.read_text(encoding="utf-8"))
+        self.assertEqual(3, len({row["conditions"] for row in rows if row["kind"] == "run"}))
+
+    def test_a_step_in_pooled_allocation_is_judged_across_changes_of_cpu_class(self) -> None:
+        self.classes(quiet(16, 64.0) + quiet(4, 72.0, start=16), ALLOC, ("class-a", "class-b", "class-c"))
+        trend = bench_trend.report(self.builder.rows, night_name(19))
+        (key,) = trend.states
+        self.assertEqual(POOL, key[0])
+        self.assertEqual(bench_trend.DRIFT, trend.states[key].state)
+        self.assertEqual([key], trend.drifting)
+
+    def test_cpu_time_of_the_same_nights_is_a_series_per_class_and_never_judged(self) -> None:
+        self.classes(quiet(30, 1000.0), "cpu_ns_per_op", ("class-a", "class-b"))
+        series = bench_trend.nightly_series(self.builder.rows)
+        self.assertEqual({"class-a", "class-b"}, {key[0] for key in series})
+        self.assertTrue(all(bench_trend.is_informational(key) and not bench_trend.is_pooled(key) for key in series))
+
+    def test_a_dedicated_machine_is_never_pooled(self) -> None:
+        self.builder.nights(quiet(15, 64.0), metric=ALLOC, conditions="box-1")
+        self.builder.nights(quiet(15, 64.0), start=15, metric=ALLOC, conditions="box-2")
+        series = bench_trend.nightly_series(self.builder.rows)
+        self.assertEqual({"box-1", "box-2"}, {key[0] for key in series})
+        self.assertFalse(any(bench_trend.is_pooled(key) for key in series))
+
+    def test_the_pool_is_the_provider_and_label_and_two_labels_are_two_pools(self) -> None:
+        self.classes(quiet(2, 64.0), ALLOC, ("class-a",))
+        self.builder.rows[0]["runner"] = {"kind": "hosted", "provider": "GitHub", "label": "ubuntu-24.04-arm"}
+        series = bench_trend.nightly_series(self.builder.rows)
+        self.assertEqual({POOL, "pooled-github-ubuntu-24-04-arm"}, {key[0] for key in series})
+        # Spelled as CONV-303 spells a class: no hyphen at either end.
+        self.assertEqual("pooled-github-self-hosted", bench_trend.pool_id({"runner": {"provider": "(GitHub)", "label": "self hosted!"}}))
+
+    def test_only_allocation_and_work_counters_are_machine_independent(self) -> None:
+        for metric, expected in (
+            (ALLOC, True), ("work_node_moves_per_op", True), ("cpu_ns_per_op", False), ("ns_per_op", False),
+            ("cold_seconds", False), ("network_work_ns", False),
+        ):  # fmt: skip
+            self.assertEqual(expected, bench_trend.is_machine_independent(metric), metric)
 
 
 if __name__ == "__main__":

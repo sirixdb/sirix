@@ -21,6 +21,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.Arrays;
 import java.util.Objects;
 import io.sirix.node.NodeKind;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
@@ -1216,7 +1217,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long absOffset = PageLayout.heapAbsoluteOffset(heapEnd);
     final int recordBytes;
     try {
-      recordBytes = fn.serializeToHeap(slottedPage, absOffset);
+      recordBytes = fn.serializeToHeap(slottedPage, absOffset, resourceConfig.hasDescendantCounts());
     } catch (final IndexOutOfBoundsException e) {
       // A node type with an inaccurate estimateSerializedSize() outgrew the segment mid-write.
       // Nothing past this point ran, so heapEnd/directory/bitmap are untouched and the partial
@@ -1704,7 +1705,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return;
     }
 
-    retainResizedRecordForOverflow(fn, nodeKey, slotIndex, scratch, oldRecordBase, oldRecordOnlyLength, deweyIdLength);
+    retainResizedRecordForOverflow(fn, nodeKey, slotIndex, scratch, newRecordLength, oldRecordBase, oldRecordOnlyLength,
+        deweyIdLength);
   }
 
   /**
@@ -1713,7 +1715,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * carrier at commit.
    */
   private void retainResizedRecordForOverflow(final FlyweightNode fn, final long nodeKey, final int slotIndex,
-      final MemorySegment scratch, final long oldRecordBase, final int oldRecordOnlyLength, final int deweyIdLength) {
+      final MemorySegment scratch, final int newRecordLength, final long oldRecordBase, final int oldRecordOnlyLength,
+      final int deweyIdLength) {
     final byte[] deweyIdBytes;
     if (areDeweyIDsStored && deweyIdLength > 0) {
       deweyIdBytes = new byte[deweyIdLength];
@@ -1724,7 +1727,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
 
     try {
-      fn.bind(scratch, 0L, nodeKey, slotIndex);
+      // Off the page no slot directory states the record's length; the scratch is larger than it.
+      fn.bindDetached(scratch, newRecordLength, nodeKey, slotIndex);
       if (fn instanceof Node node) {
         node.setDeweyIDBytes(deweyIdBytes);
       }
@@ -2800,7 +2804,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
     final int recordBytes;
     try {
-      recordBytes = flyweight.serializeToHeap(scratch, 0L);
+      recordBytes = flyweight.serializeToHeap(scratch, 0L, resourceConfig.hasDescendantCounts());
     } catch (final IndexOutOfBoundsException ignored) {
       // Cold safety net for a broken estimator contract. This must not be the normal size probe.
       return -1;
@@ -3459,8 +3463,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /**
    * Decode the inline numeric value from an OBJECT_NAMED_NUMBER slot (kindId 49) directly off the
    * slotted page. Returns {@link Long#MIN_VALUE} if the payload's number type is not Integer or Long
-   * (e.g. float/double/BigDecimal) — caller falls back to the cursor path. Mirrors
-   * {@link #getNumberValueLongFromSlot} for the fused shape.
+   * (e.g. float/double/BigDecimal) — caller falls back to the cursor path. A stored {@code Long} of
+   * {@link Long#MIN_VALUE} answers the same value, so a caller reads it as a decline: such a slot
+   * never joins the integral column, and value elision therefore never elides it.
    *
    * <p>
    * Caller must verify the slot holds {@code OBJECT_NAMED_NUMBER}.
@@ -3475,22 +3480,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long dataStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT;
     final long payloadStart = dataStart + fieldOff;
     final byte numberType = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
-    if (numberType == NUMBER_TYPE_INTEGER) {
+    if (numberType == NumberTypeTag.INTEGER) {
       return DeltaVarIntCodec.decodeSignedFromSegment(sp, payloadStart + 1);
     }
-    if (numberType == NUMBER_TYPE_LONG) {
+    if (numberType == NumberTypeTag.LONG) {
       return DeltaVarIntCodec.decodeSignedLongFromSegment(sp, payloadStart + 1);
     }
     return Long.MIN_VALUE; // Sentinel: caller falls back to full path
   }
 
-  /**
-   * Decode the inline value from an OBJECT_NAMED_NUMBER slot as a double, or {@link Double#NaN} when
-   * the payload is not Double/Float-typed. NaN is a safe sentinel: JSON has no NaN literal, so no
-   * stored value can collide with it. The companion of
-   * {@link #getFusedObjectNamedNumberValueLongFromSlot}, for the values that method declines —
-   * together they cover every numeric type the double-region writer can column-ize.
-   */
   /** Written to {@code scaleOut[0]} when a slot holds no decimal this column can carry exactly. */
   public static final int DECIMAL_SCALE_UNAVAILABLE = Integer.MIN_VALUE;
 
@@ -3526,7 +3524,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
-    if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) != NUMBER_TYPE_BIG_DECIMAL) {
+    if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) != NumberTypeTag.BIG_DECIMAL) {
       scaleOut[0] = DECIMAL_SCALE_UNAVAILABLE;
       return 0L;
     }
@@ -3582,9 +3580,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
-    return sp.get(ValueLayout.JAVA_BYTE, payloadStart) == NUMBER_TYPE_BIG_DECIMAL;
+    return sp.get(ValueLayout.JAVA_BYTE, payloadStart) == NumberTypeTag.BIG_DECIMAL;
   }
 
+  /**
+   * Decode the inline value from an OBJECT_NAMED_NUMBER slot as a double, or {@link Double#NaN} when
+   * this column does not carry the payload: every type but Double, Float and BigDecimal, an inexact
+   * decimal, and a decimal whose unscaled two's-complement form needs more than twelve bytes, which
+   * is turned away before exactness is tested and so stays out even when its double image is exact.
+   * What the column does carry, it carries exactly. NaN is a safe sentinel: JSON has no NaN literal,
+   * so no stored value can collide with it. The companion of
+   * {@link #getFusedObjectNamedNumberValueLongFromSlot}, for the values that method declines —
+   * together they cover every numeric type the double-region writer can column-ize.
+   */
   public double getFusedObjectNamedNumberValueDoubleFromSlot(final int slotNumber) {
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
@@ -3594,13 +3602,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
     final byte numberType = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
-    if (numberType == NUMBER_TYPE_DOUBLE) {
+    if (numberType == NumberTypeTag.DOUBLE) {
       return Double.longBitsToDouble(sp.get(LE.LONG, payloadStart + 1));
     }
-    if (numberType == NUMBER_TYPE_FLOAT) {
+    if (numberType == NumberTypeTag.FLOAT) {
       return Float.intBitsToFloat(sp.get(LE.INT, payloadStart + 1));
     }
-    if (numberType == NUMBER_TYPE_BIG_DECIMAL) {
+    if (numberType == NumberTypeTag.BIG_DECIMAL) {
       // jn:store parses every fractional JSON number into a BigDecimal, so WITHOUT this arm the
       // double column would only ever exist for shredder-ingested resources. A decimal joins the
       // column only when its double image is EXACT — `new BigDecimal(d)` is the exact-value
@@ -3617,7 +3625,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         shift += 7;
       } while ((b & 0x80) != 0);
       if (len <= 0 || len > 12) {
-        return Double.NaN; // an unscaled value this wide has no exact double image anyway
+        return Double.NaN;
       }
       final byte[] unscaled = new byte[(int) len];
       MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, pos, unscaled, 0, (int) len);
@@ -3904,22 +3912,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Read {@code descendantCount} from a fused {@code OBJECT_NAMED_OBJECT} or
-   * {@code OBJECT_NAMED_ARRAY} slot (kindIds 52/53).
-   */
-  public long getFusedObjectNamedStructuralDescendantCountFromSlot(final int slotNumber) {
-    final MemorySegment sp = scanRecordSegment(slotNumber);
-    if (sp == null) {
-      return -1L;
-    }
-    final long recordBase = scanRecordBase(sp, slotNumber);
-    final int fieldOff =
-        sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT) & 0xFF;
-    final long dataStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_OBJECT_FIELD_COUNT;
-    return DeltaVarIntCodec.decodeSignedLongFromSegment(sp, dataStart + fieldOff);
-  }
-
-  /**
    * Compute the per-slot record nodeKey: pageKeyBase derived from {@link #recordPageKey} shifted by
    * the page-record exponent. Used by structural-fused getters that need the delta base to decode
    * delta-varint fields.
@@ -3989,12 +3981,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         : Arrays.copyOf(distinct, n);
   }
 
-  /** Number payload type code for Integer (varint). See NodeKind.serializeNumber. */
-  private static final byte NUMBER_TYPE_DOUBLE = 0;
-  private static final byte NUMBER_TYPE_FLOAT = 1;
-  private static final byte NUMBER_TYPE_BIG_DECIMAL = 5;
-  private static final byte NUMBER_TYPE_INTEGER = 2;
-  private static final byte NUMBER_TYPE_LONG = 3;
   private static final int NUMBER_VALUE_KIND_ID = 28;
   private static final int STRING_VALUE_KIND_ID = 30;
   /** {@link #STRING_VALUE_KIND_ID}, for the serializer in {@code PageKind}. */

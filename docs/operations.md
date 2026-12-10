@@ -138,9 +138,12 @@ and can be overridden via startup system properties.
 
 The budget is not the caches' alone. Transient buffers (reads, serialization, commits, imports) and the
 working memory of grouped scans (their group tables) are borrowed from the same allocator and counted by the
-same budget; the `sirix_allocator_scratch_*` metrics report them. The
+same budget; the `sirix_allocator_scratch_*` metrics report them. The compact-image pool behind native
+compact HOT-leaf images also reserves slabs from this budget, and keeps them until the allocator shuts
+down, so size the budget to fit them as well. The
 [derived-memory contract](DERIVED_QUERY_CACHES.md) owns aggregation execution grants, derived-cache
-allowances and the separate retained heap-cache envelope, including their override and disable controls.
+allowances and the separate retained heap-cache envelope, including their override and disable controls,
+and [its heap envelope](DERIVED_QUERY_CACHES.md#heap-envelope) owns the compact-image sizing rule.
 
 One allocator, `FrameSlotAllocator`, serves all of it on every platform. The `sirix.allocator` property
 once selected between it and two pool allocators, which are removed. It may be left unset or set to

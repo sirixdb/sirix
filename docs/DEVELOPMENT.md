@@ -64,7 +64,9 @@ it has recorded the bug along with everything else. So:
 - **A bug fix carries a regression test that fails on `main` first.** The failing run is the only
   evidence that the test actually observes the bug. A test added beside a fix and never seen to fail
   may be checking something adjacent to the defect, and will keep passing the next time the defect
-  returns.
+  returns. [`fail_before.py`](../.github/scripts/fail_before.py) runs that proof mechanically and
+  records it ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)): see
+  [§8](#evidence-that-is-not-a-ci-check).
 - **Implementers never weaken a spec test.** If an implementation disagrees with a test derived from
   a requirement, either the implementation is wrong or the requirement is wrong. Changing the test's
   oracle to match the code turns a caught failure into a silent behaviour change. Change the
@@ -276,14 +278,19 @@ The per-change gate runs under these rules:
 
 The nightly tier is the third tier of the protocol, and a scheduled workflow
 ([nightly-bench.yml](../.github/workflows/nightly-bench.yml)) runs it every evening on a GitHub-hosted
-runner. It builds `main`, runs a curated set of JMH benchmarks in 20 fresh processes, and records three
-figures per benchmark in the results ledger as a single-arm run of tier `nightly`:
+runner. It builds `main`, runs a curated set of JMH benchmarks in 10 fresh processes, and records three
+figures per benchmark in the results ledger as a single-arm run of tier `nightly`. The same processes run
+whole JSONBench and ClickBench queries against stores loaded before the night and record the same three
+figures per query, each answer checked against a committed reference
+([CONV-305 Query legs](../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)):
 
-- **CPU time per operation** and **allocation per operation** are judged. A shared machine's
-  neighbours do not move them, or far less than they move elapsed time.
-- **Wall-clock time** is recorded in the same processes and shown on the dashboard, marked as
-  informational and never judged on a hosted runner. It will be judged on a dedicated benchmark
-  machine, a second runner kind with its own conditions.
+- **Allocation per operation** is judged. It does not depend on the CPU model, so its nights are
+  pooled over every CPU class GitHub's runner pool hands out into one series per benchmark.
+- **CPU time per operation** is recorded and shown per CPU class, informational: it differs between
+  classes and, on one class, moved by more than the 2 % bound from night to night.
+- **Wall-clock time** is recorded in the same processes and analysed, but not drawn on a hosted runner.
+  CPU and wall-clock time will be judged on a dedicated benchmark machine, a second runner kind with
+  its own conditions.
 
 The trend rule of [CONV-304](../spec/CONV-conventions.md#conv-304--nightly-trend-tier) is the judge.
 [Apache Otava](https://otava.apache.org/) (E-divisive means over the nights' levels) runs beside it
@@ -297,9 +304,10 @@ third-party request. A confirmed upward change of a judged series opens one issu
 CONV-304 asks `drift` to be answered with. Close it with the cause, never by widening a bound.
 
 Two rules are enforced in code and not by convention. Nothing public is committed, pushed, deployed or
-opened between 04:00 and 17:30 Europe/Berlin on a weekday: the cron places the job in the evening and
-the publishing code refuses inside the window as well. And nothing is published from a fork, a pull
-request or a topic branch. The pieces, the files and how to run them by hand are in
+opened between 04:00 and 17:30 Europe/Berlin on a weekday: GitHub starts the evening cron 5 to 20 hours
+late, so the publishing code refuses inside the window, the run shows the deferral as a warning, and
+later runs merge the deferred night from its artifact and publish it within the day. And nothing is
+published from a fork, a pull request or a topic branch. The pieces, the files and how to run them by hand are in
 [bench/nightly/README.md](../bundles/sirix-query/bench/nightly/README.md).
 
 Machine-specific details — core assignment, load limits, lock paths — belong to the harness
@@ -343,6 +351,39 @@ Open a pull request with the intent stated plainly in the description — what i
 which requirement IDs it is about — and a maintainer applies the same intent review. PostgreSQL's
 commitfest process is the precedent: a named reviewer reads a submission against what it claims to
 do, in rounds, before any committer takes it.
+
+### Evidence that is not a CI check
+
+A CI check is bound to the head it ran on. Evidence produced elsewhere - a timed gate's ledger rows,
+a scoped mutation re-proof, a clean-JVM allocation run, a command under *Validation* in the PR - is
+bound only by the prose that cites it, and a commit pushed afterwards (an automated fix, a rebase, a
+review fix) can change what was measured without anyone noticing. So such evidence goes into an
+**evidence manifest**, a JSON file under `.github/evidence/` that names, per entry, the command or
+the ledger run and the full commit it ran on
+([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)):
+
+```bash
+# a command, run in a clean tree at the head; add --rerun when it is cheap enough to repeat
+python3 .github/scripts/evidence_manifest.py record --manifest .github/evidence/<topic>.json \
+  --id core-alloc -- ./gradlew --no-daemon :sirix-core:zeroAllocationBudgetTest
+# a timed run, recorded by its ledger run ID and never run again by the check
+python3 .github/scripts/evidence_manifest.py record-ledger --manifest .github/evidence/<topic>.json \
+  --id leaf-gate --run <run ID> --arm candidate --commit <40-hex commit>
+# a bug fix's regression test: passes at the head, fails at the merge base with only the head's
+# test sources applied; set SIRIX_BUILD_LIMITER to the machine's build limiter, if it has one
+python3 .github/scripts/fail_before.py --base origin/main --manifest .github/evidence/<topic>.json \
+  --test :sirix-core:test io.sirix.SomeRegressionTest
+```
+
+Commit the manifest with the change. The `Evidence manifest` CI job then checks, on every push,
+that each entry was produced on the head or on a commit that differs from it only in documentation,
+changelog fragments, Markdown or Java and Python comments; anything else makes the entry stale and
+the check red, naming the paths. Before asking for review, and again before merge, run
+`python3 .github/scripts/evidence_manifest.py check --base-sha "$(git rev-parse origin/main)" --rerun`
+in a clean tree: it re-runs the commands marked cheap and compares their exit status; timed runs
+are compared by commit only. A stale entry is answered by recording the evidence again on the
+head, never by editing the commit in the manifest. A pull request without a manifest passes the
+check; the manifest proves where the evidence ran, not that it is enough.
 
 ## 9. Every bug leaves a lesson
 
@@ -403,7 +444,7 @@ and a conversion in the read path.
 
 1. Write or cite the requirement first. Open an issue that names its ID; cite the ID in the PR.
 2. Derive the tests from the requirement, before or independently of the implementation. For a bug,
-   watch the regression test fail on `main` first.
+   watch the regression test fail on `main` first, with `fail_before.py`.
 3. Assert behaviour only. No private state, no internal call counts, no line-targeted tests.
 4. Explore beyond the happy path, and pin every discovered failure with its seed.
 5. Mutation-test the changed logic. Kill each survivor with a behaviour test, record a reviewed
@@ -414,5 +455,6 @@ and a conversion in the read path.
 8. If it is a timed change, write the measurement plan down first, then measure it under the
    protocol in §6.
 9. Map every requirement to its tests and every test to its requirement.
-10. State the intent in the PR, and expect review against it rather than against the code.
+10. State the intent in the PR, and expect review against it rather than against the code. Bind
+    evidence that is not a CI check to its commit in an evidence manifest.
 11. For a bug: root-cause write-up, failing-first regression, lesson.

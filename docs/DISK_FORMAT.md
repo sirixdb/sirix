@@ -481,6 +481,41 @@ fail-fast lookups, never ordinals.
   page-wide when all zero); the primitive-leaf exception is specified in the V0 contract above.
   Per-kind field counts and indices are defined by
   [`NodeFieldLayout`](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java).
+- **Descendant count** ([FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records)):
+  on a resource whose settings say `descendantCounts: true`, every container record (JSON `OBJECT`,
+  `ARRAY`, `OBJECT_NAMED_OBJECT`, `OBJECT_NAMED_ARRAY`, `JSON_DOCUMENT`; XML `ELEMENT`,
+  `XML_DOCUMENT`) and every path-summary record (`PATH`) carries one count field: the number of
+  records below it, as an unsigned LEB128 varint of minimal length (seven value bits per byte, low
+  group first; the largest count, 2^63 - 1, takes nine bytes). With `descendantCounts: false` the field takes
+  zero bytes, and a leaf record never has one. The setting alone decides; the hash kind does not.
+  In the slotted-heap images of `OBJECT`, `ARRAY`, `OBJECT_NAMED_OBJECT` and `OBJECT_NAMED_ARRAY`
+  the count is the last field and ends where the record ends: on a page the slot directory gives
+  that end, and a record held outside the page heap carries its own length. In the images of
+  `JSON_DOCUMENT`, `XML_DOCUMENT` and `ELEMENT` other fields follow the count, and the count ends
+  where the next field starts, which the record's field offset table gives. A
+  processing-instruction record stores no descendant count; it keeps its child-count field.
+- **Number type tags** ([FMT-219](../spec/FMT-disk-format.md#fmt-219--number-type-tags)): every
+  number payload starts with one tag byte, and one table numbers the types for every encoding: the
+  record codec (`NodeKind.serializeNumber`), the slotted-heap images of `NUMBER_VALUE` and
+  `OBJECT_NAMED_NUMBER`, and every page-level reader. The constants live in
+  [`NumberTypeTag`](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java). The table
+  is frozen at 1.0; no value is renumbered or reused.
+
+  | Tag | Number type |
+  | --- | --- |
+  | 0 | `Double` |
+  | 1 | `Float` |
+  | 2 | `Integer` |
+  | 3 | `Long` |
+  | 4 | `BigInteger` |
+  | 5 | `BigDecimal` |
+  | 0x7F | not a number type: an `OBJECT_NAMED_NUMBER` heap image whose number lives in the same-key overflow page |
+
+  Any other tag is refused with an error that names it. The body after the tag is the same bytes
+  in every encoding: Double and Float as their raw little-endian IEEE 754 bits, Integer and Long as
+  zigzag varints, BigInteger as an unsigned varint length followed by `toByteArray()`, and BigDecimal
+  as the BigInteger body of its unscaled value followed by its zigzag varint scale. For example,
+  `19.99` is `05 02 07 cf 04`.
 - **PathStats trailer** (`NodeKind.PATH`, present iff the resource has `withPathStatistics`):
   `[i64 count][i64 nullCount][i64 sum][i64 sumHi][i64 min][i64 max]`
   `[minBytes][maxBytes][hll][u8 minDirty][u8 maxDirty][f64 sumFraction][u8 sumDirty]`
