@@ -69,6 +69,13 @@
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
 - Record in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  cache charges an entry's frames when it admits it, so the frames a cached record page takes
+  afterwards — a region a query builds on first use — are missing from that cache's share until the
+  entry is replaced or evicted. Relief then asks it for too little, the allocator refuses again and
+  relief runs again, which makes the effect a further relief call and never a wrong result. Charging
+  such a region to the owning cache is an open point.
+
+- Record in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
   region table two cached pages retain counts its allocator frames in both caches, so relief can
   report up to that many bytes more than it freed while the table is shared; the allocator asks
   again while the pool has no room, which makes the effect a later relief and never a wrong result.

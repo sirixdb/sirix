@@ -3416,6 +3416,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
             throw loserCloseFailure;
           }
         }
+        // Never null: a non-null loader is answered with null only when the cache cannot guard the
+        // page it loaded, and this one was just read and is private to this call, so no other holder
+        // can have closed or orphaned it before the cache guards it. The sibling adoptions do check,
+        // because their page arrives from a caller and may already be closed (adoptCanonicalHOTLeaf),
+        // or because a cache without guard support leaves their answer null (adoptChainFragment).
         result.add(cached);
       }
     } catch (final RuntimeException | Error failure) {
