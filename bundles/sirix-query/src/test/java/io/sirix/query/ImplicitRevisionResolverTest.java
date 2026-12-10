@@ -138,7 +138,7 @@ public final class ImplicitRevisionResolverTest {
       sdb:revision(jn:first-existing(jn:doc('db','ages', 3)[2])) | 3 | 3
       sdb:is-deleted(jn:doc('db','ages', 1)[0])                  | 3 | false
       sdb:is-deleted(jn:doc('db','ages', 1)[0])                  | 4 | true
-      count(jn:last-existing(jn:doc('db','ages', 1)))            | 0 | 0
+      count(jn:last-existing(sdb:select-item(jn:doc('db','ages', 1), 0))) | 0 | 0
       """)
   public void withoutRecordHistoryTheTemporalFunctionsStopAtTheResolvedRevision(final String query, final int resolved,
       final String expected) throws Exception {

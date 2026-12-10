@@ -1,6 +1,7 @@
 package io.sirix.rest.crud.json
 
 import io.brackit.query.atomic.IntNumeric
+import io.brackit.query.jdm.DocumentException
 import io.brackit.query.jdm.Item
 import io.brackit.query.jdm.Iter
 import io.brackit.query.jdm.Stream
@@ -37,8 +38,9 @@ class SnapshotPinnedJsonDBCollection(
         if (revision != -1) {
             return wrapped.getDocument(revision)
         }
-        // Not exactly one resource: the undecorated collection refuses, as without a snapshot.
-        val resource = singleResourceName() ?: return wrapped.getDocument(revision)
+        // Not exactly one resource: refused, as the undecorated collection refuses it.
+        val resource = singleResourceName()
+            ?: throw DocumentException("Not exactly one document stored in database/collection!")
         return pinnedDocument(resource)
     }
 

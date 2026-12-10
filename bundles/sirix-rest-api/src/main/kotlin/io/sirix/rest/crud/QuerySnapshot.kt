@@ -166,11 +166,28 @@ class QuerySnapshot private constructor(
             val revision = pin.getValue(REVISION_FIELD)
             val incarnationId = pin.getString(INCARNATION_FIELD)
             if (pin.size() != 2 || revision !is Int || revision < 0 || incarnationId == null ||
-                incarnationId.length != INCARNATION_ID_LENGTH || incarnationId.any { it !in '0'..'9' && it !in 'a'..'f' }
+                incarnationId.length != INCARNATION_ID_LENGTH
             ) {
                 throw malformed()
             }
-            return Pin(revision, incarnationId.toULong(16).toLong())
+            return Pin(revision, decodeIncarnationId(incarnationId))
+        }
+
+        /**
+         * The 16 lowercase hex digits [ResourceConfiguration.formatIncarnationId] writes, as the id's
+         * 64 bits; any other character makes the token malformed. One pass both checks and decodes.
+         */
+        private fun decodeIncarnationId(digits: String): Long {
+            var id = 0L
+            for (digit in digits) {
+                val value = when (digit) {
+                    in '0'..'9' -> digit - '0'
+                    in 'a'..'f' -> digit - 'a' + 10
+                    else -> throw malformed()
+                }
+                id = (id shl 4) or value.toLong()
+            }
+            return id
         }
 
         private fun malformed() = HttpException(400, "Malformed snapshot token")

@@ -1,6 +1,7 @@
 package io.sirix.rest.crud.json
 
 import io.brackit.query.Query
+import io.brackit.query.QueryException
 import io.brackit.query.atomic.Int32
 import io.brackit.query.jdm.DocumentException
 import io.sirix.query.SirixCompileChain
@@ -43,13 +44,15 @@ class SnapshotPinnedJsonDBCollectionTest {
             assertEquals(1, pinned.getDocument(-1)!!.trx.revisionNumber)
             assertEquals(1, pinned.getDocument("res")!!.trx.revisionNumber)
             assertEquals(1, (pinned.get(Int32.ONE) as JsonDBItem).trx.revisionNumber)
+            // The boolean value is its pinned documents': undefined for an array document.
+            assertThrows(QueryException::class.java) { pinned.booleanValue() }
             // An explicit revision is served as without a snapshot.
             assertEquals(2, pinned.getDocument(2)!!.trx.revisionNumber)
         }
     }
 
     @Test
-    fun withSeveralResourcesTheSingleDocumentIsRefusedAsWithoutASnapshot() {
+    fun withSeveralResourcesTheSingleDocumentIsRefused() {
         BasicJsonDBStore.newBuilder().location(directory).build().use { store ->
             store.create("multi", "a", "[1]")
             JsonShredder.createStringReader("[2]").use { reader -> store.lookup("multi").add("b", reader) }
