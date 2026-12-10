@@ -18,7 +18,8 @@ import static java.util.Objects.requireNonNull;
  * (REST-221, docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option). Every creation path calls
  * this one method, so the paths cannot drift.
  *
- * <p>The valid-time indexes are built by {@link ValidTimeIndexes#createValidTimeIndexesIfConfigured},
+ * <p>
+ * The valid-time indexes are built by {@link ValidTimeIndexes#createValidTimeIndexesIfConfigured},
  * unchanged, so their creation keeps exactly its own plan-cache signal and statistics invalidation.
  * The name indexes are built together in one further {@code createIndexes} call; a creation that
  * asks for both kinds therefore traverses its content twice, once per call.
@@ -46,9 +47,9 @@ public final class CreationIndexes {
   }
 
   /**
-   * Build the requested indexes in {@code wtx}, from the content it holds. Does not
-   * commit: the caller's commit stores the content and the indexes together. A no-op when nothing is
-   * requested, so no caller needs its own emptiness check.
+   * Build the requested indexes in {@code wtx}, from the content it holds. Does not commit: the
+   * caller's commit stores the content and the indexes together. A no-op when nothing is requested,
+   * so no caller needs its own emptiness check.
    *
    * @param resourceSession the resource session the write transaction belongs to
    * @param wtx the open write transaction holding the content
