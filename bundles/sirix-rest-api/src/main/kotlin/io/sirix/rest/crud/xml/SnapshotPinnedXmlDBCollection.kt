@@ -29,12 +29,12 @@ class SnapshotPinnedXmlDBCollection(
 
     private val pinnedSequence: ItemSequence by lazy { ItemSequence(*pinnedDocuments) }
 
-    override fun getDocument(name: String, revision: Int): XmlDBNode =
+    override fun getDocument(name: String, revision: Int): XmlDBNode? =
         if (revision == -1) pinnedDocument(name) else wrapped.getDocument(name, revision)
 
-    override fun getDocument(name: String): XmlDBNode = pinnedDocument(name)
+    override fun getDocument(name: String): XmlDBNode? = pinnedDocument(name)
 
-    override fun getDocument(revision: Int): XmlDBNode {
+    override fun getDocument(revision: Int): XmlDBNode? {
         if (revision != -1) {
             return wrapped.getDocument(revision)
         }
@@ -44,7 +44,7 @@ class SnapshotPinnedXmlDBCollection(
         return pinnedDocument(resource)
     }
 
-    override fun getDocument(): XmlDBNode = getDocument(-1)
+    override fun getDocument(): XmlDBNode? = getDocument(-1)
 
     override fun getDocuments(): Stream<XmlDBNode> = ArrayStream(pinnedDocuments)
 
@@ -61,22 +61,41 @@ class SnapshotPinnedXmlDBCollection(
 
     override fun booleanValue(): Boolean = pinnedSequence.booleanValue()
 
-    private fun openPinnedDocuments(): Array<XmlDBNode> {
-        val resources = wrapped.getDatabase().listResources()
-        return Array(resources.size) { index -> pinnedDocument(resources[index].fileName.toString()) }
-    }
+    // As the undecorated collection reads a point in time: one document per resource, a resource
+    // without a committed document then contributes none.
+    private fun openPinnedDocuments(): Array<XmlDBNode> =
+        pinnedResourceNames().mapNotNull { resource -> pinnedDocument(resource) }.toTypedArray()
 
     private fun singleResourceName(): String? {
-        val resources = wrapped.getDatabase().listResources()
-        return if (resources.size == 1) resources[0].fileName.toString() else null
+        val resources = pinnedResourceNames()
+        return if (resources.size == 1) resources[0] else null
     }
 
-    private fun pinnedDocument(resource: String): XmlDBNode {
-        val database = wrapped.getDatabase()
-        if (snapshot.records(databaseName, resource) && !database.existsResource(resource)) {
+    /**
+     * The database's resources. A document sequence and the single document are derived from the
+     * resources the database holds now, so a resource the snapshot recorded but that is gone would
+     * silently drop out of them instead of answering 410 (REST-403).
+     */
+    private fun pinnedResourceNames(): List<String> {
+        snapshot.resourcesOf(databaseName).forEach(::requireRecordedResource)
+        return wrapped.getDatabase().listResources().map { it.fileName.toString() }
+    }
+
+    private fun requireRecordedResource(resource: String) {
+        if (snapshot.records(databaseName, resource) && !wrapped.getDatabase().existsResource(resource)) {
             throw HttpException(410, "Snapshot is gone: resource '$databaseName/$resource' no longer exists")
         }
+    }
+
+    private fun pinnedDocument(resource: String): XmlDBNode? {
+        requireRecordedResource(resource)
+        val database = wrapped.getDatabase()
         val revision = snapshot.revisionFor(databaseName, resource, database.beginResourceSession(resource))
+        if (revision == 0) {
+            // Revision 0 is the internal empty state, before the first committed document: the
+            // resource had no document at the snapshot instant, so the snapshot holds none.
+            return null
+        }
         return QuerySnapshot.openPinned { wrapped.getDocument(resource, revision) }
     }
 }

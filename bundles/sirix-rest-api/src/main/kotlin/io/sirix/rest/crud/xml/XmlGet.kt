@@ -129,14 +129,9 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         PrintStream(byteArrayOutputStream, false, StandardCharsets.UTF_8).use { printStream ->
             SirixCompileChain.createWithNodeAndJsonStore(xmlDBStore, jsonDBStore).use { sirixCompileChain ->
                 if (startResultSeqIndex == null) {
-                    val unpagedQuery = PermissionCheckingQuery(
+                    PermissionCheckingQuery(
                         sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
-                    )
-                    // A snapshot pins an evaluation to old revisions: an updating query is refused (REST-404).
-                    if (snapshot != null) {
-                        unpagedQuery.inResultWindow()
-                    }
-                    unpagedQuery.prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
+                    ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
                 } else {
                     val more = QuerySerializer.serializePaginated(
                         sirixCompileChain,

@@ -57,6 +57,20 @@ fun requireResultWindowPair(startResultSeqIndex: Long?, endResultSeqIndex: Long?
 }
 
 /**
+ * A `snapshot` token pins the revisions one paged query reads across its windows (REST-403), so it
+ * is meaningful only with the window it continues: on its own it would be read and then silently
+ * ignored. A token without `startResultSeqIndex` is therefore a 400 naming both parameters.
+ */
+fun requireSnapshotResultWindow(startResultSeqIndex: Long?, snapshotToken: String?) {
+    if (snapshotToken != null && startResultSeqIndex == null) {
+        throw IllegalArgumentException(
+            "snapshot requires startResultSeqIndex: it pins the revisions the window it continues " +
+                "reads, and pins nothing on its own. Send both, or neither."
+        )
+    }
+}
+
+/**
  * Parses the `nodeId` of a DELETE strictly. It addresses one subtree, so it is only meaningful
  * with a resource in the path: given on a database or server-wide delete it would otherwise be
  * ignored and the delete widened to whole databases. Returns `null` when absent.

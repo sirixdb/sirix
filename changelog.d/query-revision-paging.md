@@ -7,15 +7,20 @@ section: Added
   `snapshot` with the next window, the token makes every `jn:doc` / `xn:doc` without a revision,
   and the context item of a resource query, read the revision the first window read, whatever was
   committed since. The server keeps no cursor: the token names the revisions, it never expires, and
-  any server instance can continue it. A token whose resource was replaced or removed, or whose
-  revision was pruned, answers 410 Gone. A query that changes data sent with `snapshot` is
-  refused with 400, as one sent with a result window already is, and cross-origin browsers can read both
+  any server instance can continue it. Send the token with the window it continues: `snapshot`
+  without `startResultSeqIndex` is refused with 400. A token whose resource was replaced or removed,
+  or whose revision was pruned, answers 410 Gone, and a resource that held no document at the
+  snapshot instant contributes none. A query that changes data sent with `snapshot` is refused with
+  400, as one sent with a result window already is, and cross-origin browsers can read both
   headers ([REST-401 to REST-404](spec/REST-api.md#rest-401--query-result-window-and-continuation-signal)).
   The pin holds on every route the optimizer picks (index scans, projections, the vectorized
   executor), and under a token `sdb:most-recent-revision` answers the pinned revision while
   `jn:last-existing`, `jn:first-existing`, `sdb:item-history` and `sdb:is-deleted` stop at it.
   Forward temporal navigation stops there too: `jn:next`, `jn:last`, `jn:future` and `jn:all-times`
-  answer nothing from a revision the snapshot does not include.
+  answer nothing from a revision the snapshot does not include. On XML nodes the XQuery temporal
+  axes are the exception: `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::`
+  read the most recent revision, the head, and not the pinned revision; bounding them by the pin is
+  a recorded follow-up.
   Embedders get the same through the stores' `implicitRevisions` builder option, which decides the
   revision every selection without a revision reads
   ([QRY-801](spec/QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)).

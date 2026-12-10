@@ -71,10 +71,6 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     authz
                 )
                 permissionCheckingQuery = unpagedQuery
-                // A snapshot pins an evaluation to old revisions: an updating query is refused (REST-404).
-                if (snapshot != null) {
-                    unpagedQuery.inResultWindow()
-                }
                 unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
             } else {
                 val more = QuerySerializer.serializePaginated(

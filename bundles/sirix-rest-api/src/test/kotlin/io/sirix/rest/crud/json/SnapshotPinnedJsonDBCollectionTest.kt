@@ -10,6 +10,7 @@ import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.query.json.JsonDBItem
 import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.service.json.shredder.JsonShredder
+import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -71,6 +72,29 @@ class SnapshotPinnedJsonDBCollectionTest {
             val pinned = SnapshotPinnedJsonDBCollection(store.lookup("late"), snapshot)
             assertEquals(0, pinned.size().intValue())
             assertFalse(pinned.booleanValue())
+        }
+    }
+
+    /**
+     * A resource the snapshot records but that the database no longer holds answers 410, in the
+     * document sequence and in the single document alike: it must not silently drop out of them,
+     * which it would if they were derived from the database's resources only.
+     */
+    @Test
+    fun aRecordedResourceThatIsGoneAnswers410() {
+        BasicJsonDBStore.newBuilder().location(directory).build().use { store ->
+            store.create("gone", "res", "[1]")
+            val snapshot = QuerySnapshot.begin(Instant.now())
+            // Records a resource the database does not hold: the state deleting it leaves behind.
+            snapshot.revisionFor("gone", "deleted", store.lookup("gone").database.beginResourceSession("res"))
+
+            val pinned = SnapshotPinnedJsonDBCollection(store.lookup("gone"), snapshot)
+            assertEquals(410, assertThrows(HttpException::class.java) { pinned.size() }.statusCode)
+            assertEquals(410, assertThrows(HttpException::class.java) { pinned.getDocuments() }.statusCode)
+            assertEquals(410, assertThrows(HttpException::class.java) { pinned.document }.statusCode)
+            assertEquals(410, assertThrows(HttpException::class.java) { pinned.getDocument("deleted") }.statusCode)
+            // The resource the database still holds is unaffected.
+            assertEquals(1, pinned.getDocument("res")!!.trx.revisionNumber)
         }
     }
 

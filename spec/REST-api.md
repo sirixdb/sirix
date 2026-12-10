@@ -1088,8 +1088,10 @@ requesting the next window, starting at `endResultSeqIndex + 1`, with the snapsh
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Both headers are listed in `Access-Control-Expose-Headers` (REST-220), so a cross-origin browser can read them. A query that opens many resources makes a long token: send it in the JSON body, because a query string is bounded by the server's request-line limit.
 
-Every successful response to a query request that carries `startResultSeqIndex` or `snapshot` MUST
-carry the header `Sirix-Snapshot`, an opaque token. It records:
+Every successful response to a query request that carries `startResultSeqIndex` MUST carry the
+header `Sirix-Snapshot`, an opaque token. A `snapshot` is accepted only together with
+`startResultSeqIndex` (REST-403), so every request that continues a snapshot carries the header
+too. The token records:
 
 - the *snapshot instant*: the instant the first request of the snapshot began, at microsecond
   precision; a request without `snapshot` begins a new snapshot;
@@ -1113,7 +1115,7 @@ most recent response.
 - **Code:** [QuerySnapshot.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySnapshot.kt); `implicitRevisions` of [JsonSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSessionDBStore.kt) and [XmlSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlSessionDBStore.kt); [SnapshotPinnedJsonDBCollection.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/SnapshotPinnedJsonDBCollection.kt); [SnapshotPinnedXmlDBCollection.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/SnapshotPinnedXmlDBCollection.kt); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`get`
 - **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** A resource first selected after the first request resolves by its commit timestamps. A commit whose explicit `commitTimestamp` lies at or before the snapshot instant but which commits after it can therefore still enter a later page; revisions selected by an earlier request are not affected. The XQuery temporal axes on XML nodes (`next::`, `last::`, `future::`, `all-time::`) still reach the most recent revision (QRY-801's gap).
+- **Gap/note:** A resource first selected after the first request resolves by its commit timestamps. A commit whose explicit `commitTimestamp` lies at or before the snapshot instant but which commits after it can therefore still enter a later page; revisions selected by an earlier request are not affected. The XQuery temporal axes on XML nodes read the most recent revision - the head - and not the pinned revision, so `future::`, `next::`, `last::` and `all-time::` under a token answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up (QRY-801's gap).
 
 A request selects a resource's revision *implicitly* when it names no revision for it: every
 selection QRY-801 lists (`jn:doc` and `xn:doc` without a revision argument or with `-1`, the
@@ -1136,8 +1138,17 @@ token then records. Without a token, an implicit selection of a request carrying
 `startResultSeqIndex` resolves to the resource's most recent revision, as without paging, and is
 recorded. Consequently, two windows requested with the token of the first return the items that
 one evaluation of the query over the recorded revisions returns at those indexes, whatever is
-committed between or during the requests. A token MAY be sent without `startResultSeqIndex`: the
-whole result is then evaluated over the recorded revisions.
+committed between or during the requests.
+
+A `snapshot` pins the revisions of the window it continues, and pins nothing on its own, so it MUST
+be sent together with `startResultSeqIndex`: a request carrying `snapshot` without
+`startResultSeqIndex` MUST be refused with status 400 and the REST-209 error object, whose message
+names both parameters, before the query is evaluated and without any effect.
+
+A resource whose implicit revision resolves to the internal empty revision 0, because no commit of
+it lies at or before the snapshot instant, held no document then: it contributes no document to the
+collection's document sequence, in the JSON and in the XML collection alike, and a `jn:doc`/`xn:doc`
+of it answers the empty sequence.
 
 A token that is not one this server issued (not decodable, unknown version, a malformed field)
 MUST be refused with 400 before the query is evaluated. When the token records a resource whose
@@ -1153,14 +1164,14 @@ beyond the resource's most recent revision MUST be refused with 400.
 - **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`; [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt):`authorize`
 - **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Extends REST-219, which refuses a window, to `snapshot`: a change made "at" pinned old revisions has no meaning, and a pinned request is a page of a paged read. The refusal uses REST-219's two sites, the query-level check for an updating query and the request's marker at the mutation-authorization boundary for a mutating function call.
+- **Gap/note:** Follows from REST-219 and REST-403's pair rule rather than adding a second refusal: a change made "at" pinned old revisions has no meaning, and a request carrying `snapshot` is a page of a paged read, which REST-219 already refuses. The refusal uses REST-219's two sites, the query-level check for an updating query and the request's marker at the mutation-authorization boundary for a mutating function call.
 
-A query request that carries `snapshot` MUST NOT mutate anything. It MUST be refused exactly as
-REST-219 refuses a window, whether the query is updating or mutates through a function call: status
-400 with the REST-209 error object, whose message names `snapshot` and says that the query changes
-data or commits, after the role check the mutation passes first (REST-201) and before any effect,
-without applying any update, committing any revision or changing any database, resource or
-revision.
+A query request that carries `snapshot` MUST NOT mutate anything. REST-403 accepts `snapshot` only
+together with `startResultSeqIndex`, so such a request is one REST-219 refuses, whether the query
+is updating or mutates through a function call: status 400 with the REST-209 error object, whose
+message names `startResultSeqIndex` and `snapshot` and says that the query changes data or commits,
+after the role check the mutation passes first (REST-201) and before any effect, without applying
+any update, committing any revision or changing any database, resource or revision.
 
 ## Diff-annotated read example (informative)
 

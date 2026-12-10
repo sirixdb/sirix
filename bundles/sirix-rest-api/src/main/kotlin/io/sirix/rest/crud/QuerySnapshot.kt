@@ -75,6 +75,10 @@ class QuerySnapshot private constructor(
     @Synchronized
     fun recordsDatabase(database: String): Boolean = pins.containsKey(database)
 
+    /** The resources the snapshot records for [database]; a copy, as a later pin still adds to it. */
+    @Synchronized
+    fun resourcesOf(database: String): List<String> = pins[database]?.keys?.toList() ?: emptyList()
+
     /** The opaque token naming this snapshot (REST-402): unpadded base64url of a sorted JSON object. */
     @Synchronized
     fun encode(): String {
@@ -193,20 +197,27 @@ class QuerySnapshot private constructor(
         private fun malformed() = HttpException(400, "Malformed snapshot token")
 
         /**
-         * The snapshot of a query request: the one its `snapshot` parameter names (query string
-         * first, then JSON body), a new one when the request is [paged], and `null` otherwise.
+         * The token a query request carries (REST-402): the `snapshot` query parameter first, then
+         * the JSON body field, as `query` and `commitMessage` are read.
          *
-         * @throws HttpException 400 if the token is malformed
+         * @throws HttpException 400 if the body field is not a string
          */
-        fun fromRequest(ctx: RoutingContext, jsonBody: JsonObject?, paged: Boolean): QuerySnapshot? {
-            val token = ctx.queryParam(PARAMETER).firstOrNull() ?: jsonBody?.getValue(PARAMETER)?.let {
+        fun tokenOf(ctx: RoutingContext, jsonBody: JsonObject?): String? =
+            ctx.queryParam(PARAMETER).firstOrNull() ?: jsonBody?.getValue(PARAMETER)?.let {
                 it as? String ?: throw malformed()
             }
-            return when {
-                token != null -> decode(token)
-                paged -> begin(Instant.now())
-                else -> null
-            }
+
+        /**
+         * The snapshot of a query request: the one [token] names, or a new one when the request is
+         * [paged] and carries no token. An unpaged request has none - a token without a result
+         * window is refused before this (REST-403), so [token] implies [paged].
+         *
+         * @throws HttpException 400 if [token] is not a token this server issued
+         */
+        fun fromRequest(token: String?, paged: Boolean): QuerySnapshot? = when {
+            !paged -> null
+            token == null -> begin(Instant.now())
+            else -> decode(token)
         }
 
         /**

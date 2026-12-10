@@ -21,6 +21,7 @@ import io.sirix.axis.temporal.PreviousAxis;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.StructuredDBItem;
 import io.sirix.query.function.jn.JNFun;
+import io.sirix.query.json.AbstractJsonDBArray;
 import io.sirix.query.json.FieldNameJsonDBItem;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonItemFactory;
@@ -179,15 +180,24 @@ final class TemporalNavigation {
   /**
    * The item's node in {@code revision}, built as {@link LastAxis} builds it for the most recent
    * revision: {@code null} (empty) when the node does not exist there.
+   *
+   * <p>
+   * {@link JsonItemFactory} dispatches on the node kind alone, which answers an array node with the
+   * whole array. An item that is a view of its array - a positional slice, an object's key or value
+   * array - therefore rebuilds its own view, as every other temporal navigation of it does. Every
+   * other item is the node itself, which the factory materializes for the revision.
+   * </p>
    */
   private static Sequence inRevision(final JsonDBItem item, final int revision) {
     final long nodeKey = item.getNodeKey();
     final JsonNodeReadOnlyTrx rtx = item.getTrx().getResourceSession().beginNodeReadOnlyTrx(revision);
-    if (rtx.moveTo(nodeKey)) {
-      return JsonItemFactory.INSTANCE.getSequence(rtx, item.getCollection(), isFieldName(item));
+    if (!rtx.moveTo(nodeKey)) {
+      rtx.close();
+      return null;
     }
-    rtx.close();
-    return null;
+    return item instanceof AbstractJsonDBArray<?> array
+        ? array.createInstance(rtx, array.getCollection())
+        : JsonItemFactory.INSTANCE.getSequence(rtx, item.getCollection(), isFieldName(item));
   }
 
   /**

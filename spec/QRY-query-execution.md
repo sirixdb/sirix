@@ -522,7 +522,7 @@ on whether its resource has counts.
 - **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java); the read sites listed below
 - **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. What remains open: the XQuery temporal axes on XML nodes (`next::`, `last::`, `future::`, `all-time::`) are stepped by brackit's accessor without a query context, so they still reach the most recent revision; threading the resolver into the node or its collection was ruled out and the maintainer is being asked separately. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
+- **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. What remains open: the XQuery temporal axes on XML nodes - `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::` - are stepped by brackit's accessor through the node itself, with no query context, so no resolver bounds them: they read the most recent revision, the head, and not the pinned revision. Under a snapshot pin `future::`, `next::`, `last::` and `all-time::` therefore answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
 
 A query's store, `JsonDBStore` for JSON and `XmlDBStore` for XML, carries an *implicit-revision
 resolver*. Given a database name, a resource name and the resource's session, it answers the
@@ -546,7 +546,9 @@ store's resolver, and through nothing else:
   consulting a later revision;
 - the JSON temporal functions that navigate forward in time: `jn:next` MUST answer the empty
   sequence when the item's own revision is the resolved one or a later one, `jn:last` MUST answer
-  the item's node in the resolved revision and nothing when the node does not exist there, and
+  the item's node in the resolved revision, as the item's own view of that node - the whole array, a
+  positional slice, an object's key or value array - exactly as every other temporal navigation of
+  it answers, and nothing when the node does not exist there, and
   `jn:future` and `jn:all-times` MUST end their run at the resolved revision. The item's own
   revision is where the navigation starts, whether the query named it or not; the resolved revision
   bounds where it may arrive.
@@ -572,6 +574,10 @@ The projection-index membership column (D3) gets its own specification. Disjunct
 numeric and boolean literals in membership tests, nested `N` (`$r.user.score`), and group-by over
 this filter keep their current route. Serving `avg`, `min` and `max` is a later extension.
 None of them is claimed by QRY-101.
+
+Bounding the XQuery temporal axes on XML nodes by QRY-801's resolver is deferred: brackit steps them
+through the node, with no query context to carry the resolver, so they read the head. Until that is
+closed, QRY-801 claims the JSON temporal functions only.
 
 ## Traceability
 

@@ -102,9 +102,12 @@
   query results. A paged query answers `Sirix-Result-More` and a `Sirix-Snapshot` token; sent back
   as `snapshot`, the token pins every implicit revision selection to the revision an earlier page
   read, or for a resource no earlier page read to the revision valid at the snapshot instant, with
-  no server-held state. A replaced, removed or pruned pin answers 410. REST-404 extends REST-219's
-  refusal of mutating queries to `snapshot`, and both headers join REST-220's exposed list. No
-  window cap is set; that is a new default and waits for the maintainer.
+  no server-held state. A replaced, removed or pruned pin answers 410, and a resource that held no
+  document at the snapshot instant contributes none, in JSON and in XML alike. The token pins the
+  window it continues and is accepted only together with `startResultSeqIndex`; on its own it is
+  refused with 400. REST-404 therefore follows from REST-219's refusal of mutating paged queries,
+  and both headers join REST-220's exposed list. No window cap is set; that is a new default and
+  waits for the maintainer.
 - Add [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)
   (maintainer decision of 2026-12-09): a query's store carries an implicit-revision resolver, by
   default the most recent revision, and every read path that selects a revision the query does not
@@ -112,7 +115,10 @@
   from the most recent revision included. REST-403 passes its snapshot as that resolver, so under a
   token `sdb:most-recent-revision` answers the pinned revision, `jn:last-existing` and
   `sdb:item-history` stop at it, and `jn:next`, `jn:last`, `jn:future` and `jn:all-times` reach no
-  revision past it. The XQuery temporal axes on XML nodes stay open, which QRY-801's note records.
+  revision past it, answering the pinned revision in the item's own view. The XQuery temporal axes
+  on XML nodes read the most recent revision, the head, and not the pinned revision: brackit steps
+  them through the node with no query context to carry the resolver. QRY-801's note records that
+  gap and its deferred follow-up.
 
 - Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
   detached page be marked orphaned before the lock serializing the cache's detachments is released,

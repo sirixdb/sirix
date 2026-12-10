@@ -187,8 +187,9 @@ paths:
         returns a `Sirix-Snapshot` token. Send the token as `snapshot` with
         the next window: every `jn:doc` / `xn:doc` without a revision then
         reads the revision the first window read, whatever was committed
-        since. The server keeps no state between pages. Updating queries are
-        refused (400) on paged and snapshot requests.
+        since. The server keeps no state between pages. A token pins the
+        window it continues, so `snapshot` without `startResultSeqIndex` is
+        refused (400). Updating queries are refused (400) on paged requests.
 
         Quirk (as implemented): a missing or empty `query` falls back to the
         database listing, exactly like `GET /`.
@@ -1091,8 +1092,8 @@ components:
       schema: { type: string, enum: ['true', 'false'] }
     SirixSnapshot:
       description: |
-        Queries with `startResultSeqIndex` or `snapshot` only (REST-402): an
-        opaque token naming the revision each resource was read at. Send it
+        Queries with `startResultSeqIndex` only (REST-402): an opaque
+        token naming the revision each resource was read at. Send it
         back as `snapshot` with the next window; it never expires and grants
         no access. Unchanged when the request read no new resource.
       schema: { type: string }
@@ -1245,7 +1246,7 @@ components:
     snapshot:
       name: snapshot
       in: query
-      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. Wins over a `snapshot` body field. Refused (400) on updating queries.'
+      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. Wins over a `snapshot` body field. Must be sent together with `startResultSeqIndex`, the window it continues: on its own it is refused (400), as it is on updating queries.'
       schema: { type: string }
     commitMessage:
       name: commitMessage
@@ -1393,7 +1394,7 @@ components:
           description: 0-based inclusive index of the last result item. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.
         snapshot:
           type: string
-          description: A `Sirix-Snapshot` token from an earlier response; see the `snapshot` parameter. Refused with 400 on a query that changes data.
+          description: A `Sirix-Snapshot` token from an earlier response; see the `snapshot` parameter. Must be sent with `startResultSeqIndex`; refused with 400 on its own and on a query that changes data.
         commitMessage:
           type: string
           description: Commit message, when the query is updating.

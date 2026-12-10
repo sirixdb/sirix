@@ -1,7 +1,10 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.atomic.Int32;
+import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
+import io.brackit.query.jdm.json.Array;
 import io.sirix.JsonTestHelper;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.ProjectionIndexRegistry;
@@ -101,6 +104,8 @@ public final class ImplicitRevisionResolverTest {
       count(jn:last(jn:doc('db','ages', 1)[0].age))                                       | 1     | 0
       count(jn:previous(jn:doc('db','ages', 2)))                                          | 1     | 1
       count(jn:past(jn:doc('db','ages', 3)))                                              | 2     | 2
+      string-join(for $k in jn:last(bit:fields(jn:doc('db','people', 1).users[1]))[] return string($k), ' ') | age name | age name
+      string-join(for $v in jn:last(bit:values(jn:doc('db','people', 1).users[1]))[] return string($v), ' ') | 2 b | 2 b
       """)
   public void everyImplicitSelectionReadsTheResolvedRevision(final String query, final String pinned, final String head)
       throws Exception {
@@ -113,6 +118,29 @@ public final class ImplicitRevisionResolverTest {
     }
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
       assertEquals(head, run(store, query), "at the most recent revision");
+    }
+  }
+
+  /**
+   * An item that is a view of its array keeps that view when a forward navigation answers the node
+   * in the resolved revision: a positional slice stays the same window, it does not widen to the
+   * whole array. The key and value arrays of an object are covered by the query table above.
+   */
+  @Test
+  public void aForwardNavigationKeepsThePositionalSliceOfItsArray() throws Exception {
+    createHistory();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      final Array array = (Array) new Query(chain, "jn:doc('db','ages', 1)").execute(ctx);
+      assertEquals(2, array.len(), "the whole array holds both records in revision 1");
+      ctx.bind(new QNm("slice"), array.range(new Int32(0), new Int32(1)));
+      final String window = "declare variable $slice external; "
+          + "string-join(for $r in jn:last($slice)[] return string($r.age), ' ')";
+      assertEquals("1", run(ctx, chain, window));
     }
   }
 
@@ -317,8 +345,14 @@ public final class ImplicitRevisionResolverTest {
 
   private static String run(final BasicJsonDBStore store, final String query) throws Exception {
     try (final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
-        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
-        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      return run(ctx, chain, query);
+    }
+  }
+
+  private static String run(final SirixQueryContext ctx, final SirixCompileChain chain, final String query)
+      throws Exception {
+    try (final ByteArrayOutputStream out = new ByteArrayOutputStream();
         final PrintWriter writer = new PrintWriter(out, false, StandardCharsets.UTF_8)) {
       new Query(chain, query).serialize(ctx, writer);
       writer.flush();

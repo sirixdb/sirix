@@ -503,7 +503,7 @@ tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.crud.HandlerPreconditionsKt"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.SessionMutationAuthorizer"
@@ -837,15 +837,15 @@ tests = ["io.sirix.page.ReservedEncryptionIdsConformanceTest"]
 # REST-401..404: revision-pinned query paging is observable only through the query routes.
 [[association]]
 class = "io.sirix.rest.crud.QuerySnapshot"
-tests = ["io.sirix.rest.crud.QueryRevisionPagingTest"]
+tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QuerySnapshotTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.SnapshotPinnedJsonDBCollection"
-tests = ["io.sirix.rest.crud.QueryRevisionPagingTest"]
+tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.json.SnapshotPinnedJsonDBCollectionTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.SnapshotPinnedXmlDBCollection"
-tests = ["io.sirix.rest.crud.QueryRevisionPagingTest"]
+tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.xml.SnapshotPinnedXmlDBCollectionTest"]
 
 # QRY-801: every implicit-revision read site and function answers the store's resolver.
 [[association]]

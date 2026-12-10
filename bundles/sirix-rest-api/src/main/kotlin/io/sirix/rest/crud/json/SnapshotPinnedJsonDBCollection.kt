@@ -63,10 +63,10 @@ class SnapshotPinnedJsonDBCollection(
 
     // As the undecorated collection: one document per resource, an empty resource contributes none.
     private fun openPinnedDocuments(): Array<JsonDBItem> {
-        val resources = wrapped.getDatabase().listResources()
+        val resources = pinnedResourceNames()
         val documents = ArrayList<JsonDBItem>(resources.size)
         for (resource in resources) {
-            val document = pinnedDocument(resource.fileName.toString())
+            val document = pinnedDocument(resource)
             if (document != null) {
                 documents.add(document)
             }
@@ -75,15 +75,29 @@ class SnapshotPinnedJsonDBCollection(
     }
 
     private fun singleResourceName(): String? {
-        val resources = wrapped.getDatabase().listResources()
-        return if (resources.size == 1) resources[0].fileName.toString() else null
+        val resources = pinnedResourceNames()
+        return if (resources.size == 1) resources[0] else null
+    }
+
+    /**
+     * The database's resources. A document sequence and the single document are derived from the
+     * resources the database holds now, so a resource the snapshot recorded but that is gone would
+     * silently drop out of them instead of answering 410 (REST-403).
+     */
+    private fun pinnedResourceNames(): List<String> {
+        snapshot.resourcesOf(databaseName).forEach(::requireRecordedResource)
+        return wrapped.getDatabase().listResources().map { it.fileName.toString() }
+    }
+
+    private fun requireRecordedResource(resource: String) {
+        if (snapshot.records(databaseName, resource) && !wrapped.getDatabase().existsResource(resource)) {
+            throw HttpException(410, "Snapshot is gone: resource '$databaseName/$resource' no longer exists")
+        }
     }
 
     private fun pinnedDocument(resource: String): JsonDBItem? {
+        requireRecordedResource(resource)
         val database = wrapped.getDatabase()
-        if (snapshot.records(databaseName, resource) && !database.existsResource(resource)) {
-            throw HttpException(410, "Snapshot is gone: resource '$databaseName/$resource' no longer exists")
-        }
         val revision = snapshot.revisionFor(databaseName, resource, database.beginResourceSession(resource))
         return QuerySnapshot.openPinned { wrapped.getDocument(resource, revision) }
     }

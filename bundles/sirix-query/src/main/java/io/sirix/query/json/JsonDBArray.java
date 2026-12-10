@@ -72,7 +72,7 @@ public final class JsonDBArray extends AbstractJsonDBArray<JsonDBArray>
   }
 
   @Override
-  protected JsonDBArray createInstance(JsonNodeReadOnlyTrx rtx, JsonDBCollection collection) {
+  public JsonDBArray createInstance(JsonNodeReadOnlyTrx rtx, JsonDBCollection collection) {
     return new JsonDBArray(rtx, collection);
   }
 }

@@ -131,7 +131,7 @@ public final class JsonDBArraySlice extends AbstractJsonDBArray<JsonDBArraySlice
   }
 
   @Override
-  protected JsonDBArraySlice createInstance(JsonNodeReadOnlyTrx rtx, JsonDBCollection collection) {
+  public JsonDBArraySlice createInstance(JsonNodeReadOnlyTrx rtx, JsonDBCollection collection) {
     return new JsonDBArraySlice(rtx, collection, fromIndex, toIndex);
   }
 

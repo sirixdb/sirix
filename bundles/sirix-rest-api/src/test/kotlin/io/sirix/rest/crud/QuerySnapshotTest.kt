@@ -176,33 +176,53 @@ class QuerySnapshotTest {
     fun theRequestTokenComesFromTheQueryStringFirstThenTheBody() {
         val queryToken = QuerySnapshot.begin(began).encode()
         val bodyToken = QuerySnapshot.begin(began.plusSeconds(1)).encode()
-        assertEquals(
-            began,
-            QuerySnapshot.fromRequest(request(queryToken), JsonObject().put("snapshot", bodyToken), false)?.instant
-        )
-        assertEquals(
-            began.plusSeconds(1),
-            QuerySnapshot.fromRequest(request(null), JsonObject().put("snapshot", bodyToken), false)?.instant
-        )
+        assertEquals(queryToken, QuerySnapshot.tokenOf(request(queryToken), JsonObject().put("snapshot", bodyToken)))
+        assertEquals(bodyToken, QuerySnapshot.tokenOf(request(null), JsonObject().put("snapshot", bodyToken)))
+        assertNull(QuerySnapshot.tokenOf(request(null), null))
+        assertNull(QuerySnapshot.tokenOf(request(null), JsonObject().putNull("snapshot")))
     }
 
     @Test
     fun aPagedRequestWithoutATokenBeginsASnapshotAndAnUnpagedOneHasNone() {
-        assertNull(QuerySnapshot.fromRequest(request(null), null, false))
-        assertNull(QuerySnapshot.fromRequest(request(null), JsonObject().putNull("snapshot"), false))
+        assertNull(QuerySnapshot.fromRequest(null, paged = false))
         val before = Instant.now().minusSeconds(1)
-        val begun = QuerySnapshot.fromRequest(request(null), JsonObject(), true)
+        val begun = QuerySnapshot.fromRequest(null, paged = true)
         assertTrue(begun != null && begun.instant.isAfter(before) && !begun.instant.isAfter(Instant.now()))
         // A new snapshot reads heads, not the instant.
         assertEquals(6, begun!!.revisionFor("db", "res", session(head = 6, incarnation = 1L, atInstant = 0)))
     }
 
+    /** A paged request that sends a token continues that snapshot, instant and pins included. */
+    @Test
+    fun aPagedRequestWithATokenContinuesItsSnapshot() {
+        val token = encode("""{"v":1,"t":"$began","r":{"db":{"res":{"n":2,"i":"000000000000002a"}}}}""")
+        val continued = QuerySnapshot.fromRequest(token, paged = true)
+        assertEquals(began, continued?.instant)
+        assertEquals(2, continued!!.revisionFor("db", "res", session(head = 5, incarnation = 42L, atInstant = 0)))
+    }
+
     @Test
     fun aBodyTokenThatIsNotAStringIsRefused() {
         val failure = assertThrows(HttpException::class.java) {
-            QuerySnapshot.fromRequest(request(null), JsonObject().put("snapshot", 5), true)
+            QuerySnapshot.tokenOf(request(null), JsonObject().put("snapshot", 5))
         }
         assertEquals(400, failure.statusCode)
+    }
+
+    /** The recorded resources of a database, as the pinned collections enumerate them. */
+    @Test
+    fun theRecordedResourcesOfADatabaseAreAnswered() {
+        val snapshot = QuerySnapshot.begin(began)
+        assertEquals(emptyList<String>(), snapshot.resourcesOf("db"))
+        snapshot.revisionFor("db", "res", session(head = 2, incarnation = 1L, atInstant = 0))
+        val recorded = snapshot.resourcesOf("db")
+        assertEquals(listOf("res"), recorded)
+        snapshot.revisionFor("db", "keep", session(head = 3, incarnation = 2L, atInstant = 0))
+        snapshot.revisionFor("other", "res", session(head = 4, incarnation = 3L, atInstant = 0))
+        // The answer is a copy: a later pin does not grow a list already handed out.
+        assertEquals(listOf("res"), recorded)
+        assertEquals(setOf("res", "keep"), snapshot.resourcesOf("db").toSet())
+        assertEquals(listOf("res"), snapshot.resourcesOf("other"))
     }
 
     // Helpers -----------------------------------------------------------------------------------

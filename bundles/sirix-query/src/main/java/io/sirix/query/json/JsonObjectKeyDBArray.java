@@ -117,7 +117,7 @@ public final class JsonObjectKeyDBArray extends AbstractJsonDBArray<JsonObjectKe
   }
 
   @Override
-  protected JsonObjectKeyDBArray createInstance(JsonNodeReadOnlyTrx rtx, JsonDBCollection collection) {
+  public JsonObjectKeyDBArray createInstance(JsonNodeReadOnlyTrx rtx, JsonDBCollection collection) {
     return new JsonObjectKeyDBArray(rtx, collection);
   }
 }

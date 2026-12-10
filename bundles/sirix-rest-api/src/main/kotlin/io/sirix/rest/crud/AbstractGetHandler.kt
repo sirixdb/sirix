@@ -124,8 +124,10 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
         val endResultSeqIndex = resultWindowBound("endResultSeqIndex", routingContext, jsonBody)
         requireResultWindowPair(startResultSeqIndex, endResultSeqIndex)
+        val snapshotToken = QuerySnapshot.tokenOf(routingContext, jsonBody)
+        requireSnapshotResultWindow(startResultSeqIndex, snapshotToken)
         // REST-402: the snapshot the request names, a new one when it is paged, none otherwise.
-        val snapshot = QuerySnapshot.fromRequest(routingContext, jsonBody, startResultSeqIndex != null)
+        val snapshot = QuerySnapshot.fromRequest(snapshotToken, startResultSeqIndex != null)
         // REST-403: a snapshot always records the addressed resource; without revision or
         // revision-timestamp the context item is an implicit selection and reads the pinned revision.
         val contextRevision = if (snapshot != null && manager != null && revisionNumber != null) {
@@ -147,10 +149,9 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             // REST-219: a window is served by evaluating the query again for every page, so the
             // request must not mutate. The stores carry the marker, and every mutating function
             // asks them before it takes effect.
-            val resultWindow = startResultSeqIndex != null
-            // REST-404: under a snapshot the query reads the database as of an earlier instant, so it
-            // must not mutate either.
-            val mutationRefused = resultWindow || snapshot != null
+            // REST-404: a snapshot reads the database as of an earlier instant and is accepted only
+            // with a window, so the same marker refuses a mutating query under one.
+            val mutationRefused = startResultSeqIndex != null
             // Initialize queryResource context and store.
             val jsonDBStore = JsonSessionDBStore(
                 routingContext,

@@ -134,8 +134,9 @@ class PermissionCheckingQuery {
     }
 
     /**
-     * Mark this query as evaluated for a window of its result sequence (REST-219) or under a
-     * `snapshot` (REST-404): an updating query is then refused with 400 before evaluation.
+     * Mark this query as evaluated for a window of its result sequence: an updating query is then
+     * refused with 400 before evaluation (REST-219). A `snapshot` is accepted only together with a
+     * window (REST-403), so this marker refuses an updating query under one too (REST-404).
      */
     fun inResultWindow(): PermissionCheckingQuery {
         this.isResultWindow = true

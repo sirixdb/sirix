@@ -169,17 +169,36 @@ class QueryRevisionPagingTest {
         }
     }
 
-    /** A token without a window evaluates the whole query over the pinned revisions. */
-    @Test
-    fun aTokenWithoutAWindowPinsTheWholeResult() = runBlocking {
+    /**
+     * A token pins the revisions of the window it continues and pins nothing on its own, so a
+     * `snapshot` without `startResultSeqIndex` is refused with 400 naming both parameters, on either
+     * carrier and either query route. The `brokenQuery` shape shows the refusal precedes evaluation:
+     * a query that cannot even be parsed is never reached.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["globalBody", "globalQueryString", "resourceQueryString", "brokenQuery"])
+    fun aTokenWithoutAResultWindowIsRefused(shape: String) = runBlocking {
         serve { client, port ->
             createItems(client, port)
             val token = query(client, port, page(items, 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
-            update(client, port, "delete json jn:doc('db','res').items[0]")
-            val whole = query(client, port, JsonObject().put("query", items).put(QuerySnapshot.PARAMETER, token))
-            assertEquals((0..9).toList(), itemsOf(whole))
-            assertNull(whole.getHeader(QuerySnapshot.MORE_HEADER))
-            assertEquals(token, whole.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+            val headBefore = headRevision(client, port)
+            val response = when (shape) {
+                "globalBody" -> query(client, port, JsonObject().put("query", items).put(QuerySnapshot.PARAMETER, token))
+                "globalQueryString" -> client.post(port, "localhost", "/")
+                    .addQueryParam(QuerySnapshot.PARAMETER, token)
+                    .sendJsonObject(JsonObject().put("query", items)).coAwait()
+                "brokenQuery" -> query(client, port, JsonObject().put("query", "1 +").put(QuerySnapshot.PARAMETER, token))
+                else -> client.get(port, "localhost", "/db/res").addQueryParam("query", "\$\$.items[]")
+                    .addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+            }
+            assertEquals(400, response.statusCode(), response.bodyAsString())
+            val message = response.bodyAsJsonObject().getString("message")
+            assertTrue(message.contains(QuerySnapshot.PARAMETER) && message.contains("startResultSeqIndex"), message)
+            assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+            assertNull(response.getHeader(QuerySnapshot.MORE_HEADER))
+            assertEquals(headBefore, headRevision(client, port))
+            // The same token with the window it continues still reads the pinned revisions.
+            assertEquals((0..9).toList(), itemsOf(query(client, port, page(items, 0, 9).put(QuerySnapshot.PARAMETER, token))))
         }
     }
 
@@ -288,7 +307,7 @@ class QueryRevisionPagingTest {
             val token = query(client, port, page("jn:doc('db','ages')[]", 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
             update(client, port, "append json {\"age\":4} into jn:doc('db','ages')")
 
-            val snapshot = query(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))
+            val snapshot = query(client, port, page(query, 0, 9).put(QuerySnapshot.PARAMETER, token))
             assertEquals(listOf(pinned), itemsOf(snapshot), "under the snapshot")
             assertEquals(listOf(head), itemsOf(query(client, port, JsonObject().put("query", query))), "without one")
         }
@@ -317,7 +336,7 @@ class QueryRevisionPagingTest {
             val token = query(client, port, page("jn:doc('db','vt')[]", 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
             update(client, port, "append json {\"id\":2,\"_validFrom\":\"2021-01-01T00:00:00Z\",\"_validTo\":\"2029-01-01T00:00:00Z\"} into jn:doc('db','vt')")
 
-            val snapshot = query(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))
+            val snapshot = query(client, port, page(query, 0, 9).put(QuerySnapshot.PARAMETER, token))
             assertEquals(listOf(pinned), itemsOf(snapshot), "under the snapshot")
             assertEquals(listOf(head), itemsOf(query(client, port, JsonObject().put("query", query))), "without one")
         }
@@ -340,7 +359,8 @@ class QueryRevisionPagingTest {
             SirixVectorizedExecutor.resetProjectionAggregateCounters()
             val sum = "sum(for \$r in jn:doc('db','ages')[] return \$r.age)"
             val pinned = client.get(port, "localhost", "/db/ages").addQueryParam("query", sum)
-                .addQueryParam("revision", "3").addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+                .addQueryParam("revision", "3").addQueryParam(QuerySnapshot.PARAMETER, token)
+                .addQueryParam("startResultSeqIndex", "0").addQueryParam("endResultSeqIndex", "9").send().coAwait()
             assertEquals(listOf(3), itemsOf(pinned))
             assertTrue(SirixVectorizedExecutor.projectionAggregatesServed() > 0, "the projection at the pin did not serve")
         }
@@ -355,7 +375,7 @@ class QueryRevisionPagingTest {
             deleteFirstXmlItem(client, port)
 
             val query = "<i>{sdb:most-recent-revision(xn:doc('xdb','xres'))}</i>"
-            assertEquals(listOf(1), xmlItemsOf(xmlQuery(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))))
+            assertEquals(listOf(1), xmlItemsOf(xmlQuery(client, port, page(query, 0, 9).put(QuerySnapshot.PARAMETER, token))))
             assertEquals(listOf(2), xmlItemsOf(xmlQuery(client, port, JsonObject().put("query", query))))
         }
     }
@@ -374,7 +394,8 @@ class QueryRevisionPagingTest {
 
             val sum = "sum(for \$r in jn:doc('db','ages')[] return \$r.age)"
             val pinned = client.get(port, "localhost", "/db/ages").addQueryParam("query", sum)
-                .addQueryParam("revision", "2").addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+                .addQueryParam("revision", "2").addQueryParam(QuerySnapshot.PARAMETER, token)
+                .addQueryParam("startResultSeqIndex", "0").addQueryParam("endResultSeqIndex", "9").send().coAwait()
             assertEquals(listOf(3), itemsOf(pinned))
             val head = client.get(port, "localhost", "/db/ages").addQueryParam("query", sum)
                 .addQueryParam("revision", "1").send().coAwait()
@@ -402,7 +423,7 @@ class QueryRevisionPagingTest {
             createResource(client, port, "/db/later", """{"items":[100]}""")
             createResource(client, port, "/late/res", """{"items":[100]}""")
 
-            val snapshot = query(client, port, JsonObject().put("query", query).put(QuerySnapshot.PARAMETER, token))
+            val snapshot = query(client, port, page(query, 0, 9).put(QuerySnapshot.PARAMETER, token))
             assertEquals(numbers(pinned), itemsOf(snapshot).sorted())
             assertEquals(numbers(head), itemsOf(query(client, port, JsonObject().put("query", query))).sorted())
         }
@@ -484,6 +505,44 @@ class QueryRevisionPagingTest {
         }
     }
 
+    /**
+     * A collection's document sequence is derived from the resources the database holds now, so a
+     * resource the token records but that was deleted must answer 410 (REST-403) instead of silently
+     * dropping out of the sequence. Without the token the same windows read what is there.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["json", "xml"])
+    fun aCollectionWhoseRecordedResourceWasDeletedAnswers410(format: String) = runBlocking {
+        serve { client, port ->
+            val xml = format == "xml"
+            val collection = if (xml) "collection('xdb')//i" else "for \$d in jn:collection('db') return \$d.items[]"
+            val send: suspend (JsonObject) -> HttpResponse<Buffer> =
+                if (xml) { body -> xmlQuery(client, port, body) } else { body -> query(client, port, body) }
+            val itemsIn: (HttpResponse<Buffer>) -> List<Int> = if (xml) ::xmlItemsOf else ::itemsOf
+            if (xml) {
+                createXmlItems(client, port)
+                val kept = client.put(port, "localhost", "/xdb/keep").putHeader("content-type", "application/xml")
+                    .sendBuffer(Buffer.buffer("<items><i>100</i></items>")).coAwait()
+                assertTrue(kept.statusCode() in 200..201, kept.bodyAsString())
+            } else {
+                createItems(client, port)
+                createResource(client, port, "/db/keep", """{"items":[100]}""")
+            }
+            // The first window records both resources, whichever order the collection iterates them.
+            val first = send(page(collection, 0, 3))
+            assertEquals(4, itemsIn(first).size)
+            val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+
+            val deleted = client.delete(port, "localhost", if (xml) "/xdb/xres" else "/db/res").send().coAwait()
+            assertTrue(deleted.statusCode() in 200..204, deleted.bodyAsString())
+
+            val response = send(page(collection, 4, 7).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(410, response.statusCode(), response.bodyAsString())
+            assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+            assertEquals(listOf(100), itemsIn(send(page(collection, 0, 7))), "without the token")
+        }
+    }
+
     // REST-404 ----------------------------------------------------------------------------------
 
     @ParameterizedTest
@@ -496,7 +555,7 @@ class QueryRevisionPagingTest {
             val updating = "append json 10 into jn:doc('db','res').items"
             val response = when (shape) {
                 "paged" -> query(client, port, page(updating, 0, 3))
-                "snapshot" -> query(client, port, JsonObject().put("query", updating).put(QuerySnapshot.PARAMETER, token))
+                "snapshot" -> query(client, port, page(updating, 0, 3).put(QuerySnapshot.PARAMETER, token))
                 else -> resourceQuery(client, port, updating, 0, 3, null)
             }
             assertEquals(400, response.statusCode(), response.bodyAsString())
@@ -528,10 +587,11 @@ class QueryRevisionPagingTest {
             val token = query(client, port, page(items, 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
             val headBefore = headRevision(client, port)
             val response = if (route == "global") {
-                query(client, port, JsonObject().put("query", mutating).put(QuerySnapshot.PARAMETER, token))
+                query(client, port, page(mutating, 0, 3).put(QuerySnapshot.PARAMETER, token))
             } else {
                 client.get(port, "localhost", "/db/res").addQueryParam("query", mutating)
-                    .addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+                    .addQueryParam(QuerySnapshot.PARAMETER, token)
+                    .addQueryParam("startResultSeqIndex", "0").addQueryParam("endResultSeqIndex", "3").send().coAwait()
             }
             assertEquals(400, response.statusCode(), response.bodyAsString())
             val message = response.bodyAsJsonObject().getString("message")
