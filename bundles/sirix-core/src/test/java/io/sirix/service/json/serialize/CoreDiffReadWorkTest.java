@@ -1,8 +1,8 @@
 package io.sirix.service.json.serialize;
 
 import com.google.gson.JsonObject;
-import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.counts.CountModel;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -26,7 +26,8 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   private static final int DEPTH = 16;
 
   /** A branch of {@code WIDTH} deep subtrees beside one primitive that the edits update. */
-  private void branchFixture(final String resource, final boolean storeChildCount, final boolean insert) {
+  private void branchFixture(final String resource, final CountModel.Settings settings, final boolean storeChildCount,
+      final boolean insert) {
     final String deep = nested(DEPTH);
     final StringBuilder children = new StringBuilder("[");
     for (int index = 0; index < WIDTH; index++) {
@@ -35,7 +36,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
           : ",").append(deep);
     }
     children.append("]");
-    history(resource, HashType.NONE, storeChildCount, "[" + children + ",0]", writer -> {
+    history(resource, settings, storeChildCount, "[" + children + ",0]", writer -> {
       if (insert) {
         at(writer, 0);
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[]"), JsonNodeTrx.Commit.NO);
@@ -60,22 +61,33 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   @PlannedCoreDiffRead({"REST-304", "REST-309"})
   @Test
   void omittedWidthsAreRecoveredOnDirectListsOnly() throws Exception {
-    branchFixture("omitted", false, false);
-    final long root = childList("omitted", 1, 0).get(0);
-    final long branch = childList("omitted", 1, root).get(0);
-    final List<Long> oldDirect = childList("omitted", 1, branch);
-    final List<Long> newDirect = childList("omitted", 2, branch);
+    for (final CountModel.Settings settings : CountModel.Settings.values()) {
+      assertOmittedWidthsAreRecoveredOnDirectListsOnly(settings);
+    }
+  }
+
+  /**
+   * The widths are a property of the two revisions, so they are exact at every legal hash and count
+   * combination; only the subtree sizes beside them follow the count setting (CONF-110).
+   */
+  private void assertOmittedWidthsAreRecoveredOnDirectListsOnly(final CountModel.Settings settings) throws Exception {
+    final String name = "omitted" + settings.name();
+    branchFixture(name, settings, false, false);
+    final long root = childList(name, 1, 0).get(0);
+    final long branch = childList(name, 1, root).get(0);
+    final List<Long> oldDirect = childList(name, 1, branch);
+    final List<Long> newDirect = childList(name, 2, branch);
     assertEquals(WIDTH, oldDirect.size());
     assertEquals(oldDirect, newDirect);
     final Set<Long> direct = new LinkedHashSet<>(oldDirect);
     direct.addAll(newDirect);
     final CoreDiffRead.Response response =
-        read("omitted", 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps("omitted", 1, 2))).result();
+        read(name, 1, 2, new CoreDiffRead.Request().maxLevel(2).steps(steps(name, 1, 2))).result();
     final JsonObject tree = response.json();
     final JsonObject collapsed = children(tree).get(0);
-    assertFields(meta(collapsed), "collapsed", true, "change", "unchanged", "changes", 0, "exact", false, "childCount",
-        newDirect.size(), "oldChildCount", oldDirect.size());
-    assertFields(meta(tree), "childCount", 2, "oldChildCount", 2, "exact", false);
+    assertFields(meta(collapsed), "collapsed", true, "change", "unchanged", "changes", 0, "exact", settings.counts,
+        "childCount", newDirect.size(), "oldChildCount", oldDirect.size());
+    assertFields(meta(tree), "childCount", 2, "oldChildCount", 2, "exact", settings.counts);
     final CoreDiffRead.Observed work = response.work();
     // Positive control: the recorded operations classify this branch as unchanged without reading
     // a record below it, so nothing but the width recovery can have obtained the two lengths.
@@ -91,14 +103,14 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
     // Both lists hold the same keys, so only the side of each positioning tells the two widths
     // apart: each side pays for its own list at most once per child.
     assertPerSideRecovery(work, 1, 2, oldDirect, newDirect);
-    assertUntouched(work, hidden("omitted", branch, direct), "nothing below the required direct lists is read");
+    assertUntouched(work, hidden(name, branch, direct), "nothing below the required direct lists is read");
     for (final CoreDiffRead.Purpose purpose : List.of(CoreDiffRead.Purpose.SIZING,
         CoreDiffRead.Purpose.SERIALIZATION)) {
       assertFalse(work.of(purpose).keySet().stream().anyMatch(direct::contains), purpose + " below a collapsed record");
     }
     // A computed comparison of the same pair may examine the scope, and still reports the widths
     // exactly: the counts are a function of the two revisions, not of the route to them.
-    final JsonObject computed = read("omitted", 1, 2, new CoreDiffRead.Request().maxLevel(2)).result().json();
+    final JsonObject computed = read(name, 1, 2, new CoreDiffRead.Request().maxLevel(2)).result().json();
     assertFields(meta(children(computed).get(0)), "childCount", newDirect.size(), "oldChildCount", oldDirect.size());
   }
 
@@ -106,7 +118,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   @PlannedCoreDiffRead({"REST-304", "REST-309"})
   @Test
   void classifiedWidthsRespectTheRecoveryBoundOfEachSide() throws Exception {
-    branchFixture("classified", false, true);
+    branchFixture("classified", CountModel.Settings.COUNTS_NONE, false, true);
     final long root = childList("classified", 1, 0).get(0);
     final long branch = childList("classified", 1, root).get(0);
     final List<Long> oldDirect = childList("classified", 1, branch);
@@ -145,7 +157,7 @@ final class CoreDiffReadWorkTest extends CoreDiffReadFixture {
   @PlannedCoreDiffRead({"REST-309"})
   @Test
   void storedWidthsNeedNoRecovery() throws Exception {
-    branchFixture("stored", true, false);
+    branchFixture("stored", CountModel.Settings.COUNTS_NONE, true, false);
     final long root = childList("stored", 1, 0).get(0);
     final long branch = childList("stored", 1, root).get(0);
     final CoreDiffRead.Response response =
