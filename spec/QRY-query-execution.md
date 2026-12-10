@@ -519,10 +519,10 @@ on whether its resource has counts.
 ### QRY-801 — One resolver answers every implicit revision
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); the read sites listed below
+- **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java); the read sites listed below
 - **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline. Item-level temporal navigation (the `jn:next`, `jn:last`, `jn:future` and `jn:all-times` axes and the last-of test behind them) runs inside stored items and sirix-core axes that hold no query context, so it still reaches the most recent revision. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
+- **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. What remains open: the XQuery temporal axes on XML nodes (`next::`, `last::`, `future::`, `all-time::`) are stepped by brackit's accessor without a query context, so they still reach the most recent revision; threading the resolver into the node or its collection was ruled out and the maintainer is being asked separately. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
 
 A query's store, `JsonDBStore` for JSON and `XmlDBStore` for XML, carries an *implicit-revision
 resolver*. Given a database name, a resource name and the resource's session, it answers the
@@ -543,7 +543,16 @@ store's resolver, and through nothing else:
 - the functions that start from the most recent revision: `sdb:most-recent-revision` MUST answer
   the resolved revision, and `jn:last-existing`, `jn:first-existing`, `sdb:item-history` and
   `sdb:is-deleted` MUST treat the resolved revision as the most recent one, never returning or
-  consulting a later revision.
+  consulting a later revision;
+- the JSON temporal functions that navigate forward in time: `jn:next` MUST answer the empty
+  sequence when the item's own revision is the resolved one or a later one, `jn:last` MUST answer
+  the item's node in the resolved revision and nothing when the node does not exist there, and
+  `jn:future` and `jn:all-times` MUST end their run at the resolved revision. The item's own
+  revision is where the navigation starts, whether the query named it or not; the resolved revision
+  bounds where it may arrive.
+
+`jn:first`, `jn:previous` and `jn:past` need no resolver: they never reach a revision later than the
+item's own.
 
 A rewrite planned against the resolved revision is evaluated against that revision; an index route
 whose index is missing there falls back to the generic pipeline, as at any other revision.

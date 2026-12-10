@@ -56,7 +56,7 @@ public final class Future extends AbstractFunction {
           @Override
           public Item next() {
             if (stream == null) {
-              stream = TemporalNavigation.range(TemporalNavigation.Range.FUTURE, item, includeSelf);
+              stream = TemporalNavigation.range(TemporalNavigation.Range.FUTURE, item, includeSelf, ctx);
             }
             return stream.next();
           }

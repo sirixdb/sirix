@@ -903,3 +903,24 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
 tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+
+# QRY-801: a forward temporal navigation stops at the store's implicit revision.
+[[association]]
+class = "io.sirix.query.function.jn.temporal.TemporalNavigation"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.Next"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.Last"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.Future"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.AllTimes"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest"]

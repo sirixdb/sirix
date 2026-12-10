@@ -257,9 +257,11 @@ class QueryRevisionPagingTest {
     }
 
     /**
-     * QRY-801: the optimizer's routes (FLWOR aggregates, filters, the vectorized executor) and the
-     * functions that start from the most recent revision read the pinned revision too. Before the
-     * engine resolver, the FLWOR `sum`, `max` and `count` answered the most recent revision.
+     * QRY-801: the optimizer's routes (FLWOR aggregates, filters, the vectorized executor), the
+     * functions that start from the most recent revision and the temporal functions that navigate
+     * forward in time read the pinned revision too. Before the engine resolver, the FLWOR `sum`,
+     * `max` and `count` answered the most recent revision, and `jn:all-times`, `jn:last`, `jn:next`
+     * and `jn:future` walked past the pin to the real head.
      */
     @ParameterizedTest
     @CsvSource(
@@ -272,7 +274,12 @@ class QueryRevisionPagingTest {
             "sum(jn:doc('db','ages')[].age) | 3 | 7",
             "count(jn:doc('db','ages')[]) | 2 | 3",
             "sdb:revision(jn:doc('db','ages')) | 1 | 2",
-            "sdb:most-recent-revision(jn:doc('db','ages')) | 1 | 2"
+            "sdb:most-recent-revision(jn:doc('db','ages')) | 1 | 2",
+            "count(jn:all-times(jn:doc('db','ages'))) | 1 | 2",
+            "sdb:revision(jn:last(jn:doc('db','ages'))) | 1 | 2",
+            "count(jn:next(jn:doc('db','ages', 1))) | 0 | 1",
+            "count(jn:future(jn:doc('db','ages', 1))) | 0 | 1",
+            "count(jn:previous(jn:doc('db','ages', 2))) | 1 | 1"
         ]
     )
     fun everyQueryShapeReadsThePinnedRevision(query: String, pinned: Int, head: Int) = runBlocking {

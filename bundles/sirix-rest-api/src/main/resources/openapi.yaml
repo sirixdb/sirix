@@ -822,8 +822,6 @@ paths:
             enum: [asFirstChild, asLeftSibling, asRightSibling, replace]
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
-        - $ref: '#/components/parameters/startResultSeqIndex'
-        - $ref: '#/components/parameters/endResultSeqIndex'
         - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header

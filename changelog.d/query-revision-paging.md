@@ -14,6 +14,8 @@ section: Added
   The pin holds on every route the optimizer picks (index scans, projections, the vectorized
   executor), and under a token `sdb:most-recent-revision` answers the pinned revision while
   `jn:last-existing`, `jn:first-existing`, `sdb:item-history` and `sdb:is-deleted` stop at it.
+  Forward temporal navigation stops there too: `jn:next`, `jn:last`, `jn:future` and `jn:all-times`
+  answer nothing from a revision the snapshot does not include.
   Embedders get the same through the stores' `implicitRevisions` builder option, which decides the
   revision every selection without a revision reads
   ([QRY-801](spec/QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)).

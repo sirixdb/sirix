@@ -110,8 +110,9 @@
   default the most recent revision, and every read path that selects a revision the query does not
   name consults it, the vectorized pipeline, index routes, executors and the functions that start
   from the most recent revision included. REST-403 passes its snapshot as that resolver, so under a
-  token `sdb:most-recent-revision` answers the pinned revision and `jn:last-existing` and
-  `sdb:item-history` stop at it.
+  token `sdb:most-recent-revision` answers the pinned revision, `jn:last-existing` and
+  `sdb:item-history` stop at it, and `jn:next`, `jn:last`, `jn:future` and `jn:all-times` reach no
+  revision past it. The XQuery temporal axes on XML nodes stay open, which QRY-801's note records.
 
 - Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
   detached page be marked orphaned before the lock serializing the cache's detachments is released,

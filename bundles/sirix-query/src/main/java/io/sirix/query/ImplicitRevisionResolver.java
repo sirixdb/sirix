@@ -54,7 +54,8 @@ public interface ImplicitRevisionResolver {
           : null;
       return store == null
           ? session.getMostRecentRevisionNumber()
-          : store.implicitRevisions().revision(json.getCollection().getName(), resourceName(session), session);
+          : store.implicitRevisions()
+                 .revision(json.getCollection().getName(), session.getResourceConfig().getName(), session);
     }
     if (item instanceof XmlDBNode xml) {
       final ResourceSession<?, ?> session = xml.getTrx().getResourceSession();
@@ -63,12 +64,9 @@ public interface ImplicitRevisionResolver {
           : null;
       return store == null
           ? session.getMostRecentRevisionNumber()
-          : store.implicitRevisions().revision(xml.getCollection().getName(), resourceName(session), session);
+          : store.implicitRevisions()
+                 .revision(xml.getCollection().getName(), session.getResourceConfig().getName(), session);
     }
     throw new IllegalArgumentException("Not a stored item: " + item);
-  }
-
-  private static String resourceName(final ResourceSession<?, ?> session) {
-    return session.getResourceConfig().getResource().getFileName().toString();
   }
 }

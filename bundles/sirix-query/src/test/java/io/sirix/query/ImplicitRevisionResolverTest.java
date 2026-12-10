@@ -76,7 +76,8 @@ public final class ImplicitRevisionResolverTest {
    * Each row is a query and its answer under the pin and at the head. The vectorized pipeline serves
    * the FLWOR aggregates, the projection the aggregates over the indexed column, the CAS index the
    * filtered names, and the generic pipeline the rest; the functions answer from the resolved
-   * revision as the most recent one.
+   * revision as the most recent one, and a forward temporal navigation stops there - on an
+   * object/array item, which navigates itself, and on a value item, which is re-read per revision.
    */
   @ParameterizedTest
   @CsvSource(delimiter = '|', textBlock = """
@@ -92,6 +93,14 @@ public final class ImplicitRevisionResolverTest {
       sdb:revision(jn:last-existing(jn:doc('db','ages', 1)[0]))                           | 2     | 3
       count(jn:first-existing(jn:doc('db','ages', 3)[2]))                                 | 0     | 1
       count(sdb:item-history(jn:doc('db','ages', 3)[2]))                                  | 0     | 1
+      count(jn:all-times(jn:doc('db','ages')))                                            | 2     | 4
+      sdb:revision(jn:last(jn:doc('db','ages')))                                          | 2     | 4
+      count(jn:next(jn:doc('db','ages', 2)))                                              | 0     | 1
+      count(jn:future(jn:doc('db','ages', 1)))                                            | 1     | 3
+      count(jn:all-times(jn:doc('db','ages', 1)[0].age))                                  | 2     | 3
+      count(jn:last(jn:doc('db','ages', 1)[0].age))                                       | 1     | 0
+      count(jn:previous(jn:doc('db','ages', 2)))                                          | 1     | 1
+      count(jn:past(jn:doc('db','ages', 3)))                                              | 2     | 2
       """)
   public void everyImplicitSelectionReadsTheResolvedRevision(final String query, final String pinned, final String head)
       throws Exception {

@@ -1113,18 +1113,20 @@ most recent response.
 - **Code:** [QuerySnapshot.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySnapshot.kt); `implicitRevisions` of [JsonSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSessionDBStore.kt) and [XmlSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlSessionDBStore.kt); [SnapshotPinnedJsonDBCollection.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/SnapshotPinnedJsonDBCollection.kt); [SnapshotPinnedXmlDBCollection.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/SnapshotPinnedXmlDBCollection.kt); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`get`
 - **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** A resource first selected after the first request resolves by its commit timestamps. A commit whose explicit `commitTimestamp` lies at or before the snapshot instant but which commits after it can therefore still enter a later page; revisions selected by an earlier request are not affected. The item-level temporal axes (`jn:next`, `jn:last`, `jn:future`, `jn:all-times`) still reach the most recent revision (QRY-801's gap).
+- **Gap/note:** A resource first selected after the first request resolves by its commit timestamps. A commit whose explicit `commitTimestamp` lies at or before the snapshot instant but which commits after it can therefore still enter a later page; revisions selected by an earlier request are not affected. The XQuery temporal axes on XML nodes (`next::`, `last::`, `future::`, `all-time::`) still reach the most recent revision (QRY-801's gap).
 
 A request selects a resource's revision *implicitly* when it names no revision for it: every
 selection QRY-801 lists (`jn:doc` and `xn:doc` without a revision argument or with `-1`, the
 collection's document sequence, the optimizer's index and vectorized routes, and the functions that
-start from the most recent revision), and the context item of a resource-scoped query without
-`revision` or `revision-timestamp`. The server passes the snapshot to the query's stores as their
-QRY-801 resolver. Under a token, `sdb:most-recent-revision` therefore answers the pinned revision
-and `jn:last-existing` and `sdb:item-history` stop at it: a snapshot is the database as of its
-instant, and the real head stays reachable by a request without a token. Explicit selections, by a
-revision argument, a point in time or the `revision`/`revision-timestamp` parameters, MUST be
-served as without a snapshot.
+start from the most recent revision, and the JSON temporal functions that navigate forward in
+time), and the context item of a resource-scoped query without `revision` or `revision-timestamp`.
+The server passes the snapshot to the query's stores as their QRY-801 resolver. Under a token,
+`sdb:most-recent-revision` therefore answers the pinned revision, `jn:last-existing` and
+`sdb:item-history` stop at it, and `jn:next`, `jn:last`, `jn:future` and `jn:all-times` reach no
+revision past it, even from an item the query selected at an explicit revision: a snapshot is the
+database as of its instant, and the real head stays reachable by a request without a token.
+Explicit selections, by a revision argument, a point in time or the
+`revision`/`revision-timestamp` parameters, MUST be served as without a snapshot.
 
 A query request may carry `snapshot`, a token from REST-402, as a query parameter or as a field of
 the JSON request body; the query parameter wins. With a token, every implicit selection MUST
