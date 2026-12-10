@@ -23,9 +23,9 @@ exit status 3 when the guard refuses, with the reason naming the reserved interv
 visible on the run instead of passing as a plain success.
 
 night: the night a run records. GitHub starts a scheduled run many hours late (5 to 20 hours were
-observed), so the night is named by the scheduled firing the run belongs to, not by the date the
-run happens to start on: the UTC date after the latest firing of the daily cron at or before now.
-A run without a schedule (a manual dispatch) records the UTC date it starts on.
+observed), so the night is named by the scheduled firing the run belongs to, not by the time recording happens: the UTC date after the
+latest firing of the daily cron at or before the workflow run's creation instant (passed as --now).
+A run without a schedule (a manual dispatch) records the UTC date it was created.
 Standard library only.
 """
 
