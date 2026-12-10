@@ -8,25 +8,25 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * The charges a page cache recorded at admission, by key, together with the sum of the heap those
- * charges retain (MEM-202). The sum follows every change of the map, so a cache's frame bytes, its
- * weight without that heap, need no bookkeeping at the places that record, replace, restore or drop
- * a charge.
+ * The charges a page cache recorded at admission, by key, together with the sum of the bytes those
+ * charges count that are no allocator frame (MEM-202). The sum follows every change of the map, so
+ * a cache's frame bytes, its weight without those bytes, need no bookkeeping at the places that
+ * record, replace, restore or drop a charge.
  *
  * <p>
  * The map change and the update of the sum are two steps: the sum is exact whenever no operation is
- * in flight. A charge without retained heap, which is every charge of a cache that holds no HOT
- * leaf, costs no update of the sum.
+ * in flight. A charge that is all frame, which is every charge of a cache that holds neither a HOT
+ * leaf nor a record page with unexpanded chunks, costs no update of the sum.
  * </p>
  */
 final class CacheChargeLedger {
 
   private final ConcurrentHashMap<PageReference, CacheCharge> charges = new ConcurrentHashMap<>();
-  private final AtomicLong retainedHeapBytes = new AtomicLong();
+  private final AtomicLong nonFrameBytes = new AtomicLong();
 
-  /** The heap the recorded charges retain. */
-  long retainedHeapBytes() {
-    return retainedHeapBytes.get();
+  /** The bytes of the recorded charges that are no allocator frame. */
+  long nonFrameBytes() {
+    return nonFrameBytes.get();
   }
 
   @Nullable
@@ -38,7 +38,7 @@ final class CacheChargeLedger {
   @Nullable
   CacheCharge put(final PageReference key, final CacheCharge charge) {
     final CacheCharge previous = charges.put(key, charge);
-    adjust(charge.retainedHeap - heapOf(previous));
+    adjust(charge.nonFrameBytes - nonFrameBytesOf(previous));
     return previous;
   }
 
@@ -49,7 +49,7 @@ final class CacheChargeLedger {
   CacheCharge putIfAbsent(final PageReference key, final CacheCharge charge) {
     final CacheCharge existing = charges.putIfAbsent(key, charge);
     if (existing == null) {
-      adjust(charge.retainedHeap);
+      adjust(charge.nonFrameBytes);
     }
     return existing;
   }
@@ -58,7 +58,7 @@ final class CacheChargeLedger {
   @Nullable
   CacheCharge remove(final PageReference key) {
     final CacheCharge previous = charges.remove(key);
-    adjust(-heapOf(previous));
+    adjust(-nonFrameBytesOf(previous));
     return previous;
   }
 
@@ -66,7 +66,7 @@ final class CacheChargeLedger {
   boolean remove(final PageReference key, final CacheCharge charge) {
     final boolean removed = charges.remove(key, charge);
     if (removed) {
-      adjust(-charge.retainedHeap);
+      adjust(-charge.nonFrameBytes);
     }
     return removed;
   }
@@ -78,7 +78,7 @@ final class CacheChargeLedger {
   boolean replace(final PageReference key, final CacheCharge charge, final CacheCharge replacement) {
     final boolean replaced = charges.replace(key, charge, replacement);
     if (replaced) {
-      adjust(replacement.retainedHeap - charge.retainedHeap);
+      adjust(replacement.nonFrameBytes - charge.nonFrameBytes);
     }
     return replaced;
   }
@@ -86,19 +86,19 @@ final class CacheChargeLedger {
   /** Drop every charge. The caller excludes concurrent changes. */
   void clear() {
     charges.clear();
-    retainedHeapBytes.set(0L);
+    nonFrameBytes.set(0L);
   }
 
-  private static long heapOf(@Nullable final CacheCharge charge) {
+  private static long nonFrameBytesOf(@Nullable final CacheCharge charge) {
     return charge != null
-        ? charge.retainedHeap
+        ? charge.nonFrameBytes
         : 0L;
   }
 
   private void adjust(final long delta) {
-    // Most caches hold no page with retained heap: no shared write for them.
+    // Most caches hold only pages that are all frame: no shared write for them.
     if (delta != 0) {
-      retainedHeapBytes.addAndGet(delta);
+      nonFrameBytes.addAndGet(delta);
     }
   }
 }

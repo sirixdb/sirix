@@ -5949,6 +5949,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * The part of {@link #getActualMemorySize()} that is no allocator frame (MEM-202): the chunks this
+   * page still holds encoded on the heap, and the region payloads its table took from an arena of its
+   * own. The sidecar's chunks and the table's allocator payloads are frames and are not here.
+   *
+   * @return bytes of this page's memory size that are no allocator frame
+   */
+  public long nonFrameRetainedBytes() {
+    final long pending = slottedPage != null
+        ? pendingChunkBytes()
+        : 0L;
+    final RegionTable regions = regionTable;
+    return regions == null
+        ? pending
+        : pending + regions.nonFrameRetainedBytes();
+  }
+
+  /**
    * Get the FSST symbol table for string compression.
    * 
    * @return the symbol table bytes, or null if FSST is not used

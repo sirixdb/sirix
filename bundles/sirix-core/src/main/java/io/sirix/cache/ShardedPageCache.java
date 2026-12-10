@@ -1,6 +1,7 @@
 package io.sirix.cache;
 
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
 import org.jspecify.annotations.Nullable;
@@ -102,12 +103,12 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    */
   static final class CacheCharge {
     final long weight;
-    /** The part of {@link #weight} that is retained heap and no native memory (MEM-202). */
-    final long retainedHeap;
+    /** The part of {@link #weight} that is no allocator frame (MEM-202). */
+    final long nonFrameBytes;
 
-    CacheCharge(long weight, long retainedHeap) {
+    CacheCharge(long weight, long nonFrameBytes) {
       this.weight = weight;
-      this.retainedHeap = retainedHeap;
+      this.nonFrameBytes = nonFrameBytes;
     }
   }
 
@@ -322,9 +323,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /** Publish an already-validated weight without re-reading mutable page state. */
-  private void chargeWeight(PageReference key, long weight, long retainedHeap) {
+  private void chargeWeight(PageReference key, long weight, long nonFrameBytes) {
     final CacheCharge charge = weight > 0
-        ? new CacheCharge(weight, retainedHeap)
+        ? new CacheCharge(weight, nonFrameBytes)
         : null;
     final CacheCharge previous = replaceCharge(key, charge);
     final long delta = weight - chargedWeight(previous);
@@ -347,9 +348,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /** Stage an identity-addressable charge so a failed CHM publication can restore its predecessor. */
-  private void chargeGuardedCandidate(PageReference key, long weight, long retainedHeap, GuardedLoadState<?> state) {
+  private void chargeGuardedCandidate(PageReference key, long weight, long nonFrameBytes, GuardedLoadState<?> state) {
     state.appliedCharge = weight > 0
-        ? new CacheCharge(weight, retainedHeap)
+        ? new CacheCharge(weight, nonFrameBytes)
         : null;
     state.previousCharge = insertedWeights.get(key);
     state.chargeAttempted = true;
@@ -613,12 +614,13 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /**
-   * The native memory the cached pages retain (MEM-202): the weight without the heap that HOT leaves
-   * retain. It is what this cache's share of a byte shortfall is computed from. The two counters are
-   * read one after the other, so the value is exact only while the cache is not changing.
+   * The allocator frames the cached pages hold (MEM-202): the weight without the bytes of its entries
+   * that are no frame. It is what this cache's share of a byte shortfall is computed from. The two
+   * counters are read one after the other, so the value is exact only while the cache is not
+   * changing.
    */
   public long getCurrentFrameBytes() {
-    return Math.max(0L, currentWeightBytes.get() - insertedWeights.retainedHeapBytes());
+    return Math.max(0L, currentWeightBytes.get() - insertedWeights.nonFrameBytes());
   }
 
   /** Maximum weight (bytes) this cache will hold before eviction. */
@@ -640,9 +642,21 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * otherwise none. A page weighs its native memory plus this; re-putting a page samples both again
    * and replaces the recorded charge.
    */
-  private static long retainedHeapOf(CacheablePage page) {
+  private static long heapBeyondMemorySize(CacheablePage page) {
     return page instanceof HOTLeafPage hotLeafPage
         ? hotLeafPage.estimatedCanonicalCacheRetainedHeapBytes()
+        : 0L;
+  }
+
+  /**
+   * The part of a cached page's memory size that is no allocator frame (MEM-202): of a record page
+   * the chunks it still holds encoded and the region payloads its table took from an arena of its
+   * own, otherwise none. It is inside {@link CacheablePage#getActualMemorySize()} and so inside the
+   * weight already; only the frame bytes have it subtracted.
+   */
+  private static long nonFrameInsideMemorySize(CacheablePage page) {
+    return page instanceof KeyValueLeafPage recordPage
+        ? recordPage.nonFrameRetainedBytes()
         : 0L;
   }
 
@@ -744,8 +758,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         if (newPage != null && !newPage.isClosed()) {
           // Validate and sample the candidate before mutating the old mapping. If HOT cache-shape
           // validation fails, ConcurrentHashMap keeps the existing value and its exact charge intact.
-          final long newHeap = retainedHeapOf(newPage);
+          final long newHeap = heapBeyondMemorySize(newPage);
           final long newWeight = saturatedAdd(newPage.getActualMemorySize(), newHeap);
+          final long newNonFrame = newHeap + nonFrameInsideMemorySize(newPage);
           newPage.markAccessed();
           newPage.setLastCacheKey(k);
           if (DEBUG_MEMORY_LEAKS && newPage.getPageKey() == 0) {
@@ -755,7 +770,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           }
           // Replace the recorded charge before lifecycle mutation. After validation succeeds, the
           // remaining detach operations are fail-closed and cannot make compute retain a dead value.
-          chargeWeight(k, newWeight, newHeap);
+          chargeWeight(k, newWeight, newNonFrame);
           if (existingValue != null) {
             clearSwizzleIfSame(k, existingValue, failures);
             retireDetachedPage(existingValue, failures);
@@ -881,11 +896,12 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           loadState.candidate = loaded;
           loadState.displaced = existingInCompute;
           long loadedWeight = 0L;
-          long loadedHeap = 0L;
+          long loadedNonFrame = 0L;
           if (loaded != null && !loaded.isClosed()) {
             // Admission must fail before the existing mapping is retired or uncharged.
-            loadedHeap = retainedHeapOf(loaded);
+            final long loadedHeap = heapBeyondMemorySize(loaded);
             loadedWeight = saturatedAdd(loaded.getActualMemorySize(), loadedHeap);
+            loadedNonFrame = loadedHeap + nonFrameInsideMemorySize(loaded);
             loaded.markAccessed();
             if (!loaded.acquireGuard()) {
               // Freshly loaded page closed before we could guard it (cannot normally happen —
@@ -909,7 +925,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           // CHM failure to restore the displaced mapping's charge without touching a racing successor.
           loadState.candidateGuarded = true;
           loaded.setLastCacheKey(k);
-          chargeGuardedCandidate(k, loadedWeight, loadedHeap, loadState);
+          chargeGuardedCandidate(k, loadedWeight, loadedNonFrame, loadState);
           return loaded;
         });
       } catch (final RuntimeException | Error publicationFailure) {
@@ -1032,8 +1048,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
 
     // Validate before entering compute: a rejected candidate must not retire the existing winner.
-    final long valueHeap = retainedHeapOf(value);
+    final long valueHeap = heapBeyondMemorySize(value);
     final long valueWeight = saturatedAdd(value.getActualMemorySize(), valueHeap);
+    final long valueNonFrame = valueHeap + nonFrameInsideMemorySize(value);
     value.markAccessed();
     final RetirementFailures failures = new RetirementFailures();
     lifecycleLock.readLock().lock();
@@ -1042,7 +1059,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         // Record ownership under the same per-key lock as detachment. Otherwise a concurrent
         // removal can forget the key after we record it but before this mapping is published.
         value.setLastCacheKey(k);
-        chargeWeight(k, valueWeight, valueHeap);
+        chargeWeight(k, valueWeight, valueNonFrame);
         if (existing != null && existing != value) {
           // Returning value transfers this key's cache ownership from existing to value. Any reader
           // that already guarded existing owns its deferred lifetime; without a guard there is no
@@ -1082,14 +1099,15 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
         // Compute the potentially-throwing HOT admission weight before publishing any mapping or
         // accounting mutation. An existing winner bypasses this because value is never admitted.
-        final long valueHeap = retainedHeapOf(value);
+        final long valueHeap = heapBeyondMemorySize(value);
         final long valueWeight = saturatedAdd(value.getActualMemorySize(), valueHeap);
+        final long valueNonFrame = valueHeap + nonFrameInsideMemorySize(value);
         value.setLastCacheKey(k);
         if (DEBUG_MEMORY_LEAKS && value.getPageKey() == 0) {
           LOGGER.debug("[CACHE-ADD] Page 0 added to cache: {} rev={} instance={} guardCount={}", value.getIndexType(),
               value.getRevision(), System.identityHashCode(value), value.getGuardCount());
         }
-        chargeWeight(k, valueWeight, valueHeap);
+        chargeWeight(k, valueWeight, valueNonFrame);
         return value;
       });
     } finally {
@@ -1411,14 +1429,15 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /**
-   * Byte relief (MEM-202): evict unguarded pages in clock order until the native memory they retain
-   * covers {@code bytes}, whatever this cache's own cap — the allocator's frame budget is shared by
+   * Byte relief (MEM-202): evict unguarded pages in clock order until the allocator frames they hold
+   * cover {@code bytes}, whatever this cache's own cap — the allocator's frame budget is shared by
    * every frame cache, so a cache far below a cap of its own may still hold the frames a refused
-   * request needs. What a page weighs beyond its native memory, the heap a HOT leaf retains, frees no
-   * frame and is not counted. Runs only on the allocator's refusal path.
+   * request needs. What a page weighs beyond its frames — the heap a HOT leaf retains, the chunks a
+   * record page still holds encoded — frees no frame and is not counted. Runs only on the allocator's
+   * refusal path.
    *
    * @param bytes the bytes to free; the memory freed exceeds it by less than one page
-   * @return the native memory the evicted pages retained; less than {@code bytes} only when the
+   * @return the allocator frames the evicted pages held; less than {@code bytes} only when the
    *         unguarded pages do not hold that much
    */
   public long evictBytesUnderPressure(final long bytes) {
@@ -1438,7 +1457,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /**
-   * Evict unguarded pages from the clock hand on, until the native memory they retain covers
+   * Evict unguarded pages from the clock hand on, until the allocator frames they hold cover
    * {@code bytes} or the cache weighs no more than {@code weightFloor}. The caller holds the eviction
    * lock and takes what {@link #clockFailures} retained before releasing it.
    *
@@ -1452,7 +1471,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * </p>
    *
    * @param ignoreHotBits whether recently used pages are evicted from the first visit on
-   * @return the native memory the evicted pages retained
+   * @return the allocator frames the evicted pages held
    */
   private long evictInClockOrder(final long bytes, final long weightFloor, final boolean ignoreHotBits) {
     clockIgnoresHotBits = ignoreHotBits;
@@ -1499,7 +1518,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       return page;
     }
     // Read before the page is retired: a closed page retains nothing.
-    clockFreedBytes = page.getActualMemorySize();
+    clockFreedBytes = page.getActualMemorySize() - nonFrameInsideMemorySize(page);
     retireAndUnchargeEvictedPage(reference, page, clockFailures);
     return null;
   }

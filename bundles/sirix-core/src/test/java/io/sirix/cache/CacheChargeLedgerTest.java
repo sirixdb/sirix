@@ -19,9 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * MEM-202 — a cache's frame bytes are its weight without the heap its charges retain. The ledger
- * keeps that heap as the sum over the charges it holds, whichever operation recorded, replaced,
- * restored or dropped a charge.
+ * MEM-202 — a cache's frame bytes are its weight without the bytes of its charges that are no
+ * allocator frame. The ledger keeps those bytes as the sum over the charges it holds, whichever
+ * operation recorded, replaced, restored or dropped a charge.
  */
 @DisplayName("Cache charge ledger")
 final class CacheChargeLedgerTest {
@@ -32,51 +32,51 @@ final class CacheChargeLedgerTest {
     return new PageReference().setKey(key).setDatabaseId(0).setResourceId(0);
   }
 
-  private static CacheCharge charge(final long retainedHeap) {
-    return new CacheCharge(65_536L + retainedHeap, retainedHeap);
+  private static CacheCharge charge(final long nonFrameBytes) {
+    return new CacheCharge(65_536L + nonFrameBytes, nonFrameBytes);
   }
 
   @Test
-  @DisplayName("an empty ledger retains no heap and knows no key")
+  @DisplayName("an empty ledger counts no non-frame bytes and knows no key")
   void anEmptyLedgerRetainsNothing() {
-    assertEquals(0L, ledger.retainedHeapBytes());
+    assertEquals(0L, ledger.nonFrameBytes());
     assertNull(ledger.get(keyFor(1)));
     assertNull(ledger.remove(keyFor(1)), "dropping an unknown key drops nothing");
-    assertEquals(0L, ledger.retainedHeapBytes());
+    assertEquals(0L, ledger.nonFrameBytes());
   }
 
   @Test
-  @DisplayName("recording a charge adds its heap, and recording another for the key exchanges the two")
+  @DisplayName("recording a charge adds its non-frame bytes, and another for the key exchanges the two")
   void recordingAddsAndExchanges() {
     final CacheCharge first = charge(300L);
     final CacheCharge second = charge(120L);
 
     assertNull(ledger.put(keyFor(1), first));
     assertSame(first, ledger.get(keyFor(1)));
-    assertEquals(300L, ledger.retainedHeapBytes());
+    assertEquals(300L, ledger.nonFrameBytes());
 
     assertSame(first, ledger.put(keyFor(1), second), "the replaced charge is returned");
     assertSame(second, ledger.get(keyFor(1)));
-    assertEquals(120L, ledger.retainedHeapBytes(), "the heap of the replaced charge is gone");
+    assertEquals(120L, ledger.nonFrameBytes(), "the non-frame bytes of the replaced charge are gone");
 
     ledger.put(keyFor(2), charge(50L));
-    assertEquals(170L, ledger.retainedHeapBytes(), "charges of different keys add up");
+    assertEquals(170L, ledger.nonFrameBytes(), "charges of different keys add up");
   }
 
   @Test
-  @DisplayName("a charge recorded only for a key without one leaves the existing charge and its heap")
+  @DisplayName("a charge recorded only for a key without one leaves the existing charge and its bytes")
   void recordingIfAbsent() {
     final CacheCharge existing = charge(300L);
     assertNull(ledger.putIfAbsent(keyFor(1), existing));
-    assertEquals(300L, ledger.retainedHeapBytes());
+    assertEquals(300L, ledger.nonFrameBytes());
 
     assertSame(existing, ledger.putIfAbsent(keyFor(1), charge(7L)));
     assertSame(existing, ledger.get(keyFor(1)));
-    assertEquals(300L, ledger.retainedHeapBytes(), "the refused charge adds no heap");
+    assertEquals(300L, ledger.nonFrameBytes(), "the refused charge adds nothing");
   }
 
   @Test
-  @DisplayName("dropping a key's charge takes its heap, and only that key's")
+  @DisplayName("dropping a key's charge takes its non-frame bytes, and only that key's")
   void dropping() {
     final CacheCharge first = charge(300L);
     ledger.put(keyFor(1), first);
@@ -84,11 +84,11 @@ final class CacheChargeLedgerTest {
 
     assertSame(first, ledger.remove(keyFor(1)));
     assertNull(ledger.get(keyFor(1)));
-    assertEquals(50L, ledger.retainedHeapBytes());
+    assertEquals(50L, ledger.nonFrameBytes());
   }
 
   @Test
-  @DisplayName("a charge is dropped by identity: a successor's charge and heap stay")
+  @DisplayName("a charge is dropped by identity: a successor's charge and its bytes stay")
   void droppingByIdentity() {
     final CacheCharge mine = charge(300L);
     final CacheCharge successor = charge(120L);
@@ -96,15 +96,15 @@ final class CacheChargeLedgerTest {
 
     assertFalse(ledger.remove(keyFor(1), mine), "another admission's charge is not mine to drop");
     assertSame(successor, ledger.get(keyFor(1)));
-    assertEquals(120L, ledger.retainedHeapBytes());
+    assertEquals(120L, ledger.nonFrameBytes());
 
     assertTrue(ledger.remove(keyFor(1), successor));
     assertNull(ledger.get(keyFor(1)));
-    assertEquals(0L, ledger.retainedHeapBytes());
+    assertEquals(0L, ledger.nonFrameBytes());
   }
 
   @Test
-  @DisplayName("a predecessor is restored by identity: it returns with its heap unless a successor took the key")
+  @DisplayName("a predecessor is restored by identity: it returns with its bytes unless a successor took the key")
   void restoringAPredecessor() {
     final CacheCharge previous = charge(300L);
     final CacheCharge applied = charge(120L);
@@ -113,12 +113,12 @@ final class CacheChargeLedgerTest {
 
     assertTrue(ledger.replace(keyFor(1), applied, previous));
     assertSame(previous, ledger.get(keyFor(1)));
-    assertEquals(300L, ledger.retainedHeapBytes());
+    assertEquals(300L, ledger.nonFrameBytes());
 
     ledger.put(keyFor(1), successor);
     assertFalse(ledger.replace(keyFor(1), applied, previous), "the successor's charge wins");
     assertSame(successor, ledger.get(keyFor(1)));
-    assertEquals(40L, ledger.retainedHeapBytes());
+    assertEquals(40L, ledger.nonFrameBytes());
   }
 
   @Test
@@ -130,13 +130,13 @@ final class CacheChargeLedgerTest {
     ledger.clear();
 
     assertNull(ledger.get(keyFor(1)));
-    assertEquals(0L, ledger.retainedHeapBytes());
+    assertEquals(0L, ledger.nonFrameBytes());
     ledger.put(keyFor(1), charge(9L));
-    assertEquals(9L, ledger.retainedHeapBytes(), "nothing of the cleared charges is left in the sum");
+    assertEquals(9L, ledger.nonFrameBytes(), "nothing of the cleared charges is left in the sum");
   }
 
   @Test
-  @DisplayName("after any sequence of changes the retained heap is the sum over the recorded charges")
+  @DisplayName("after any sequence of changes the non-frame bytes are the sum over the recorded charges")
   void theSumFollowsAnySequenceOfChanges() {
     final Random random = new Random(20261208L);
     final Map<Long, CacheCharge> model = new HashMap<>();
@@ -169,9 +169,9 @@ final class CacheChargeLedgerTest {
       assertSame(model.get(key), ledger.get(keyFor(key)));
       long expected = 0L;
       for (final CacheCharge charge : model.values()) {
-        expected += charge.retainedHeap;
+        expected += charge.nonFrameBytes;
       }
-      assertEquals(expected, ledger.retainedHeapBytes(), "after step " + step);
+      assertEquals(expected, ledger.nonFrameBytes(), "after step " + step);
     }
   }
 }

@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * MEM-202 — the frame bytes of a cache are the native memory its entries retain; the heap a HOT
+ * MEM-202 — the frame bytes of a cache are the allocator frames its entries hold; the heap a HOT
  * leaf retains counts towards the cache's weight (and so towards a cap, MEM-201) and not towards
  * the frame bytes its share of a byte shortfall is computed from.
  */

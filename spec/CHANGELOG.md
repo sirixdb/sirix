@@ -68,6 +68,14 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Define in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) the
+  frame bytes of a cache as the allocator frames its entries hold, and state the two parts that do
+  not count: the Java heap an entry retains (a HOT leaf's estimate; a record page's unexpanded
+  chunks and deferred region payloads) and native memory that is no allocator frame (a region
+  table's own-arena payloads). A region table's and a sidecar's allocator frames do count. The
+  earlier text said "the native memory its entries retain" and named only HOT-leaf heap as excluded,
+  which counted a record page's heap as frames.
+
 - Note in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that the
   per-round truncation of a cache's credit to whole bytes drifts past the stated two entries over a
   sequence long enough to evict the whole frame budget, and that carrying the fraction would change

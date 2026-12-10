@@ -239,6 +239,12 @@ public final class RegionTable implements AutoCloseable {
    */
   private long allocatedBytes;
 
+  /** The part of {@link #allocatedBytes} this table took from an arena of its own. */
+  private volatile long ownArenaBytes;
+
+  /** Heap bytes of the wire buffers {@link #retainedFootprintBytes()} counts as deferred. */
+  private volatile long deferredWireBytes;
+
   /** Live count — number of region slots whose payload is non-empty. */
   private int liveCount;
 
@@ -424,6 +430,7 @@ public final class RegionTable implements AutoCloseable {
     }
     final MemorySegment allocation = local.allocate(bytes, Long.BYTES);
     allocatedBytes += bytes;
+    ownArenaBytes += bytes;
     return allocation;
   }
 
@@ -495,6 +502,7 @@ public final class RegionTable implements AutoCloseable {
     if (deferredWire == null || deferredWire[kind] == null) {
       return;
     }
+    deferredWireBytes -= deferredWire[kind].length;
     deferredWire[kind] = null;
     deferredCount--;
     if (deferredCount == 0) {
@@ -631,6 +639,17 @@ public final class RegionTable implements AutoCloseable {
     return total;
   }
 
+  /**
+   * The part of {@link #retainedFootprintBytes()} that is no allocator frame (MEM-202): the payload
+   * bytes this table took from an arena of its own, plus the heap of the wire buffers it still holds
+   * deferred. Read without this table's monitor, from two fields the mutators maintain.
+   *
+   * @return retained bytes of this table that are no allocator frame
+   */
+  public long nonFrameRetainedBytes() {
+    return ownArenaBytes + deferredWireBytes;
+  }
+
   public synchronized boolean releasesFrameOfClass(final int classIdx) {
     if ((int) REFERENCE_COUNT.getAcquire(this) != 1) {
       return false;
@@ -654,6 +673,7 @@ public final class RegionTable implements AutoCloseable {
       deferredWireLen = new int[KIND_COUNT];
     }
     deferredWire[kind] = wire;
+    deferredWireBytes += wire.length;
     deferredRawLen[kind] = rawLen;
     // Held separately because the buffer is deliberately longer than the frame; see the read path.
     deferredWireLen[kind] = wireLen;
@@ -765,11 +785,13 @@ public final class RegionTable implements AutoCloseable {
     allocatorAllocations = null;
     allocatorAllocationCount = 0;
     allocatedBytes = 0L;
+    ownArenaBytes = 0L;
     liveCount = 0;
     deferredWire = null;
     deferredRawLen = null;
     deferredWireLen = null;
     deferredCount = 0;
+    deferredWireBytes = 0L;
     closed = true;
   }
 
