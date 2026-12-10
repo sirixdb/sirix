@@ -534,7 +534,7 @@ final class CoreDiffReadTreeShapeTest extends CoreDiffReadFixture {
    */
   @PlannedCoreDiffRead({"REST-304", "REST-305", "REST-308"})
   @Test
-  void aDeletedNestedArrayWithoutStoredCountsKeepsItsOldPosition() throws Exception {
+  void aDeletedNestedArrayWithoutStoredChildCountsKeepsItsOldPosition() throws Exception {
     final long[] keys = new long[4];
     history("ghost", HashType.NONE, false, "[0,[1,2],3]", writer -> {
       keys[0] = at(writer);

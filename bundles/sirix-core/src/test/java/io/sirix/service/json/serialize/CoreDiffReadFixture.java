@@ -14,6 +14,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.budget.EngineWorkCounters;
 import io.sirix.budget.WorkCapture;
+import io.sirix.counts.CountModel;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,22 +46,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the fixture. Every oracle here walks the stored nodes itself; none of them reads a stored count.
  */
 abstract class CoreDiffReadFixture {
-  /**
-   * CONF-110's three legal hash and descendant-count combinations; ROLLING without counts is refused
-   * at resource creation, and hashes off with counts on is the product default.
-   */
-  static final List<CountSetting> COUNT_SETTINGS = List.of(new CountSetting(HashType.ROLLING, true),
-      new CountSetting(HashType.NONE, true), new CountSetting(HashType.NONE, false));
-
-  /** One legal hash and count combination, with a suffix that names it in a resource name. */
-  record CountSetting(HashType hash, boolean counts) {
-    String suffix() {
-      return hash.name() + (counts
-          ? "Counted"
-          : "Uncounted");
-    }
-  }
-
   @TempDir
   Path directory;
 
@@ -80,22 +65,27 @@ abstract class CoreDiffReadFixture {
    */
   void history(final String resource, final HashType hash, final boolean storeChildCount, final String initial,
       final Consumer<JsonNodeTrx> edits) {
-    history(resource, new CountSetting(hash, true), storeChildCount, initial, edits);
+    history(resource, hash, true, storeChildCount, initial, edits);
   }
 
   /**
-   * As {@link #history(String, HashType, boolean, String, Consumer)}, with the resource's hash and
-   * {@code descendantCounts} settings stated (CONF-110).
+   * As {@link #history(String, HashType, boolean, String, Consumer)} on one of CONF-110's legal
+   * {@code hashKind}/{@code descendantCounts} pairs.
    */
-  void history(final String resource, final CountSetting setting, final boolean storeChildCount, final String initial,
-      final Consumer<JsonNodeTrx> edits) {
+  void history(final String resource, final CountModel.Settings settings, final boolean storeChildCount,
+      final String initial, final Consumer<JsonNodeTrx> edits) {
+    history(resource, settings.hashKind, settings.counts, storeChildCount, initial, edits);
+  }
+
+  private void history(final String resource, final HashType hash, final boolean descendantCounts,
+      final boolean storeChildCount, final String initial, final Consumer<JsonNodeTrx> edits) {
     if (!Files.exists(databasePath())) {
       Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
     }
     try (var database = Databases.openJsonDatabase(databasePath())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                   .hashKind(setting.hash())
-                                                   .descendantCounts(setting.counts())
+                                                   .hashKind(hash)
+                                                   .descendantCounts(descendantCounts)
                                                    .storeDiffs(true)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .storeChildCount(storeChildCount)

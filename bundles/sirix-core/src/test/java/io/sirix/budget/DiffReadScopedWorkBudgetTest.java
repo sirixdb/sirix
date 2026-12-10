@@ -8,6 +8,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.counts.CountModel;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.serialize.DiffReadSerializer;
 import io.sirix.service.json.serialize.DiffReadWork;
@@ -20,7 +21,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,13 +32,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Isolated
 final class DiffReadScopedWorkBudgetTest {
-  /**
-   * CONF-110's three legal hash and descendant-count combinations; ROLLING without counts is refused
-   * at resource creation, and hashes off with counts on is the product default.
-   */
-  private static final List<Setting> SETTINGS = List.of(new Setting(HashType.ROLLING, true),
-      new Setting(HashType.NONE, true), new Setting(HashType.NONE, false));
-
   @TempDir
   Path directory;
 
@@ -48,13 +41,13 @@ final class DiffReadScopedWorkBudgetTest {
     final Path path = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (var database = Databases.openJsonDatabase(path)) {
-      for (final Setting setting : SETTINGS) {
+      for (final CountModel.Settings settings : CountModel.Settings.values()) {
         final long[] baseline = new long[6];
         for (final int width : new int[] {1000, 10000}) {
-          final String resource = setting.name() + width;
+          final String resource = settings.name() + width;
           database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                       .hashKind(setting.hash())
-                                                       .descendantCounts(setting.counts())
+                                                       .hashKind(settings.hashKind)
+                                                       .descendantCounts(settings.counts)
                                                        .storageType(storage)
                                                        .storeDiffs(false)
                                                        .build());
@@ -69,9 +62,9 @@ final class DiffReadScopedWorkBudgetTest {
               assertEquals(0, sample.hiddenReads, "immutable hidden descendants must not be positioned");
               assertEquals(0, sample.body.getAsJsonObject("diff").get("totalChanges").getAsLong());
               final JsonObject metadata = sample.body.getAsJsonObject("metadata");
-              final boolean counted = setting.counts();
+              final boolean counted = settings.counts;
               assertEquals(counted, metadata.get("exact").getAsBoolean());
-              assertEquals(setting.hash() != HashType.NONE,
+              assertEquals(settings.hashKind != HashType.NONE,
                   sample.body.getAsJsonObject("diff").get("hashed").getAsBoolean());
               assertEquals(counted, metadata.has("descendantCount"));
               if (counted) {
@@ -112,14 +105,14 @@ final class DiffReadScopedWorkBudgetTest {
     final Path path = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (var database = Databases.openJsonDatabase(path)) {
-      for (final Setting setting : SETTINGS) {
-        database.createResource(ResourceConfiguration.newBuilder(setting.name())
-                                                     .hashKind(setting.hash())
-                                                     .descendantCounts(setting.counts())
+      for (final CountModel.Settings settings : CountModel.Settings.values()) {
+        database.createResource(ResourceConfiguration.newBuilder(settings.name())
+                                                     .hashKind(settings.hashKind)
+                                                     .descendantCounts(settings.counts)
                                                      .storageType(storage)
                                                      .storeDiffs(false)
                                                      .build());
-        try (var session = database.beginResourceSession(setting.name())) {
+        try (var session = database.beginResourceSession(settings.name())) {
           final Keys keys = revisions(session, 32);
           try (var writer = session.beginNodeTrx()) {
             assertTrue(writer.moveTo(keys.branch));
@@ -150,8 +143,8 @@ final class DiffReadScopedWorkBudgetTest {
               assertEquals(0, changed.getAsJsonObject("metadata").get("oldValue").getAsInt());
               assertEquals("updated", changed.getAsJsonObject("metadata").get("change").getAsString());
               final JsonObject metadata = sample.body.getAsJsonObject("metadata");
-              assertEquals(setting.counts(), metadata.get("exact").getAsBoolean());
-              assertEquals(setting.counts(), metadata.has("descendantCount"));
+              assertEquals(settings.counts, metadata.get("exact").getAsBoolean());
+              assertEquals(settings.counts, metadata.has("descendantCount"));
             }
           }
         }
@@ -202,15 +195,6 @@ final class DiffReadScopedWorkBudgetTest {
       new DiffReadSerializer(
           before, after, "db", session.getResourceConfig().getName(), keys.root, false, keys.branch, true, keys.branch,
           false, 2, 5000, 8, false, new ByteArrayOutputStream(), new DiffReadWork(() -> false, null)).serialize();
-    }
-  }
-
-  /** One legal hash and count combination, with a name that identifies its resource. */
-  private record Setting(HashType hash, boolean counts) {
-    String name() {
-      return hash.name() + (counts
-          ? "Counted"
-          : "Uncounted");
     }
   }
 

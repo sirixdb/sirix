@@ -3,6 +3,7 @@ package io.sirix.service.json.serialize;
 import com.google.gson.JsonObject;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.counts.CountModel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -184,41 +185,31 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
    */
   @Test
   void anUnevenRangeSplitKeepsASingleContainerUnitAsItsOwnCollapsedRecord() throws Exception {
-    for (final CountSetting setting : COUNT_SETTINGS) {
-      assertUnevenRangeSplit("uneven" + setting.suffix(), setting);
+    for (final CountModel.Settings settings : CountModel.Settings.values()) {
+      assertUnevenRangeSplit("uneven" + settings.name(), settings);
     }
   }
 
   /**
-   * REST-304 with CONF-110: sizes are exact whenever the resource stores descendant counts, also
-   * without hashes. The same history as above on a hashless resource that stores counts reports exact
-   * sizes, and the envelope's {@code hashed} flag still says that it has no hashes.
+   * The uneven split on one of CONF-110's legal hash and count pairs. REST-304: the sizes come from
+   * the fixture's own subtree walk where counts are stored, and are the records this response
+   * serializes where they are not, so the collapsed container unit stands for its two records with
+   * counts and for itself alone without them. The envelope's {@code hashed} flag follows the hash
+   * kind alone, so a hashless resource that stores counts reports exact sizes and no hashes.
    */
-  @Test
-  void aHashlessResourceThatStoresCountsReportsExactSizes() throws Exception {
-    final JsonObject response = assertUnevenRangeSplit("unevenCounted", new CountSetting(HashType.NONE, true));
-    assertFields(diff(response), "hashed", false);
-    assertFields(meta(response), "exact", true);
-  }
-
-  /**
-   * The uneven split on a resource of one legal hash and count combination. The sizes come from the
-   * fixture's own subtree walk where counts are stored, and are the records this response serializes
-   * where they are not: the collapsed container unit stands for its two records with counts and for
-   * itself alone without them.
-   */
-  private JsonObject assertUnevenRangeSplit(final String resource, final CountSetting setting) throws Exception {
+  private void assertUnevenRangeSplit(final String resource, final CountModel.Settings settings) throws Exception {
     final long[] keys = new long[5];
-    history(resource, setting, true, "[[0],1,2,3]", writer -> {
+    history(resource, settings, true, "[[0],1,2,3]", writer -> {
       keys[0] = at(writer, 0);
       keys[1] = at(writer, 1);
       keys[3] = at(writer, 3);
       replaceTwoAfterAnUpdatedContainer(writer, keys);
       writer.commit();
     });
-    final boolean counts = setting.counts();
+    final boolean counts = settings.counts;
     final JsonObject response = read(resource, 1, 2, new CoreDiffRead.Request().budget(4)).result().json();
-    assertFields(diff(response), "totalChanges", 3, "totalChangeCounts", counts(0, 1, 0, 2), "grouped", true);
+    assertFields(diff(response), "totalChanges", 3, "totalChangeCounts", counts(0, 1, 0, 2), "grouped", true, "hashed",
+        settings.hashKind != HashType.NONE);
     assertFields(meta(response), "change", "unchanged", "collapsed", false, "changes", 3, "exact", counts);
     if (counts) {
       final long root = childList(resource, 2, 0).get(0);
@@ -234,7 +225,6 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
         counts(0, 0, 0, 2), "size", 4, "descs", 4, "mods", 4, "exact", counts);
     assertFields(records.get(2), "value", 3);
     assertFields(meta(records.get(2)), "kind", "node", "nodeKey", keys[3], "change", "unchanged", "collapsed", false);
-    return response;
   }
 
   /**
@@ -244,11 +234,11 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
    */
   @Test
   void aChangedScopeRootLeavesOneChangeRecordLessForItsChunks() throws Exception {
-    for (final CountSetting setting : COUNT_SETTINGS) {
-      final String resource = "renamed" + setting.suffix();
+    for (final CountModel.Settings settings : CountModel.Settings.values()) {
+      final String resource = "renamed" + settings.name();
       final long[] keys = new long[5];
       final long[] member = new long[1];
-      history(resource, setting, true, "{\"old\":[[0],1,2,3]}", writer -> {
+      history(resource, settings, true, "{\"old\":[[0],1,2,3]}", writer -> {
         member[0] = at(writer, 0);
         writer.setObjectKeyName("new");
         keys[0] = at(writer, 0, 0);
@@ -257,7 +247,7 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
         replaceTwoAfterAnUpdatedContainer(writer, keys, 0);
         writer.commit();
       });
-      final boolean exact = setting.counts();
+      final boolean exact = settings.counts;
       final CoreDiffRead.Request scoped = new CoreDiffRead.Request().scope(member[0], false);
       final JsonObject tight = read(resource, 1, 2, scoped.copy().budget(4)).result().json();
       assertFields(diff(tight), "totalChanges", 4, "totalChangeCounts", counts(0, 2, 0, 2), "grouped", true);
