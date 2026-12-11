@@ -576,7 +576,6 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     bytes.writeLong(getChildCount())
          .writeLong(getDescendantCount())
          .writeLong(getLeftSiblingKey())
-         .writeLong(getRightSiblingKey())
          .writeLong(getFirstChildKey());
 
     if (getLastChildKey() != Fixed.INVALID_KEY_FOR_TYPE_CHECK.getStandardProperty()) {

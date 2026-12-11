@@ -37,7 +37,7 @@ maintaining them.
 
 ## Why off is the default
 
-A leaf's own hash is computed over its key, its parent's key, its kind, its neighbours, its
+A leaf's own hash is computed over its key, its parent's key, its kind, its left neighbour, its
 field-name key and its **raw value**. With `ROLLING`, a container's *stored* hash is its own hash
 plus 77081 times the sum of its children's hashes. So every ancestor up to the document root
 carries a term that depends on the leaf's value, in every revision in which that value existed.

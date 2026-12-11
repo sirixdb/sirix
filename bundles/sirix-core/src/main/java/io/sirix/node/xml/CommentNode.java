@@ -904,7 +904,10 @@ public final class CommentNode extends AbstractFlyweightNode
     }
 
     bytes.clear();
-    bytes.writeLong(nodeKey).writeLong(getParentKey()).writeByte(NodeKind.COMMENT.getId());
+    bytes.writeLong(nodeKey)
+         .writeLong(getParentKey())
+         .writeByte(NodeKind.COMMENT.getId())
+         .writeLong(getLeftSiblingKey());
 
     bytes.writeUtf8(new String(getRawValue(), Constants.DEFAULT_ENCODING));
 

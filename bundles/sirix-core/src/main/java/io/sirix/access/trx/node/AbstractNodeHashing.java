@@ -13,6 +13,9 @@ import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import io.sirix.settings.Fixed;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends NodeCursor & NodeReadOnlyTrx> {
 
@@ -50,6 +53,22 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   private DescendantCountMaintenance countMaintenance;
 
   private final BytesOut<?> bytes = Bytes.elasticOffHeapByteBuffer();
+
+  /**
+   * Own-hash refresh of a structural change (TXN-910): the own hash each captured record contributed
+   * before the change, by node key. Scratch storage, reused between changes; empty outside a refresh.
+   * Created by the first refresh, so a transaction that never moves or renames a hashed record, and
+   * every transaction of a resource without hashes, allocates nothing for it.
+   */
+  private Long2LongOpenHashMap ownHashBaselines;
+
+  /**
+   * The captured node keys in capture order, a record before its ancestors; drained by the finish.
+   */
+  private LongArrayList ownHashBaselineKeys;
+
+  /** {@code true} between {@link #beginOwnHashRefresh()} and {@link #finishOwnHashRefresh()}. */
+  private boolean ownHashRefreshActive;
 
   /**
    * Constructor.
@@ -97,12 +116,20 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * @throws SirixIOException if an I/O error occurs
    */
   public void adaptHashesWithAdd(final long startNodeKey) {
-    if (!bulkInsert || autoCommit) {
+    if (maintainsPerOperation()) {
       switch (hashType) {
         case ROLLING -> rollingAdd(startNodeKey);
         case NONE -> countsAdd(startNodeKey);
       }
     }
+  }
+
+  /**
+   * Whether hashes and counts follow each operation. A bulk insertion without auto-commit computes
+   * them once at its end instead.
+   */
+  private boolean maintainsPerOperation() {
+    return !bulkInsert || autoCommit;
   }
 
   /**
@@ -112,10 +139,163 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * @throws SirixIOException if an I/O error occurs
    */
   public void adaptHashesWithRemove() {
-    if (!bulkInsert || autoCommit) {
+    if (maintainsPerOperation()) {
       switch (hashType) {
-        case ROLLING -> rollingRemove();
+        case ROLLING -> rollingRemove(false);
         case NONE -> countsRemove();
+      }
+    }
+  }
+
+  /**
+   * Detaches the subtree at the cursor for a move. Like {@link #adaptHashesWithRemove()}, except that
+   * with ROLLING hashes the subtree's root keeps its stored hash, which holds its children's part
+   * (TXN-910).
+   *
+   * @throws SirixIOException if an I/O error occurs
+   */
+  public void adaptHashesWithMoveFrom() {
+    if (maintainsPerOperation()) {
+      switch (hashType) {
+        case ROLLING -> rollingRemove(true);
+        case NONE -> countsRemove();
+      }
+    }
+  }
+
+  /**
+   * Attaches a moved subtree at its new position, inside the own-hash refresh of the move. The root
+   * of the subtree kept its stored hash when it was detached, so that hash joins the new ancestors as
+   * it is and the refresh replaces the root's own part afterwards (TXN-910).
+   *
+   * @param startNodeKey the root of the moved subtree
+   * @throws SirixIOException if an I/O error occurs
+   */
+  public void adaptHashesWithMoveTo(final long startNodeKey) {
+    if (maintainsPerOperation()) {
+      switch (hashType) {
+        case ROLLING -> {
+          final Node moved = storageEngineWriter.getRecord(startNodeKey, IndexType.DOCUMENT, -1);
+          if (isValueNode(moved.getKind())) {
+            // A leaf's hash is its own hash and follows its fields: what is added below is the new
+            // one already, so the refresh has nothing left to replace for it.
+            ownHashBaselines.remove(startNodeKey);
+          }
+          rollingAdd(startNodeKey);
+        }
+        case NONE -> countsAdd(startNodeKey);
+      }
+    }
+  }
+
+  /**
+   * Opens the own-hash refresh of one structural change (TXN-910). The caller captures every record
+   * whose hashed fields the change may alter before it alters them, and finishes the refresh after
+   * the last alteration. A value update of a captured record in between is left to the finish.
+   *
+   * <p>
+   * The caller opens it only where a failure makes the transaction rollback-only: a rollback replaces
+   * this object, so no capture outlives its change.
+   *
+   * @return {@code true} if hashes are maintained for this change and the refresh is open
+   */
+  public boolean beginOwnHashRefresh() {
+    if (hashType != HashType.ROLLING || !maintainsPerOperation()) {
+      return false;
+    }
+    if (ownHashBaselines == null) {
+      ownHashBaselines = new Long2LongOpenHashMap();
+      ownHashBaselineKeys = new LongArrayList();
+    }
+    ownHashRefreshActive = true;
+    return true;
+  }
+
+  /**
+   * Captures the own hash of one record for the open refresh; a record is captured once.
+   *
+   * @param nodeKey the record, or the null node key for none
+   */
+  public void captureOwnHash(final long nodeKey) {
+    if (nodeKey == Fixed.NULL_NODE_KEY.getStandardProperty() || ownHashBaselines.containsKey(nodeKey)) {
+      return;
+    }
+    final DataRecord record = storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1);
+    if (record instanceof Node node && record.getKind() != NodeKind.DELETE) {
+      captureOwnHash(nodeKey, node.computeHash(bytes));
+    }
+  }
+
+  /**
+   * Captures an own hash the caller already computed from the record's unchanged fields.
+   *
+   * @param nodeKey the record
+   * @param ownHash its own hash before the change
+   */
+  public void captureOwnHash(final long nodeKey, final long ownHash) {
+    if (!ownHashBaselines.containsKey(nodeKey)) {
+      ownHashBaselines.put(nodeKey, ownHash);
+      ownHashBaselineKeys.add(nodeKey);
+    }
+  }
+
+  /**
+   * Captures the own hashes of a record and of its ancestors, up to the first one already captured.
+   *
+   * @param nodeKey the record, or the null node key for none
+   */
+  public void captureOwnHashPath(final long nodeKey) {
+    long key = nodeKey;
+    while (key >= 0 && !ownHashBaselines.containsKey(key)) {
+      final DataRecord record = storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
+      if (!(record instanceof Node node) || record.getKind() == NodeKind.DELETE) {
+        return;
+      }
+      // Read the parent first: computing the hash may rebind a shared record view.
+      final long parentKey = node.getParentKey();
+      captureOwnHash(key, node.computeHash(bytes));
+      key = parentKey;
+    }
+  }
+
+  /**
+   * Closes the own-hash refresh: every captured record that still exists has its former own hash
+   * replaced by its present one in its stored hash, and each replacement reaches every ancestor
+   * (TXN-910). What a record's children contribute stays as it is. Does not move the cursor.
+   */
+  public void finishOwnHashRefresh() {
+    ownHashRefreshActive = false;
+    // Taken from the front, so a record comes before its ancestors; the list holds a few dozen keys
+    // at most (two paths to the root and a handful of neighbours) and keeps its array.
+    while (!ownHashBaselineKeys.isEmpty()) {
+      long key = ownHashBaselineKeys.removeLong(0);
+      // The change of the hash of the record below on this walk; a record's own change is applied
+      // on the first walk that reaches it, so a chain of ancestors costs one walk.
+      long carried = 0L;
+      while (key >= 0 && (carried != 0L || ownHashBaselines.containsKey(key))) {
+        final DataRecord record = storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
+        if (!(record instanceof Node current) || record.getKind() == NodeKind.DELETE) {
+          // Removed by the change (a merged text); its removal took its hash off the ancestors.
+          ownHashBaselines.remove(key);
+          break;
+        }
+        final long parentKey = current.getParentKey();
+        // A leaf's hash is not stored: it is its own hash, so only its ancestors have to follow.
+        final boolean storesHash = !isValueNode(current.getKind());
+        long delta = carried * PRIME;
+        if (ownHashBaselines.containsKey(key)) {
+          delta += current.computeHash(bytes) - ownHashBaselines.remove(key);
+        }
+        if (delta == 0L) {
+          break;
+        }
+        if (storesHash) {
+          // The prepared record is the transaction's own copy; setting the hash on it is the write.
+          final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+          node.setHash(node.getHash() + delta);
+        }
+        carried = delta;
+        key = parentKey;
       }
     }
   }
@@ -127,7 +307,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * @throws SirixIOException if an I/O error occurs
    */
   public void adaptHashedWithUpdate(final long oldHash) {
-    if (!bulkInsert || autoCommit) {
+    if (maintainsPerOperation()) {
       switch (hashType) {
         case ROLLING -> rollingUpdate(oldHash);
         case NONE -> {
@@ -200,6 +380,11 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    */
   private void rollingUpdate(final long oldHash) {
     long currentKey = nodeReadOnlyTrx.getNodeKey();
+    if (ownHashRefreshActive && ownHashBaselines.containsKey(currentKey)) {
+      // The open refresh replaces this record's own hash, value included, when it finishes; the
+      // record may be detached from its ancestors right now (a text merged while it is moved).
+      return;
+    }
     final Node newNode = storageEngineWriter.prepareRecordForModification(currentKey, IndexType.DOCUMENT, -1);
     final long newNodeKey = newNode.getNodeKey();
     final long newHash = newNode.computeHash(bytes);
@@ -229,7 +414,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   /**
    * Adapting the structure with a rolling hash for all ancestors only with remove.
    */
-  private void rollingRemove() {
+  private void rollingRemove(final boolean keepStartHash) {
     final Node startNode =
         storageEngineWriter.prepareRecordForModification(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
     final long startNodeKey = startNode.getNodeKey();
@@ -243,10 +428,19 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     long hashToRemove = startNode.getHash() == 0L
         ? startNode.computeHash(bytes)
         : startNode.getHash();
+    if (!keepStartHash && ownHashRefreshActive && isValueNode(startNode.getKind())
+        && ownHashBaselines.containsKey(startNodeKey)) {
+      // A leaf's hash follows its fields. The open refresh already relinked this one (a text merged
+      // away by a move); its ancestors still hold the hash it had when the refresh opened.
+      hashToRemove = ownHashBaselines.remove(startNodeKey);
+    }
     long hashToAdd = 0;
     long newHash;
-    // go the path to the root — track position via local key to avoid moveTo allocations
-    long currentKey = nodeReadOnlyTrx.getNodeKey();
+    // go the path to the root — track position via local key to avoid moveTo allocations. A moved
+    // node keeps its hash, which holds its children's part, so its walk starts at the parent.
+    long currentKey = keepStartHash
+        ? startParentKey
+        : startNodeKey;
     do {
       final Node node = storageEngineWriter.prepareRecordForModification(currentKey, IndexType.DOCUMENT, -1);
       if (node.getNodeKey() == startNodeKey) {

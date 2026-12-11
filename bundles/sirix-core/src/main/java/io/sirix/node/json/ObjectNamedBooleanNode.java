@@ -441,7 +441,6 @@ public final class ObjectNamedBooleanNode extends AbstractFlyweightNode
          .writeLong(getParentKey())
          .writeByte(getKind().getId())
          .writeLong(getLeftSiblingKey())
-         .writeLong(getRightSiblingKey())
          .writeInt(getNameKey())
          .writeBoolean(getValue());
     return bytes.hashDirect(hashFunction);

@@ -215,12 +215,12 @@ final class XmlNodeTrxImpl extends
             adaptSubtreeForMove(toMove, IndexController.ChangeType.DELETE);
 
             // Adapt hashes.
+            final boolean refreshOwnHashes = beginMoveHashRefresh(toMove, nodeAnchor, InsertPos.ASFIRSTCHILD);
             adaptHashesForMove(toMove);
 
             // Adapt pointers and merge sibling text nodes.
             adaptForMove(toMove, nodeAnchor, InsertPos.ASFIRSTCHILD);
-            nodeReadOnlyTrx.moveTo(toMove.getNodeKey());
-            nodeHashing.adaptHashesWithAdd();
+            finishMoveHashes(movedNodeKey, refreshOwnHashes);
 
             // Adapt path summary.
             if (buildPathSummary && originalParentKey != nodeAnchor.getNodeKey() && toMove instanceof NameNode moved) {
@@ -440,12 +440,12 @@ final class XmlNodeTrxImpl extends
             adaptSubtreeForMove(toMove, IndexController.ChangeType.DELETE);
 
             // Adapt hashes.
+            final boolean refreshOwnHashes = beginMoveHashRefresh(toMove, nodeAnchor, InsertPos.ASRIGHTSIBLING);
             adaptHashesForMove(toMove);
 
             // Adapt pointers and merge sibling text nodes.
             adaptForMove(toMove, nodeAnchor, InsertPos.ASRIGHTSIBLING);
-            nodeReadOnlyTrx.moveTo(toMove.getNodeKey());
-            nodeHashing.adaptHashesWithAdd();
+            finishMoveHashes(movedNodeKey, refreshOwnHashes);
 
             // Adapt path summary.
             if (buildPathSummary && toMove instanceof NameNode moved) {
@@ -503,7 +503,65 @@ final class XmlNodeTrxImpl extends
   private void adaptHashesForMove(final StructNode nodeToMove) throws SirixIOException {
     assert nodeToMove != null;
     nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) nodeToMove);
-    nodeHashing.adaptHashesWithRemove();
+    nodeHashing.adaptHashesWithMoveFrom();
+  }
+
+  /**
+   * Opens the own-hash refresh of a move (TXN-910) and captures, before any link changes, every
+   * record whose hashed fields the move can alter: the moved node and the anchor with their ancestors
+   * (parent key, left sibling key, first and last child key, child and descendant count), and the
+   * records that get a new left sibling. A text merge removes the right one of two texts, so the
+   * record to the right of each new neighbour is captured as well. Called after the move armed the
+   * rollback-only latch: a failed move is rolled back, which discards the captures.
+   *
+   * @param toMove the root of the subtree to move
+   * @param anchor the node the subtree is moved to
+   * @param insertPos first child or right sibling of the anchor
+   * @return {@code true} if the refresh is open and has to be finished
+   */
+  private boolean beginMoveHashRefresh(final StructNode toMove, final StructNode anchor, final InsertPos insertPos) {
+    if (!nodeHashing.beginOwnHashRefresh()) {
+      return false;
+    }
+    // Read every key first: capturing reads other records.
+    final long movedKey = toMove.getNodeKey();
+    final long formerRightKey = toMove.getRightSiblingKey();
+    final long anchorKey = anchor.getNodeKey();
+    final long newRightKey = insertPos == InsertPos.ASFIRSTCHILD
+        ? anchor.getFirstChildKey()
+        : anchor.getRightSiblingKey();
+    nodeHashing.captureOwnHashPath(movedKey);
+    nodeHashing.captureOwnHashPath(anchorKey);
+    captureOwnHashWithRightSibling(formerRightKey);
+    captureOwnHashWithRightSibling(newRightKey);
+    return true;
+  }
+
+  private void captureOwnHashWithRightSibling(final long nodeKey) {
+    if (nodeKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      return;
+    }
+    final StructNode node = storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1);
+    final long rightKey = node.getRightSiblingKey();
+    nodeHashing.captureOwnHash(nodeKey);
+    nodeHashing.captureOwnHash(rightKey);
+  }
+
+  /**
+   * Adapt hashes for move operation ("insert" phase): the moved subtree joins its new ancestors with
+   * the hash it left with, then the own-hash refresh replaces the own part of every relinked record.
+   *
+   * @param movedNodeKey the root of the moved subtree
+   * @param refreshOwnHashes what {@link #beginMoveHashRefresh} returned
+   */
+  private void finishMoveHashes(final long movedNodeKey, final boolean refreshOwnHashes) {
+    nodeReadOnlyTrx.moveTo(movedNodeKey);
+    nodeHashing.adaptHashesWithMoveTo(movedNodeKey);
+    if (refreshOwnHashes) {
+      nodeHashing.finishOwnHashRefresh();
+      // Rebind the cursor: the refresh changed the stored hash of the record it stands on.
+      nodeReadOnlyTrx.moveTo(movedNodeKey);
+    }
   }
 
   /**
@@ -1819,6 +1877,13 @@ final class XmlNodeTrxImpl extends
           // make every unrelated uncommitted change uncommittable over a no-op.
           renameStarted = true;
 
+          // The rename replaces the record's own hash and keeps the rest of its stored hash, which
+          // for an element is its children's part (TXN-910).
+          final boolean refreshOwnHash = nodeHashing.beginOwnHashRefresh();
+          if (refreshOwnHash) {
+            nodeHashing.captureOwnHash(node.getNodeKey(), oldHash);
+          }
+
           // De-index under the OLD name/path before the rename — without this the NAME index
           // still lists the element/attribute under its old QNm and the CAS index keeps the old
           // PCR. Re-indexed under the new name/path after the adaptation below (see the INSERT).
@@ -1870,7 +1935,11 @@ final class XmlNodeTrxImpl extends
           final long newPathNodeKey = node2.getPathNodeKey();
           nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node2);
           persistUpdatedRecord(node2);
-          nodeHashing.adaptHashedWithUpdate(oldHash);
+          if (refreshOwnHash) {
+            nodeHashing.finishOwnHashRefresh();
+            // Rebind the cursor: the refresh changed the stored hash of the record it stands on.
+            nodeReadOnlyTrx.moveTo(savedNodeKey);
+          }
 
           // Hash propagation rebinds the write singleton to ancestors. The restored read cursor
           // still addresses the renamed node; node2 may now address its parent.

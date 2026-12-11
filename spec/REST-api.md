@@ -1145,8 +1145,8 @@ database or restoring an older backup cannot reset an allocator; reproduction of
 has probability 2^-64 (FMT-209). The insert rule
 follows `patch` context lines: an insertion is still valid while the lines around the insertion
 point are unchanged, regardless of edits elsewhere in the file. The token deliberately carries no
-content digest: TXN-311's rationale records that Sirix's rolling hash is an order-insensitive sum,
-so it cannot stand in for one.
+content digest: Sirix's rolling hash exists only on resources that enable it and is a 64-bit
+non-cryptographic sum (TXN-909, TXN-311's rationale), so it cannot stand in for one.
 
 ## Required schema corrections for the conditional-write token (REST-101, REST-204, REST-205)
 

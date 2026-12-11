@@ -1406,6 +1406,75 @@ pages back. Every benchmark MUST pass CONV-302's allocation check. If benchmark 
 the per-operation design of TXN-902 is reconsidered with the maintainer (option Q1 B). No bound is
 widened.
 
+### TXN-909 — What a node's hash covers
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** `computeHash` of every record class under [node/json](../bundles/sirix-core/src/main/java/io/sirix/node/json) and [node/xml](../bundles/sirix-core/src/main/java/io/sirix/node/xml); [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java); [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java); [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`beginInsertHashes`; [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java)
+- **Verified by:** [JsonHashedDiffReorderTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonHashedDiffReorderTest.java):`hashedDiffReportsEveryEditOfTheMatrix`, `hashedDiffReportsAnInteriorReorderOfAScalarArray`, `hashedDiffReportsAnInteriorReorderOfNumbersAndMixedScalars`, `hashedDiffReportsAReorderInsideAnOtherwiseUnchangedSubtree`, `publicJsonDiffReportsAnInteriorReorderOfAScalarArray`, `interiorReorderOfAScalarArrayChangesTheHashOfTheArrayAndOfItsAncestors`, `anAppendLeavesTheHashOfThePreviousSiblingAsItIs`, `hashedDiffReportsAReorderAtEitherEndOfAScalarArray`, `hashedDiffReportsAReorderOfContainersAndOfObjectMembers`, `hashedDiffReportsASameDepthMoveToAnotherParent`; [XmlHashedDiffReorderTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffReorderTest.java):`hashedDiffReportsEveryEditOfTheMatrix`, `hashedDiffReportsATextNodeMovedAmongItsSiblings`, `hashedDiffReportsATextNodeMovedToTheFirstPosition`, `hashedDiffReportsACommentAndAProcessingInstructionMovedAmongTheirSiblings`, `hashedDiffReportsAMoveInsideAnOtherwiseUnchangedSubtree`, `aTextNodeMovedAmongItsSiblingsChangesTheHashOfItsAncestors`, `hashedDiffReportsAnElementMovedAmongItsSiblings`, `hashedDiffReportsASameDepthMoveToAnotherParent`, `aRenameChangesTheHashOfEveryAncestorAndOfNothingElse` (an element, an attribute, a processing instruction); [HashedDiffEditSequenceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/HashedDiffEditSequenceTest.java):`jsonHashedDiffReportsEveryEditAndStoredHashesEqualARecomputation`, `xmlHashedDiffReportsEveryEditAndMovesKeepStoredHashesExact`, `hashedDiffReportsWhatAnFmseImportChanged` (the FMSE import turning a stored document into four given ones); [ObjectNamedLeafHashTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/ObjectNamedLeafHashTest.java) (the fields of an object member's own hash); [JsonStructuralHashInvariantTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonStructuralHashInvariantTest.java) (every JSON stored hash equals the recomputation of clause 1, for every operation kind); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java):`keyValueLeafPageBytesArePinned` (the stored hash of two XML elements, as bytes of a page); [ScalarRecordFieldUpdateTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ScalarRecordFieldUpdateTest.java) (the left sibling key of a JSON boolean or null value in its page is rewritten alone, beside every other field). The two matrix tests run every move inside one parent and to another parent, every insert, append, removal and rename at the first, a middle and the last position, for every record kind, and require the hashed diff to report exactly the differences of the full comparison. The sequence test does the same for 40 random edit histories of six revisions per data model, over every revision pair.
+- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the maintainer on 2026-12-11: every own hash covers the left sibling key and none covers the right sibling key; stored hash values of ROLLING resources change once, before the 1.0 format freeze, with no compatibility path. Before, the own hash of a JSON array element holding a string, number, boolean or null and of an XML text, comment or processing instruction covered no sibling key, so a move of such a record among its siblings changed no hash and the hashed diff reported nothing ([write-up](../docs/postmortems/rolling-hash-position-blind-own-hashes.md)); containers, object members and elements covered both sibling keys. The left key alone is enough: the left sibling keys of a container's children determine their order, and a moved record always gets a new left sibling. Without the right key an append does not change the hash of the record it is appended behind, and a JSON insert no longer captures and rewrites its left neighbour. Known gap, clause 1 for XML: an XML insertion, removal or subtree import does not replace the own hashes of the existing records it relinks (the parent's counts and child keys, the next sibling's left sibling key), so the stored hash of an XML element can differ from the recomputation of clause 1; the difference depends on how the document was built. Clause 4 still holds for those operations, because the inserted or removed record's own hash, which covers its node key, enters or leaves every ancestor; both sequence tests include them. Moves and renames keep the difference unchanged (TXN-910). TXN-903 to TXN-905 were written while own hashes covered the right sibling key: their frontier corrections for a closed child whose next sibling arrives are no longer needed for that link.
+
+On a resource whose `hashKind` is ROLLING, every document record has a hash. The hashed diff, and
+every reader that compares two hashes, treats equal hashes of the same node key in two revisions as
+"this subtree is unchanged" and does not look inside. The hash MUST therefore be defined as follows.
+
+1. The hash of a record is its *own hash* plus 77081 times the sum of the hashes of its children,
+   in wrapping 64-bit arithmetic. For an XML element the children include its attribute and
+   namespace records. The sum does not depend on the order of the children.
+2. The own hash of a record MUST cover its node key, its parent key, its kind and, for a record
+   that has siblings, its left sibling key. It MUST NOT cover its right sibling key. In addition,
+   the own hash of a record that can have children (a JSON object, array or object member holding
+   one, an XML element, the document root) MUST cover its child count, its descendant count, its
+   first child key and, where the record stores one, its last child key; the own hash of a named
+   record MUST cover its name keys; and the own hash of a record with a value MUST cover the value.
+3. A record that cannot have children (a JSON string, number, boolean or null, as an array element
+   or as an object member; an XML text, comment, processing instruction, attribute or namespace)
+   stores no hash: its hash is its own hash, computed from its present fields.
+4. Between two committed revisions, a change of the order or of the membership of a container's
+   children, of a record's parent, of a name or of a value MUST change the hash of the changed
+   record's parent, or former and new parents, and of each of their ancestors, up to a 64-bit
+   collision. The differences the hashed diff reports MUST equal the differences of the full
+   comparison.
+5. Creating a record MUST NOT change the own hash of the record that becomes its left sibling.
+
+Equal hashes remain 64-bit, non-cryptographic evidence. A decision that needs proof of equality
+MUST NOT rest on them (TXN-311, REST-308).
+
+### TXN-910 — Hash maintenance of moves and renames
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java):`beginOwnHashRefresh`, `captureOwnHash`, `captureOwnHashPath`, `finishOwnHashRefresh`, `adaptHashesWithMoveFrom`, `adaptHashesWithMoveTo`, `rollingUpdate`, `rollingRemove`, `rollingAdd`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`beginMoveHashRefresh`, `finishMoveHashes`, `setName`; [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java):`capturePath`, `finish`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`beginMoveHashes`
+- **Verified by:** [XmlHashedDiffSubtreeAggregateTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffSubtreeAggregateTest.java):`hashedDiffReportsATextChangeBelowAnElementThatMovesAwayAndBack`, `hashedDiffReportsATextChangeBelowAnElementThatMovedAwayAndBackInLaterRevisions`, `hashedDiffReportsATextChangeBelowAnElementThatIsRenamedAndRenamedBack`, `hashedDiffReportsATextChangeBelowAnElementThatWasNeverMovedBefore`; [HashedDiffEditSequenceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/HashedDiffEditSequenceTest.java):`xmlHashedDiffReportsEveryEditAndMovesKeepStoredHashesExact` (after every random XML move and rename, the difference of clause 3 for every record of the document, text merges included), `jsonHashedDiffReportsEveryEditAndStoredHashesEqualARecomputation` (after every random JSON edit and in every committed revision, every stored hash against the recomputation); [XmlHashedDiffReorderTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffReorderTest.java):`hashedDiffReportsEveryEditOfTheMatrix` (moves that merge two texts, renames of elements with children); [JsonStructuralHashInvariantTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonStructuralHashInvariantTest.java) and [JsonStructuralHashingWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonStructuralHashingWorkBudgetTest.java) (JSON moves and renames: exact hashes, no read or rewrite of the unchanged subtree).
+- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
+- **Gap/note:** Decided by the maintainer on 2026-12-11 together with TXN-909. Before, an XML move stored the moved element's freshly computed own hash as its whole hash, and an XML `setName` did the same for the renamed element: the children's part was dropped from the element, so a later change below it could leave every ancestor hash as it had been and the hashed diff missed a content change ([write-up](../docs/postmortems/rolling-hash-position-blind-own-hashes.md)). An XML move also left the own hashes of the records it relinked as they were. JSON already met this requirement through `JsonHashingMutation`. Known gap: clause 3 is stated as an unchanged difference because XML insertions, removals and subtree imports do not yet replace own hashes (TXN-909's note); once they do, it becomes equality for XML as it is for JSON. Clause 5 is verified for JSON only (the structural hashing work budgets): no work-budget or allocation test covers the XML move or rename yet, and no timed comparison of XML moves has been recorded; [RollingHashMoveBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/RollingHashMoveBenchmark.java) is the benchmark written for it.
+
+A move (`moveSubtreeToFirstChild`, `moveSubtreeToRightSibling`, `moveSubtreeToLeftSibling`) and a
+rename (XML `setName`, JSON `setObjectKeyName`) keep node keys and change fields that own hashes
+cover (TXN-909). On a ROLLING resource:
+
+1. For every record whose own hash the operation changes, the writer MUST replace the record's
+   former own hash by its present one in the record's hash, and MUST carry that replacement to each
+   ancestor of the record, multiplied by 77081 per level. These records are: the moved or renamed
+   record; each record that gets a new left sibling; the former and the new parent; each ancestor
+   whose child count, first or last child key or descendant count changes; and, when an XML move
+   merges two adjacent texts, the text that keeps the merged value.
+2. What a record's children contribute to its hash MUST stay in it: a moved or renamed container
+   keeps its children's part, and the whole hash of a moved subtree leaves its former ancestors and
+   joins its new ones.
+3. For every record, the difference between its stored hash and the recomputation of TXN-909
+   clause 1 from its present fields and its children's present hashes MUST be the same before and
+   after the operation. Where it was zero, the stored hash equals the recomputation. For JSON it
+   is zero after every operation.
+4. A text record that an XML move merges away MUST leave its ancestors with the hash they hold for
+   it, and a value the merge sets on a record MUST reach that record's ancestors exactly once, also
+   when the record is the moved one and is detached at that moment.
+5. The work MUST be bounded by the records of clause 1 and their ancestors; the writer MUST NOT
+   read or rewrite the unchanged records of the moved subtree, and MUST NOT allocate per record.
+
 ## Conditional write preconditions (TXN-311)
 
 `R` is the token revision, `head` the head revision the writer is based on, and
@@ -1452,16 +1521,17 @@ link is unchanged. Changes to
 unchanged do not conflict; neither do derived hash or count changes (VER-206).
 
 Rationale (informative): node hashes are not used to decide preconditions, even on a resource
-that stores them, because the rolling hash is insensitive to exactly the changes a precondition must
-catch. [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java):`rollingAdd`
-sets an ancestor's hash to its previous value plus `PRIME` times the added child's hash, and
-`rollingUpdate` maintains that same sum, so a container's hash is an order-insensitive weighted sum
-of its children. Reordering an array's items leaves every ancestor hash unchanged, and moving a node
-from one sibling subtree to another at the same depth multiplies the same term by the same power of
-`PRIME` on both sides, so their common ancestor is unchanged too. These are not improbable collisions
-but systematic ones produced by ordinary editing, so a hash comparison would accept a stale replace
-and silently undo a concurrent reorder or move. The stamp predicate has no such blind spot: a reorder
-or a move rewrites links and therefore stamps the records it touches (VER-206).
+that stores them. A hash exists only where `hashKind` is ROLLING, which is not the default
+(CONF-111), and it is a 64-bit non-cryptographic value: a container's hash is its own hash plus
+`PRIME` times the order-insensitive sum of its children's hashes (TXN-909), so equal hashes are
+evidence of equal content and not proof. When this rule was decided the sum was also blind to some
+ordinary edits: the own hash of a JSON array scalar and of an XML text, comment or processing
+instruction covered no sibling key, so moving one among its siblings changed no hash, and an XML
+move or rename dropped the children's part of the element's hash. TXN-909 and TXN-910 close those
+two; every other reorder, and a move to another parent, always changed the hashes, because the own
+hash of the moved record covers its parent key and, for the other kinds, its sibling keys. The stamp
+predicate needs no hash: a reorder or a move rewrites links and therefore stamps the records it
+touches (VER-206).
 
 Rationale (informative): a revision number is a monotone logical clock for the resource, so a token
 naming one is the same device as etcd's `mod_revision`, where a transaction compares the revision of
@@ -1586,3 +1656,5 @@ Neither model nor a crash CI lane is delivered by this chapter.
 | TXN-906 | See [TXN-906 verification](#txn-906--rollback-crash-and-revert-carry-counts-with-their-records). | partial |
 | TXN-907 | See [TXN-907 verification](#txn-907--count-maintenance-work-and-allocation-budgets). | partial |
 | TXN-908 | See [TXN-908 verification](#txn-908--write-path-timed-acceptance). | proposed |
+| TXN-909 | See [TXN-909 verification](#txn-909--what-a-nodes-hash-covers). | partial |
+| TXN-910 | See [TXN-910 verification](#txn-910--hash-maintenance-of-moves-and-renames). | partial |
