@@ -36,12 +36,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the same key and hash in both revisions.
  *
  * <p>
- * Moving or renaming an element stores only the hash of its own record: the contribution of its
- * children is dropped ({@code rollingRemove} zeroes the moved node's hash and {@code rollingAdd}
- * recomputes the own hash; {@code rollingUpdate} stores the own hash of the renamed node). A later
- * change below the element is still added to it and to its ancestors, but the next move or rename
- * drops it again and takes it out of the ancestors. When the element then returns to the place or
- * name it had, every hash on its ancestor path is what it was before the change.
+ * A move or a rename replaces the element's own hash and keeps its children's part (TXN-910).
+ * Before that, both stored only the hash of the element's own record and dropped the contribution
+ * of its children ({@code rollingRemove} zeroed the moved node's hash and {@code rollingAdd}
+ * recomputed the own hash; {@code rollingUpdate} stored the own hash of the renamed node). A later
+ * change below the element was still added to it and to its ancestors, but the next move or rename
+ * dropped it again and took it out of the ancestors, so when the element returned to the place or
+ * name it had, every hash on its ancestor path was what it had been before the change.
  */
 final class XmlHashedDiffSubtreeAggregateTest {
 
@@ -102,7 +103,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
         });
   }
 
-  /** Holds today: without an earlier move or rename the children's contribution is still there. */
+  /** Passed before the fix too: with no earlier move or rename the children's part was kept. */
   @Test
   void hashedDiffReportsATextChangeBelowAnElementThatWasNeverMovedBefore() {
     assertHashedDiffEqualsFullDiff("<root><p><a/><m>1</m><b/><c/></p></root>", 1, 2, writer -> {
