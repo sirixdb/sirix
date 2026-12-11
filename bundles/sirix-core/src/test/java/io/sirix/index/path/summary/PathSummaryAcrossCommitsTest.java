@@ -1,5 +1,9 @@
 package io.sirix.index.path.summary;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
@@ -11,6 +15,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.io.StorageType;
+import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -18,8 +23,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -184,6 +192,107 @@ final class PathSummaryAcrossCommitsTest {
         assertEquals(destinationSummaries.getLast(), summaryOf(trx.getPathSummary()));
       }
     }
+  }
+
+  /**
+   * The commit after a revision import reports the imported revision's paths. An import writes path
+   * records without the transaction's summary writer, so that epoch hands its summary to nobody and
+   * the epoch after it reads the committed summary from storage again. What a user sees of that is
+   * the update diff of the first commit following the import: its deletion must carry the path the
+   * node had in the imported revision. Two oracles, neither of them a path summary: the path the
+   * fixture gives the node after its rename, and the field names read off the imported revision's
+   * own document.
+   */
+  @Test
+  void theCommitAfterARevisionImportReportsTheImportedRevisionsPaths() throws IOException {
+    final Path sourcePath = directory.resolve("source");
+    final Path destinationPath = directory.resolve("destination");
+    Databases.createJsonDatabase(new DatabaseConfiguration(sourcePath));
+    Databases.createJsonDatabase(new DatabaseConfiguration(destinationPath));
+    try (final Database<JsonResourceSession> source = Databases.openJsonDatabase(sourcePath);
+        final Database<JsonResourceSession> destination = Databases.openJsonDatabase(destinationPath)) {
+      source.createResource(resourceWithPathSummary());
+      destination.createResource(resourceWithPathSummary());
+      try (final JsonResourceSession sourceSession = source.beginResourceSession("data")) {
+        try (final JsonNodeTrx trx = sourceSession.beginNodeTrx()) {
+          trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":[1],\"b\":{\"c\":2},\"d\":3}"),
+              JsonNodeTrx.Commit.NO);
+          trx.commit();
+          moveToField(trx, "b");
+          trx.setObjectKeyName("renamed");
+          trx.commit();
+        }
+        final int imported = sourceSession.getMostRecentRevisionNumber();
+
+        try (final JsonResourceSession session = destination.beginResourceSession("data");
+            final JsonNodeReadOnlyTrx first = sourceSession.beginNodeReadOnlyTrx(1);
+            final JsonNodeTrx trx = session.beginNodeTrx()) {
+          new JsonResourceCopy.Builder(trx, first, InsertPosition.AS_FIRST_CHILD).commitAfterwards()
+                                                                                .copyAllRevisionsUpToMostRecent()
+                                                                                .build()
+                                                                                .call();
+          assertEquals(imported, session.getMostRecentRevisionNumber());
+
+          moveToField(trx, "renamed");
+          assertTrue(trx.moveToFirstChild(), "the renamed field must hold a field of its own");
+          while (!trx.getKind().playsObjectKeyRole() || !"c".equals(trx.getName().getLocalName())) {
+            assertTrue(trx.moveToRightSibling(), "no field named c below the renamed one");
+          }
+          final long deleted = trx.getNodeKey();
+          trx.remove();
+          trx.commit();
+
+          final int committed = session.getMostRecentRevisionNumber();
+          assertEquals(imported + 1, committed);
+          final JsonObject deletion = soleDeletion(session, imported, committed);
+          assertEquals(deleted, deletion.get("nodeKey").getAsLong());
+          assertEquals("/renamed/c", deletion.get("path").getAsString(),
+              "the path the deleted node had in the imported revision " + imported);
+          try (final JsonNodeReadOnlyTrx old = session.beginNodeReadOnlyTrx(imported)) {
+            assertEquals(List.of("renamed", "c"), fieldStepsTo(old, deleted),
+                "the imported revision's own document gives the steps of the deleted node's path");
+          }
+        }
+      }
+    }
+  }
+
+  /** The field names from the document root down to {@code nodeKey}, read off that revision itself. */
+  private static List<String> fieldStepsTo(final JsonNodeReadOnlyTrx rtx, final long nodeKey) {
+    assertTrue(rtx.moveTo(nodeKey), "node " + nodeKey + " must exist in that revision");
+    final List<String> steps = new ArrayList<>();
+    while (rtx.getKind() != NodeKind.JSON_DOCUMENT) {
+      if (rtx.getKind().playsObjectKeyRole()) {
+        steps.add(rtx.getName().getLocalName());
+      }
+      assertTrue(rtx.moveToParent());
+    }
+    Collections.reverse(steps);
+    return steps;
+  }
+
+  /**
+   * The one deletion of the persisted update-diff sidecar between the two revisions. The sidecar is
+   * the resource's own generated output, written under
+   * {@link ResourceConfiguration.ResourcePaths#UPDATE_OPERATIONS} and specified by
+   * {@code docs/JSON_UPDATE_DIFFS.md}.
+   */
+  private static JsonObject soleDeletion(final JsonResourceSession session, final int oldRevision,
+      final int newRevision) throws IOException {
+    final Path sidecar = session.getResourceConfig()
+                                .getResource()
+                                .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())
+                                .resolve("diffFromRev" + oldRevision + "toRev" + newRevision + ".json");
+    final JsonArray diffs = JsonParser.parseString(Files.readString(sidecar)).getAsJsonObject().getAsJsonArray("diffs");
+    final List<JsonObject> deletions = new ArrayList<>();
+    for (final JsonElement entry : diffs) {
+      final JsonObject deletion = entry.getAsJsonObject().getAsJsonObject("delete");
+      if (deletion != null) {
+        deletions.add(deletion);
+      }
+    }
+    assertEquals(1, deletions.size(), "exactly one deletion, in " + diffs);
+    return deletions.getFirst();
   }
 
   @Test

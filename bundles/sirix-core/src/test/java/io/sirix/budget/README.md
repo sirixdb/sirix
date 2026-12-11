@@ -262,8 +262,10 @@ maintains, so a budget quotes the same numbers an investigation would:
   separately from attempted reads, so the three routes a diff read can take are distinguishable. These totals include lifecycle work during the capture;
   they do not represent unique records, allocated bytes, or physical disk reads. What a production
   assertion reads through `ReplayWorkDiagnostics.uncounted` raises no event on its thread, so an
-  enabled `assert` that re-reads what the engine itself no longer needs cannot enter a budget; only
-  engine work may ever be wrapped that way.
+  enabled `assert` that re-reads what the engine itself no longer needs cannot enter a budget.
+  Nothing but such a consistency check may ever be wrapped that way: engine work must always count,
+  and wrapping it would take it out of every capture — a broken budget made green without widening
+  a bound, which `AGENTS.md` forbids. `ReplayWorkDiagnosticsUncountedTest` pins that contract.
 - `EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS` (`lifecycle.documentVisits`): the document-only
   refinement of `replay.recordVisits`, counting cursor moves, storage lookups and preparations,
   including nested delegations. It excludes name-dictionary and other index records, preserves the
