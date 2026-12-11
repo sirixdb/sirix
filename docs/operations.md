@@ -17,7 +17,7 @@ format internals, see [DISK_FORMAT.md](DISK_FORMAT.md).
 |---|---|
 | **JDK** | Java 25 LTS (sourceCompatibility / targetCompatibility = 25). Earlier JDKs are not supported. |
 | **OS / arch** | Linux x86_64 — fully supported, including the bundled native LZ77 decoder. macOS and Windows run on the pure-Java LZ77 fallback (correct, slower). |
-| **Other JVMs** | OpenJDK HotSpot is the reference. GraalVM Community / EE work; the perf-campaign baseline runs on a recent EA build for the MemorySegment fixes (see `graal-issue-13377.md` in project memory). |
+| **Other JVMs** | OpenJDK HotSpot is the reference. GraalVM Community / EE work, **except Oracle GraalVM 25i5 (25.5.5.0.3)**: its Graal JIT intermittently computes a wrong AES keystream when cipher operations run in parallel (oracle/graal#15090), so concurrent Tink AES-CTR-HMAC streaming decryption of an encrypted resource's pages can return different bytes of the same length that still pass the MAC — the page decodes to garbage with no error. Use GraalVM 25.6 or later, or run with `-XX:-UseJVMCICompiler` (see *Other flags worth knowing* below). The perf-campaign baseline runs on a recent EA build for the MemorySegment fixes (see `graal-issue-13377.md` in project memory). |
 | **Native image** | Supported via GraalVM `native-image` for `sirix-rest-api` and `sirix-kotlin-cli`. See `docs/NATIVE_IMAGE.md`. |
 | **Cluster** | Single-node only. No replication, no consensus. Multi-tenancy at the database level (one resource session writer per resource). |
 
@@ -108,9 +108,16 @@ guide has always asked for remains a safe setting for the server.
 
 ### Other flags worth knowing
 
-- `-XX:-UseJVMCICompiler` — workaround for a Graal JIT speculation bug
-  (oracle/graal#13387) that caused 27% wall-clock regressions on
-  `conjunctiveCountByGroup` queries. See `graal-jit-speculation-bug.md`.
+- `-XX:-UseJVMCICompiler` — workaround for two Graal JIT bugs. First, a speculation
+  bug (oracle/graal#13387) that caused 27% wall-clock regressions on
+  `conjunctiveCountByGroup` queries; see `graal-jit-speculation-bug.md`. Second, on
+  Oracle GraalVM 25i5 (25.5.5.0.3) only, the AES miscompilation
+  (oracle/graal#15090) that silently corrupts pages read from an encrypted resource
+  under concurrency: 7 mismatches in 10,000,000 Tink streaming round trips with the
+  Graal JIT on versus 0 in 10,000,000 with this flag, measured in
+  [this postmortem](postmortems/declared-temporal-aggregate-silently-dropped.md).
+  GraalVM 25.6 carries the fix and is the preferred remedy; the flag is for operators
+  who cannot move off 25i5 yet.
 - `-Xlog:gc*=debug:file=gc.log` for production GC tracing.
 - `-Ddisable.single.threaded.check=true` — **obsolete, do not set.** This is a
   Chronicle-Bytes property; Chronicle Bytes is not a SirixDB dependency on the
