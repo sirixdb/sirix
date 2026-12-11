@@ -1321,8 +1321,10 @@ components:
     SnapshotGone:
       description: |
         The `snapshot` token names a resource that was replaced or removed
-        since, or a revision that retention pruned (REST-403). Nothing was
-        serialized; start a new snapshot.
+        since, or the request reads a revision that retention pruned
+        (REST-403). Nothing was serialized. Starting a new snapshot recovers a
+        pruned pin; a revision the request named explicitly stays pruned, as it
+        does without a token.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

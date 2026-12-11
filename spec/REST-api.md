@@ -1176,6 +1176,13 @@ resource-scoped route as in a collection lookup: a request addressing it is refu
 snapshot, never as a failed open. A recorded revision
 beyond the resource's most recent revision MUST be refused with 400.
 
+A revision the request names explicitly that retention pruned answers the same 410 a pruned pin
+does - the status every pruned-revision route of this API answers - but its message MUST NOT state
+that the snapshot pinned the revision, because the failure does not say which of the two is gone
+and a client cannot recover an explicitly named revision by starting a new snapshot. One message
+covering both cases MUST name the pruned revision as one this request reads and MUST scope the
+new-snapshot guidance to a pinned one.
+
 ### REST-404 — No snapshot on a mutating query
 
 - **Level:** MUST

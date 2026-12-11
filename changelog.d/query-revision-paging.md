@@ -23,7 +23,11 @@ section: Added
   Optimizer metadata probes do not pin solely explicit revision or timestamp reads, including
   dynamic operands and declined rewrites, and a resource query naming `revision` or
   `revision-timestamp` records no pin for the resource it addresses, so replacing that resource
-  between windows leaves it served as the explicit read it is. Retained structural items navigate their own history after sibling reads. A resource that held no
+  between windows leaves it served as the explicit read it is. Such a read also keeps the index
+  route it takes without a token: a revision or instant that only resolves at runtime is planned
+  against the resource's head, so `jn:open('db','res',xs:dateTime($t))` and `jn:doc('db','res',$r)`
+  still reach the path, name, CAS and valid-time indexes. A pruned revision still answers 410, and
+  the message no longer claims the snapshot pinned a revision the request named itself. Retained structural items navigate their own history after sibling reads. A resource that held no
   document at the snapshot instant supplies no resource-query context, even with `nodeId=0`.
   On XML nodes the XQuery temporal
   axes are the exception: `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::`

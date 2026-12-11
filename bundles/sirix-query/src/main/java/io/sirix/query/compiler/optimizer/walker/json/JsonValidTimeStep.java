@@ -178,7 +178,7 @@ public final class JsonValidTimeStep extends Walker {
     // Resolve the resource and verify: VALIDTIME index exists AND the two dereferenced fields are the
     // configured valid-time fields, with field<=P on validFrom and P<=field on validTo.
     final RevisionData revisionData = revisionDataOf(docFn);
-    if (revisionData == null || revisionData.hasUnresolvedRevision()) {
+    if (revisionData == null) {
       return forBind;
     }
     final ValidTimeConfig validTimeConfig = resolveValidTimeConfigWithIndex(revisionData);
@@ -563,11 +563,7 @@ public final class JsonValidTimeStep extends Walker {
       if (validTimeConfig == null) {
         return null;
       }
-      // QRY-801: plan against the revision a source that names none will read.
-      final int revision = revisionData.revision() == -1
-          ? jsonDBStore.implicitRevisions()
-                       .revision(revisionData.databaseName(), revisionData.resourceName(), resourceSession)
-          : revisionData.revision();
+      final int revision = revisionData.probeRevision(jsonDBStore.implicitRevisions(), resourceSession);
       final JsonIndexController controller = resourceSession.getRtxIndexController(revision);
       if (controller == null) {
         return null;

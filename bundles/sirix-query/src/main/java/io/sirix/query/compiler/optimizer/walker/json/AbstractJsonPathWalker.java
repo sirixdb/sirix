@@ -120,9 +120,6 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
       return astNode;
     }
     final RevisionData revisionData = getRevisionData(node);
-    if (revisionData.hasUnresolvedRevision()) {
-      return null;
-    }
 
     // BORROW the collection and session, never close them: lookup() returns the store's CACHED
     // collection (whose close() closes the WHOLE database) and beginResourceSession() may return
@@ -134,11 +131,7 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
     }
     final var resourceSession = jsonCollection.getDatabase().beginResourceSession(revisionData.resourceName());
 
-    // QRY-801: plan against the revision a source that names none will read.
-    final int revision = revisionData.revision() == -1
-        ? jsonDBStore.implicitRevisions()
-                     .revision(revisionData.databaseName(), revisionData.resourceName(), resourceSession)
-        : revisionData.revision();
+    final int revision = revisionData.probeRevision(jsonDBStore.implicitRevisions(), resourceSession);
     try (final var rtx = resourceSession.beginNodeReadOnlyTrx(revision);
         final var pathSummary = resourceSession.openPathSummary(revision)) {
       if (DocumentNodeCount.estimate(rtx) < MIN_NODE_NUMBER) {

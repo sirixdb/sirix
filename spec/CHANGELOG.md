@@ -6,6 +6,15 @@
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
+- Correct [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision): an
+  unresolved explicit revision or instant is probed at the resource's physical head rather than
+  declining the metadata probe, so it keeps the index route it takes without a snapshot while still
+  invoking no resolver and recording no pin; a collection answering no document at an implicitly
+  resolved empty revision releases the session it opened unless another reader holds it. Clarify
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): a pruned revision answers 410
+  whether the snapshot pinned it or the request named it, and the message must not attribute an
+  explicitly named one to the snapshot.
+
 - Clarify [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
   [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): a resource-scoped query records
   a pin for the resource it addresses only when it names no `revision` and no `revision-timestamp`,

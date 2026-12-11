@@ -572,7 +572,10 @@ single document of a single-resource collection, in the JSON and in the XML coll
 `jn:doc` / `xn:doc` of it MUST answer the empty sequence, and a function that reads the resource's
 document - `jn:diff`, `xml:diff`, `jn:valid-at`, `jn:open-bitemporal` - MUST fail with a query
 error naming the resource, as for a resource that is not there, and never dereference the absent
-document. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
+document. Answering no document MUST NOT retain the resource session the lookup opened for it when
+no other reader holds an open transaction on that session, and MUST NOT close one that is still in
+use - the database hands out one session per resource, so a cached document, a selection at an
+explicit revision and a writer share it. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
 have no context item, even when `nodeId=0` names the internal bootstrap root. Context-independent
 queries still execute; a query requiring an absent context item raises the ordinary undefined-context
 query error rather than reading that root. Explicit node-key validation still applies. A selection
@@ -587,9 +590,12 @@ item's own.
 Optimizer metadata probes MUST distinguish an implicit selection from an unresolved explicit
 revision/time operand, even when both are represented internally by revision -1. Only a genuinely
 implicit selection may invoke the implicit-revision resolver. A known explicit revision is probed
-at that revision; an unresolved explicit revision or instant defers or declines the metadata probe
-without invoking the resolver, including when the rewrite ultimately declines. Omitted revisions,
-literal -1 and an empty optional revision retain their implicit-head meaning. A dynamic operand
+at that revision; an unresolved explicit revision or instant is probed at the resource's physical
+head - its most recent revision - without invoking the resolver, and MUST NOT lose the index route
+it would take without a snapshot: the revision it selects still resolves at execution, and an index
+absent there falls back to the generic pipeline by the rule below. Omitted revisions and
+literal -1 retain their implicit-head meaning and are resolved; an empty optional revision becomes
+implicit when evaluated and is probed at the head. A dynamic operand
 that evaluates to -1 becomes implicit only when evaluated; its metadata probe must not pin it in
 advance. A resource selected solely at an explicit revision or instant must not acquire a snapshot
 pin from compilation. Explicit timestamp `jn:open` and `jn:open-bitemporal` sources MUST still

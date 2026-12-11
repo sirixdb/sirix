@@ -226,15 +226,24 @@ class QuerySnapshot private constructor(
         }
 
         /**
-         * Runs [open], which opens a revision a snapshot pinned, and answers 410 if retention pruned
-         * that revision (REST-403).
+         * Runs [open], which opens revisions a snapshot may pin, and answers 410 if retention pruned
+         * one of them (REST-403).
+         *
+         * A request under a token reads pinned revisions and the ones it names explicitly, and the
+         * failure does not say which of the two is gone - so the message must not claim the snapshot
+         * pinned it. Starting a new snapshot recovers a pruned pin; an explicitly named revision
+         * stays pruned, as it is without a token.
          */
         fun <T> openPinned(open: () -> T): T {
             try {
                 return open()
             } catch (e: RuntimeException) {
                 if (generateSequence<Throwable>(e) { it.cause }.any { it is SirixRevisionPrunedException }) {
-                    throw HttpException(410, "Snapshot is gone: a revision it pins was pruned", e)
+                    throw HttpException(
+                        410,
+                        "A revision this request reads was pruned; if the snapshot pinned it, start a new snapshot",
+                        e
+                    )
                 }
                 throw e
             }

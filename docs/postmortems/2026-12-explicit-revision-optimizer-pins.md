@@ -12,8 +12,9 @@
   the integer sentinel; VALIDTIME parsing discarded the operand and missed Int32 literals.
 - Correction: RevisionData retains the operand and timestamp mode, shares literal revision parsing,
   and distinguishes unresolved explicit selections before a metadata lookup. Known revisions are
-  probed directly. Unresolved CAS operands defer the probe to the existing runtime index check;
-  unresolved path and VALIDTIME operands decline the probe without resolver side effects.
+  probed directly. Unresolved operands are probed at the resource's physical head without resolver
+  side effects and keep their rewrite, as corrected in the review follow-up below; this round
+  deferred the CAS probe and declined the path and VALIDTIME ones instead.
   CAS index metadata retains the source's known revision, and shared path probing classifies the
   original operand of an existing index expression before interpreting its revision placeholder.
 - Invariant / scope: only actual implicit selections invoke the implicit resolver. This covers CAS
@@ -41,8 +42,8 @@
 ## Caller trace and vision check
 
 All three compiler probes classify the source before opening metadata. Known integer operands
-(including the head sentinel) retain their literal meaning. Unresolved CAS operands use the existing
-runtime index-availability check and fallback; unresolved path/VALIDTIME probes decline. Executor
+(including the head sentinel) retain their literal meaning. Unresolved operands probe the physical
+head and rely on the existing runtime index-availability check and fallback. Executor
 auto-wiring distinguishes explicit timestamp/bitemporal bootstrap hints from implicit selections;
 provider installation must retain serving without recording a pin, as corrected in the
 [bootstrap follow-up](2026-12-query-bootstrap-and-empty-head.md). Abstract path rewrites bind the original operand and fallback as before.
@@ -120,5 +121,74 @@ context item at an implicitly resolved revision 0, and recorded databases and re
 gone still answer 410 before the request opens them. A context at a revision other than the pin
 still leaves `jn:doc` to the store's executor at the pin, because the resolver is consulted exactly
 when the query names such a source.
+
+Contract class: **restore**.
+
+## Review follow-up: keeping the resolver out cost the index route
+
+- Fix / issue: review finding `optimizer-declines-unresolved-explicit-operand-rewrites`; QRY-801.
+- Symptom: correct answers, full scans. Every `jn:open(..., <instant>)` source and every revision
+  operand that is not an `Int32` literal - a variable, an `xs:*` constructor - lost its path, name
+  and valid-time index route, with or without a snapshot. `jn:open('db','res',xs:dateTime($t))[]`
+  with a valid-time stabbing predicate scanned the whole array where it used to stab the index.
+- Trigger: any such source compiled by `AbstractJsonPathWalker` or `JsonValidTimeStep`.
+- Root cause: one value served two different questions. The probe revision, whose only job is to
+  find the index metadata at compile time, was conflated with the revision the plan reads. Keeping
+  the implicit resolver out of explicit probes was therefore implemented by abandoning the probe,
+  and with it the rewrite, instead of probing a revision the resolver does not own. Before this
+  branch both sites probed the physical head; the branch replaced the head with the resolver and
+  then had to decline wherever the resolver was not allowed.
+- Correction: `RevisionData.probeRevision` answers the probe question once for all three walkers -
+  the resolver for a selection that names no revision or names literal -1, the named revision when
+  it is an `Int32` literal, the resource's physical head for anything that only resolves at
+  runtime. No site declines, and the CAS step's conditional skip of its own probe is gone with the
+  rest. The plan still binds the original operand, so `IndexExpr` resolves the selected revision per
+  evaluation and falls back to the generic pipeline when the index is absent there.
+- Why tests missed it: `ValidTimeIndexOptimizerRewriteTest`'s six rewrite shapes all use `jn:doc`
+  with no revision argument, and `ImplicitRevisionResolverTest` asserted answers and resolver call
+  counts but never which route ran - so losing the route changed no assertion.
+- Regression: ImplicitRevisionResolverTest.unresolvedExplicitOperandsKeepTheirIndexRoute asserts the
+  optimized plan of each walker's route for `jn:open(..., xs:dateTime(...))`, `jn:doc(...,$rev)` and
+  `jn:doc(...,xs:int(1))`, that the probe calls no resolver, the historical answers, and that an
+  index missing in the evaluated revision falls back while still answering correctly. The oracles
+  are QRY-801, the literal stored data and the compiler's public optimized plan - the one
+  `?plan=true` serializes; a declined rewrite leaves no index node in it.
+- Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
+
+Caller trace: `JsonPathStep`, `JsonObjectKeyNameStep` and `JsonCASStep` share
+`AbstractJsonPathWalker`, so one probe rule covers all three; `JsonCASSourceStep` and
+`JsonValidTimeStep` call it directly. An implicit selection resolves and pins exactly as before, a
+literal revision is probed at itself, and the empty-sequence operand keeps the head probe it had
+before this branch. The empty-sequence shortcut for an absent path segment still requires
+`operand() == null`, so a runtime operand can never be rewritten to the empty sequence.
+
+## Review follow-up: an empty revision kept its session, a pruned one blamed the snapshot
+
+- Fix / issue: review findings `xml-collection-empty-revision-retains-its-session` and
+  `pruned-explicit-revision-blamed-on-the-snapshot`; QRY-801 / REST-403.
+- Symptom: (1) under a pin resolving to the empty revision 0, `xn:doc` and the XML collection's
+  document sequence answered nothing but left the resource session open for the store's lifetime,
+  where the refusal arm of the same method releases it. (2) A paged request naming `revision=1`
+  whose revision 1 retention pruned was answered `Snapshot is gone: a revision it pins was pruned`
+  and told to start a new snapshot - which cannot help, because the explicit revision stays gone.
+- Trigger: (1) `xn:doc('xdb','res')` under a resolver answering 0. (2) page `/db/res?revision=1`,
+  prune revision 1, continue with the token.
+- Root cause: (1) the arm that answers "no document" returned before the method's own
+  release step, so one method released its session on a throw but not on an empty answer. (2) one
+  message asserted a cause the wrapper cannot know: `openPinned` spans the context open and the
+  whole evaluation, which read pinned and explicitly named revisions alike.
+- Correction: (1) both empty-revision arms release the session when no other reader holds an open
+  transaction on it - the signal that this lookup was its only user - and keep it otherwise, so a
+  cached document, an explicit selection or a writer sharing the session is untouched. (2) the 410
+  stays, as every pruned-revision route of this API answers it; the message now names the revision
+  as one this request reads and scopes the new-snapshot guidance to a pinned one.
+- Why tests missed it: the session invariant was asserted for the refusal arm only, and the pruned
+  tests asserted the status and the absent token header, never the message a client acts on.
+- Regression: XmlCollectionQueryRegressionTest.anEmptyRevisionReleasesOnlyAnUnusedResourceSession
+  covers the disposable and the already-in-use session for both arms through the real collection,
+  and QueryRevisionPagingTest.aPrunedRevisionIsNotAttributedToTheSnapshot pages an explicit
+  revision, prunes it and asserts the 410 body does not claim a pin. Oracles are QRY-801's absence
+  rule, `activeTrxCount` as the session's own in-use signal, and REST-403's attribution rule.
+- Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
 
 Contract class: **restore**.

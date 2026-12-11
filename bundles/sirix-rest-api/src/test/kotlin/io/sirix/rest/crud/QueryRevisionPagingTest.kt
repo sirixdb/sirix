@@ -13,6 +13,7 @@ import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -511,6 +512,48 @@ class QueryRevisionPagingTest {
     }
 
     // REST-403 errors ---------------------------------------------------------------------------
+
+    /**
+     * REST-403: a pruned revision answers 410 whichever side named it, but a revision the request
+     * named explicitly is not the snapshot's doing - telling such a client to start a new snapshot
+     * would send it round a loop it cannot leave, because the explicit revision stays pruned.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["context", "queryInternal"])
+    fun aPrunedRevisionIsNotAttributedToTheSnapshot(shape: String) = runBlocking {
+        var token: String? = null
+        serve { client, port ->
+            createItems(client, port)
+            update(client, port, "delete json jn:doc('db','res').items[0]")
+            // The first window selects revision 2 explicitly, so the token records no pin at all
+            // and only the continuation's own explicit revision 1 can be the pruned one.
+            val first = if (shape == "context") {
+                client.get(port, "localhost", "/db/res").addQueryParam("query", "\$\$.items[]")
+                    .addQueryParam("revision", "2").addQueryParam("startResultSeqIndex", "0")
+                    .addQueryParam("endResultSeqIndex", "3").send().coAwait()
+            } else {
+                query(client, port, page("jn:doc('db','res',2).items[]", 0, 3))
+            }
+            assertEquals(200, first.statusCode(), first.bodyAsString())
+            token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            assertNotNull(token)
+        }
+        pruneRevision(directory.resolve("sirix-data/db/resources/res"), 1)
+        serve { client, port ->
+            val response = if (shape == "context") {
+                client.get(port, "localhost", "/db/res").addQueryParam("query", "\$\$.items[]")
+                    .addQueryParam("revision", "1").addQueryParam("startResultSeqIndex", "0")
+                    .addQueryParam("endResultSeqIndex", "3").addQueryParam(QuerySnapshot.PARAMETER, token)
+                    .send().coAwait()
+            } else {
+                query(client, port, page("jn:doc('db','res',1).items[]", 0, 3).put(QuerySnapshot.PARAMETER, token))
+            }
+            assertEquals(410, response.statusCode(), response.bodyAsString())
+            val message = response.bodyAsJsonObject().getString("message")
+            assertTrue(message.contains("pruned"), message)
+            assertFalse(message.contains("Snapshot is gone"), "an explicit revision is not a gone snapshot: $message")
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(strings = ["not a token", "e30", "eyJ2IjoyfQ"])

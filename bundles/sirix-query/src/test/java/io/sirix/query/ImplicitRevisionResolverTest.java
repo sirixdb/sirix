@@ -6,6 +6,7 @@ import io.brackit.query.QueryException;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Iter;
@@ -640,6 +641,116 @@ public final class ImplicitRevisionResolverTest {
       run(store, "delete json jn:doc('db','ages')[0]");
       run(store, "delete json jn:doc('db','people').users[0]");
     }
+  }
+
+  /**
+   * QRY-801: an explicit revision or instant that only resolves at runtime is planned against the
+   * resource's physical head, so it keeps the index route it would take without a resolver - the
+   * probe must neither consult the resolver nor cost the rewrite.
+   *
+   * <p>
+   * The oracle is QRY-801's rule plus the route the same query shape takes with an implicit
+   * selection: whatever the implicit source routes, the explicit one must route too. The route is
+   * read from the compiler's optimized plan, the artifact {@code ?plan=true} serializes - a CAS,
+   * path or name rewrite leaves an {@code IndexExpr} node in it, the valid-time rewrite a
+   * {@code scan-valid-time-index} call. A walker that declines the probe returns the same numbers
+   * from a full scan, so the answers alone cannot reject it; the plan can.
+   * </p>
+   */
+  @Test
+  public void unresolvedExplicitOperandsKeepTheirIndexRoute() throws Exception {
+    final String row = "{\"age\":1,\"nested\":{\"score\":7},"
+        + "\"_validFrom\":\"2020-01-01T00:00:00Z\",\"_validTo\":\"2030-01-01T00:00:00Z\"}";
+    final String timestamp;
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      run(store, "jn:store('db','probe','[" + row + "]',{\"useConventionalValidTime\":true,"
+          + "\"autoCreateValidTimeIndex\":true})");
+      run(store, "let $d := jn:doc('db','probe') "
+          + "let $c := jn:create-cas-index($d,'xs:integer','/[]/age') "
+          + "let $p := jn:create-path-index($d,'/[]/nested/score') return sdb:commit($d)");
+      try (final var reader =
+          store.lookup("db").getDatabase().beginResourceSession("probe").beginNodeReadOnlyTrx(2)) {
+        timestamp = reader.getRevisionTimestamp().toString();
+      }
+    }
+
+    final AtomicInteger resolutions = new AtomicInteger();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory)
+        .implicitRevisions((database, resource, session) -> {
+          resolutions.incrementAndGet();
+          return session.getMostRecentRevisionNumber();
+        }).build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      ctx.bind(new QNm("stamp"), new DateTime(timestamp));
+      ctx.bind(new QNm("revision"), new Int32(2));
+      final String declarations = "declare variable $revision external; declare variable $stamp external; ";
+      // Each explicit source selects revision 2, none of them as an Int32 literal the compiler can
+      // read - a timestamp, a variable timestamp, a variable revision, a constructed revision.
+      final List<String> explicitSources = List.of("jn:open('db','probe',xs:dateTime('" + timestamp + "'))",
+          "jn:open('db','probe',$stamp)", "jn:doc('db','probe',$revision)", "jn:doc('db','probe',xs:int(2))");
+      final List<String> shapes = List.of("count(for $r in %s[] where $r.age eq 1 return $r)",
+          "sum(%s[].nested.score)",
+          "count(for $r in %s[] where xs:dateTime($r._validFrom) le xs:dateTime('2025-01-01T00:00:00Z') "
+              + "and xs:dateTime('2025-01-01T00:00:00Z') le xs:dateTime($r._validTo) return $r)");
+      final List<String> answers = List.of("1", "7", "1");
+
+      int routedShapes = 0;
+      for (int shape = 0; shape < shapes.size(); shape++) {
+        final String implicitQuery = declarations + shapes.get(shape).formatted("jn:doc('db','probe')");
+        resolutions.set(0);
+        assertEquals(answers.get(shape), run(ctx, chain, implicitQuery), implicitQuery);
+        assertTrue(resolutions.get() > 0, "an implicit selection resolves: " + implicitQuery);
+        final boolean implicitRoutes = isIndexRouted(store, implicitQuery);
+        if (implicitRoutes) {
+          routedShapes++;
+        }
+        for (final String source : explicitSources) {
+          final String query = declarations + shapes.get(shape).formatted(source);
+          resolutions.set(0);
+          assertEquals(answers.get(shape), run(ctx, chain, query), query);
+          assertEquals(0, resolutions.get(), "an explicit probe resolves nothing: " + query);
+          assertEquals(implicitRoutes, isIndexRouted(store, query),
+              "an explicit operand must keep the route of its implicit twin: " + query);
+        }
+      }
+      assertTrue(routedShapes > 0, "no shape routed at all - the route assertions would be vacuous");
+
+      // Revision 1 carries none of the indexes: a head-planned route must fall back there and
+      // still answer the history rather than the head it was planned against.
+      final String beforeTheIndexes =
+          declarations + "count(for $r in jn:doc('db','probe',$one)[] where $r.age eq 1 return $r)";
+      ctx.bind(new QNm("one"), new Int32(1));
+      resolutions.set(0);
+      assertEquals("1", run(ctx, chain, "declare variable $one external; " + beforeTheIndexes),
+          beforeTheIndexes);
+      assertEquals(0, resolutions.get(), "a runtime revision resolves nothing at compile time");
+    }
+  }
+
+  /** True iff the optimized plan of {@code query} takes one of the optimizer's index routes. */
+  private static boolean isIndexRouted(final JsonDBStore store, final String query) {
+    try (final SirixCompileChain chain = new SirixCompileChain(null, store)) {
+      chain.compile(query);
+      final AST optimized = chain.getOptimizedAST();
+      return planContains(optimized, "IndexExpr") || planContains(optimized, "scan-valid-time-index");
+    }
+  }
+
+  private static boolean planContains(final AST node, final String marker) {
+    if (node == null) {
+      return false;
+    }
+    final Object value = node.getValue();
+    if (value != null && value.toString().contains(marker)) {
+      return true;
+    }
+    for (int i = 0, n = node.getChildCount(); i < n; i++) {
+      if (planContains(node.getChild(i), marker)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static String runXml(final BasicXmlDBStore store, final String query) throws Exception {

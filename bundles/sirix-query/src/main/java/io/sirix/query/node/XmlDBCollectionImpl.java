@@ -199,6 +199,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       }
       if (resolved == 0) {
         // Revision 0 is the internal empty state, before the first committed document.
+        releaseUnusedResourceSession(session);
         return null;
       }
       return createXmlDBNode(resolved, session);
@@ -237,6 +238,23 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   @Override
   public void releaseResourceSession(final String resourceName) {
     closeResourceSession(database.beginResourceSession(requireNonNull(resourceName)));
+  }
+
+  /**
+   * Releases a session this lookup opened and found nothing to read through.
+   *
+   * <p>
+   * The database hands out one session per resource, so the same object may already serve another
+   * reader - a cached document of this collection, a selection at an explicit revision, or a
+   * writer. Every such holder keeps a transaction open on it, so an open transaction means the
+   * session is still in use and is kept; with none, this lookup was its only user and closing it
+   * costs nothing but the reopen a later selection does anyway.
+   * </p>
+   */
+  private void releaseUnusedResourceSession(final XmlResourceSession resource) {
+    if (resource.activeTrxCount() == 0) {
+      closeResourceSession(resource);
+    }
   }
 
   private void closeResourceSession(final XmlResourceSession resource) {
@@ -448,6 +466,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         // Revision 0 is the internal empty state: the resource held no document then.
         if (resolved != 0) {
           documents.add(new XmlDBNode(resource.beginNodeReadOnlyTrx(resolved), this));
+        } else {
+          releaseUnusedResourceSession(resource);
         }
       } catch (final SirixException e) {
         closeResourceSession(resource);

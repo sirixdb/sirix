@@ -91,14 +91,10 @@ public final class JsonCASSourceStep extends Walker {
     // Borrow the store-owned session. Historical availability is checked again at execution.
     final var session = collection.getDatabase().beginResourceSession(resource.stringValue());
     final Type type = Type.INR;
-    if (!revisionData.hasUnresolvedRevision()) {
-      final int revision = revisionData.revision() == -1
-          ? store.implicitRevisions().revision(database.stringValue(), resource.stringValue(), session)
-          : revisionData.revision();
-      final var definition = session.getRtxIndexController(revision).getIndexes().findCASIndex(path, type);
-      if (definition.isEmpty() || !definition.get().hasNumericValuesOnly()) {
-        return node;
-      }
+    final int revision = revisionData.probeRevision(store.implicitRevisions(), session);
+    final var definition = session.getRtxIndexController(revision).getIndexes().findCASIndex(path, type);
+    if (definition.isEmpty() || !definition.get().hasNumericValuesOnly()) {
+      return node;
     }
     final AST index = new AST(XQExt.IndexExpr, XQExt.toName(XQExt.IndexExpr));
     index.setProperty("databaseName", database.stringValue());

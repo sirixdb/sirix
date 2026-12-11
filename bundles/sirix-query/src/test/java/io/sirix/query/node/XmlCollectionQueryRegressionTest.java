@@ -17,6 +17,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -237,6 +238,45 @@ class XmlCollectionQueryRegressionTest {
           : collection::getDocuments);
       assertSame(refusal, thrown);
       assertTrue(session.isClosed(), "the refused selection releases its resource session");
+    }
+  }
+
+  /**
+   * QRY-801: a resolved empty revision 0 answers no document, and the session opened for that
+   * answer is released only when this lookup was its only user - a reader of another selection,
+   * which holds a transaction on the shared session, must survive it.
+   */
+  @ParameterizedTest
+  @CsvSource({"document, false", "document, true", "documents, false", "documents, true"})
+  void anEmptyRevisionReleasesOnlyAnUnusedResourceSession(final String selection, final boolean inUse) {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final XmlDBCollection seed = store.create("collection");
+      seed.add("resource1", new DocumentParser("<value>seed</value>")).getTrx().close();
+      final Database<XmlResourceSession> database = seed.getDatabase();
+      final XmlDBCollection collection = new XmlDBCollectionImpl("collection", database,
+          BasicXmlDBStore.newBuilder().resourceOptions(), (name, resource, resourceSession) -> 0);
+      final XmlResourceSession session = database.beginResourceSession("resource1");
+      assertEquals(0, session.activeTrxCount(), "the premise: nothing reads through the session yet");
+      final XmlDBNode explicit = inUse
+          ? collection.getDocument("resource1", 1)
+          : null;
+      assertEquals(inUse
+          ? 1
+          : 0, session.activeTrxCount());
+
+      assertNull(selection.equals("document")
+          ? collection.getDocument("resource1")
+          : collection.getDocuments().next(), "the empty revision held no document");
+
+      if (inUse) {
+        assertFalse(session.isClosed(), "a session another reader holds must survive an empty answer");
+        assertEquals("seed", explicit.getValue().stringValue(), "the other reader keeps reading");
+        assertEquals(1, session.activeTrxCount(), "the empty answer retains no reader of its own");
+      } else {
+        assertTrue(session.isClosed(), "an empty answer releases the session nobody else uses");
+      }
+      // Either way the resource stays selectable: a released session is reopened on the next read.
+      assertEquals("seed", collection.getDocument("resource1", 1).getValue().stringValue());
     }
   }
 
