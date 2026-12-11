@@ -230,6 +230,61 @@ class QueryRevisionPagingTest {
         }
     }
 
+    /**
+     * REST-402 / REST-403: a resource query naming `revision` or `revision-timestamp` selects its
+     * context explicitly, so the response token records nothing for the addressed resource - not
+     * for the context and not for deciding whether an executor may serve the request. Replacing
+     * the resource between windows therefore leaves the continuation the explicit read it is,
+     * where a recorded pin would answer 410 for its new incarnation id.
+     */
+    @ParameterizedTest
+    @CsvSource("json, revision", "json, timestamp", "xml, revision", "xml, timestamp")
+    fun anExplicitResourceContextRecordsNoPin(format: String, selection: String) = runBlocking {
+        serve { client, port ->
+            val xml = format == "xml"
+            val path = if (xml) "/xdb/xres" else "/db/res"
+            val expression = if (xml) "\$\$//i" else "\$\$.items[]"
+            if (xml) createXmlItems(client, port) else createItems(client, port)
+            val afterFirstCommit = Instant.now()
+            suspend fun window(token: String?): HttpResponse<Buffer> {
+                val request = client.get(port, "localhost", path).addQueryParam("query", expression)
+                    .addQueryParam("startResultSeqIndex", "0").addQueryParam("endResultSeqIndex", "3")
+                if (xml) request.putHeader("accept", "application/xml")
+                when (selection) {
+                    "revision" -> request.addQueryParam("revision", "1")
+                    else -> request.addQueryParam("revision-timestamp", afterFirstCommit.toString())
+                }
+                if (token != null) request.addQueryParam(QuerySnapshot.PARAMETER, token)
+                return request.send().coAwait()
+            }
+
+            val first = window(null)
+            assertEquals(listOf(0, 1, 2, 3), if (xml) xmlItemsOf(first) else itemsOf(first))
+            val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            assertNotNull(token)
+            // The owned v1 token payload (REST-402): an explicit selection adds no resource to it.
+            val recorded = JsonObject(String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8))
+                .getJsonObject("r")
+            assertEquals(emptySet<String>(), recorded.fieldNames(), "$format/$selection")
+
+            // A replaced resource has another incarnation id, which a pin would refuse with 410.
+            val replaced = if (xml) {
+                client.put(port, "localhost", path).putHeader("content-type", "application/xml")
+                    .sendBuffer(Buffer.buffer("<items>" + (100..109).joinToString("") { "<i>$it</i>" } + "</items>"))
+                    .coAwait()
+            } else {
+                client.put(port, "localhost", path).putHeader("content-type", "application/json")
+                    .sendBuffer(Buffer.buffer("""{"items":[100,101,102,103,104,105,106,107,108,109]}""")).coAwait()
+            }
+            assertTrue(replaced.statusCode() in 200..201, replaced.bodyAsString())
+
+            val continued = window(token)
+            assertEquals(200, continued.statusCode(), continued.bodyAsString())
+            assertEquals(listOf(100, 101, 102, 103), if (xml) xmlItemsOf(continued) else itemsOf(continued))
+            assertEquals(window(null).bodyAsString(), continued.bodyAsString(), "served as without a token")
+        }
+    }
+
     @Test
     fun xmlWindowsArePinnedAndReportTheirContinuation() = runBlocking {
         serve { client, port ->

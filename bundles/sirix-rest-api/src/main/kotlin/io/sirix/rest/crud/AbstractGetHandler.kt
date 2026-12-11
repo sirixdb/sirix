@@ -130,15 +130,19 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
     ): Buffer? {
         val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
         val endResultSeqIndex = resultWindowBound("endResultSeqIndex", routingContext, jsonBody)
-        // REST-403: a snapshot always records the addressed resource; without revision or
-        // revision-timestamp the context item is an implicit selection and reads the pinned revision.
-        val contextRevision = if (snapshot != null && manager != null && revisionNumber != null) {
-            val pinned = snapshot.revisionFor(
-                requireNotNull(routingContext.pathParam("database")),
-                requireNotNull(routingContext.pathParam("resource")),
-                manager
+        // REST-403: without revision or revision-timestamp the context item is an implicit
+        // selection and reads the pinned revision. An explicit one is served as without a
+        // snapshot, so it must not resolve - and thereby record - a pin for its resource.
+        val contextRevision = if (snapshot != null && manager != null && revisionNumber != null &&
+            contextRevisionImplicit
+        ) {
+            intArrayOf(
+                snapshot.revisionFor(
+                    requireNotNull(routingContext.pathParam("database")),
+                    requireNotNull(routingContext.pathParam("resource")),
+                    manager
+                )
             )
-            if (contextRevisionImplicit) intArrayOf(pinned) else revisionNumber
         } else {
             revisionNumber
         }

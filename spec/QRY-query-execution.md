@@ -539,7 +539,8 @@ store's resolver, and through nothing else:
   (`JsonValidTimeStep`), at compile time and at evaluation;
 - the store-bound executors (`StoreBoundExecutorCache`) and a session-bound executor: an executor
   bound to revision `r` MAY serve a source that names no revision only when the resolver answers
-  `r` for it;
+  `r` for it, and a query holding no such source MUST be admitted or refused without consulting
+  the resolver at all;
 - the functions that start from the most recent revision: `sdb:most-recent-revision` MUST answer
   the resolved revision, and `jn:last-existing`, `jn:first-existing`, `sdb:item-history` and
   `sdb:is-deleted` MUST treat the resolved revision as the most recent one, never returning or

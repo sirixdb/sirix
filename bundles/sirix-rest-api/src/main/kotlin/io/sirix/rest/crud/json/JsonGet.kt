@@ -168,16 +168,24 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                 val resourceName = routingContext.pathParam("resource")
                 if (databaseName != null && resourceName != null) {
                     val revision = revisionNumber[0]
-                    // jn:doc opens the MOST RECENT revision, or the one a snapshot pins
-                    // (REST-403) — when the context is another one, only pure context-item
-                    // queries may be served.
-                    val docRevision =
-                        snapshot?.revisionFor(databaseName, resourceName, manager) ?: manager.mostRecentRevisionNumber
-                    val contextIsDocRevision = revision == docRevision
-                    if (revision >= 1 && VectorizedServingGate.targetsOnlyResource(
-                            query, databaseName, resourceName, requireContextItemOnly = !contextIsDocRevision
+                    // The context-item-only proof needs no document revision, so it is tried
+                    // first: such a query names no jn:doc, selects nothing implicitly and must
+                    // not resolve - and thereby record - a pin for the resource (REST-403).
+                    // It is the stricter proof, so whatever it accepts the plain one accepts too.
+                    // Only when it refuses does the query name jn:doc('database','resource')
+                    // without a revision: an implicit selection, which opens the MOST RECENT
+                    // revision or the one a snapshot pins. The executor is bound to the context
+                    // revision, so it may serve that query only from the same revision.
+                    val served = revision >= 1 && (
+                        VectorizedServingGate.targetsOnlyResource(
+                            query, databaseName, resourceName, requireContextItemOnly = true
+                        ) || (
+                            VectorizedServingGate.targetsOnlyResource(query, databaseName, resourceName) &&
+                                revision == (snapshot?.revisionFor(databaseName, resourceName, manager)
+                                    ?: manager.mostRecentRevisionNumber)
+                            )
                         )
-                    ) {
+                    if (served) {
                         return SirixCompileChain.createWithNodeAndJsonStore(
                             xmlDBStore, jsonDBStore, manager, revision
                         )

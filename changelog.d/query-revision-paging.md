@@ -21,7 +21,9 @@ section: Added
   prefetch readers beyond the pin, and early stream closure releases their pending readers.
   Removed-target continuations answer 410 before opening resource-scoped JSON/XML query contexts.
   Optimizer metadata probes do not pin solely explicit revision or timestamp reads, including
-  dynamic operands and declined rewrites. Retained structural items navigate their own history after sibling reads. A resource that held no
+  dynamic operands and declined rewrites, and a resource query naming `revision` or
+  `revision-timestamp` records no pin for the resource it addresses, so replacing that resource
+  between windows leaves it served as the explicit read it is. Retained structural items navigate their own history after sibling reads. A resource that held no
   document at the snapshot instant supplies no resource-query context, even with `nodeId=0`.
   On XML nodes the XQuery temporal
   axes are the exception: `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::`
@@ -33,3 +35,7 @@ section: Added
 
 Explicit timestamp source bootstrap retains projection serving without adding snapshot pins.
 Implicit revision zero also means no temporal head/history item, including node key zero.
+
+This is the server stage of the paging work. The Query view's "Load more" row and the keyed,
+revision-pinned expansion of a single huge stored item are a follow-up in the `sirixdb-web-gui`
+repository, which this API now supports.

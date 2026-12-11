@@ -80,3 +80,45 @@ Commands, test results, failing-before comparison, original/retry mutation repor
 combined identity-based result are under build/review-explicit-probes,
 build/review-explicit-probes-final and build/review-explicit-probes-record. The outer executor
 owns full test/lint/CI phases and commit-bound evidence manifests.
+
+## Review follow-up: the request's own explicit context
+
+- Fix / issue: review finding `explicit-resource-context-still-acquires-pin`; REST-402 / REST-403.
+- Symptom: a paged resource query naming `revision` or `revision-timestamp` still acquired a pin
+  for the resource it addressed. Replacing that resource and continuing with the token answered
+  410 Gone, while the identical request without the token succeeded.
+- Trigger: `GET /db/res?revision=1&query=$$.items[]` with a result window, replace `res`, then
+  continue with the returned token and the same explicit selection.
+- Root cause: the invariant above - only an actual implicit selection invokes the implicit resolver
+  - was enforced in the optimizer but not at the two request-level sites that resolve a revision
+  for their own reasons. `AbstractGetHandler.xquery` resolved the pin before asking whether the
+  context was implicit and used the answer only in the implicit arm, so the recording side effect
+  ran unconditionally; the revision it returned for an explicit context was discarded.
+  `JsonGet.createCompileChain` resolved it to learn which revision an implicit `jn:doc` would open,
+  even for a query that names no `jn:doc` at all and so selects nothing implicitly.
+- Correction: the context pin is resolved inside the implicit arm only. The serving gate's
+  context-item-only proof needs no document revision, so it is tried first; only when it refuses
+  does the query provably name `jn:doc('database','resource')` without a revision - a real implicit
+  selection, which the stores pin during evaluation anyway - and only then is the revision
+  resolved. The context-item-only proof is the stricter one, so whatever it accepts the plain proof
+  accepts too and no request loses its executor.
+- Why tests missed it: the resource-scoped tests asserted that an explicit revision reads what it
+  names, never that it leaves the response token alone, and never continued an explicit selection
+  across a replacement. The eligibility probe was invisible on its own, because the handler had
+  already recorded the same pin one call earlier.
+- Regression: QueryRevisionPagingTest.anExplicitResourceContextRecordsNoPin, over JSON and XML and
+  over `revision` and `revision-timestamp`: the first window's token records no resource, and after
+  the resource is replaced the continuation answers the new incarnation's revision 1, byte for byte
+  what the same request without the token answers. The oracles are REST-402's token content, the
+  owned v1 token payload and the stored data; a recorded pin answers 410 instead of either.
+- Lesson: the same one, extended - [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
+
+Caller trace: both query routes reach one context-revision decision in `AbstractGetHandler.xquery`,
+so JSON and XML, `revision` and `revision-timestamp` are corrected together; the global route passes
+no session and never entered it. Implicit contexts still resolve and record their pin, still bind no
+context item at an implicitly resolved revision 0, and recorded databases and resources that are
+gone still answer 410 before the request opens them. A context at a revision other than the pin
+still leaves `jn:doc` to the store's executor at the pin, because the resolver is consulted exactly
+when the query names such a source.
+
+Contract class: **restore**.

@@ -1096,9 +1096,10 @@ too. The token records:
 - the *snapshot instant*: the instant the first request of the snapshot began, at microsecond
   precision; a request without `snapshot` begins a new snapshot;
 - for every resource whose revision the request or an earlier request of the snapshot selected
-  implicitly (REST-403), and for the resource a resource-scoped request addresses, the database,
-  the resource, the revision an implicit selection of it reads and the resource's incarnation id
-  (FMT-209).
+  implicitly (REST-403), the database, the resource, the revision an implicit selection of it reads
+  and the resource's incarnation id (FMT-209). A resource-scoped request records the resource it
+  addresses exactly when it names no `revision` and no `revision-timestamp` for it, because only
+  then is its context item such an implicit selection.
 
 The server MUST NOT keep any state for a snapshot between requests: any server instance serving the
 same storage MUST continue a snapshot from the token alone, and a token never expires. The token
@@ -1128,8 +1129,12 @@ The server passes the snapshot to the query's stores as their QRY-801 resolver. 
 revision past it, even from an item the query selected at an explicit revision: a snapshot is the
 database as of its instant, and the real head stays reachable by a request without a token.
 Explicit selections, by a revision argument, a point in time or the
-`revision`/`revision-timestamp` parameters, MUST be served as without a snapshot. Optimizer metadata
-probes for solely explicit document selections MUST NOT add a resource to the response token,
+`revision`/`revision-timestamp` parameters, MUST be served as without a snapshot. A resource-scoped
+request naming `revision` or `revision-timestamp` therefore MUST NOT add the resource it addresses
+to the response token, and neither MUST deciding whether an analytical executor may serve it:
+replacing that resource between windows leaves such a request served as the explicit read it is,
+never refused as a gone snapshot. Optimizer metadata probes for solely explicit document selections
+MUST NOT add a resource to the response token,
 even when optimization declines or the explicit operand is evaluated only at runtime. Replacing
 such a resource between windows must not cause a snapshot-incarnation failure solely because it
 was probed during compilation. Installing an executor provider for an explicit timestamp source

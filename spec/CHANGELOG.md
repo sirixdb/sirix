@@ -6,6 +6,12 @@
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
+- Clarify [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): a resource-scoped query records
+  a pin for the resource it addresses only when it names no `revision` and no `revision-timestamp`,
+  and deciding whether an analytical executor may serve the request records none either, so
+  replacing that resource between windows leaves an explicit read served, not refused with 410.
+
 - Clarify QRY-801 / REST-403: explicit timestamp sources retain projection-serving providers without
   bootstrap pins; an implicit empty revision contributes no temporal head/history item, including
   node key 0, and is absent for deletion checks.
