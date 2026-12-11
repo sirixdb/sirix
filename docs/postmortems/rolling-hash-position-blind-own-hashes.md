@@ -16,8 +16,9 @@
   `BasicJsonDiff.generateDiff`, `jn:diff`, the XML diff function, the MCP diff tool, the REST `ETag`
   and `If-Match` on hashed resources, `sdb:hash`.
 - Trigger: `moveSubtreeToRightSibling`, `moveSubtreeToLeftSibling` or `moveSubtreeToFirstChild` of
-  such a record (1), or of an element with children, or `setName` on one (2). The XML FMSE import
-  moves text nodes and so produced (1) without anyone calling the move API by hand.
+  such a record (1), or of an element with children, or `setName` on one (2). `FMSE` calls these
+  move methods itself, so an XML import moves text nodes without anyone calling the move API by
+  hand.
 - Root cause: a node's hash is its own hash plus 77081 times the sum of its children's hashes. The
   sum is commutative, so an order shows only through an own hash.
   1. The own hash of seven record kinds (`StringNode`, `NumberNode`, `BooleanNode`, `NullNode`,
@@ -45,12 +46,13 @@
 - Regression test: `JsonHashedDiffReorderTest`, `XmlHashedDiffReorderTest`,
   `XmlHashedDiffSubtreeAggregateTest` and `HashedDiffEditSequenceTest` in
   `bundles/sirix-core/src/test/java/io/sirix/diff/`
-  (`./gradlew :sirix-core:test --tests 'io.sirix.diff.*HashedDiff*'`). Before the fix 13 of the 19
-  scenario tests, 32 of the 199 tests of the two matrix classes and 41 of the 80 random histories
-  fail; after it all pass. They assert the invariant, not an output: the hashed diff reports exactly
-  the differences of the full comparison, for every edit kind at the first, a middle and the last
-  position; and a move or rename leaves the difference between every stored hash and its
-  recomputation unchanged.
+  (`./gradlew :sirix-core:test --tests 'io.sirix.diff.*HashedDiff*'`). Before the fix, as the
+  recorded fail-before arm has it, 3 of the 4 tests of the subtree-aggregate class, 9 of the 95 and
+  23 of the 104 of the two matrix classes and 41 of the 84 of the sequence class fail. The sequence
+  class comprises 80 random histories and 4 FMSE imports; after the fix all pass. They assert
+  the invariant, not an output: the hashed diff reports exactly the differences of the full
+  comparison, for every edit kind at the first, a middle and the last position; and a move or
+  rename leaves the difference between every stored hash and its recomputation unchanged.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see
