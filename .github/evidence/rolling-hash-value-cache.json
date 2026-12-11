@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.diff.xmlhasheddiffsubtreeaggregatetest.removing",
+      "kind": "fail-before",
+      "commit": "de1b281d64f8fbf80f1e5e39d6cf8cf648fc6f79",
+      "base": "2ea7c8621720423b72105378ef43f41485b51470",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest.removing*",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 16,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 16,
+      "base_failed": 8
+    }
+  ]
+}

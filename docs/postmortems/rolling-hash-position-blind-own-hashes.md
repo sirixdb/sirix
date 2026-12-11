@@ -82,6 +82,9 @@
   for rename histories, unchanged stored-minus-recomputed differences for moves, and the exact
   removed value contribution at every ancestor; it does not assume the known XML metadata gap
   is zero.
+  The [value-cache fail-before proof](../../.github/evidence/rolling-hash-value-cache.json) runs
+  these 16 cases against the previous head: all pass with the fix, while the 8 overflow cases
+  fail without it and the 8 short-value twins pass.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see
