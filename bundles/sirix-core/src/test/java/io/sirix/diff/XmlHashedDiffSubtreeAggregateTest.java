@@ -15,6 +15,7 @@ import io.sirix.diff.DiffFactory.DiffType;
 import io.sirix.io.StorageType;
 import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
+import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.Node;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.xml.serialize.XmlSerializer;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +32,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.Random;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -63,6 +66,127 @@ final class XmlHashedDiffSubtreeAggregateTest {
   }
 
   @ParameterizedTest
+  @CsvSource({"ATTRIBUTE,8", "ATTRIBUTE,8192", "PROCESSING_INSTRUCTION,8", "PROCESSING_INSTRUCTION,8192"})
+  void removingARenamedValueRestoresEveryAncestorHash(final NodeKind kind, final int length) {
+    try (final var database = database("renamed");
+        final var session = database.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><p><keep/></p></root>"),
+          XmlNodeTrx.Commit.No);
+      assertTrue(moveToElement(writer, "p"));
+      final long[] keys = {writer.getNodeKey(), writer.getParentKey(), 0};
+      final long[] before = hashes(writer, keys);
+      assertTrue(writer.moveTo(keys[0]));
+      if (kind == NodeKind.ATTRIBUTE) {
+        writer.insertAttribute(new QNm("a"), value(length));
+      } else {
+        writer.insertPIAsFirstChild("a", value(length));
+      }
+      writer.setName(new QNm("b"));
+      writer.remove();
+      final long[] after = hashes(writer, keys);
+      for (int i = 0; i < keys.length; i++) {
+        assertEquals(before[i], after[i], "TXN-909/TXN-910: insert, rename and remove restore node " + keys[i]);
+      }
+      writer.commit();
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"TEXT,8,false", "TEXT,8192,false", "COMMENT,8,false", "COMMENT,8192,false",
+      "PROCESSING_INSTRUCTION,8,false", "PROCESSING_INSTRUCTION,8192,false", "TEXT,8,true", "TEXT,8192,true",
+      "COMMENT,8,true", "COMMENT,8192,true", "PROCESSING_INSTRUCTION,8,true", "PROCESSING_INSTRUCTION,8192,true"})
+  void removingARelinkedValueSubtractsItsPresentContribution(final NodeKind kind, final int length,
+      final boolean moveAgain) {
+    try (final var database = database("relinked");
+        final var session = database.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx();
+        final var bytes = Bytes.elasticHeapByteBuffer()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><p><a/><b/><c/><d/></p><q/></root>"),
+          XmlNodeTrx.Commit.No);
+      assertTrue(moveToElement(writer, "b"));
+      final long moved = writer.getNodeKey();
+      switch (kind) {
+        case TEXT -> writer.insertTextAsRightSibling(value(length));
+        case COMMENT -> writer.insertCommentAsRightSibling(value(length));
+        case PROCESSING_INSTRUCTION -> writer.insertPIAsRightSibling("pi", value(length));
+        default -> throw new AssertionError(kind);
+      }
+      final long valueKey = writer.getNodeKey();
+      assertTrue(moveToElement(writer, "c"));
+      writer.moveSubtreeToRightSibling(moved);
+      if (moveAgain) {
+        assertTrue(moveToElement(writer, "p"));
+        final long parent = writer.getNodeKey();
+        final long root = writer.getParentKey();
+        assertTrue(moveToElement(writer, "q"));
+        final long target = writer.getNodeKey();
+        final long[] affected = {parent, target, root, 0};
+        final long[] beforeMove = hashGaps(writer, affected);
+        assertTrue(writer.moveTo(target));
+        writer.moveSubtreeToFirstChild(valueKey);
+        final long[] afterMove = hashGaps(writer, affected);
+        for (int i = 0; i < affected.length; i++) {
+          assertEquals(beforeMove[i], afterMove[i],
+              "TXN-910: moving a relinked value preserves the hash difference of node " + affected[i]);
+        }
+      }
+      assertTrue(writer.moveTo(valueKey));
+      final Node record = writer.getStorageEngineWriter().getRecord(valueKey, IndexType.DOCUMENT, -1);
+      final long own = record.computeHash(bytes);
+      assertTrue(writer.moveToParent());
+      final long[] keys = {writer.getNodeKey(), writer.getParentKey(), 0};
+      final long[] before = hashes(writer, keys);
+      assertTrue(writer.moveTo(valueKey));
+      writer.remove();
+      final long[] after = hashes(writer, keys);
+      long factor = 77081L;
+      for (int i = 0; i < keys.length; i++) {
+        assertEquals(before[i] - own * factor, after[i],
+            "TXN-909: removal subtracts the present value contribution from node " + keys[i]);
+        factor *= 77081L;
+      }
+      writer.commit();
+    }
+  }
+
+  private static long[] hashGaps(final XmlNodeTrx writer, final long[] keys) {
+    final long[] result = new long[keys.length];
+    try (final var bytes = Bytes.elasticHeapByteBuffer()) {
+      for (int i = 0; i < keys.length; i++) {
+        assertTrue(writer.moveTo(keys[i]));
+        result[i] = writer.getHash() - writer.getNode().computeHash(bytes);
+        if (writer.moveToFirstChild()) {
+          do {
+            result[i] -= 77081L * (writer.getKind() == NodeKind.ELEMENT
+                ? writer.getHash()
+                : writer.getNode().computeHash(bytes));
+          } while (writer.moveToRightSibling());
+        }
+      }
+    }
+    return result;
+  }
+
+  private static String value(final int length) {
+    final Random random = new Random(17);
+    final StringBuilder value = new StringBuilder(length);
+    for (int i = 0; i < length; i++) {
+      value.append((char) ('a' + random.nextInt(26)));
+    }
+    return value.toString();
+  }
+
+  private static long[] hashes(final XmlNodeTrx writer, final long[] keys) {
+    final long[] result = new long[keys.length];
+    for (int i = 0; i < keys.length; i++) {
+      assertTrue(writer.moveTo(keys[i]));
+      result[i] = writer.getHash();
+    }
+    return result;
+  }
+
+  @ParameterizedTest
   @ValueSource(ints = {1, 1010})
   void namespaceRenameAndRemovalPreserveHashContributionsAfterReopen(final int depth) {
     final Path path = directory.resolve("namespace");
@@ -75,8 +199,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
                                                    .useDeweyIDs(true)
                                                    .buildPathSummary(false)
                                                    .build());
-      try (final var session = database.beginResourceSession(RESOURCE);
-          final var writer = session.beginNodeTrx()) {
+      try (final var session = database.beginResourceSession(RESOURCE); final var writer = session.beginNodeTrx()) {
         for (int i = 0; i < depth; i++) {
           writer.insertElementAsFirstChild(new QNm("n"));
         }

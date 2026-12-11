@@ -42,6 +42,12 @@
   only the difference to ancestors. Draining captured keys from the front also shifted the
   remaining array for every ancestor, making draining quadratic in depth; capture-order indexed
   iteration and one final clear preserve the walks with linear draining.
+  Value records had the opposite cache problem: an overflow attribute or processing instruction
+  retained its pre-rename cached hash, and an overflow text, comment or processing instruction
+  retained its pre-move cached hash when a sibling moved. A later removal or move-from trusted
+  that stale value, leaving the ancestors with the wrong contribution. Removal now computes a
+  value record's own hash from its current fields, preserving the existing refresh baseline for
+  a merged-away text. Updates already receive a computed old hash and compute the new one.
 - Why tests missed it: the hash equivalence tests (`JsonDiffHashEquivalenceTest`,
   `XmlDiffHashEquivalenceTest`) generate inserts, updates and removals, never a move or a rename.
   `JsonStructuralHashInvariantTest` checks that stored hashes equal a recomputation from
@@ -52,6 +58,8 @@
   Rename tests covered elements, attributes and processing instructions but omitted namespaces,
   including their overflow representation after reopening; shallow edit histories also hid the
   depth-dependent cost of draining captured keys.
+  Committed read-only checks also missed stale value caches within a write transaction: decoding
+  a value record computes its hash again, concealing the incorrect cached contribution.
 - Regression test: `JsonHashedDiffReorderTest`, `XmlHashedDiffReorderTest`,
   `XmlHashedDiffSubtreeAggregateTest` and `HashedDiffEditSequenceTest` in
   `bundles/sirix-core/src/test/java/io/sirix/diff/`
@@ -67,6 +75,13 @@
   the namespace own-hash oracle; TXN-910 supplies the exact ancestor differences for rename and
   subsequent removal in the same transaction. The old refresh instead stored
   `2 * newOwn - oldOwn` on the overflow path.
+  `removingARenamedValueRestoresEveryAncestorHash` covers attribute and processing-instruction
+  insert/rename/remove histories in one transaction. `removingARelinkedValueSubtractsItsPresentContribution`
+  covers text, comment and processing-instruction boundary changes, followed by removal or a
+  second move and removal, with short and overflow-sized values. The oracle checks restoration
+  for rename histories, unchanged stored-minus-recomputed differences for moves, and the exact
+  removed value contribution at every ancestor; it does not assume the known XML metadata gap
+  is zero.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see
