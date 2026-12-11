@@ -228,13 +228,15 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * Prepare the path summary of the epoch that follows a successful commit. The successor takes over
    * the reader its predecessor built, with every path node in it, so a transaction decodes its path
    * summary once and not once per commit; see {@link PathSummaryReader#continueOn} for why the
-   * carried nodes equal the committed ones. Like a lazy writer the successor reads nothing until its
-   * first path operation, which moves the carried reader onto this epoch's storage. A predecessor
+   * carried nodes equal the committed ones. The successor reads nothing until its first path
+   * operation, which moves the carried reader onto this epoch's storage, and closing one that no
+   * path operation reached releases its storage without constructing a reader at all. A predecessor
    * that never built its reader, or whose epoch wrote path records without it
-   * ({@link #pathRecordsWrittenDirectly()}), hands over nothing, and the successor then reads the
-   * summary from its storage on its first path operation.
+   * ({@link #pathRecordsWrittenDirectly()}), hands over nothing, and neither does no predecessor at
+   * all; the successor then reads the summary from its storage on its first path operation.
    *
-   * @param predecessor the path summary writer of the committed epoch, or {@code null}
+   * @param predecessor the path summary writer of the committed epoch, or {@code null} for a writer
+   *        with none to take over
    * @param storageEngineWriter the storage writer of the next epoch
    * @param resMgr the resource session
    * @param nodeFactory the node factory to create path nodes
@@ -264,17 +266,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       }
     }
     return successor;
-  }
-
-  /**
-   * Prepare a path summary without traversing it until the first path operation. The reader is built
-   * from this writer's own storage on first use. Closing an unused writer releases its storage
-   * without constructing a reader.
-   */
-  public static <R extends NodeCursor & NodeReadOnlyTrx> PathSummaryWriter<R> createLazy(
-      final StorageEngineWriter storageEngineWriter, final ResourceSession<R, ? extends NodeTrx> resMgr,
-      final NodeFactory nodeFactory, final R rtx) {
-    return new PathSummaryWriter<>(storageEngineWriter, resMgr, nodeFactory, rtx, true, null);
   }
 
   private PathSummaryWriter(final StorageEngineWriter storageEngineWriter,
