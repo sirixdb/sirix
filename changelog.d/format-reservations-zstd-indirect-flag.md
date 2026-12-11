@@ -5,8 +5,7 @@ section: Changed
   every page-local codec field and flag `0x01` of an indirect page are reserved, so that a later
   1.x release can add Zstandard as an opt-in setting for cold data and a denser indirect-page
   reference form without a second format generation. 1.0 writes neither, and a 1.0 reader refuses
-  each with an error that names the reservation instead of calling the value unknown. No stored
-  byte changes and no setting is added
+  each with an error that names the reservation. No stored byte changes and no setting is added
   ([FMT-220](spec/FMT-disk-format.md#fmt-220--reserved-zstandard-codec-id),
   [FMT-221](spec/FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag)).
 - **The 1.0 format reserves room for access-group encryption** — `incompat` store feature bit 0

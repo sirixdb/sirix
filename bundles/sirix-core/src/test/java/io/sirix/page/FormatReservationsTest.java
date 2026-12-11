@@ -12,20 +12,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The reserved values of FMT-220 to FMT-223 and the wording of their refusals. */
+/** Which values of FMT-220 to FMT-223 are refused as reserved, and the wording of each refusal. */
 @DisplayName("Format reservations")
 final class FormatReservationsTest {
-
-  @Test
-  @DisplayName("the reserved values are the ones the specification names")
-  void reservedValuesArePinned() {
-    assertEquals(5, FormatReservations.RESERVED_CODEC_ID_ZSTD);
-    assertEquals(0x01, FormatReservations.RESERVED_INDIRECT_PAGE_FLAG_REFERENCE_FORM);
-    assertEquals(0x0000_0001, FormatReservations.RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION);
-    assertEquals(0x81, FormatReservations.RESERVED_PAGE_EXTENSION_KEY_GENERATION);
-    assertEquals(0x82, FormatReservations.RESERVED_PAGE_EXTENSION_ACCESS_GROUP);
-    assertEquals(0x83, FormatReservations.RESERVED_PAGE_EXTENSION_RECORD_KEY_IDS);
-  }
 
   @Test
   @DisplayName("only codec ID 5 is described as reserved for Zstandard")
