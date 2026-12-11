@@ -69,10 +69,11 @@ build failure or watchdog is not a constructor-mutation success.
 
 Each shutdown omission must finish its data work with 42, enter isolate teardown,
 and report `Teardown is taking too long` with a `sirix-snapshot-append-` worker in
-a native thread record. Those two strings are Oracle GraalVM 25i5 (25.5.5.0.3)
-diagnostics and 25i5 is the only toolchain they have been observed on:
-`check-teardown.sh` matches them literally, and 25.0.3 emits the older
-`PlatformThreads.waitForTearDown` / `laggard isolateThread` form instead, which the
+a native thread record. `check-teardown.sh` matches both strings literally. They
+have been observed on Oracle GraalVM 25i5 (25.5.5.0.3) and on Oracle GraalVM
+25.6.5.1, where `run-smoke.sh all` passed both omitted-shutdown controls
+(eefe499d9); GraalVM 25.0.3 instead emits the older
+`PlatformThreads.waitForTearDown` / `laggard isolateThread` form, which the
 contract rejects. Re-confirm both strings against the
 [pinned toolchain](../../docs/NATIVE_IMAGE.md#toolchain) on every pin move; a
 reworded upstream dump rejects a correct run until the contract is re-derived. The external
