@@ -78,7 +78,7 @@ class ReadNodeIdValidationTest {
             val subtree = get(client, port, format, "?nodeId=${fixture.firstItemKey}")
             assertEquals(200, subtree.statusCode(), subtree.bodyAsString())
             val body = subtree.bodyAsString()
-            assertTrue(body.contains(format.firstItemText), body)
+            assertTrue(body!!.contains(format.firstItemText), body)
             assertFalse(body.contains(format.secondItemText), body)
             assertNotEquals(whole.bodyAsString(), body)
 
@@ -112,7 +112,7 @@ class ReadNodeIdValidationTest {
             for (nodeId in listOf("abc", "1.5", "", "9223372036854775808", "%0A", "%0D", "%09", "%00", "%01", "%08", "%0C", "%22", "%5C")) {
                 val response = get(client, port, format, "?nodeId=$nodeId")
                 assertError(response, 400, "nodeId='$nodeId'")
-                assertTrue(response.bodyAsJsonObject().getString("message").contains("nodeId"), response.bodyAsString())
+                assertTrue(response.bodyAsJsonObject()!!.getString("message").contains("nodeId"), response.bodyAsString())
             }
         }
     }
@@ -157,10 +157,10 @@ class ReadNodeIdValidationTest {
                             "?nodeId=${fixture.firstItemKey}&revision=$revision&query=$query$window")
                         assertEquals(200, response.statusCode(), response.bodyAsString())
                         if (query == "%24%24") {
-                            assertTrue(response.bodyAsString().contains("first"), response.bodyAsString())
-                            assertFalse(response.bodyAsString().contains("second"), response.bodyAsString())
+                            assertTrue(response.bodyAsString()!!.contains("first"), response.bodyAsString())
+                            assertFalse(response.bodyAsString()!!.contains("second"), response.bodyAsString())
                         } else {
-                            assertTrue(response.bodyAsString().contains("1"), response.bodyAsString())
+                            assertTrue(response.bodyAsString()!!.contains("1"), response.bodyAsString())
                         }
                         val expected = if (hash == HashType.NONE) null
                             else nodeHash(format, revision, fixture.firstItemKey).toString()
@@ -220,9 +220,9 @@ class ReadNodeIdValidationTest {
             val metadata = get(client, port, Format.JSON,
                 "?nodeId=${fixture.firstItemKey}&nextTopLevelNodes=2&withMetaData=nodeKey")
             assertEquals(200, metadata.statusCode(), metadata.bodyAsString())
-            assertEquals(fixture.firstItemKey, metadata.bodyAsJsonObject().getJsonObject("metadata").getLong("nodeKey"))
-            assertTrue(metadata.bodyAsString().contains("first"), metadata.bodyAsString())
-            assertFalse(metadata.bodyAsString().contains("second"), metadata.bodyAsString())
+            assertEquals(fixture.firstItemKey, metadata.bodyAsJsonObject()!!.getJsonObject("metadata").getLong("nodeKey"))
+            assertTrue(metadata.bodyAsString()!!.contains("first"), metadata.bodyAsString())
+            assertFalse(metadata.bodyAsString()!!.contains("second"), metadata.bodyAsString())
             val wholeContinuation = get(client, port, Format.JSON,
                 "?nextTopLevelNodes=2&startNodeKey=${fixture.firstItemKey}")
             assertEquals(200, wholeContinuation.statusCode(), wholeContinuation.bodyAsString())
@@ -341,7 +341,7 @@ class ReadNodeIdValidationTest {
         assertEquals(status, response.statusCode(), "$what: ${response.bodyAsString()}")
         val body = response.bodyAsJsonObject()
         assertNotNull(body, what)
-        assertEquals(status, body.getInteger("statusCode"), what)
+        assertEquals(status, body!!.getInteger("statusCode"), what)
         assertNotNull(body.getString("message"), what)
         assertNull(response.getHeader(HttpHeaders.ETAG.toString()), "$what must not carry an ETag")
     }

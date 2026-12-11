@@ -93,7 +93,7 @@ internal abstract class DiffReadFixture {
             assertEquals(200, response.statusCode(), response.bodyAsString())
             assertEquals("application/json", response.getHeader("Content-Type")?.substringBefore(';'))
             assertNull(response.getHeader("ETag"))
-            return response.bodyAsJsonObject()
+            return response.bodyAsJsonObject()!!
         }
     }
 

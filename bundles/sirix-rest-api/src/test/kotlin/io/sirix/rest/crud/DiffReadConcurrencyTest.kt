@@ -43,7 +43,7 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
             val serial = paths.associateWith {
                 val response = get(it)
                 assertEquals(200, response.statusCode(), it)
-                response.body().bytes
+                response.body()!!.bytes
             }
             for (held in routes("res", 2)) coroutineScope {
                 probe.observe("held", DiffReadObservation.Hold.COMPARISON).use { monitor ->
@@ -52,11 +52,11 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
                     }
                     try {
                         withContext(Dispatchers.IO) { monitor.awaitHeld() }
-                        for (path in paths) assertArrayEquals(serial.getValue(path), get(path).body().bytes, path)
+                        for (path in paths) assertArrayEquals(serial.getValue(path), get(path).body()!!.bytes, path)
                     } finally {
                         monitor.release()
                     }
-                    assertArrayEquals(serial.getValue(held), task.await().body().bytes)
+                    assertArrayEquals(serial.getValue(held), task.await().body()!!.bytes)
                 }
             }
         }
@@ -102,7 +102,7 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
                     assertEquals(0L, end.filesWritten, path)
                 }
                 assertRequestHandlesReleased(path)
-                assertArrayEquals(serial.body().bytes, get(path).body().bytes, path)
+                assertArrayEquals(serial.body()!!.bytes, get(path).body()!!.bytes, path)
             }
         }
     }

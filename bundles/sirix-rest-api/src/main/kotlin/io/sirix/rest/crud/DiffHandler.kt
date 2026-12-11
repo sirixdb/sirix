@@ -84,7 +84,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                 } finally {
                     observer?.workerFinished()
                 }
-            }, false).coAwait()
+            }, false).coAwait()!!
             if (!cancelled.get()) {
                 val res = ctx.response().setStatusCode(200)
                     .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")

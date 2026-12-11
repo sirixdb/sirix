@@ -98,7 +98,7 @@ class MissingNodePreconditionTest {
             val stale = client.delete(port, "localhost", path)
                 .putHeader("If-Match", "\"${target.hash + 1}\"").send().coAwait()
             assertEquals(400, stale.statusCode(), stale.bodyAsString())
-            assertTrue(stale.bodyAsJsonObject().getString("message").contains("changed the resource"), stale.bodyAsString())
+            assertTrue(stale.bodyAsJsonObject()!!.getString("message").contains("changed the resource"), stale.bodyAsString())
             assertUnchanged(format, target)
 
             val matching = client.delete(port, "localhost", path)
@@ -111,7 +111,7 @@ class MissingNodePreconditionTest {
         assertEquals(400, response.statusCode(), response.bodyAsString())
         assertEquals("application/json", response.getHeader("Content-Type"))
         val body = response.bodyAsJsonObject()
-        assertEquals(400, body.getInteger("statusCode"))
+        assertEquals(400, body!!.getInteger("statusCode"))
         val message = body.getString("message")
         assertTrue(message.contains("If-Match"), message)
         assertNotEquals("Internal server error", message)
