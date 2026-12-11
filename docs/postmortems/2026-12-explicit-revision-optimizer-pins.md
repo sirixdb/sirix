@@ -191,4 +191,44 @@ before this branch. The empty-sequence shortcut for an absent path segment still
   rule, `activeTrxCount` as the session's own in-use signal, and REST-403's attribution rule.
 - Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
 
+## Review follow-up: a refused resolution closed a session other readers held
+
+- Fix / issue: review findings `xml-collection-refusal-closes-a-shared-session` and
+  `json-collection-empty-revision-retains-its-session`; QRY-801.
+- Symptom: (1) when the store's resolver refused - `QuerySnapshot.revisionFor` raises for a pin that
+  is gone - the refusal arms of both collections closed the one session the database hands out for
+  that resource, force-rolling back an in-flight writer and closing the reader of a preceding
+  explicit selection; a caller that recovered from the refusal, an XQuery `try`/`catch` or a
+  fallback to an explicit revision, then found a dead reader and lost uncommitted work, with no
+  error naming the real cause. (2) The JSON collection never released the session of an implicitly
+  resolved empty revision, where the XML collection does, and opened a reader on revision 0 only to
+  discover there was no document.
+- Trigger: (1) hold a writer on `A`, or `xn:doc('db','A',1)`, then evaluate `xn:doc('db','A')` under
+  a resolver that refuses. (2) `jn:doc('db','res')` per resource under a resolver answering 0.
+- Root cause: session ownership was decided by the shape of the outcome instead of by what the
+  lookup owned. A throw took the collections' pre-existing "a failed operation releases the
+  resource and evicts its caches" path, which predates the resolver and is right for a failed
+  reader open - the reader may already be half-acquired - while a refusal happens before the lookup
+  owns anything at all. And the empty-revision rule was written into the arms the previous finding
+  named, the two XML ones, so the JSON half of the same spec sentence was never implemented.
+- Correction: every implicit resolution in either collection now goes through the one method that
+  asks the resolver, and that method releases the session by the same rule as an empty answer -
+  closed when no transaction is open on it, kept when a reader, a cached document or a writer holds
+  one - while the refusal reaches the caller unchanged. The JSON collection gained that rule for its
+  named document, single document and document sequence, and answers an empty revision without
+  opening a reader for it. A failed reader open keeps the pre-existing contract, so
+  `failedOperationsReleaseReadersAndAllowAFreshHistoricalRead` and
+  `failedImportsReleaseTheirSessionAtBothTransactionBoundaries` still hold.
+- Why tests missed it: the refusal test held no transaction on the session it watched, so the
+  destructive rule and the safe one both passed it; the JSON side of the ownership sentence had no
+  test at all. `JsonCollectionRootTest` did hold the session - as a bare handle with no transaction,
+  which QRY-801 counts as not in use - and reused it after the empty lookups; it now re-reads the
+  session for each answer, keeping every assertion it made about readers.
+- Regression: XmlCollectionQueryRegressionTest.aRefusingResolverReleasesOnlyAnUnusedResourceSession
+  and the three routes of JsonCollectionQueryRegressionTest cover a refusal and an empty revision
+  with a disposable session and with a real reader of another selection open, and assert that no
+  reader is opened for revision 0. Oracles are QRY-801's ownership rule and `activeTrxCount` as the
+  session's own in-use signal.
+- Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
+
 Contract class: **restore**.

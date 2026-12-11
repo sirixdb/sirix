@@ -6,6 +6,11 @@
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
+- Extend [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) to
+  every collection route that resolves a revision the selection does not name: a refused resolution
+  reaches the caller unchanged and releases only a session no reader holds a transaction on, and a
+  collection reaches its "no document" answer for the empty revision without opening a reader for
+  that revision, in the JSON collection as in the XML one. No new default.
 - Correct [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision): an
   unresolved explicit revision or instant is probed at the resource's physical head rather than
   declining the metadata probe, so it keeps the index route it takes without a snapshot while still

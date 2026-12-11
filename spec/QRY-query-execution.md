@@ -575,7 +575,12 @@ error naming the resource, as for a resource that is not there, and never derefe
 document. Answering no document MUST NOT retain the resource session the lookup opened for it when
 no other reader holds an open transaction on that session, and MUST NOT close one that is still in
 use - the database hands out one session per resource, so a cached document, a selection at an
-explicit revision and a writer share it. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
+explicit revision and a writer share it. A lookup that resolves the revision before it reads MUST
+reach that answer without opening a reader for revision 0; a point-in-time lookup, which learns the
+floor revision from the reader it opens, MUST close that reader instead. A resolver that refuses,
+raising instead of answering, MUST reach the caller unchanged and MUST release the session it was
+asked about by that same rule; this holds for the JSON and the XML collection alike, on every route
+that resolves a revision the selection does not name. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
 have no context item, even when `nodeId=0` names the internal bootstrap root. Context-independent
 queries still execute; a query requiring an absent context item raises the ordinary undefined-context
 query error rather than reading that root. Explicit node-key validation still applies. A selection

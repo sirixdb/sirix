@@ -39,6 +39,9 @@ section: Added
 
 Explicit timestamp source bootstrap retains projection serving without adding snapshot pins.
 Implicit revision zero also means no temporal head/history item, including node key zero.
+A collection lookup that answers no document - an absent document under a pin, or a pin the resolver
+refuses - releases the resource session it opened for the question unless another reader holds it,
+and opens no reader for the empty revision.
 
 This is the server stage of the paging work. The Query view's "Load more" row and the keyed,
 revision-pinned expansion of a single huge stored item are a follow-up in the `sirixdb-web-gui`

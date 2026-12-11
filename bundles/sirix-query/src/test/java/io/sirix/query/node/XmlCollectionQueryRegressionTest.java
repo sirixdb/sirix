@@ -218,12 +218,14 @@ class XmlCollectionQueryRegressionTest {
   }
 
   /**
-   * QRY-801: a resolver that refuses (a REST snapshot whose pin is gone) releases the session it was
-   * asked about.
+   * QRY-801: a resolver that refuses (a REST snapshot whose pin is gone) propagates its refusal and
+   * releases the session it was asked about - but only when this lookup was the session's only
+   * user. A reader of another selection holds a transaction on the shared session and must survive
+   * the refusal, with its document and the resource still readable.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"document", "documents"})
-  void aRefusingResolverReleasesTheResourceSession(final String selection) {
+  @CsvSource({"document, false", "document, true", "documents, false", "documents, true"})
+  void aRefusingResolverReleasesOnlyAnUnusedResourceSession(final String selection, final boolean inUse) {
     try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
       final Database<XmlResourceSession> database =
           store.create("collection", new DocumentParser("<value>seed</value>")).getDatabase();
@@ -233,11 +235,22 @@ class XmlCollectionQueryRegressionTest {
           BasicXmlDBStore.newBuilder().resourceOptions(), (name, resource, resourceSession) -> {
             throw refusal;
           });
+      assertEquals(0, session.activeTrxCount(), "the premise: nothing reads through the session yet");
+      final XmlDBNode explicit = inUse
+          ? collection.getDocument("resource1", 1)
+          : null;
       final RuntimeException thrown = assertThrows(RuntimeException.class, selection.equals("document")
           ? () -> collection.getDocument("resource1")
           : collection::getDocuments);
       assertSame(refusal, thrown);
-      assertTrue(session.isClosed(), "the refused selection releases its resource session");
+      if (inUse) {
+        assertFalse(session.isClosed(), "a session another reader holds must survive a refusal");
+        assertEquals("seed", explicit.getValue().stringValue(), "the other reader keeps reading");
+        assertEquals(1, session.activeTrxCount(), "the refusal retains no reader of its own");
+      } else {
+        assertTrue(session.isClosed(), "the refused selection releases the session nobody else uses");
+      }
+      assertEquals("seed", collection.getDocument("resource1", 1).getValue().stringValue());
     }
   }
 

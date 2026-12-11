@@ -190,13 +190,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
     if (revision == -1) {
       final XmlResourceSession session = database.beginResourceSession(resName);
-      final int resolved;
-      try {
-        resolved = implicitRevision(resName, session);
-      } catch (final RuntimeException e) {
-        closeResourceSession(session);
-        throw e;
-      }
+      final int resolved = implicitRevision(resName, session);
       if (resolved == 0) {
         // Revision 0 is the internal empty state, before the first committed document.
         releaseUnusedResourceSession(session);
@@ -279,11 +273,21 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   }
 
   /**
-   * QRY-801: the revision a selection that names none reads. The caller releases the session on
-   * failure.
+   * QRY-801: the revision a selection that names none reads.
+   *
+   * <p>
+   * A refusal releases the session this lookup opened for the question under the same rule as an
+   * answer of no document, see {@link #releaseUnusedResourceSession(XmlResourceSession)}, and
+   * reaches the caller unchanged.
+   * </p>
    */
   private int implicitRevision(final String resourceName, final XmlResourceSession session) {
-    return implicitRevisions.revision(getName(), resourceName, session);
+    try {
+      return implicitRevisions.revision(getName(), resourceName, session);
+    } catch (final RuntimeException e) {
+      releaseUnusedResourceSession(session);
+      throw e;
+    }
   }
 
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
@@ -461,14 +465,14 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     resources.forEach(resourcePath -> {
       final String resourceName = resourcePath.getFileName().toString();
       final XmlResourceSession resource = database.beginResourceSession(resourceName);
+      final int resolved = implicitRevision(resourceName, resource);
+      // Revision 0 is the internal empty state: the resource held no document then.
+      if (resolved == 0) {
+        releaseUnusedResourceSession(resource);
+        return;
+      }
       try {
-        final int resolved = implicitRevision(resourceName, resource);
-        // Revision 0 is the internal empty state: the resource held no document then.
-        if (resolved != 0) {
-          documents.add(new XmlDBNode(resource.beginNodeReadOnlyTrx(resolved), this));
-        } else {
-          releaseUnusedResourceSession(resource);
-        }
+        documents.add(new XmlDBNode(resource.beginNodeReadOnlyTrx(resolved), this));
       } catch (final SirixException e) {
         closeResourceSession(resource);
         throw new DocumentException(e.getCause());

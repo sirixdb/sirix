@@ -155,14 +155,11 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
 
   private JsonDBItem getDocumentInternal(final String resName, final int revision) {
     final JsonResourceSession resource = database.beginResourceSession(resName);
+    final int version = revision == -1
+        ? implicitRevision(resName, resource)
+        : revision;
     try {
-      final int version = revision == -1
-          ? implicitRevision(resName, resource)
-          : revision;
-
-      final JsonNodeReadOnlyTrx rtx = resource.beginNodeReadOnlyTrx(version);
-
-      return getItem(rtx);
+      return openDocument(resource, version);
     } catch (final Exception e) {
       resource.close();
       throw e;
@@ -192,13 +189,11 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     }
     final String resourceName = resources.get(0).getFileName().toString();
     final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
+    final int version = revision == -1
+        ? implicitRevision(resourceName, resourceSession)
+        : revision;
     try {
-      final int version = revision == -1
-          ? implicitRevision(resourceName, resourceSession)
-          : revision;
-      final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(version);
-
-      return getItem(rtx);
+      return openDocument(resourceSession, version);
     } catch (final SirixException e) {
       resourceSession.close();
       throw new DocumentException(e.getCause());
@@ -208,12 +203,58 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     }
   }
 
-  /** QRY-801: the revision a selection that names none reads, from this collection's store. */
+  /**
+   * QRY-801: the revision a selection that names none reads, from this collection's store.
+   *
+   * <p>
+   * A refusal releases the session this lookup opened for the question under the same rule as an
+   * answer of no document, see {@link #releaseUnusedResourceSession(JsonResourceSession)}, and
+   * reaches the caller unchanged.
+   * </p>
+   */
   private int implicitRevision(final String resourceName, final JsonResourceSession session) {
     final JsonDBStore store = jsonDbStore;
-    return store == null
-        ? session.getMostRecentRevisionNumber()
-        : store.implicitRevisions().revision(name, resourceName, session);
+    try {
+      return store == null
+          ? session.getMostRecentRevisionNumber()
+          : store.implicitRevisions().revision(name, resourceName, session);
+    } catch (final RuntimeException e) {
+      releaseUnusedResourceSession(session);
+      throw e;
+    }
+  }
+
+  /**
+   * The document of {@code revision}, or none when the resource held none then.
+   *
+   * <p>
+   * QRY-801: revision 0 is the internal empty state a resource is created with, so no reader is
+   * opened for it and the session the lookup opened is released.
+   * </p>
+   */
+  private @Nullable JsonDBItem openDocument(final JsonResourceSession session, final int revision) {
+    if (revision == 0) {
+      releaseUnusedResourceSession(session);
+      return null;
+    }
+    return getItem(session.beginNodeReadOnlyTrx(revision));
+  }
+
+  /**
+   * Releases a session this lookup opened and found nothing to read through.
+   *
+   * <p>
+   * The database hands out one session per resource, so the same object may already serve another
+   * reader - a document of another selection or a writer. Every such holder keeps a transaction
+   * open on it, so an open transaction means the session is still in use and is kept; with none,
+   * this lookup was its only user and closing it costs nothing but the reopen a later selection
+   * does anyway.
+   * </p>
+   */
+  private void releaseUnusedResourceSession(final JsonResourceSession session) {
+    if (session.activeTrxCount() == 0) {
+      session.close();
+    }
   }
 
   private JsonDBItem getItem(final JsonNodeReadOnlyTrx rtx) {
@@ -420,8 +461,9 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     resources.forEach(resourcePath -> {
       final String resourceName = resourcePath.getFileName().toString();
       final JsonResourceSession resource = database.beginResourceSession(resourceName);
+      final int version = implicitRevision(resourceName, resource);
       try {
-        final JsonDBItem item = getItem(resource.beginNodeReadOnlyTrx(implicitRevision(resourceName, resource)));
+        final JsonDBItem item = openDocument(resource, version);
         if (item != null)
           documents.add(item);
       } catch (final SirixException e) {
