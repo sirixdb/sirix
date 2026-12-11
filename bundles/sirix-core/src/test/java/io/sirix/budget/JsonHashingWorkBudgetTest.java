@@ -64,7 +64,8 @@ final class JsonHashingWorkBudgetTest {
                                           JsonNodeTrx.CheckParentNode.YES, JsonNodeTrx.SkipRootToken.YES));
       captured.work()
               .assertBetween(reads, 3, 40, "append hashing grew with the unchanged prefix")
-              .assertExactly(oldKeys, 1, "only the old last child's sibling link changes")
+              .assertExactly(oldKeys, 0,
+                  "an append import reads no pre-existing sibling for hash maintenance (TXN-909)")
               .assertExactly(newKeys, 3, "every inserted root must contribute its own hash");
       assertTrue(writer.moveTo(1));
       assertEquals(prefix + 3, writer.getChildCount());

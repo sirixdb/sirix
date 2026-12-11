@@ -99,7 +99,10 @@ final class XmlHashedDiffReorderTest {
     });
   }
 
-  /** The text becomes the first child: the parent's first-child key changes, its hash does not. */
+  /**
+   * The text becomes the first child: its own hash, the parent's first-child key and the former first
+   * child's left sibling key all change.
+   */
   @Test
   void hashedDiffReportsATextNodeMovedToTheFirstPosition() {
     assertHashedDiffEqualsFullDiff("<root><p><a/>t<b/></p></root>", writer -> {
@@ -143,7 +146,7 @@ final class XmlHashedDiffReorderTest {
   // ------------------------------------------------------------------ neighbouring cases that hold
   // today
 
-  /** A moved element is rehashed, and an element's own hash covers its sibling keys. */
+  /** A moved element is rehashed, and an element's own hash covers its left sibling key. */
   @Test
   void hashedDiffReportsAnElementMovedAmongItsSiblings() {
     assertHashedDiffEqualsFullDiff("<root><keep>k</keep><p><a/><b/><c/><d/></p><tail/></root>", writer -> {

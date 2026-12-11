@@ -579,7 +579,12 @@ final class JsonNodeTrxImpl extends
         final boolean repairForest = repairHashes || (!perInsertHashAdaptation && countMaintenance.isEnabled());
         if (repairHashes) {
           bulkHashes.capturePath(getNodeKey());
-          bulkHashes.capturePath(insertionBoundary(insertionPosition));
+          // Only a right neighbour gets a new left sibling; no own hash covers a right sibling key
+          // (TXN-909), so the left neighbour at the other two positions keeps its hash.
+          if (insertionPosition == InsertPosition.AS_FIRST_CHILD
+              || insertionPosition == InsertPosition.AS_RIGHT_SIBLING) {
+            bulkHashes.capturePath(insertionBoundary(insertionPosition));
+          }
         }
         mutationStarted = true;
         nodeHashing.setBulkInsert(true);
