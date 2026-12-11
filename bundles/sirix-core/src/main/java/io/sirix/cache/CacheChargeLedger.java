@@ -15,8 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>
  * The map change and the update of the sum are two steps: the sum is exact whenever no operation is
- * in flight. A charge that is all frame, which is every charge of a cache that holds neither a HOT
- * leaf nor a record page with unexpanded chunks, costs no update of the sum.
+ * in flight. A charge with no non-frame bytes costs no update of the sum.
  * </p>
  */
 final class CacheChargeLedger {

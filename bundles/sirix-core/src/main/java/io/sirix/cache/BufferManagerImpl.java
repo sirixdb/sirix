@@ -108,12 +108,12 @@ public final class BufferManagerImpl implements BufferManager {
   private static final long HOT_LOOKUP_WORST_CASE_ENTRY_BYTES = 2400L;
 
   /**
-   * Share of the record-page budget the lookup cache may retain on the heap.
+   * Divisor of the former record-page share used to size heap lookup retention.
    *
    * <p>
-   * A small fraction keeps point-lookup retention proportional to page-cache sizing. The constructor
-   * additionally applies the disjoint heap-envelope share, so an entry-count override cannot reserve
-   * heap already assigned to another cache.
+   * A small fraction keeps point-lookup retention proportional to the allocator allowance. The
+   * constructor additionally applies the disjoint heap-envelope share, so an entry-count override
+   * cannot reserve heap already assigned to another cache.
    * </p>
    */
   private static final long HOT_LOOKUP_BUDGET_DIVISOR = 32L;
@@ -124,7 +124,8 @@ public final class BufferManagerImpl implements BufferManager {
   /**
    * Entry count for {@code recordPageBudgetBytes}, bounded by the same pool as its siblings.
    *
-   * @param recordPageBudgetBytes the record-page cache budget this instance was constructed with
+   * @param recordPageBudgetBytes the HOT sizing allowance: half the allocator allowance for a
+   *        database's manager, or the explicit record-page weight of a test or verification manager
    * @return the entry count to build the lookup cache with
    */
   private static int defaultHotLookupCacheEntries(final long recordPageBudgetBytes) {
@@ -459,12 +460,12 @@ public final class BufferManagerImpl implements BufferManager {
    * <p>
    * {@link #reliefCarried} holds, for every cache, how far it is behind its share of all bytes relief
    * has freed. Every round the cache furthest behind gives one entry, and every cache still asked is
-   * charged its share of the entry's bytes. The balances therefore sum to zero and no cache drifts
-   * more than two entries from its share, across calls as well, and no more than one where only two
-   * caches hold frames: a cache whose share of one call is below one entry gives an entry every so
-   * many calls. Of caches equally far behind, the first in {@link #frameCaches} gives. A cache that
-   * gives nothing has only guarded entries left: it leaves the call, the others give instead, and
-   * only they are charged for it, so no debt builds up for the guarded cache.
+   * charged its share of the entry's bytes. The balances therefore sum to zero: a cache whose share
+   * of one call is below one entry gives an entry every so many calls. MEM-202 owns the proportional
+   * bounds and their concurrency and rounding limitations. Of caches equally far behind, the first in
+   * {@link #frameCaches} gives. A cache that gives nothing has only guarded entries left: it leaves
+   * the call, the others give instead, and only they are charged for it, so no debt builds up for the
+   * guarded cache.
    * </p>
    *
    * <p>
@@ -673,12 +674,11 @@ public final class BufferManagerImpl implements BufferManager {
     pageCache = new PageCache(maxPageCacheWeight);
 
     // Register a pressure listener that evicts the frame caches on allocator exhaustion, on the
-    // refused thread: waiting for the ClockSweeper cadence under hot-scan pressure otherwise surfaces
-    // as OutOfMemoryError in MemorySegmentAllocator.allocate. A byte shortfall evicts up to the
-    // shortfall, from every frame cache in proportion to what it holds; the allocator then moves the
-    // freed frames' budget to the requesting class (MEM-103). A slot shortfall evicts one frame of the
-    // requesting class only. The heap-only caches
-    // hold no frame and are left alone.
+    // refused thread: uncapped frame caches have no background sweeper (MEM-201). A byte shortfall
+    // evicts up to the rounded shortfall, from every frame cache in proportion to what it holds;
+    // the allocator then moves the freed frames' budget to the requesting class (MEM-103). A slot
+    // shortfall evicts one frame of the requesting class only. The heap-only caches hold no frame
+    // and are left alone.
     if (registerPressureListener) {
       FrameSlotAllocator.setPressureListener(this::relievePressure);
       // A compact-image lease the pool refuses evicts one compact image of the requested block class

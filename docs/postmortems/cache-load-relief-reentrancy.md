@@ -37,17 +37,15 @@
 
 The fix moves the load out of the map. `getOrLoadAndGuard` takes a lock chosen by the key's hash
 from 4,096 stripes, looks the key up again, runs the loader, and only then publishes the page with
-`compute`, whose function no longer reads or allocates anything. A key is still loaded by one thread
-at a time, and the other threads still take the page that thread published. Eviction takes no load
+`compute`, whose function performs no storage reads or frame allocations. A key is still loaded by
+one thread at a time, and the other threads still take the page that thread published. Eviction takes no load
 lock, and no compute function takes the eviction lock or a load lock, so the order is always load
 lock, eviction lock, bin lock. A page's region table is allocated from under that table's monitor,
 which the refused thread therefore holds when it enters relief: the monitor precedes all three, and
-neither relief nor any compute function may take it. The follow-up below is where that was broken.
-A page's own monitor sits in the same place for the same reason — a page derives a region and
-allocates its payload under it — and there the order is still inverted: retiring an evicted page
-closes it under the eviction lock, and that close takes the page monitor. It predates one shared
-budget, closing it means moving the physical close out of the eviction lock or the allocation out of
-the page monitor, and MEM-202's Gap/note carries it as an open point.
+neither relief nor admission may take it while holding cache locks. The review follow-ups below
+describe the monitor-taking reads and physical closes that initially violated this order, and how
+both were corrected. [MEM-202](../../spec/MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall)
+owns the resulting lock and guard contract.
 
 One behaviour is new. A page published under the same key by another path while the loader ran now
 wins, and the cache retires the loaded page unless it is the published instance; inside `compute`
