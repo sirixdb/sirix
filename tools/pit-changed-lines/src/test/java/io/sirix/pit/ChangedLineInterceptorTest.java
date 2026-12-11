@@ -178,17 +178,17 @@ final class ChangedLineInterceptorTest {
   }
 
   @Test
-  void thePinnedReleaseReadsOnlyAFeaturesFirstParameter() {
-    // Why the census has a derived location and not a parameter of its own: 1.25.5 splits a
-    // feature string on ']' and then on '[', so every later parameter's key keeps the comma that
-    // separated them and no lookup finds it - silently, with no error. A release that fixes this
-    // must fail here, so the decision is revisited rather than inherited.
+  void thePinnedReleaseReadsEveryCommaSeparatedFeatureParameter() {
+    // PIT 1.30.0 (#1494) splits feature parameters on commas as well as whitespace, so a second
+    // parameter is now readable. CONV-205 still derives the census from the map rather than adding
+    // that parameter: reporter and interceptor share one path. A release that drops the comma-split
+    // must fail here, so that choice is revisited rather than inherited.
     final FeatureSetting parsed =
         new FeatureParser().parseFeatures(List.of("+CHANGEDLINES(file[/map.tsv],census[/census.jsonl])")).get(0);
 
     assertEquals(Optional.of("/map.tsv"), parsed.getString("file"));
-    assertEquals(Optional.empty(), parsed.getString("census"),
-        "a second feature parameter is not readable in this release");
+    assertEquals(Optional.of("/census.jsonl"), parsed.getString("census"),
+        "this release reads every comma-separated feature parameter");
   }
 
   @Test
@@ -277,7 +277,8 @@ final class ChangedLineInterceptorTest {
     final ChangedLineInterceptorFactory factory = new ChangedLineInterceptorFactory();
 
     // PIT normalises a feature name, so compare against what it resolves `+CHANGEDLINES` to
-    // rather than against the spelling the Gradle configuration writes.
+    // rather than against the spelling the Gradle configuration writes. CONV-205 still derives
+    // the census from the map; `census` is readable as a parser parameter but not declared.
     assertEquals(Feature.named("CHANGEDLINES").name(), factory.provides().name());
     assertEquals(List.of("file"), factory.provides().params().stream().map(parameter -> parameter.name()).toList());
   }
