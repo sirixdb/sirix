@@ -1071,6 +1071,94 @@ frames take identical steps. Cost differs only on such corrupt frames, by the fe
 inside the frame before the refusal. Same bound and same argument as the SirixLZ77Codec entries
 above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
+# PR #1562: Auth.handle's unused Route return, required so Kotlin 2.5.0 compiles
+# RoutingContext.currentRoute() as Route rather than Route?.
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [65]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [124]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [229]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [363]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [387]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
 [[mutant]]
 class = "io.sirix.cache.FrameSlotAllocator"
 method = "acquireSlotOrWait"

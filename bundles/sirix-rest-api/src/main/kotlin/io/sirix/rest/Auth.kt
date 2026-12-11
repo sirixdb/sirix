@@ -7,6 +7,7 @@ import io.vertx.ext.auth.authentication.TokenCredentials
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.authorization.RoleBasedAuthorization
 import io.vertx.ext.auth.oauth2.OAuth2Auth
+import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 import io.vertx.kotlin.coroutines.coAwait
@@ -16,18 +17,14 @@ import io.vertx.kotlin.coroutines.coAwait
  */
 class Auth(private val keycloak: OAuth2Auth, private val authz: AuthorizationProvider, private val role: AuthRole) {
 
-    /**
-     * Authenticates the request and authorizes [role]. Callers chain [RoutingContext.next]; the
-     * matched route is not returned because nothing reads it.
-     */
-    suspend fun handle(ctx: RoutingContext) {
+    suspend fun handle(ctx: RoutingContext): Route {
         if (keycloak is NoneAuth) {
             // auth.mode=none (development only): no token is required, every request runs as the
             // synthetic all-permissions admin user. This branch is synchronous, so the request
             // stream does not need to be paused. See NoneAuth and the startup warning logged by
             // SirixVerticle when this mode is active.
             ctx.put("user", NoneAuth.createUser())
-            return
+            return ctx.currentRoute()!!
         }
 
         // A BodyHandler may already have consumed a POST query before authentication runs.
@@ -38,7 +35,7 @@ class Auth(private val keycloak: OAuth2Auth, private val authz: AuthorizationPro
 
         if (token == null || !token.regionMatches(0, BEARER_PREFIX, 0, BEARER_PREFIX.length, ignoreCase = true)) {
             ctx.fail(HttpResponseStatus.UNAUTHORIZED.code())
-            return
+            return ctx.currentRoute()!!
         }
 
         val credentials = TokenCredentials(token.substring(BEARER_PREFIX.length))
@@ -46,7 +43,7 @@ class Auth(private val keycloak: OAuth2Auth, private val authz: AuthorizationPro
             keycloak.authenticate(credentials).coAwait()
         } catch (e: Exception) {
             ctx.fail(HttpResponseStatus.UNAUTHORIZED.code())
-            return
+            return ctx.currentRoute()!!
         }
         val database = ctx.pathParam("database")
 
@@ -61,12 +58,13 @@ class Auth(private val keycloak: OAuth2Auth, private val authz: AuthorizationPro
 
         if (!isAuthorized && !RoleBasedAuthorization.create(role.keycloakRole()).match(user)) {
             ctx.fail(HttpResponseStatus.FORBIDDEN.code())
-            return
+            return ctx.currentRoute()!!
         }
 
         ctx.put("user", user)
 
         if (pauseRequest) ctx.request().resume()
+        return ctx.currentRoute()!!
     }
 
     companion object {
