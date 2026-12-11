@@ -130,7 +130,7 @@ final class JsonHashedDiffReorderTest {
     assertHashedDiffEqualsFullDiff(SCALARS, writer -> moveAfter(writer, "arr", 3, 1));
   }
 
-  /** A container's and an object member's own hash covers its sibling keys. */
+  /** A container's and an object member's own hash covers its left sibling key. */
   @Test
   void hashedDiffReportsAReorderOfContainersAndOfObjectMembers() {
     assertHashedDiffEqualsFullDiff("{\"arr\":[{\"i\":1},{\"i\":2},{\"i\":3},{\"i\":4}]}",
