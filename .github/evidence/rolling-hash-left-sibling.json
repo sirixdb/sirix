@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.xmlhasheddiffsubtreeaggregatetest",
       "kind": "fail-before",
-      "commit": "f93ab1166e534d76ec8a110ea72273be1c23f5f0",
+      "commit": "cf92f287b7993f5718707b4fee54b3fa030060b8",
       "base": "6dba5f21a72669fcc5b0b22e4271322474055d96",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.jsonhasheddiffreordertest",
       "kind": "fail-before",
-      "commit": "f93ab1166e534d76ec8a110ea72273be1c23f5f0",
+      "commit": "cf92f287b7993f5718707b4fee54b3fa030060b8",
       "base": "6dba5f21a72669fcc5b0b22e4271322474055d96",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.JsonHashedDiffReorderTest",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.xmlhasheddiffreordertest",
       "kind": "fail-before",
-      "commit": "f93ab1166e534d76ec8a110ea72273be1c23f5f0",
+      "commit": "cf92f287b7993f5718707b4fee54b3fa030060b8",
       "base": "6dba5f21a72669fcc5b0b22e4271322474055d96",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.XmlHashedDiffReorderTest",
@@ -48,6 +48,22 @@
       "head_skipped": 0,
       "base_tests": 104,
       "base_failed": 23
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.diff.hasheddiffeditsequencetest",
+      "kind": "fail-before",
+      "commit": "cf92f287b7993f5718707b4fee54b3fa030060b8",
+      "base": "6dba5f21a72669fcc5b0b22e4271322474055d96",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.diff.HashedDiffEditSequenceTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 84,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 84,
+      "base_failed": 41
     }
   ]
 }
