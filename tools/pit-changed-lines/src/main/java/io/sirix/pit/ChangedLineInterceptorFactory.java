@@ -20,12 +20,11 @@ import org.pitest.plugin.FeatureParameter;
  * rather than silently mutate everything or nothing.
  *
  * <p>
- * One parameter, deliberately. PIT 1.25.5's {@code FeatureParser} splits a feature string on
- * {@code ]} and then on {@code [}, so the key of every parameter after the first keeps the comma
- * that separated them and no lookup ever finds it — a second parameter is read as absent, with no
- * error. The census therefore has a derived location rather than a configured one:
- * {@value #CENSUS_FILE}, beside the map the lane wrote. {@code ChangedLineInterceptorTest} pins
- * that parser behaviour, so a release that fixes it fails the test rather than this lane.
+ * One parameter, deliberately. The census has a derived location rather than a configured one:
+ * {@value #CENSUS_FILE}, beside the map the lane wrote, so reporter and interceptor share one path
+ * (CONV-205). PIT 1.30.2's {@code FeatureParser} reads comma-separated parameters; the interceptor
+ * still does not take a second one. {@code ChangedLineInterceptorTest} pins that parser behaviour,
+ * so a release that drops it fails the test rather than this lane.
  */
 public final class ChangedLineInterceptorFactory implements MutationInterceptorFactory {
 
