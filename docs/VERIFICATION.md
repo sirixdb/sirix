@@ -261,7 +261,7 @@ artifact reads or the next module. Every invocation uses `--no-daemon`: its fres
 Gradle daemon is a descendant of that invocation's launcher. Daemon reuse was tried and dropped
 because a reused daemon could perform work outside the terminating launcher's ownership, including
 before publishing its identity during startup. The statuses of every class analysed before the kill
-survive: the lane's controlling-JVM agent drains PIT 1.25.5 analysis units in completion order,
+survive: the lane's controlling-JVM agent drains PIT 1.30.2 analysis units in completion order,
 then its `STREAM` listener flushes each delivered class. Without that adapter, PIT waits for
 earlier submitted units before invoking any result listener, even when later units have finished.
 Result interceptors and listeners still run serially on the reporting thread; the module remains

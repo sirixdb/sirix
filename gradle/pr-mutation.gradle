@@ -89,7 +89,7 @@ configure(mutationProject) {
             }
         }
         pitest {
-            pitestVersion = '1.25.5'
+            pitestVersion = '1.30.2'
             junit5PluginVersion = '1.2.3'
             targetClasses = targets
             targetTests = providers.gradleProperty('prMutationTests').get().split(',').toList()
@@ -122,7 +122,7 @@ configure(mutationProject) {
             // must not observe another mutant's staged files as their own request's side effect.
             threads = mutationModule == 'sirix-rest-api' ? 1 : 2
             timestampedReports = false
-            // The controlling-JVM agent drains units in completion order: PIT 1.25.5
+            // The controlling-JVM agent drains units in completion order: PIT 1.30.2
             // otherwise waits for earlier units before delivering STREAM callbacks.
             outputFormats = ['HTML', 'XML', 'STREAM']
             reportDir = rootProject.file(providers.gradleProperty('prMutationReportDir').get())
