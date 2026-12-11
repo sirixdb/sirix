@@ -9,13 +9,20 @@ import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.cache.IndexLogKey;
 import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffFactory.DiffType;
 import io.sirix.io.StorageType;
+import io.sirix.index.IndexType;
+import io.sirix.node.Bytes;
+import io.sirix.node.interfaces.Node;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.service.xml.shredder.XmlShredder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +35,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -52,6 +60,79 @@ final class XmlHashedDiffSubtreeAggregateTest {
   private Path directory;
 
   private record Difference(DiffType type, long newNodeKey, long oldNodeKey) {
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 1010})
+  void namespaceRenameAndRemovalPreserveHashContributionsAfterReopen(final int depth) {
+    final Path path = directory.resolve("namespace");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    final long namespaceKey;
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashKind(HashType.ROLLING)
+                                                   .useDeweyIDs(true)
+                                                   .buildPathSummary(false)
+                                                   .build());
+      try (final var session = database.beginResourceSession(RESOURCE);
+          final var writer = session.beginNodeTrx()) {
+        for (int i = 0; i < depth; i++) {
+          writer.insertElementAsFirstChild(new QNm("n"));
+        }
+        writer.insertElementAsFirstChild(new QNm("p"));
+        writer.insertNamespace(new QNm("urn:before", "ns", ""));
+        namespaceKey = writer.getNodeKey();
+        writer.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openXmlDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var persisted = session.beginNodeReadOnlyTrx();
+        final var writer = session.beginNodeTrx();
+        final var bytes = Bytes.elasticHeapByteBuffer()) {
+      final var reader = persisted.getStorageEngineReader();
+      final var loaded = reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT,
+          reader.pageKey(namespaceKey, IndexType.DOCUMENT), 0, persisted.getRevisionNumber()));
+      assertNotNull(loaded);
+      final var page = (KeyValueLeafPage) loaded.page();
+      assertEquals(depth > 1, page.getPageReference(namespaceKey) != null,
+          "the reopened fixture must cover both inline and overflow namespace records");
+      assertTrue(writer.moveTo(namespaceKey));
+      final Node original = writer.getStorageEngineWriter().getRecord(namespaceKey, IndexType.DOCUMENT, -1);
+      final long oldOwn = original.computeHash(bytes);
+      final long[] keys = new long[depth + 2];
+      final long[] hashes = new long[keys.length];
+      for (int i = 0; i < keys.length; i++) {
+        assertTrue(writer.moveToParent());
+        keys[i] = writer.getNodeKey();
+        hashes[i] = writer.getHash();
+      }
+      assertTrue(writer.moveTo(namespaceKey));
+      writer.setName(new QNm("urn:after", "ns", ""));
+      final Node renamed = writer.getStorageEngineWriter().getRecord(namespaceKey, IndexType.DOCUMENT, -1);
+      final long newOwn = renamed.computeHash(bytes);
+      assertNotEquals(oldOwn, newOwn);
+      assertEquals(newOwn, writer.getHash(), "TXN-909: a namespace stores exactly its own hash");
+      long factor = 77081L;
+      for (int i = 0; i < keys.length; i++) {
+        assertTrue(writer.moveTo(keys[i]));
+        assertEquals(hashes[i] + (newOwn - oldOwn) * factor, writer.getHash(),
+            "TXN-910: each ancestor receives the namespace's own-hash difference once");
+        factor *= 77081L;
+      }
+      assertTrue(writer.moveTo(namespaceKey));
+      writer.remove();
+      factor = 77081L;
+      for (int i = 0; i < keys.length; i++) {
+        assertTrue(writer.moveTo(keys[i]));
+        assertEquals(hashes[i] - oldOwn * factor, writer.getHash(),
+            "removing the renamed namespace removes exactly its contribution");
+        factor *= 77081L;
+      }
+      writer.commit();
+    }
   }
 
   private static final class Recorder implements DiffObserver {

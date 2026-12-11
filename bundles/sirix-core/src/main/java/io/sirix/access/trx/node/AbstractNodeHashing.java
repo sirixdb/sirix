@@ -265,10 +265,10 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    */
   public void finishOwnHashRefresh() {
     ownHashRefreshActive = false;
-    // Taken from the front, so a record comes before its ancestors; the list holds a few dozen keys
-    // at most (two paths to the root and a handful of neighbours) and keeps its array.
-    while (!ownHashBaselineKeys.isEmpty()) {
-      long key = ownHashBaselineKeys.removeLong(0);
+    // Capture order puts a record before its ancestors; two paths to the root and their neighbours
+    // make the list's length follow the document depth.
+    for (int i = 0; i < ownHashBaselineKeys.size(); i++) {
+      long key = ownHashBaselineKeys.getLong(i);
       // The change of the hash of the record below on this walk; a record's own change is applied
       // on the first walk that reaches it, so a chain of ancestors costs one walk.
       long carried = 0L;
@@ -292,12 +292,15 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         if (storesHash) {
           // The prepared record is the transaction's own copy; setting the hash on it is the write.
           final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-          node.setHash(node.getHash() + delta);
+          node.setHash(node.getKind() == NodeKind.NAMESPACE
+              ? node.computeHash(bytes)
+              : node.getHash() + delta);
         }
         carried = delta;
         key = parentKey;
       }
     }
+    ownHashBaselineKeys.clear();
   }
 
   /**
