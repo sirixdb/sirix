@@ -64,7 +64,7 @@
   `XmlHashedDiffSubtreeAggregateTest` and `HashedDiffEditSequenceTest` in
   `bundles/sirix-core/src/test/java/io/sirix/diff/`
   (`./gradlew :sirix-core:test --tests 'io.sirix.diff.*HashedDiff*'`). Before the fix, as the
-  recorded fail-before arm has it, 3 of the 4 tests of the subtree-aggregate class, 9 of the 95 and
+  recorded fail-before arm has it, 9 of the 22 tests of the subtree-aggregate class, 9 of the 95 and
   23 of the 104 of the two matrix classes and 41 of the 84 of the sequence class fail. The sequence
   class comprises 80 random histories and 4 FMSE imports; after the fix all pass. They assert
   the invariant, not an output: the hashed diff reports exactly the differences of the full
