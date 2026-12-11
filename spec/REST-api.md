@@ -1128,7 +1128,11 @@ The server passes the snapshot to the query's stores as their QRY-801 resolver. 
 revision past it, even from an item the query selected at an explicit revision: a snapshot is the
 database as of its instant, and the real head stays reachable by a request without a token.
 Explicit selections, by a revision argument, a point in time or the
-`revision`/`revision-timestamp` parameters, MUST be served as without a snapshot.
+`revision`/`revision-timestamp` parameters, MUST be served as without a snapshot. Optimizer metadata
+probes for solely explicit document selections MUST NOT add a resource to the response token,
+even when optimization declines or the explicit operand is evaluated only at runtime. Replacing
+such a resource between windows must not cause a snapshot-incarnation failure solely because it
+was probed during compilation. Actual implicit reads, including runtime revision -1, still pin it.
 
 A query request may carry `snapshot`, a token from REST-402, as a query parameter or as a field of
 the JSON request body; the query parameter wins. With a token, every implicit selection MUST

@@ -580,6 +580,16 @@ that names revision 0 MUST still be served: it is explicit.
 `jn:first`, `jn:previous` and `jn:past` need no resolver: they never reach a revision later than the
 item's own.
 
+Optimizer metadata probes MUST distinguish an implicit selection from an unresolved explicit
+revision/time operand, even when both are represented internally by revision -1. Only a genuinely
+implicit selection may invoke the implicit-revision resolver. A known explicit revision is probed
+at that revision; an unresolved explicit revision or instant defers or declines the metadata probe
+without invoking the resolver, including when the rewrite ultimately declines. Omitted revisions,
+literal -1 and an empty optional revision retain their implicit-head meaning. A dynamic operand
+that evaluates to -1 becomes implicit only when evaluated; its metadata probe must not pin it in
+advance. A resource selected solely at an explicit revision or instant must not acquire a snapshot
+pin from compilation.
+
 A rewrite planned against the resolved revision is evaluated against that revision; an index route
 whose index is missing there falls back to the generic pipeline, as at any other revision.
 

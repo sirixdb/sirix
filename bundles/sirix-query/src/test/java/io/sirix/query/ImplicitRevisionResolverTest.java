@@ -3,6 +3,7 @@ package io.sirix.query;
 import io.brackit.query.ErrorCode;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
@@ -33,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -519,6 +521,68 @@ public final class ImplicitRevisionResolverTest {
         final String answer = navigation.equals("jn:future($retained)") || navigation.equals("jn:past($retained, true())")
             ? expected : expected + ";" + expected;
         assertEquals(answer, result, navigation);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void optimizerProbesResolveOnlyImplicitDocumentSelections(final boolean indexed) throws Exception {
+    final String row = "{\"age\":1,\"nested\":{\"score\":7},"
+        + "\"_validFrom\":\"2020-01-01T00:00:00Z\",\"_validTo\":\"2030-01-01T00:00:00Z\"}";
+    final String timestamp;
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      run(store, "jn:store('db','probe','[" + row + "]',{\"useConventionalValidTime\":true,"
+          + "\"autoCreateValidTimeIndex\":" + indexed + "})");
+      if (indexed) {
+        run(store, "let $d := jn:doc('db','probe') let $i := jn:create-cas-index($d,'xs:integer','/[]/age') "
+            + "return sdb:commit($d)");
+      } else {
+        run(store, "sdb:commit(jn:doc('db','probe'))");
+      }
+      run(store, "append json " + row + " into jn:doc('db','probe')");
+      try (final var reader = store.lookup("db").getDatabase().beginResourceSession("probe").beginNodeReadOnlyTrx(1)) {
+        timestamp = reader.getRevisionTimestamp().toString();
+      }
+    }
+    final AtomicInteger resolutions = new AtomicInteger();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory)
+        .implicitRevisions((database, resource, session) -> {
+          resolutions.incrementAndGet();
+          return 2;
+        }).build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      ctx.bind(new QNm("stamp"), new DateTime(timestamp));
+      final List<String> sources = List.of("jn:doc('db','probe')", "jn:doc('db','probe',-1)",
+          "jn:doc('db','probe',())", "jn:doc('db','probe',1)", "jn:doc('db','probe',2)",
+          "jn:open('db','probe',xs:dateTime('" + timestamp + "'))", "jn:doc('db','probe',$revision)",
+          "jn:open('db','probe',$stamp)", "jn:doc('db','probe',$head)");
+      resolutions.set(0);
+      assertEquals("1", run(ctx, chain, "count(jn:open-bitemporal('db','probe',xs:dateTime('" + timestamp
+          + "'),xs:dateTime('2025-01-01T00:00:00Z')))"));
+      assertEquals(0, resolutions.get(), "explicit bitemporal source bootstrap");
+      ctx.bind(new QNm("revision"), new Int32(1));
+      ctx.bind(new QNm("head"), new Int32(-1));
+      for (int i = 0; i < sources.size(); i++) {
+        final String source = sources.get(i);
+        final List<String> queries = List.of(
+            "count(for $r in " + source + "[] where $r.age eq 1 return $r)",
+            "sum(" + source + "[].nested.score)",
+            "count(for $r in " + source + "[] where xs:dateTime($r._validFrom) le "
+                + "xs:dateTime('2025-01-01T00:00:00Z') and xs:dateTime('2025-01-01T00:00:00Z') le "
+                + "xs:dateTime($r._validTo) return $r)");
+        for (int shape = 0; shape < queries.size(); shape++) {
+          resolutions.set(0);
+          final String query = "declare variable $revision external; declare variable $head external; "
+              + "declare variable $stamp external; " + queries.get(shape);
+          assertEquals(shape == 1 ? "7" : "1", run(ctx, chain, query), query);
+          if (i < 3 || i == 8) {
+            assertTrue(resolutions.get() > 0, query);
+          } else {
+            assertEquals(0, resolutions.get(), query);
+          }
+        }
       }
     }
   }

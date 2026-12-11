@@ -21,7 +21,7 @@ import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -59,9 +59,10 @@ final class CASLookupWorkBudgetTest {
   Path directory;
 
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
+  @CsvSource({"false, false", "true, false", "false, true", "true, true"})
   @SuppressWarnings("unchecked")
-  void pointLookupsDoBoundedNodeWorkAndMemoizeRepeatedPublicationTimes(final boolean decimalIds) {
+  void pointLookupsDoBoundedNodeWorkAndMemoizeRepeatedPublicationTimes(final boolean decimalIds,
+      final boolean nested) {
     create(decimalIds);
     try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build()) {
       final var realCollection = store.lookup("budget");
@@ -86,8 +87,12 @@ final class CASLookupWorkBudgetTest {
           var chain = SirixCompileChain.createWithJsonStore(observedStore);
           var generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(observedStore)) {
         final String epochs = "[{\"ts\":\"2020-01-01T00:00:00Z\"},{\"ts\":\"2021-01-01T00:00:00Z\"}][]";
-        final String text = "sum(for $repeat in 1 to 25 for $e in " + epochs
-            + " for $c in jn:open('budget','rows',xs:dateTime($e.ts))[] where $c.id eq 999 return $c.id)";
+        final String lookups = "sum(for $repeat in 1 to 25 for $e in " + epochs
+            + " for $c in jn:open('budget','rows',xs:dateTime($e.ts))[] where $c.id eq 999"
+            + (nested ? " and $outer.id ge 0" : "") + " return $c.id)";
+        final String text = nested
+            ? "sum(for $outer in jn:doc('budget','plain')[] where $outer.id eq 999 return " + lookups + ")"
+            : lookups;
         assertEquals(49_950,
             ((Numeric) new Query(generic, text.replace("'rows'", "'plain'")).evaluate(context)).intValue());
         final Query query = new Query(chain, text);

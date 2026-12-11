@@ -178,7 +178,7 @@ public final class JsonValidTimeStep extends Walker {
     // Resolve the resource and verify: VALIDTIME index exists AND the two dereferenced fields are the
     // configured valid-time fields, with field<=P on validFrom and P<=field on validTo.
     final RevisionData revisionData = revisionDataOf(docFn);
-    if (revisionData == null) {
+    if (revisionData == null || revisionData.hasUnresolvedRevision()) {
       return forBind;
     }
     final ValidTimeConfig validTimeConfig = resolveValidTimeConfigWithIndex(revisionData);
@@ -537,14 +537,9 @@ public final class JsonValidTimeStep extends Walker {
     if (databaseName == null || resourceName == null) {
       return null;
     }
-    int revision = -1;
-    if (docFn.getChildCount() > 2) {
-      final Object revVal = docFn.getChild(2).getValue();
-      if (revVal instanceof Number num) {
-        revision = num.intValue();
-      }
-    }
-    return new RevisionData(databaseName, resourceName, revision);
+    final AST operand = docFn.getChildCount() > 2 ? docFn.getChild(2) : null;
+    return new RevisionData(databaseName, resourceName, RevisionData.revisionOf(operand), operand,
+        OPEN.equals(docFn.getValue()));
   }
 
   /**

@@ -6,6 +6,9 @@
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
+- Clarify QRY-801 / REST-403: metadata probes distinguish unresolved explicit revision/time operands
+  from implicit head defaults, and must not add snapshot pins for solely explicit selections.
+
 - Clarify QRY-801's retained-item identity across displaced shared readers and REST-403's absence
   of a resource context at an implicitly resolved empty revision, including `nodeId=0`; explicit
   revision/timestamp selection and node-key validation retain their existing behavior.

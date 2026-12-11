@@ -842,7 +842,7 @@ tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.Query
 # QRY-801: every implicit-revision read site and function answers the store's resolver.
 [[association]]
 class = "io.sirix.query.StoreBoundExecutorCache"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
@@ -858,11 +858,11 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASSourceStep"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.budget.CASLookupWorkBudgetTest", "io.sirix.query.budget.CASMultiMatchWorkBudgetTest", "io.sirix.query.function.jn.index.CASSourceSemanticsTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonValidTimeStep"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.ValidTimeIndexOptimizerRewriteTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.FirstExisting"
@@ -924,4 +924,8 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.diff.Diff"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.optimizer.walker.json.RevisionData"
 tests = ["io.sirix.query.ImplicitRevisionResolverTest"]

@@ -9,8 +9,12 @@ import org.jspecify.annotations.Nullable;
 
 public record RevisionData(String databaseName, String resourceName, int revision, @Nullable AST operand,
     boolean byInstant) {
-  public RevisionData(final String databaseName, final String resourceName, final int revision) {
-    this(databaseName, resourceName, revision, null, false);
+  static int revisionOf(final @Nullable AST operand) {
+    return operand != null && operand.getValue() instanceof Int32 integer ? integer.intValue() : -1;
+  }
+
+  boolean hasUnresolvedRevision() {
+    return byInstant || operand != null && !(operand.getValue() instanceof Int32);
   }
 
   /** Only repeatable operands may be evaluated again when a historical index is unavailable. */

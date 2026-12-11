@@ -20,7 +20,8 @@ section: Added
   answer nothing from a revision the snapshot does not include. These histories never open or
   prefetch readers beyond the pin, and early stream closure releases their pending readers.
   Removed-target continuations answer 410 before opening resource-scoped JSON/XML query contexts.
-  Retained structural items navigate their own history after sibling reads. A resource that held no
+  Optimizer metadata probes do not pin solely explicit revision or timestamp reads, including
+  dynamic operands and declined rewrites. Retained structural items navigate their own history after sibling reads. A resource that held no
   document at the snapshot instant supplies no resource-query context, even with `nodeId=0`.
   On XML nodes the XQuery temporal
   axes are the exception: `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::`

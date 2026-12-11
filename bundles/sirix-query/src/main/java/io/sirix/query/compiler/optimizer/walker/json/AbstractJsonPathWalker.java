@@ -120,6 +120,9 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
       return astNode;
     }
     final RevisionData revisionData = getRevisionData(node);
+    if (revisionData.hasUnresolvedRevision()) {
+      return null;
+    }
 
     // BORROW the collection and session, never close them: lookup() returns the store's CACHED
     // collection (whose close() closes the WHOLE database) and beginResourceSession() may return
@@ -362,20 +365,7 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
       databaseName = node.getChild(0).getStringValue();
       resourceName = node.getChild(1).getStringValue();
 
-      if (node.getChildCount() > 2) {
-        final var revisionValue = node.getChild(2).getValue();
-        if (revisionValue instanceof Integer intVal) {
-          revision = intVal;
-        } else if (revisionValue instanceof Int32 int32Val) {
-          revision = int32Val.intValue();
-        } else if (revisionValue instanceof Number numVal) {
-          revision = numVal.intValue();
-        } else {
-          revision = -1;
-        }
-      } else {
-        revision = -1;
-      }
+      revision = RevisionData.revisionOf(node.getChildCount() > 2 ? node.getChild(2) : null);
     } else {
       databaseName = (String) node.getProperty("databaseName");
       resourceName = (String) node.getProperty("resourceName");

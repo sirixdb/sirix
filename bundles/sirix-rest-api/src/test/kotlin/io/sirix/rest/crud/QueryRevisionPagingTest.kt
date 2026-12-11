@@ -28,6 +28,8 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.charset.StandardCharsets
+import java.util.Base64
 import java.time.Instant
 
 /**
@@ -638,6 +640,72 @@ class QueryRevisionPagingTest {
             val zero = request(countContext, "zero")
             assertEquals(400, zero.statusCode(), zero.bodyAsString())
             assertTrue(zero.bodyAsJsonObject()!!.getString("message").contains("out of range"), zero.bodyAsString())
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource("cas, false", "path, false", "validTime, false", "cas, true", "path, true", "validTime, true")
+    fun optimizerProbesDoNotAddExplicitSelectionsToTheToken(shape: String, indexed: Boolean) = runBlocking {
+        serve { client, port ->
+            val row = """{"age":1,"nested":{"score":7},"_validFrom":"2020-01-01T00:00:00Z","_validTo":"2030-01-01T00:00:00Z"}"""
+            suspend fun createProbe() {
+                update(client, port, "jn:store('db','probe','[$row,$row]'," +
+                    "{\"useConventionalValidTime\":true,\"autoCreateValidTimeIndex\":$indexed})")
+                val index = if (indexed) "let \$i := jn:create-cas-index(\$d,'xs:integer','/[]/age') " else ""
+                update(client, port, "let \$d := jn:doc('db','probe') $index return sdb:commit(\$d)")
+            }
+            createProbe()
+            for (selection in listOf("implicit", "sentinel", "empty", "revision", "timestamp", "dynamic", "dynamicTime", "dynamicHead")) {
+                val timestamp = BasicJsonDBStore.newBuilder().location(directory.resolve("sirix-data")).build().use { store ->
+                    store.lookup("db").getDatabase().beginResourceSession("probe").use { session ->
+                        session.beginNodeReadOnlyTrx(1).use { it.revisionTimestamp.toString() }
+                    }
+                }
+                val source = when (selection) {
+                    "implicit" -> "jn:doc('db','probe')"
+                    "sentinel" -> "jn:doc('db','probe',-1)"
+                    "empty" -> "jn:doc('db','probe',())"
+                    "revision" -> "jn:doc('db','probe',1)"
+                    "timestamp" -> "jn:open('db','probe',xs:dateTime('$timestamp'))"
+                    "dynamicTime" -> "jn:open('db','probe',\$stamp)"
+                    else -> "jn:doc('db','probe',\$revision)"
+                }
+                val expression = when (shape) {
+                    "cas" -> "count(for \$r in $source[] where \$r.age eq 1 return \$r)"
+                    "path" -> "count($source[].nested.score)"
+                    else -> "count(for \$r in $source[] where xs:dateTime(\$r._validFrom) le " +
+                        "xs:dateTime('2025-01-01T00:00:00Z') and xs:dateTime('2025-01-01T00:00:00Z') le " +
+                        "xs:dateTime(\$r._validTo) return \$r)"
+                }
+                val program = when (selection) {
+                    "dynamic" -> "for \$revision in (1,2) return $expression"
+                    "dynamicHead" -> "for \$revision in (-1,-1) return $expression"
+                    "dynamicTime" -> "for \$stamp in (xs:dateTime('$timestamp'),xs:dateTime('$timestamp')) return $expression"
+                    else -> expression
+                }
+                val text = "($program,99)"
+                val first = query(client, port, page(text, 0, 0))
+                assertEquals(listOf(2), itemsOf(first), "$shape/$selection")
+                val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+                assertNotNull(token)
+                QuerySnapshot.decode(token)
+                val payload = JsonObject(String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8))
+                val pins = payload.getJsonObject("r")
+                val implicit = selection in listOf("implicit", "sentinel", "empty", "dynamicHead")
+                assertEquals(if (implicit) setOf("db") else emptySet<String>(), pins.fieldNames(), "$shape/$selection")
+                if (implicit) assertEquals(setOf("probe"), pins.getJsonObject("db").fieldNames())
+                val deleted = client.delete(port, "localhost", "/db/probe").send().coAwait()
+                assertTrue(deleted.statusCode() in 200..204, deleted.bodyAsString())
+                createProbe()
+                val continued = query(client, port, page(text, 1, 1).put(QuerySnapshot.PARAMETER, token))
+                if (implicit) {
+                    assertEquals(410, continued.statusCode(), continued.bodyAsString())
+                } else {
+                    val unpinned = query(client, port, page(text, 1, 1))
+                    assertEquals(200, continued.statusCode(), continued.bodyAsString())
+                    assertEquals(unpinned.bodyAsString(), continued.bodyAsString(), "$shape/$selection")
+                }
+            }
         }
     }
 
