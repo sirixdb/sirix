@@ -829,7 +829,7 @@ public final class TextNode extends AbstractFlyweightNode
     }
 
     bytes.clear();
-    bytes.writeLong(nodeKey).writeLong(getParentKey()).writeByte(NodeKind.TEXT.getId());
+    bytes.writeLong(nodeKey).writeLong(getParentKey()).writeByte(NodeKind.TEXT.getId()).writeLong(getLeftSiblingKey());
 
     bytes.write(getRawValue());
 

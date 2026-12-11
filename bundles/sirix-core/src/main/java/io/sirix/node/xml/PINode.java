@@ -1169,7 +1169,7 @@ public final class PINode extends AbstractFlyweightNode
     if (hashFunction == null)
       return 0L;
     bytes.clear();
-    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
     bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
     final byte[] rawValue = getRawValue();
     if (rawValue != null) {

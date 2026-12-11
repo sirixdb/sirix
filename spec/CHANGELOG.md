@@ -99,6 +99,17 @@
   on 2026-11-15 (footprint plan items S5 and S6): a later 1.x release can then add Zstandard as an
   opt-in setting for cold data and a denser indirect-page reference form without a second format
   generation.
+- Add [TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) and
+  [TXN-910](TXN-transactions-durability.md#txn-910--hash-maintenance-of-moves-and-renames), and
+  correct the rationale of TXN-311 and its echo in REST-api.md, which said that every reorder and
+  every same-depth move leaves the rolling hash unchanged. TXN-909 states what a node's hash covers
+  on a ROLLING resource: every own hash covers the left sibling key and none the right one, so a
+  move of a JSON array scalar or of an XML text, comment or processing instruction among its
+  siblings now changes the hashes, and an append no longer changes the hash of the record before
+  it. TXN-910 states how a move and a rename maintain stored hashes: own hashes are replaced, the
+  children's part stays. Stored hash values of ROLLING resources change, without a compatibility
+  path; hashing stays off by default. Decided by the maintainer on 2026-12-11 (left sibling key
+  only, before the 1.0 format freeze).
 
 - Amend the Dashboard paragraph of
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an

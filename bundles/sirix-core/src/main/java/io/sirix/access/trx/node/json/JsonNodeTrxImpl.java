@@ -2405,7 +2405,7 @@ final class JsonNodeTrxImpl extends
     // Old code did: moveTo(nodeKey) → adaptForInsert(getStructuralNodeView()) → moveTo(nodeKey) → hash.
     // New code: adaptForInsert(keys) → hash(nodeKey) → moveTo(nodeKey).
     // Net: eliminated 1 moveTo (the first one before adaptForInsert).
-    final JsonHashingMutation hashes = beginInsertHashes(parentKey, leftSibKey, rightSibKey);
+    final JsonHashingMutation hashes = beginInsertHashes(parentKey, rightSibKey);
     adaptForInsert(nodeKey, parentKey, leftSibKey, rightSibKey, false);
     if (hashes != null) {
       hashes.addNewLeaf(nodeKey);
@@ -2453,7 +2453,7 @@ final class JsonNodeTrxImpl extends
     }
   }
 
-  private @Nullable JsonHashingMutation beginInsertHashes(final long parent, final long left, final long right) {
+  private @Nullable JsonHashingMutation beginInsertHashes(final long parent, final long right) {
     if (nodeHashing.isBulkInsert() && !nodeHashing.isAutoCommit()) {
       return null;
     }
@@ -2461,8 +2461,8 @@ final class JsonNodeTrxImpl extends
     if (!hashes.begin()) {
       return null;
     }
+    // No own hash covers the right sibling key (TXN-909), so the left neighbour's hash stays as it is.
     hashes.capturePath(parent);
-    hashes.capturePath(left);
     hashes.capturePath(right);
     return hashes;
   }
@@ -2570,7 +2570,7 @@ final class JsonNodeTrxImpl extends
     final boolean notifyPrimitiveIndexes = indexController.hasAnyPrimitiveIndex();
     final boolean resolveParentPathNodeKey =
         useParentPathNodeKeyIfAvailable && notifyPrimitiveIndexes && buildPathSummary;
-    final JsonHashingMutation hashes = beginInsertHashes(parentKey, leftSibKey, rightSibKey);
+    final JsonHashingMutation hashes = beginInsertHashes(parentKey, rightSibKey);
     final long parentPathNodeKey =
         adaptForInsert(nodeKey, parentKey, leftSibKey, rightSibKey, resolveParentPathNodeKey);
     if (hashes != null) {

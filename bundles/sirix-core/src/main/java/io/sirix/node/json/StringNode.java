@@ -640,7 +640,7 @@ public final class StringNode extends AbstractFlyweightNode
   @Override
   public long computeHash(final BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
 
     final byte[] rawValue = getRawValue();
     if (rawValue != null) {

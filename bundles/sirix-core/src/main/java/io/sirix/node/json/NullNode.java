@@ -59,7 +59,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * JSON Null node.
  *
- * <p>Uses primitive fields for efficient storage with delta+varint encoding.</p>
+ * <p>
+ * Uses primitive fields for efficient storage with delta+varint encoding.
+ * </p>
  *
  * @author Johannes Lichtenberger
  */
@@ -114,8 +116,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   private static final int FIELD_COUNT = NodeFieldLayout.NULL_VALUE_FIELD_COUNT;
 
   /**
-   * Constructor for flyweight binding.
-   * All fields except nodeKey and hashFunction will be read from page memory after bind().
+   * Constructor for flyweight binding. All fields except nodeKey and hashFunction will be read from
+   * page memory after bind().
    *
    * @param nodeKey the node key
    * @param hashFunction the hash function from resource config
@@ -128,9 +130,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   /**
    * Primary constructor with all primitive fields.
    */
-  public NullNode(long nodeKey, long parentKey, int previousRevision,
-      int lastModifiedRevision, long rightSiblingKey, long leftSiblingKey, long hash,
-      LongHashFunction hashFunction, byte[] deweyID) {
+  public NullNode(long nodeKey, long parentKey, int previousRevision, int lastModifiedRevision, long rightSiblingKey,
+      long leftSiblingKey, long hash, LongHashFunction hashFunction, byte[] deweyID) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.previousRevision = previousRevision;
@@ -146,9 +147,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   /**
    * Constructor with SirixDeweyID instead of byte array.
    */
-  public NullNode(long nodeKey, long parentKey, int previousRevision,
-      int lastModifiedRevision, long rightSiblingKey, long leftSiblingKey, long hash,
-      LongHashFunction hashFunction, SirixDeweyID deweyID) {
+  public NullNode(long nodeKey, long parentKey, int previousRevision, int lastModifiedRevision, long rightSiblingKey,
+      long leftSiblingKey, long hash, LongHashFunction hashFunction, SirixDeweyID deweyID) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.previousRevision = previousRevision;
@@ -164,16 +164,15 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   // ==================== FLYWEIGHT BIND/UNBIND ====================
 
   /**
-   * Bind this node as a flyweight to a page MemorySegment.
-   * When bound, getters/setters read/write directly to page memory via the offset table.
+   * Bind this node as a flyweight to a page MemorySegment. When bound, getters/setters read/write
+   * directly to page memory via the offset table.
    *
-   * @param page       the page MemorySegment
+   * @param page the page MemorySegment
    * @param recordBase absolute byte offset of this record in the page
-   * @param nodeKey    the node key (for delta decoding)
-   * @param slotIndex  the slot index in the page directory
+   * @param nodeKey the node key (for delta decoding)
+   * @param slotIndex the slot index in the page directory
    */
-  public void bind(final MemorySegment page, final long recordBase, final long nodeKey,
-      final int slotIndex) {
+  public void bind(final MemorySegment page, final long recordBase, final long nodeKey, final int slotIndex) {
     this.page = page;
     this.recordBase = recordBase;
     this.nodeKey = nodeKey;
@@ -185,8 +184,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   /**
-   * Unbind from page memory and materialize all fields into Java primitives.
-   * After unbind, the node operates in primitive mode.
+   * Unbind from page memory and materialize all fields into Java primitives. After unbind, the node
+   * operates in primitive mode.
    */
   public void unbind() {
     if (page == null) {
@@ -251,24 +250,23 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   // ==================== SERIALIZE TO HEAP ====================
 
   /**
-   * Encode a NullNode record directly to a MemorySegment from parameter values.
-   * Static -- reads nothing from any instance. Zero field intermediation.
+   * Encode a NullNode record directly to a MemorySegment from parameter values. Static -- reads
+   * nothing from any instance. Zero field intermediation.
    *
-   * @param target      the target MemorySegment (reinterpreted slotted page)
-   * @param offset      absolute byte offset to write at
+   * @param target the target MemorySegment (reinterpreted slotted page)
+   * @param offset absolute byte offset to write at
    * @param heapOffsets pre-allocated offset array (reused, FIELD_COUNT elements)
-   * @param nodeKey     the node key (delta base for structural keys)
-   * @param parentKey   the parent node key
+   * @param nodeKey the node key (delta base for structural keys)
+   * @param parentKey the parent node key
    * @param rightSibKey the right sibling key
-   * @param leftSibKey  the left sibling key
-   * @param prevRev     the previous revision number
-   * @param lastModRev  the last modified revision number
+   * @param leftSibKey the left sibling key
+   * @param prevRev the previous revision number
+   * @param lastModRev the last modified revision number
    * @return the total number of bytes written
    */
-  public static int writeNewRecord(final MemorySegment target, final long offset,
-      final int[] heapOffsets, final long nodeKey,
-      final long parentKey, final long rightSibKey, final long leftSibKey,
-      final int prevRev, final int lastModRev) {
+  public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
+      final long nodeKey, final long parentKey, final long rightSibKey, final long leftSibKey, final int prevRev,
+      final int lastModRev) {
     long pos = offset;
 
     // Write nodeKind byte
@@ -317,8 +315,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey,
-        parentKey, rightSiblingKey, leftSiblingKey,
+    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, parentKey, rightSiblingKey, leftSiblingKey,
         previousRevision, lastModifiedRevision);
   }
 
@@ -328,8 +325,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   /**
-   * Set DeweyID fields directly after creation, bypassing write-through.
-   * The DeweyID is already in the page trailer -- this just sets the Java cache fields.
+   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
+   * the page trailer -- this just sets the Java cache fields.
    */
   public void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
     this.sirixDeweyID = id;
@@ -356,8 +353,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
 
   public void setParentKey(final long parentKey) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.NULLVAL_PARENT_KEY) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NULLVAL_PARENT_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(parentKey, nodeKey);
@@ -372,8 +368,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   private void resizeParentKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NULLVAL_PARENT_KEY, NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NULLVAL_PARENT_KEY,
+        NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -417,8 +413,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   @Override
   public void setPreviousRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.NULLVAL_PREV_REVISION) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NULLVAL_PREV_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -433,16 +429,16 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NULLVAL_PREV_REVISION, NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NULLVAL_PREV_REVISION,
+        NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
   }
 
   @Override
   public void setLastModifiedRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.NULLVAL_LAST_MOD_REVISION) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NULLVAL_LAST_MOD_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -457,8 +453,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NULLVAL_LAST_MOD_REVISION, NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NULLVAL_LAST_MOD_REVISION,
+        NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
   }
 
@@ -481,9 +477,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   @Override
   public long computeHash(final BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey())
-         .writeLong(getParentKey())
-         .writeByte(getKind().getId());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
 
     return bytes.hashDirect(hashFunction);
   }
@@ -498,8 +492,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
 
   public void setRightSiblingKey(final long rightSibling) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.NULLVAL_RIGHT_SIB_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NULLVAL_RIGHT_SIB_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(rightSibling, nodeKey);
@@ -514,8 +508,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   private void resizeRightSiblingKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NULLVAL_RIGHT_SIB_KEY, NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NULLVAL_RIGHT_SIB_KEY,
+        NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -529,8 +523,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
 
   public void setLeftSiblingKey(final long leftSibling) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.NULLVAL_LEFT_SIB_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NULLVAL_LEFT_SIB_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(leftSibling, nodeKey);
@@ -545,8 +539,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   private void resizeLeftSiblingKey(final long value) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NULLVAL_LEFT_SIB_KEY, NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NULLVAL_LEFT_SIB_KEY,
+        NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, value, nodeKey));
   }
 
@@ -658,7 +652,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   public void readFrom(final BytesIn<?> source, final long nodeKey, final byte[] deweyId,
-                       final LongHashFunction hashFunction, final ResourceConfiguration config) {
+      final LongHashFunction hashFunction, final ResourceConfiguration config) {
     // Unbind flyweight — ensures getters use Java fields, not stale page reference
     this.page = null;
     this.nodeKey = nodeKey;
@@ -709,22 +703,21 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   public NullNode toSnapshot() {
     if (page != null) {
       // Bound mode: read all fields from page
-      return new NullNode(nodeKey,
-          readDeltaField(NodeFieldLayout.NULLVAL_PARENT_KEY, nodeKey),
+      return new NullNode(nodeKey, readDeltaField(NodeFieldLayout.NULLVAL_PARENT_KEY, nodeKey),
           readSignedField(NodeFieldLayout.NULLVAL_PREV_REVISION),
           readSignedField(NodeFieldLayout.NULLVAL_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.NULLVAL_RIGHT_SIB_KEY, nodeKey),
-          readDeltaField(NodeFieldLayout.NULLVAL_LEFT_SIB_KEY, nodeKey),
-          hash,
-          hashFunction,
-          getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null);
+          readDeltaField(NodeFieldLayout.NULLVAL_LEFT_SIB_KEY, nodeKey), hash, hashFunction, getDeweyIDAsBytes() != null
+              ? getDeweyIDAsBytes().clone()
+              : null);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return new NullNode(nodeKey, parentKey, previousRevision, lastModifiedRevision,
-        rightSiblingKey, leftSiblingKey, hash, hashFunction,
-        getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null);
+    return new NullNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
+        hash, hashFunction, getDeweyIDAsBytes() != null
+            ? getDeweyIDAsBytes().clone()
+            : null);
   }
 
   @Override
@@ -761,13 +754,13 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   @Override
   public String toString() {
     return ToStringHelper.of(this)
-                      .add("nodeKey", nodeKey)
-                      .add("parentKey", parentKey)
-                      .add("previousRevision", previousRevision)
-                      .add("lastModifiedRevision", lastModifiedRevision)
-                      .add("rightSibling", rightSiblingKey)
-                      .add("leftSibling", leftSiblingKey)
-                      .toString();
+                         .add("nodeKey", nodeKey)
+                         .add("parentKey", parentKey)
+                         .add("previousRevision", previousRevision)
+                         .add("lastModifiedRevision", lastModifiedRevision)
+                         .add("rightSibling", rightSiblingKey)
+                         .add("leftSibling", leftSiblingKey)
+                         .toString();
   }
 
   @Override
@@ -780,7 +773,6 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     if (!(obj instanceof final NullNode other))
       return false;
 
-    return nodeKey == other.nodeKey
-        && parentKey == other.parentKey;
+    return nodeKey == other.nodeKey && parentKey == other.parentKey;
   }
 }

@@ -752,8 +752,9 @@ public final class JsonIntegrationTest extends AbstractJsonTest {
     // let $nodeKey := sdb:nodekey(jn:doc('json-path1','mydoc.jn')[2])
     // return jn:diff('json-path1','mydoc.jn',5,6,$nodeKey,5000)
     // """.strip(), "");
-    // Structural hashes include sibling links. Revisions 4 and 5 insert this object's
-    // left and right neighbors, so both change its hash while preserving its JSON value.
+    // A node's hash covers its left sibling key and not its right one (TXN-909). Revision 4 inserts
+    // this object's left neighbor, which changes its hash while preserving its JSON value; revision 5
+    // appends its right neighbor, which does not.
     testWithHashes(
         """
             let $node := jn:doc('json-path1','mydoc.jn')[1]
@@ -769,7 +770,7 @@ public final class JsonIntegrationTest extends AbstractJsonTest {
             ]
             """.strip(),
         """
-            [{"node":{"test":"test string"},"revision":1},{"node":{"bar":"test string"},"revision":2},{"node":{"bar":"foobar"},"revision":3},{"node":{"bar":"foobar"},"revision":4},{"node":{"bar":"foobar"},"revision":5}]
+            [{"node":{"test":"test string"},"revision":1},{"node":{"bar":"test string"},"revision":2},{"node":{"bar":"foobar"},"revision":3},{"node":{"bar":"foobar"},"revision":4}]
             """.strip());
     query("jn:diff('json-path1','mydoc.jn',1,2)", HashType.ROLLING);
   }

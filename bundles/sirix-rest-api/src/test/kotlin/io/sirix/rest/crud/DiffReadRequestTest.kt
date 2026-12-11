@@ -31,9 +31,10 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             assertEquals(200, plain.statusCode())
             assertEquals("[1]", plain.bodyAsString())
             assertNull(plain.getHeader("Sirix-Diff-Source"))
-            // Captured at the pre-feature revision for this counts-off snapshot.
+            // Captured at the pre-feature revision for this counts-off snapshot; the hash is the
+            // number's own hash, which covers its left sibling key (TXN-909).
             val metadata = """{"metadata":{"nodeKey":1,"type":"ARRAY","childCount":1},"value":[""" +
-                """{"metadata":{"nodeKey":2,"hash":"ca29510b303b53f6","type":"NUMBER_VALUE"},"value":1}]}"""
+                """{"metadata":{"nodeKey":2,"hash":"06fc1fe137c830ce","type":"NUMBER_VALUE"},"value":1}]}"""
             assertArrayEquals(metadata.toByteArray(), requireNotNull(get("/db/res?revision=2&withMetaData=all").body()).bytes)
             val flat = get("/db/res/diff?first-revision=1&second-revision=2")
             assertEquals(200, flat.statusCode(), flat.bodyAsString())

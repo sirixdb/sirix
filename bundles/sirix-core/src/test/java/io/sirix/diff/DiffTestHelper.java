@@ -193,7 +193,11 @@ public final class DiffTestHelper {
            .diffListener(eq(DiffType.SAME), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
     inOrder.verify(listener, times(2))
            .diffListener(eq(DiffType.INSERTED), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(5))
+    // The text behind the inserted element has a new left sibling and so a new hash (TXN-909): it
+    // is compared, not skipped. Its four right siblings keep their hashes.
+    inOrder.verify(listener, times(1))
+           .diffListener(eq(DiffType.SAME), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
+    inOrder.verify(listener, times(4))
            .diffListener(eq(DiffType.SAMEHASH), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
     inOrder.verify(listener, times(1)).diffDone();
   }
@@ -215,7 +219,11 @@ public final class DiffTestHelper {
            .diffListener(eq(DiffType.SAME), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
     inOrder.verify(listener, times(2))
            .diffListener(eq(DiffType.INSERTED), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(5))
+    // The text behind the inserted element has a new left sibling and so a new hash (TXN-909): it
+    // is compared, not skipped. Its four right siblings keep their hashes.
+    inOrder.verify(listener, times(1))
+           .diffListener(eq(DiffType.SAME), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
+    inOrder.verify(listener, times(4))
            .diffListener(eq(DiffType.SAMEHASH), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
     inOrder.verify(listener, times(1)).diffDone();
   }
