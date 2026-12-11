@@ -1528,3 +1528,44 @@ part. The line runs only for -1 or at least 1 B, where both forms choose the sam
 message, the caches built from the share and the allocation are identical, as is the one comparison
 each form performs. BufferManagerImplPressureTest#theCompactShareWarningPrintsTheShareTheRequestAndTheCeiling
 reads both arms and kills the negated-conditional mutant of this same instruction."""
+
+# TXN-909 (left sibling key in every own hash). The two setParentKey entries are on lines the
+# formatter joined when computeHash of the record changed; the layout constant they add is zero and
+# was not changed.
+[[mutant]]
+class = "io.sirix.node.json.BooleanNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "73080a8e943756537192c5c99fd54992aa965062"
+justification = """Record field table of the JSON boolean value: the mutated addition adds
+NodeFieldLayout.BOOLVAL_PARENT_KEY, the index of the parent key in the offset table of this kind.
+The parent key is the first field of the record, so the constant is 0, and adding or subtracting 0
+reads the same offset-table byte. The parent key is then found, measured and rewritten at the same
+place for every record, so no stored byte, result, error, allocation or page access differs. The
+other addition of the expression, recordBase + 1, is a different mutant and is killed. The line is
+on the diff only because the formatter joined it; this change does not touch the field order.
+ScalarRecordFieldUpdateTest rewrites the parent key of this kind beside every other field and reads
+all of them back."""
+
+[[mutant]]
+class = "io.sirix.node.json.NullNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "73080a8e943756537192c5c99fd54992aa965062"
+justification = """Record field table of the JSON null value: the mutated addition adds
+NodeFieldLayout.NULLVAL_PARENT_KEY, the index of the parent key in the offset table of this kind.
+The parent key is the first field of the record, so the constant is 0, and adding or subtracting 0
+reads the same offset-table byte. The parent key is then found, measured and rewritten at the same
+place for every record, so no stored byte, result, error, allocation or page access differs. The
+other addition of the expression, recordBase + 1, is a different mutant and is killed. The line is
+on the diff only because the formatter joined it; this change does not touch the field order.
+ScalarRecordFieldUpdateTest rewrites the parent key of this kind beside every other field and reads
+all of them back."""
