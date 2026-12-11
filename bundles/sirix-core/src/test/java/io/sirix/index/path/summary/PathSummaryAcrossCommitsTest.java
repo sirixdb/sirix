@@ -31,6 +31,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -328,6 +329,109 @@ final class PathSummaryAcrossCommitsTest {
         }
       }
     }
+  }
+
+  /**
+   * A renamed path node answers to its new name and no longer to the old one. JAPI-114 requires every
+   * path-summary lookup by key, QName, level or local name to observe the same current record, so
+   * after a rename the four name routes must agree that the old name is gone, both in the
+   * transaction's own summary and in the committed one. The oracle is that rule together with the
+   * fixture, which gives the resource exactly one path named {@code a}.
+   */
+  @Test
+  void nameLookupsFollowARenamedPathNode() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(directory));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory)) {
+      database.createResource(resourceWithPathSummary());
+      try (final JsonResourceSession session = database.beginResourceSession("data");
+          final JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":{\"b\":1}}"), JsonNodeTrx.Commit.NO);
+        trx.commit();
+
+        // Warms the local-name index before the rename: it holds the QName sets themselves.
+        final PathNode before = assertSolePathNamed(trx.getPathSummary(), "a");
+        moveToField(trx, "a");
+        trx.setObjectKeyName("renamed");
+
+        assertEquals(before.getNodeKey(), assertSolePathNamed(trx.getPathSummary(), "renamed").getNodeKey());
+        assertNoPathNamed(trx.getPathSummary(), "a", before.getLevel(), before.getPathKind());
+
+        trx.commit();
+        assertEquals(before.getNodeKey(), assertSolePathNamed(trx.getPathSummary(), "renamed").getNodeKey());
+        assertNoPathNamed(trx.getPathSummary(), "a", before.getLevel(), before.getPathKind());
+        try (final PathSummaryReader stored = session.openPathSummary()) {
+          assertEquals(before.getNodeKey(), assertSolePathNamed(stored, "renamed").getNodeKey());
+          assertNoPathNamed(stored, "a", before.getLevel(), before.getPathKind());
+        }
+      }
+    }
+  }
+
+  /**
+   * Renaming one path class leaves another that shares its name under that name. The fixture gives
+   * the resource two paths named {@code a}, {@code /a} and {@code /keep/a}; renaming the first must
+   * move only that one, so the name lookups still answer with the second.
+   */
+  @Test
+  void renamingOnePathClassKeepsAnotherWithTheSameName() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(directory));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory)) {
+      database.createResource(resourceWithPathSummary());
+      try (final JsonResourceSession session = database.beginResourceSession("data");
+          final JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":{\"b\":1},\"keep\":{\"a\":2}}"),
+            JsonNodeTrx.Commit.NO);
+        trx.commit();
+
+        final PathNode top = pathNamedAtLevel(trx.getPathSummary(), "a", 1);
+        final PathNode nested = pathNamedAtLevel(trx.getPathSummary(), "a", 2);
+        moveToField(trx, "a");
+        trx.setObjectKeyName("renamed");
+
+        assertEquals(top.getNodeKey(), assertSolePathNamed(trx.getPathSummary(), "renamed").getNodeKey());
+        assertEquals(nested.getNodeKey(), assertSolePathNamed(trx.getPathSummary(), "a").getNodeKey(),
+            "the other path class keeps the name the rename took from its sibling");
+
+        trx.commit();
+        assertEquals(top.getNodeKey(), assertSolePathNamed(trx.getPathSummary(), "renamed").getNodeKey());
+        assertEquals(nested.getNodeKey(), assertSolePathNamed(trx.getPathSummary(), "a").getNodeKey());
+        try (final PathSummaryReader stored = session.openPathSummary()) {
+          assertEquals(top.getNodeKey(), assertSolePathNamed(stored, "renamed").getNodeKey());
+          assertEquals(nested.getNodeKey(), assertSolePathNamed(stored, "a").getNodeKey());
+        }
+      }
+    }
+  }
+
+  /** The only path node of {@code localName}, as all four name routes of the summary report it. */
+  private static PathNode assertSolePathNamed(final PathSummaryReader reader, final String localName) {
+    final List<PathNode> matches = reader.findPathsByLocalName(localName);
+    assertEquals(1, matches.size(), "JAPI-114: one path named " + localName + ", in " + matches);
+    final PathNode node = matches.getFirst();
+    assertTrue(reader.containsLocalName(localName), "JAPI-114: local-name existence of " + localName);
+    assertEquals(node.getNodeKey(),
+        reader.matchLevel(new QNm(localName), node.getLevel(), node.getPathKind()).orElseThrow().getNodeKey(),
+        "JAPI-114: QName/level lookup of " + localName);
+    assertTrue(reader.match(new QNm(localName), 0).get((int) node.getNodeKey()),
+        "JAPI-114: QName lookup of " + localName);
+    return node;
+  }
+
+  /** Asserts that no path node of {@code localName} is left on any of the four name routes. */
+  private static void assertNoPathNamed(final PathSummaryReader reader, final String localName, final int level,
+      final NodeKind kind) {
+    assertEquals(List.of(), reader.findPathsByLocalName(localName), "JAPI-114: local-name lookup of " + localName);
+    assertFalse(reader.containsLocalName(localName), "JAPI-114: local-name existence of " + localName);
+    assertTrue(reader.matchLevel(new QNm(localName), level, kind).isEmpty(),
+        "JAPI-114: QName/level lookup of " + localName);
+    assertTrue(reader.match(new QNm(localName), 0).isEmpty(), "JAPI-114: QName lookup of " + localName);
+  }
+
+  private static PathNode pathNamedAtLevel(final PathSummaryReader reader, final String localName, final int level) {
+    final List<PathNode> matches = reader.findPathsByLocalName(localName);
+    final List<PathNode> atLevel = matches.stream().filter(node -> node.getLevel() == level).toList();
+    assertEquals(1, atLevel.size(), "one path named " + localName + " at level " + level + ", in " + matches);
+    return atLevel.getFirst();
   }
 
   private static void assertStatistics(final PathSummaryReader reader, final long expected) {

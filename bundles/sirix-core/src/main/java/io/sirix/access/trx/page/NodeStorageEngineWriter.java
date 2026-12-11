@@ -1441,15 +1441,18 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     return record;
   }
 
+  /**
+   * Installs {@code known} as the modified page's object where that page holds none, so the first
+   * modification of such a record in a commit decodes nothing. A known record is a heap record its
+   * owner alone modifies - the path summary's {@link io.sirix.index.path.summary.PathNode} - never a
+   * flyweight, which lives in page memory and is bound rather than installed.
+   */
   @SuppressWarnings("unchecked")
   @Override
   public <V extends DataRecord> V prepareKnownRecordForModification(final long recordKey, final IndexType indexType,
       final int index, final DataRecord known) {
     requireNonNull(known);
-    if (known instanceof FlyweightNode) {
-      // A flyweight record lives in page memory and is bound, not installed.
-      return (V) prepareRecordForModification(recordKey, indexType, index);
-    }
+    assert !(known instanceof FlyweightNode) : "a known record is a heap record, never a flyweight bound to a page";
     ReplayWorkDiagnostics.recordVisited(indexType);
     storageEngineReader.assertNotClosed();
     checkArgument(recordKey >= 0, "recordKey must be >= 0!");
