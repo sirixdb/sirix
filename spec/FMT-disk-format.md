@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -141,7 +141,7 @@ Each ordinary data-page frame MUST begin with a four-byte length prefix followed
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped source/tests inspected; runtime conformance was not executed for this documentation change.
 
-Flag 0x80 MUST introduce a length-delimited extension block immediately after the page flags. Each entry MUST encode an unsigned one-byte tag, unsigned stop-bit payload length and payload. Tags MUST be strictly ascending and unique. Unknown optional entries MUST be skipped within their declared bounds and discarded on rewrite; unknown required entries (tag bit 0x80) MUST fail. Tag bit 0x40 denotes kind-local scope. A writer MUST reject blocks exceeding its 255-byte supported write limit before changing builder state.
+Flag 0x80 MUST introduce a length-delimited extension block immediately after the page flags. Each entry MUST encode an unsigned one-byte tag, unsigned stop-bit payload length and payload. Tags MUST be strictly ascending and unique. Unknown optional entries MUST be skipped within their declared bounds and discarded on rewrite; unknown required entries (tag bit 0x80) MUST fail. Tag bit 0x40 denotes kind-local scope. A writer MUST reject blocks exceeding its 255-byte supported write limit before changing builder state. Shared required tags `0x81` to `0x83` are reserved and stay unsupported (FMT-223).
 
 ### FMT-204 — Store feature access matrix
 
@@ -153,7 +153,7 @@ Flag 0x80 MUST introduce a length-delimited extension block immediately after th
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped unit tests prove the matrix assertions; complete open/backup/restore entry-point conformance remains to be run.
 
-The uber page MUST publish three unsigned u32 feature words atomically with the commit beacon: incompat, readOnlyCompat and compat. Unknown incompat bits MUST reject all access; unknown readOnlyCompat bits MUST reject writes while allowing reads; unknown compat bits MAY be ignored by ordinary reads/writes but MUST reject maintenance tools that cannot preserve their semantics. Reserving a bit MUST NOT imply support. At this baseline the only known bit is readOnlyCompat bit 0, the FMT-209 conditional-write metadata; every other nonzero bit is unknown.
+The uber page MUST publish three unsigned u32 feature words atomically with the commit beacon: incompat, readOnlyCompat and compat. Unknown incompat bits MUST reject all access; unknown readOnlyCompat bits MUST reject writes while allowing reads; unknown compat bits MAY be ignored by ordinary reads/writes but MUST reject maintenance tools that cannot preserve their semantics. Reserving a bit MUST NOT imply support. At this baseline the only known bit is readOnlyCompat bit 0, the FMT-209 conditional-write metadata; every other nonzero bit is unknown. `incompat` bit 0 is reserved and stays unsupported (FMT-222).
 
 ### FMT-205 — Uber feature encoding
 
@@ -480,6 +480,7 @@ projection frames it MUST equal the remaining frame length.
 The codec assignments are local to kind 9. Readers MUST reject
 ID `1` and IDs `4..255` at the kind-9 codec header. Record-body
 codec IDs and resource compression settings are separate registries.
+ID `5` is reserved for Zstandard in kind 9 and in the record-body fields (FMT-220).
 The codec frame MUST start with its marker and a stop-bit u32
 decoded size using the bit order in FMT-211. For the run codecs, opcodes
 `00..7f` MUST encode a literal run of opcode plus one bytes.
@@ -742,6 +743,158 @@ payload inline where its neighbours elide. The columnar extractor reads 0x7F on 
 `OBJECT_NAMED_NUMBER` record as a null row and refuses it on a `NUMBER_VALUE` record, while the
 page's slot readers decline a 0x7F slot with the same sentinels they give a type they do not serve.
 Every heap image is written into a reused frame that holds stale bytes.
+
+### FMT-220 — Reserved Zstandard codec ID
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_CODEC_ID_ZSTD`, `refusedCodecMessage`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeCompressedOverflowPayload` and the record-page body readers of `KEYVALUELEAFPAGE`; [LazyChunkedBody.java](../bundles/sirix-core/src/main/java/io/sirix/page/LazyChunkedBody.java):`decodeFrame`; [RegionTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/RegionTable.java):`unknownCodec`
+- **Verified by:** [ReservedFormatIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedFormatIdsConformanceTest.java) (the overflow payload and the region payload, each read route); [ReservedCodecIdRecordPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/chunked/ReservedCodecIdRecordPageTest.java) (the monolith, inline and chunked record-page bodies); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`. That no writer emits the ID follows from these refusals together with the round trips of every writer's output through the same readers: [ChunkedBodyConformanceSweepTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/chunked/ChunkedBodyConformanceSweepTest.java), [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java), [RegionTableCompressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/RegionTableCompressionTest.java) and the golden images of [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java). **Planned:** a frozen-corpus census (FMT-208) that reads the ID byte of every frame of the 1.0 corpus.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-15 (footprint plan item S5, decision F1a): reserve the ID before the freeze, ship Zstandard in 1.x as an opt-in setting for cold data. The value 5 is the lowest ID that no page-local codec field assigns; before this requirement every such field already refused it as unknown, so no stored byte and no accepted image changes. Nothing else is reserved: 1.0 has no Zstandard codec, dependency, setting or store-feature bit. The resource byte pipeline is a separate registry keyed by handler name (CONF) and has no numeric ID; kind 12 has no kind-local codec field (FMT-210).
+
+A *page-local codec ID field* is a one-byte field of a page image that names the byte codec of
+the frame that follows it. The 1.0 format has these:
+
+| Field | Page kind | IDs a 1.0 reader decodes |
+|---|---|---|
+| Monolith record-page body | 1 | `0` zero-run, `1` LZ4 block, `2` byte-run, `3` Sirix LZ77 |
+| Inline record-page body | 1 | `0`, `2`, `3` |
+| Chunked record-page body, the META frame and each chunk-table row | 1 | `0`, `2`, `3`, `4` stored |
+| Region payload of a record page's region table | 1 | `0` raw, `3` Sirix LZ77 |
+| Overflow payload (FMT-216) | 9 | `0`, `2`, `3` |
+
+ID `5` MUST be reserved for Zstandard in every page-local codec ID field. A 1.0 writer MUST NOT
+emit it, under any configuration. A 1.0 reader that decodes a frame MUST refuse a frame whose
+field holds `5` before it decodes any byte of that frame, with an error stating that the ID is
+reserved for Zstandard and is not supported by this version. A reader that only steps over a
+frame by its stored length decodes nothing and need not inspect the field. No release may give
+ID `5` another meaning in any of these fields, and no release may give Zstandard another ID in
+them. A codec field added to the format later MUST keep the same reservation.
+
+The reservation is not support (FMT-204): it does not make a 1.0 reader accept the ID. The
+release that first emits it MUST meet FMT-208 before emission and MUST decide the store-level
+negotiation of FMT-204 for stores that hold such frames. Every other unassigned ID stays unknown
+and MUST be refused as before.
+
+**Acceptance criteria.** For each field of the table, take an image a 1.0 reader accepts, replace
+the ID with `5` and require a refusal that names the reservation; replace it with another
+unassigned ID and require a refusal that does not. The region payload is checked on each of its
+read routes: a region that is materialised, one that is deferred and one that is stepped over
+because the reader does not want its kind. The chunked body is checked on the META frame and on a
+chunk-table row, and on a chunk that a lazy reader decodes only when a slot of it is first
+accessed. The overflow payload uses images written by hand from FMT-216. Pin the value 5.
+Every golden image stays byte-identical.
+
+### FMT-221 — Reserved indirect-page reference-form flag
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_INDIRECT_PAGE_FLAG_REFERENCE_FORM`, `refuseReservedIndirectPageFlags`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`INDIRECTPAGE`, `readIndirectPageVersionAndFlags`
+- **Verified by:** [ReservedFormatIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedFormatIdsConformanceTest.java) (the refusal for each reference layout, with and without an extension block, before the body is read; the flags byte of every written indirect page); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`; [PageEnvelopeContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PageEnvelopeContractTest.java) and [LegacyEnvelopeImagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LegacyEnvelopeImagesTest.java) (unchanged kind-4 images and extension handling). **Planned:** a paired timing of the cold indirect-page read under CONV-302, with [IndirectPageReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/IndirectPageReadBenchmark.java).
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-15 (footprint plan item S6, decision F1a). Indirect pages store every present child reference at a fixed width; a later release may want a denser reference form (varint and delta encoding of keys and offsets, or the fragment chain moved out of the parent reference), and an indirect page then has to say which form it carries. Before this requirement kind 4 assigned no flag in bits 0 to 6 and refused each of them as unknown, so no stored byte and no accepted image changes. The check lies behind the test for a nonzero flags byte that the kind-4 reader already made, once per page and outside the loop over references: a page with a zero flags byte, which is every page a 1.0 writer produces, executes the same instructions as before.
+
+Flag `0x01` of an indirect page (kind 4, FMT-201) MUST be reserved to announce a reference form
+other than the 1.0 form. A 1.0 writer MUST NOT set it: every indirect page it writes carries the
+flags byte `0x00`, or `0x80` alone when it carries a page-extension block (FMT-203). A 1.0 reader
+MUST refuse an indirect page with flag `0x01` set, before it reads an extension block or any byte
+of the body, with an error stating that the flag is reserved for a later reference form and is
+not supported by this version. No release may give flag `0x01` of kind 4 another meaning. Flags
+`0x02` through `0x40` of kind 4 stay unassigned and MUST be refused at the FMT-201 envelope.
+
+The reservation is not support (FMT-204), and it changes no other page kind: kind 13 (HOT
+indirect pages) assigns its flags separately. The release that first sets the flag MUST decide
+the store-level negotiation of FMT-204 for stores that hold such pages.
+
+**Acceptance criteria.** Write an indirect page in each of the three reference layouts and
+require the flags byte `0x00`. Set the flags byte of each image to
+`0x01` and require a refusal that names the reservation and leaves the reader positioned directly
+behind the flags byte; do the same for `0x81` followed by a well-formed extension block, and for
+an image that ends directly behind a flags byte of `0x01` or `0x81`. Require
+that `0x02` through `0x40` are refused without naming the reservation, and that `0x80` with an
+empty or optional extension block still reads the page. Pin the value `0x01`. The kind-4 golden
+and legacy images stay byte-identical.
+
+### FMT-222 — Reserved store feature bit for access-group encryption
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION`, `refusedIncompatFeaturesMessage`; [StoreFeatures.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoreFeatures.java):`requireReadable`
+- **Verified by:** [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [ReservedEncryptionIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedEncryptionIdsConformanceTest.java) (the feature words on each access level); [ReservedStoreFeatureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ReservedStoreFeatureConformanceTest.java) (a store whose beacons carry the bit is refused at open with its bytes unchanged; a store written through the API carries no incompat bit); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`; [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java):`everyUnknownBitFollowsTheAccessMatrix` (the unchanged access matrix)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Requested by the maintainer on 2026-12-11 with FMT-223, for a later feature that is not designed in detail: access groups whose members hold keys for single subtrees, a key generation per revision so that revoking a member starts a new generation while earlier revisions stay readable with the earlier keys, and group keys wrapped for each member with a post-quantum key-encapsulation mechanism (ML-KEM). Before this requirement incompat bit 0 was refused as unknown, so no stored byte and no accepted store changes. Nothing else of that feature exists in 1.0: no key hierarchy, no wrapped-key file, no setting. Not reserved, each for a stated reason: a key ID on every record (it would cost bytes on every record of every store; FMT-223 keeps the option open with a marker), a header on the frame the byte pipeline's encryptor writes (it would change every encrypted 1.0 page; a later handler is named in the settings and an unknown name is refused, CONF-102), and any algorithm identifier, wrapped-key layout or settings member (they belong to files the later release defines whole).
+
+In 1.0 encryption is one handler of the resource byte pipeline with one keyset for the resource
+(CONF). The files a resource keeps outside its pages (FMT-101) carry no extension point of their
+own: its key material, the update-diff sidecars, the index catalogues. A release that adds
+access-group encryption changes what those files mean, so the fence for them has to be at the
+store.
+
+Bit 0 (`0x00000001`) of the `incompat` store feature word (FMT-204) MUST be reserved for
+access-group encryption. A 1.0 writer MUST NOT set it. A 1.0 reader MUST refuse every access to a
+store whose `incompat` word has the bit set, as FMT-204 requires for an unknown `incompat` bit,
+with an error stating that the bit is reserved for access-group encryption and is not supported
+by this version. No release may give `incompat` bit 0 another meaning. The reservation applies to
+the `incompat` word only: bit 0 of `readOnlyCompat` is the FMT-209 conditional-write metadata and
+bit 0 of `compat` stays unassigned.
+
+The reservation is not support (FMT-204). The release that first sets the bit MUST define what
+the store then holds, MUST meet FMT-208 before it writes it, and MUST leave a store without the
+bit readable exactly as 1.0 reads it.
+
+**Acceptance criteria.** For every value of the `incompat` word with bit 0 set, alone and together
+with other bits, require that reading, writing and tool access are refused with an error that
+names the reservation; for every other single `incompat` bit require a refusal that does not name
+it; require that bit 0 of the other two words is judged as before. Install the bit in both
+beacons of a store on each persistent backend and require that opening the resource is refused
+naming the reservation and that the data file is byte-identical afterwards. Require that a store
+written through the public API, a revert included, carries no `incompat` bit. Pin the value.
+
+### FMT-223 — Reserved page-extension tags for key generation, access group and per-record key IDs
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_PAGE_EXTENSION_KEY_GENERATION`, `RESERVED_PAGE_EXTENSION_ACCESS_GROUP`, `RESERVED_PAGE_EXTENSION_RECORD_KEY_IDS`, `refusedPageExtensionMessage`, `refuseWritingReservedPageExtension`; [PageExtensions.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageExtensions.java):`readOrRefuse`, `readRevisionRootLastRevert`, `Builder`; [UberPageFormat.java](../bundles/sirix-core/src/main/java/io/sirix/page/UberPageFormat.java):`readFeatures`
+- **Verified by:** [ReservedEncryptionIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedEncryptionIdsConformanceTest.java) (the refusal at each reader of an extension block, the optional tags with the same low bits, the writer's refusal); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`. That no written page carries a reserved tag follows from the writer's refusal together with the byte pins of the only two blocks 1.0 writes: [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java) (the uber feature entry) and [LastRevertRevisionEntryTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LastRevertRevisionEntryTest.java) (the revision-root last-revert entry).
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Requested with FMT-222; see its note for the feature and for what is deliberately not reserved. The tags use the FMT-203 block that every page kind already accepts, so they add no byte to any 1.0 page, and before this requirement each was refused as an unknown required entry, so no accepted image changes. The third tag is a marker and not a field: record pages hold the records of many subtrees, and HOT leaves hold index keys taken from many subtrees, so one group and one key per page is not enough there, yet a key ID on every record would cost bytes in every store. Where the per-record IDs live, for instance in a region of the record page that exists only on pages that mix groups, is left to the release that implements them; the unknown-region rule of the region table (a reader skips a region kind it does not know) is the reason the marker has to be a required entry. In 1.0 the byte pipeline encrypts the whole page image, envelope included, so these entries are visible only after the pipeline has decoded the page; they are meant for encryption inside the page, under the pipeline.
+
+A *shared required tag* is a page-extension tag (FMT-203) with bit `0x80` set and bit `0x40`
+clear: it has one meaning in every page kind, and a reader that does not know it refuses the
+page.
+
+| Tag | Reserved for |
+|---|---|
+| `0x81` | the key generation the page is encrypted under |
+| `0x82` | the access group the page belongs to |
+| `0x83` | a marker that the page carries key IDs per record |
+
+Tags `0x81`, `0x82` and `0x83` MUST be reserved, in every page kind, with the meanings of the
+table. A 1.0 writer MUST NOT write them, and the writer interface for extension blocks MUST
+refuse them before it changes its state. A 1.0 reader MUST refuse a page whose extension block
+holds one of them, whatever its payload, before it reads any byte of the page body, with an error
+stating what the tag is reserved for and that it is not supported by this version. This holds for
+every reader of an extension block: the general envelope reader, the revision-root reader and the
+uber-page reader. No release may give these tags another meaning. The payload of each entry is
+defined by the release that first writes it.
+
+The reservation is not support (FMT-204). It changes no other tag: the optional tags `0x01`,
+`0x02` and `0x03` stay unassigned and are skipped (FMT-203), and every other unassigned required
+tag stays unknown and MUST be refused as before. A store that holds such entries MUST set the
+FMT-222 bit.
+
+**Acceptance criteria.** For each reader of an extension block take an image it accepts, add an
+entry with each reserved tag and a payload of zero, one and eight bytes, and require a refusal
+that names what the tag is reserved for; add another unassigned required tag and require a
+refusal that does not name a reservation; add the optional tags `0x01`, `0x02` and `0x03` and
+require that the general reader still reads the page. Require that the writer interface refuses
+each reserved tag and afterwards builds exactly the block it would have built without the
+attempt. Pin the three values.
 
 ### FMT-301 — HOT fanout legality
 
@@ -1104,6 +1257,10 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-217 | HOTLeafBodyEncodingTest, ProjectionOverflowEncodingTest and ProjectionSortedFullImagePackingTest. **Planned:** FrameSelectionConformance and paired latency, allocation and size gates. | partial |
 | FMT-218 | See [FMT-218 evidence and remaining gaps](#fmt-218--update-diff-sidecar-identity). | partial |
 | FMT-219 | See [FMT-219 evidence and remaining gaps](#fmt-219--number-type-tags). | partial |
+| FMT-220 | See [FMT-220 evidence and remaining gaps](#fmt-220--reserved-zstandard-codec-id). | partial |
+| FMT-221 | See [FMT-221 evidence and remaining gaps](#fmt-221--reserved-indirect-page-reference-form-flag). | partial |
+| FMT-222 | See [FMT-222 evidence and remaining gaps](#fmt-222--reserved-store-feature-bit-for-access-group-encryption). | partial |
+| FMT-223 | See [FMT-223 evidence and remaining gaps](#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |
