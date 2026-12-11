@@ -32,6 +32,8 @@ public final class ReplayWorkDiagnostics {
    * Nesting depth of {@link #uncounted} on a thread. A consistency check is not engine work, and a
    * budget that counted its reads would bound the check instead of the operation.
    */
+  // One int[1] lives with the thread; reuse avoids a per-event allocation and it retains nothing.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<int[]> UNCOUNTED_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
 
   private ReplayWorkDiagnostics() {}

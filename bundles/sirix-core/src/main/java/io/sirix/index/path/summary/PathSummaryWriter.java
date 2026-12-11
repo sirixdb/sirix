@@ -357,9 +357,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    */
   public void pathRecordsWrittenDirectly() {
     writtenDirectly = true;
-    if (epochChanges != null) {
-      epochChanges.markIncomplete();
-    }
     final PathSummaryReader carried = carriedReader;
     if (carried != null) {
       carriedReader = null;
@@ -389,10 +386,14 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   /**
    * What this writer's epoch removed from and renamed in the path summary, for
    * {@link PathSummaryReader#pathAtEpochStart} on the reader of {@link #getPathSummaryIfHeld()}.
+   * Only records written through this writer are recorded here, so an epoch that wrote path records
+   * without it ({@link #pathRecordsWrittenDirectly()}) has nothing to tell and is not asked: it
+   * holds no reader either.
    *
    * @return the changes of this epoch, or {@code null} if this resource writes no update diff
    */
   public @Nullable PathSummaryEpochChanges getEpochChanges() {
+    assert !writtenDirectly : "an epoch that wrote path records itself does not record its changes";
     return epochChanges;
   }
 

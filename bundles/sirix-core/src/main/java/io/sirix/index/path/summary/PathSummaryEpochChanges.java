@@ -19,8 +19,7 @@ import static java.util.Objects.requireNonNull;
  * It holds references to objects that exist anyway and describes one epoch: the epoch's
  * {@link PathSummaryWriter} fills it, and after a commit hands it on emptied, so that an epoch
  * which follows one that removed path nodes records its own without allocating. Nothing is
- * allocated before an epoch removes or renames a path node. An epoch whose path records were
- * written without its writer has nothing to tell and says so ({@link #isComplete()}).
+ * allocated before an epoch removes or renames a path node.
  */
 public final class PathSummaryEpochChanges {
 
@@ -37,8 +36,6 @@ public final class PathSummaryEpochChanges {
    * rename.
    */
   private @Nullable Long2ObjectOpenHashMap<Path<QNm>> formerPaths;
-
-  private boolean complete = true;
 
   /**
    * How many entries' worth of storage a map keeps from one epoch to the next; an epoch that removed
@@ -57,7 +54,6 @@ public final class PathSummaryEpochChanges {
     emptied(removed);
     emptied(formerNames);
     emptied(formerPaths);
-    complete = true;
     return this;
   }
 
@@ -96,20 +92,6 @@ public final class PathSummaryEpochChanges {
       formerNames = names;
     }
     names.putIfAbsent(pathNodeKey, requireNonNull(formerName));
-  }
-
-  /** Declares that this epoch's path records were also written without its writer. */
-  void markIncomplete() {
-    complete = false;
-  }
-
-  /**
-   * Whether every path node this epoch removed or renamed is recorded here.
-   *
-   * @return {@code false} once path records were written without the epoch's writer
-   */
-  public boolean isComplete() {
-    return complete;
   }
 
   boolean hasRenames() {

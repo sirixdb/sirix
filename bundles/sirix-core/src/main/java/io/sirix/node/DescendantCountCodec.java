@@ -127,6 +127,8 @@ public final class DescendantCountCodec {
     return encoder;
   }
 
+  // One encoder holding a single long lives with the thread; it retains no page, record or resource.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<WidthChangeEncoder> WIDTH_CHANGE_ENCODER =
       ThreadLocal.withInitial(WidthChangeEncoder::new);
 

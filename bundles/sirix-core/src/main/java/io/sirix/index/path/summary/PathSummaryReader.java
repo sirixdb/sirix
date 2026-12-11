@@ -241,7 +241,6 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     pathNodeMapping = source.pathNodeMapping;
     qnmMapping = source.qnmMapping;
     childLookupCache = source.childLookupCache;
-    importedPathExpressions = source.importedPathExpressions;
     currentNode = committed.getRecord(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), IndexType.PATH_SUMMARY, 0);
     if (currentNode == null) {
       throw new IllegalStateException("Node couldn't be fetched from persistent storage!");
@@ -283,9 +282,9 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    * present path, and in {@code changes} otherwise.
    *
    * <p>
-   * The answer is {@code null} wherever this reader cannot tell: the epoch's path records were not
-   * all written through its writer, the path node is neither held nor recorded as removed, or a
-   * removed path node's name was never resolved. The caller then reads the stored summary.
+   * The answer is {@code null} wherever this reader cannot tell: the path node is neither held nor
+   * recorded as removed, or a removed path node's name was never resolved. The caller then reads the
+   * stored summary.
    *
    * @param pathNodeKey the path node, by the key it had when the epoch began
    * @param changes what the epoch removed and renamed
@@ -296,9 +295,6 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
   public @Nullable Path<QNm> pathAtEpochStart(final long pathNodeKey, final PathSummaryEpochChanges changes,
       final StorageEngineReader epochStart) {
     assertNotClosed();
-    if (!changes.isComplete() || importedPathExpressions) {
-      return null;
-    }
     final PathNode held = heldPathNode(pathNodeKey);
     if (held != null && !changes.hasRenames()) {
       // No path node was renamed, so one that is still there has the path it began with.
@@ -339,9 +335,6 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    */
   public long parentKeyAtEpochStart(final long pathNodeKey, final PathSummaryEpochChanges changes) {
     assertNotClosed();
-    if (!changes.isComplete()) {
-      return UNKNOWN_AT_EPOCH_START;
-    }
     PathNode node = heldPathNode(pathNodeKey);
     if (node == null) {
       node = changes.removedNode(pathNodeKey);
@@ -552,16 +545,8 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
       // bound to page memory of the closed epoch.
       pathNodeMapping[0] = null;
     }
-    if (importedPathExpressions) {
-      // An import leaves path expressions memoized on untouched nodes that may be stale. A summary
-      // read from storage has none, so drop them all and memoize again from here on.
-      for (final StructNode node : pathNodeMapping) {
-        if (node instanceof PathNode pathNode) {
-          pathNode.setPath(null);
-        }
-      }
-      importedPathExpressions = false;
-    }
+    assert !importedPathExpressions
+        : "a reader whose path expressions an import left memoized is never carried over a commit";
     pathCache.clear();
     currentNode = null;
     if (!moveToDocumentRoot()) {

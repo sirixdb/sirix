@@ -115,18 +115,11 @@ public final class JsonDiffSerializer {
   }
 
   /**
-   * Serialize a frozen pipelined epoch before it becomes visible to public revision readers. The
-   * caller owns the commit lock and must keep this writer immutable until return. Both its document
-   * and path cursors are borrowed, restored and never closed; no unpublished reader is registered.
-   */
-  public String serializeSidecarFromFrozenEpoch(final JsonNodeTrx frozen,
-      final @Nullable Long2IntMap knownNewArrayPositions) {
-    return serializeSidecarFromFrozenEpoch(frozen, knownNewArrayPositions, null, null);
-  }
-
-  /**
-   * As {@link #serializeSidecarFromFrozenEpoch(JsonNodeTrx, Long2IntMap)}, taking the old revision's
-   * paths from the frozen epoch itself where it began on {@code oldRevisionNumber}.
+   * Serialize a frozen pipelined epoch before it becomes visible to public revision readers, taking
+   * the old revision's paths from the frozen epoch itself where it began on
+   * {@code oldRevisionNumber}. The caller owns the commit lock and must keep this writer immutable
+   * until return. Both its document and path cursors are borrowed, restored and never closed; no
+   * unpublished reader is registered.
    *
    * @param frozen the writer that owns the frozen revision
    * @param knownNewArrayPositions ordinals captured while ingesting the new revision, or {@code null}
