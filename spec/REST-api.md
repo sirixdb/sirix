@@ -1132,7 +1132,8 @@ Explicit selections, by a revision argument, a point in time or the
 probes for solely explicit document selections MUST NOT add a resource to the response token,
 even when optimization declines or the explicit operand is evaluated only at runtime. Replacing
 such a resource between windows must not cause a snapshot-incarnation failure solely because it
-was probed during compilation. Actual implicit reads, including runtime revision -1, still pin it.
+was probed during compilation. Installing an executor provider for an explicit timestamp source
+is likewise a bootstrap hint, not an implicit read, and MUST NOT record a pin. Actual implicit reads, including runtime revision -1, still pin it.
 
 A query request may carry `snapshot`, a token from REST-402, as a query parameter or as a field of
 the JSON request body; the query parameter wins. With a token, every implicit selection MUST
@@ -1156,6 +1157,8 @@ it answers the empty sequence, and a function that reads the resource's document
 resource that is not there, all three by QRY-801's rule. For a resource-scoped query, that implicit
 revision supplies no context item, including with `nodeId=0`: `count($$)` raises the normal
 undefined-context query error (HTTP 400, XPDY0002) instead of counting a bootstrap document.
+Implicit temporal head navigation of an explicitly selected late resource MUST also return no item,
+even when that item names node key 0. Without a pin, its actual committed document remains visible.
 A context-independent query still executes, and invalid explicit node keys are still refused.
 Explicit `revision` and `revision-timestamp` selections retain their existing behavior.
 

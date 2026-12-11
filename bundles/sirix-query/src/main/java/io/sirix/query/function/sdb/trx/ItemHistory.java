@@ -64,6 +64,9 @@ public final class ItemHistory extends AbstractFunction {
     // QRY-801: the store's implicit revision is the most recent one this query sees; the record's
     // revision list read there holds no later revision.
     final int mostRecent = ImplicitRevisionResolver.forItem(ctx, item);
+    if (mostRecent == 0) {
+      return null;
+    }
     final NodeReadOnlyTrx rtxInMostRecentRevision = resourceSession.beginNodeReadOnlyTrx(mostRecent);
 
     // RecordRevisionsLookup owns the storeNodeHistory/stale-record guards for the

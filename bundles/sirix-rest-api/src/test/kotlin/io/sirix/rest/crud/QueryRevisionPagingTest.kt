@@ -709,6 +709,29 @@ class QueryRevisionPagingTest {
         }
     }
 
+    @Test
+    fun aLateResourcesExplicitRootHasNoPinnedTemporalHead() = runBlocking {
+        serve { client, port ->
+            createItems(client, port)
+            val first = query(client, port, page(items, 0, 0))
+            assertEquals(200, first.statusCode(), first.bodyAsString())
+            val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            assertNotNull(token)
+            createResource(client, port, "/db/late", """{"value":100}""")
+            val root = "sdb:select-item(jn:doc('db','late',1),0)"
+            val expression = "count(jn:last($root))"
+            val pinned = query(client, port, page(expression, 0, 0).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(200, pinned.statusCode(), pinned.bodyAsString())
+            assertEquals(listOf(0), itemsOf(pinned))
+            val unpinned = query(client, port, page(expression, 0, 0))
+            assertEquals(200, unpinned.statusCode(), unpinned.bodyAsString())
+            assertEquals(listOf(1), itemsOf(unpinned))
+            val explicit = query(client, port, page("count($root)", 0, 0).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(200, explicit.statusCode(), explicit.bodyAsString())
+            assertEquals(listOf(1), itemsOf(explicit))
+        }
+    }
+
     // REST-404 ----------------------------------------------------------------------------------
 
     @ParameterizedTest

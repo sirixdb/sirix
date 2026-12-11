@@ -520,7 +520,7 @@ on whether its resource has counts.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java); [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java) and [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java), the one owner of every document a store's collection answers, REST-403's pinned documents included; the read sites listed below
-- **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
+- **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); [IndexRoutedGroupWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRoutedGroupWorkBudgetTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. What remains open: the XQuery temporal axes on XML nodes - `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::` - are stepped by brackit's accessor through the node itself, with no query context, so no resolver bounds them: they read the most recent revision, the head, and not the pinned revision. Under a snapshot pin `future::`, `next::`, `last::` and `all-time::` therefore answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
 
@@ -575,7 +575,10 @@ document. A resource-scoped query whose context revision is implicitly resolved 
 have no context item, even when `nodeId=0` names the internal bootstrap root. Context-independent
 queries still execute; a query requiring an absent context item raises the ordinary undefined-context
 query error rather than reading that root. Explicit node-key validation still applies. A selection
-that names revision 0 MUST still be served: it is explicit.
+that names revision 0 MUST still be served: it is explicit. At an implicitly resolved revision 0,
+`jn:last`, `jn:first-existing`, `jn:last-existing` and `sdb:item-history` MUST return absence before
+opening a reader for that revision, including for node key 0. `sdb:is-deleted` MUST answer true;
+the bootstrap root is not a document that exists at that instant.
 
 `jn:first`, `jn:previous` and `jn:past` need no resolver: they never reach a revision later than the
 item's own.
@@ -588,7 +591,10 @@ without invoking the resolver, including when the rewrite ultimately declines. O
 literal -1 and an empty optional revision retain their implicit-head meaning. A dynamic operand
 that evaluates to -1 becomes implicit only when evaluated; its metadata probe must not pin it in
 advance. A resource selected solely at an explicit revision or instant must not acquire a snapshot
-pin from compilation.
+pin from compilation. Explicit timestamp `jn:open` and `jn:open-bitemporal` sources MUST still
+install the executor provider needed for projection and grouped serving. Their bootstrap hint
+MUST NOT invoke the implicit resolver: the hint may use the physical head to install the provider,
+while the serving expression resolves and acquires the explicitly selected revision at execution.
 
 A rewrite planned against the resolved revision is evaluated against that revision; an index route
 whose index is missing there falls back to the generic pipeline, as at any other revision.

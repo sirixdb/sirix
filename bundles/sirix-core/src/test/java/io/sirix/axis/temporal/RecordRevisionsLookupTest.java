@@ -2,12 +2,16 @@ package io.sirix.axis.temporal;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -107,4 +111,28 @@ final class RecordRevisionsLookupTest {
       }
     }
   }
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aStorageReaderDistinguishesHistoryEntriesFromTheDocumentRoot(final boolean history) throws Exception {
+    final var config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).storeNodeHistory(history).build();
+    try (final var database = JsonTestHelper.getDatabaseWithResourceConfig(
+            JsonTestHelper.PATHS.PATH1.getFile(), config);
+         final var session = database.beginResourceSession(JsonTestHelper.RESOURCE)) {
+      try (final var writer = session.beginNodeTrx();
+           final var input = JsonShredder.createStringReader(JSON_R1)) {
+        writer.insertSubtreeAsFirstChild(input, JsonNodeTrx.Commit.NO);
+        writer.commit();
+      }
+      try (final var reader = session.createStorageEngineReader(1)) {
+        assertNull(RecordRevisionsLookup.revisionsFor(reader, 0), "the internal root has no history entry");
+        assertNull(RecordRevisionsLookup.revisionsFor(reader, 999_999), "an absent key has no history entry");
+        if (history) {
+          assertArrayEquals(new int[] {1}, RecordRevisionsLookup.revisionsFor(reader, 1));
+        } else {
+          assertNull(RecordRevisionsLookup.revisionsFor(reader, 1));
+        }
+      }
+    }
+  }
+
 }

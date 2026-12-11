@@ -11,8 +11,7 @@ import io.brackit.query.jdm.json.JsonItem;
 import io.brackit.query.module.StaticContext;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.api.json.JsonResourceSession;
-import io.sirix.index.IndexType;
-import io.sirix.node.RevisionReferencesNode;
+import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonItemFactory;
 
@@ -52,16 +51,19 @@ public final class LastExisting extends AbstractFunction {
     // QRY-801: the store's implicit revision is the most recent one this query sees; the record's
     // revision list read there holds no later revision.
     final int mostRecent = ImplicitRevisionResolver.forItem(ctx, item);
+    if (mostRecent == 0) {
+      return null;
+    }
 
-    final RevisionReferencesNode indexNode;
+    final int[] revisions;
     try (final var pageReadOnlyTrx = resourceSession.createStorageEngineReader(mostRecent)) {
-      indexNode = pageReadOnlyTrx.getRecord(item.getNodeKey(), IndexType.RECORD_TO_REVISIONS, 0);
+      revisions = RecordRevisionsLookup.revisionsFor(pageReadOnlyTrx, item.getNodeKey());
     } catch (final Exception e) {
       throw new QueryException(new QNm(e.getMessage()), e);
     }
 
-    if (indexNode != null) {
-      final var revision = indexNode.getRevisions()[indexNode.getRevisions().length - 1];
+    if (revisions != null) {
+      final var revision = revisions[revisions.length - 1];
       final var rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       final var hasMoved = rtx.moveTo(item.getNodeKey());
 

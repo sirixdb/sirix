@@ -1577,10 +1577,10 @@ class = "io.sirix.query.function.jn.temporal.LastExisting"
 method = "execute"
 descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [122]
+indexes = [126]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "7d116ec16aae368b24405ed7d685202a976d8d8d"
+checked_at = "94dafb946322d8c5d97fd2c46f0c9c23fa2abff0"
 justification = """Boundary exception of CONV-201. The revision list is read through a
 storage reader opened at the resolved revision, so its last entry is never above it: the
 mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the

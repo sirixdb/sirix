@@ -38,6 +38,7 @@ import io.sirix.query.bench.bitemporal.BitemporalSchema;
 import io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.json.JsonDBArray;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonDBStore;
 import io.sirix.query.json.ValidTimeIndexes;
@@ -66,6 +67,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.Executors;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -125,69 +127,124 @@ final class IndexRoutedGroupWorkBudgetTest {
 
   @Test
   void routedGroupReadsOnlyMaskedLeavesAndMaterialisesNoObjects() throws Exception {
-    build(false);
-    try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build()) {
-      final JsonDBCollection realCollection = store.lookup(DB);
-      final JsonDBCollection collection = mock(JsonDBCollection.class, delegatesTo(realCollection));
-      final JsonDBStore observedStore = mock(JsonDBStore.class, delegatesTo(store));
-      doReturn(collection).when(observedStore).lookup(DB);
-      final JsonDBItem document = realCollection.getDocument(RES);
-      final JsonNodeReadOnlyTrx cursor = mock(JsonNodeReadOnlyTrx.class, delegatesTo(document.getTrx()));
-      final JsonDBItem observed =
-          mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
-      doReturn(cursor).when(observed).getTrx();
-      doReturn(observed).when(collection).getDocument(eq(RES), any(Instant.class));
-      try (var ctx = SirixQueryContext.createWithJsonStore(observedStore);
-          var referenceChain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(observedStore);
-          var chain = SirixCompileChain.createWithJsonStore(observedStore)) {
-        final String prolog = """
-            declare variable $T := xs:dateTime('2024-02-01T00:00:00Z');
-            declare variable $P := xs:dateTime('2024-06-01T00:00:00Z');
-            """;
-        final String body = """
-            for $c in SRC
-            let $grade := $c.grade, $qty := $c.qty, $value := $c.cost * $c.qty
-            group by $grade
-            let $n := count($qty), $exposure := sum($value)
-            order by $grade
-            return {"grade":$grade,"n":$n,"exposure":$exposure}
-            """;
-        final String source = "jn:open-bitemporal('" + DB + "','" + RES + "',$T,$P)";
-        // Positive control: the generic pipeline over the SAME decorated cursor materialises the
-        // valid rows, one cursor move each.
-        final WorkCapture.Captured<String> generic =
-            WorkCapture.of(QueryWorkCounters.ROUTES)
-                       .call(() -> run(referenceChain, ctx, prolog + body.replace("SRC", source)));
-        verify(cursor, atLeast(VALID_ROWS)).moveTo(anyLong());
-        generic.work().assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 0, "the reference takes the generic route");
-        clearInvocations(cursor);
+    try (var worker = Executors.newSingleThreadExecutor()) {
+      worker.submit(() -> {
+        build(false);
+        final AtomicInteger implicitReads = new AtomicInteger();
+        try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL)
+            .implicitRevisions((database, resource, session) -> {
+              implicitReads.incrementAndGet();
+              return 0;
+            }).build()) {
+          final JsonDBCollection realCollection = store.lookup(DB);
+          final JsonDBCollection collection = mock(JsonDBCollection.class, delegatesTo(realCollection));
+          final JsonDBStore observedStore = mock(JsonDBStore.class, delegatesTo(store));
+          doReturn(collection).when(observedStore).lookup(DB);
+          final JsonDBItem document = realCollection.getDocument(RES, 1);
+          final JsonNodeReadOnlyTrx cursor = mock(JsonNodeReadOnlyTrx.class, delegatesTo(document.getTrx()));
+          final JsonDBItem observed =
+              mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
+          doReturn(cursor).when(observed).getTrx();
+          doReturn(observed).when(collection).getDocument(eq(RES), any(Instant.class));
+          try (var ctx = SirixQueryContext.createWithJsonStore(observedStore);
+              var referenceChain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(observedStore);
+              var chain = SirixCompileChain.createWithJsonStore(observedStore)) {
+            final String prolog = """
+                declare variable $T := xs:dateTime('2024-02-01T00:00:00Z');
+                declare variable $P := xs:dateTime('2024-06-01T00:00:00Z');
+                """;
+            final String body = """
+                for $c in SRC
+                let $grade := $c.grade, $qty := $c.qty, $value := $c.cost * $c.qty
+                group by $grade
+                let $n := count($qty), $exposure := sum($value)
+                order by $grade
+                return {"grade":$grade,"n":$n,"exposure":$exposure}
+                """;
+            final String source = "jn:open-bitemporal('" + DB + "','" + RES + "',$T,$P)";
+            // Positive control: the generic pipeline over the SAME decorated cursor materialises the
+            // valid rows, one cursor move each.
+            final WorkCapture.Captured<String> generic =
+                WorkCapture.of(QueryWorkCounters.ROUTES)
+                           .call(() -> run(referenceChain, ctx, prolog + body.replace("SRC", source)));
+            verify(cursor, atLeast(VALID_ROWS)).moveTo(anyLong());
+            generic.work().assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 0, "the reference takes the generic route");
+            clearInvocations(cursor);
 
-        final WorkCapture.Captured<String> routed =
-            WorkCapture.of(QueryWorkCounters.ROUTES)
-                       .and(EngineWorkCounters.PROJECTION_LEAVES_PRUNED)
-                       .and(EngineWorkCounters.PROJECTION_BODY_SEGMENTS)
-                       .call(() -> run(chain, ctx, prolog + body.replace("SRC", source)));
-        assertEquals(generic.result(), routed.result(), "the routed answer must equal the generic one");
-        routed.work()
-              .assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 1, "the grouped aggregate must be served")
-              .assertExactly(EngineWorkCounters.PROJECTION_LEAVES_PRUNED, 2,
-                  "one mask excludes the two leaves without valid rows")
-              .assertExactly(EngineWorkCounters.PROJECTION_BODY_SEGMENTS, 4,
-                  "only the kept leaf supplies grade, qty, cost and the derived qty operand");
-        final WorkCapture.Captured<String> empty =
-            WorkCapture.of(EngineWorkCounters.PROJECTION_BODY_SEGMENTS)
-                       .and(QueryWorkCounters.GROUP_AGGREGATES)
-                       .call(() -> run(chain, ctx,
-                           prolog.replace("2024-06-01", "2025-01-01") + body.replace("SRC", source)));
-        assertEquals("", empty.result());
-        empty.work()
-             .assertExactly(EngineWorkCounters.PROJECTION_BODY_SEGMENTS, 0,
-                 "an empty source fills no key or operand columns")
-             .assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 1, "the empty source is served");
-        // Zero objects: no cursor move and no child-pointer read on the document the opener returns.
-        verify(cursor, never()).moveTo(anyLong());
-        verify(cursor, never()).getFirstChildKey();
-      }
+            final WorkCapture.Captured<String> routed =
+                WorkCapture.of(QueryWorkCounters.ROUTES)
+                           .and(EngineWorkCounters.PROJECTION_LEAVES_PRUNED)
+                           .and(EngineWorkCounters.PROJECTION_BODY_SEGMENTS)
+                           .call(() -> run(chain, ctx, prolog + body.replace("SRC", source)));
+            assertEquals(generic.result(), routed.result(), "the routed answer must equal the generic one");
+            routed.work()
+                  .assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 1, "the grouped aggregate must be served")
+                  .assertExactly(EngineWorkCounters.PROJECTION_LEAVES_PRUNED, 2,
+                      "one mask excludes the two leaves without valid rows")
+                  .assertExactly(EngineWorkCounters.PROJECTION_BODY_SEGMENTS, 4,
+                      "only the kept leaf supplies grade, qty, cost and the derived qty operand");
+            final WorkCapture.Captured<String> empty =
+                WorkCapture.of(EngineWorkCounters.PROJECTION_BODY_SEGMENTS)
+                           .and(QueryWorkCounters.GROUP_AGGREGATES)
+                           .call(() -> run(chain, ctx,
+                               prolog.replace("2024-06-01", "2025-01-01") + body.replace("SRC", source)));
+            assertEquals("", empty.result());
+            empty.work()
+                 .assertExactly(EngineWorkCounters.PROJECTION_BODY_SEGMENTS, 0,
+                     "an empty source fills no key or operand columns")
+                 .assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 1, "the empty source is served");
+            // Zero objects: no cursor move and no child-pointer read on the document the opener returns.
+            verify(cursor, never()).moveTo(anyLong());
+            verify(cursor, never()).getFirstChildKey();
+            assertEquals(0, implicitReads.get(), "explicit bitemporal serving must not pin its bootstrap hint");
+          }
+        }
+        return null;
+      }).get();
+    }
+  }
+
+  @Test
+  void timestampSourceKeepsHistoricalProjectionServingWithoutBootstrapPins() throws Exception {
+    try (var worker = Executors.newSingleThreadExecutor()) {
+      worker.submit(() -> {
+        build(true);
+        final AtomicInteger implicitReads = new AtomicInteger();
+        try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL)
+            .implicitRevisions((database, resource, session) -> {
+              implicitReads.incrementAndGet();
+              return 0;
+            }).build()) {
+          final JsonDBCollection realCollection = store.lookup(DB);
+          final JsonDBCollection collection = mock(JsonDBCollection.class, delegatesTo(realCollection));
+          final JsonDBStore observedStore = mock(JsonDBStore.class, delegatesTo(store));
+          doReturn(collection).when(observedStore).lookup(DB);
+          final JsonDBItem document = realCollection.getDocument(RES, 1);
+          final JsonNodeReadOnlyTrx cursor = mock(JsonNodeReadOnlyTrx.class, delegatesTo(document.getTrx()));
+          final JsonDBItem observed = new JsonDBArray(cursor, realCollection);
+          doReturn(observed).when(collection).getDocument(eq(RES), any(Instant.class));
+          try (var ctx = SirixQueryContext.createWithJsonStore(observedStore);
+              var referenceChain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(observedStore);
+              var chain = SirixCompileChain.createWithJsonStore(observedStore)) {
+            final String source = "jn:scan-valid-time-index(jn:open('" + DB + "','" + RES
+                + "',xs:dateTime('2024-01-15T12:00:00Z')),xs:dateTime('2024-01-20T00:00:00Z'))";
+            final String query = "for $c in " + source + " let $grade := $c.grade, $id := $c.id "
+                + "group by $grade let $n := count($id) order by $grade return {\"grade\":$grade,\"n\":$n}";
+            assertEquals("2600", run(referenceChain, ctx, "count(" + source + ")"));
+            final String expected = run(referenceChain, ctx, query);
+            verify(cursor, atLeast(ROWS)).moveTo(anyLong());
+            clearInvocations(cursor);
+            final WorkCapture.Captured<String> served =
+                WorkCapture.of(QueryWorkCounters.ROUTES).call(() -> run(chain, ctx, query));
+            assertEquals(expected, served.result());
+            served.work().assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 1, "the historical group is served");
+            verify(cursor, never()).moveTo(anyLong());
+            verify(cursor, never()).getFirstChildKey();
+            assertEquals(0, implicitReads.get(), "explicit timestamp serving must not pin its bootstrap hint");
+          }
+        }
+        return null;
+      }).get();
     }
   }
 

@@ -43,7 +43,9 @@
 All three compiler probes classify the source before opening metadata. Known integer operands
 (including the head sentinel) retain their literal meaning. Unresolved CAS operands use the existing
 runtime index-availability check and fallback; unresolved path/VALIDTIME probes decline. Executor
-auto-wiring no longer accepts explicit timestamp/bitemporal calls as head bootstrap hints. Abstract path rewrites bind the original operand and fallback as before.
+auto-wiring distinguishes explicit timestamp/bitemporal bootstrap hints from implicit selections;
+provider installation must retain serving without recording a pin, as corrected in the
+[bootstrap follow-up](2026-12-query-bootstrap-and-empty-head.md). Abstract path rewrites bind the original operand and fallback as before.
 CAS rewrites retain the original operand and use the same known revision for their metadata.
 VALIDTIME rewrites still receive the original document function and deferred point, preserving
 runtime index checks and fallback. Borrowed stores/sessions remain borrowed. No resolver is added

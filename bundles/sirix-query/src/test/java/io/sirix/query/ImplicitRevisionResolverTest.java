@@ -587,6 +587,41 @@ public final class ImplicitRevisionResolverTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void anEmptyImplicitHeadHasNoTemporalDocumentEvenAtNodeZero(final boolean history) throws Exception {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory)
+        .storeNodeHistory(history).build()) {
+      run(store, "jn:store('db','late','{\"value\":100,\"items\":[1,2]}')");
+    }
+    for (final boolean pinned : new boolean[] {true, false}) {
+      final var builder = BasicJsonDBStore.newBuilder().location(directory);
+      if (pinned) {
+        builder.implicitRevisions((database, resource, session) -> 0);
+      }
+      try (final BasicJsonDBStore store = builder.build();
+          final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+          final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        for (final String source : List.of("sdb:select-item(jn:doc('db','late',1),0)",
+            "jn:doc('db','late',1)", "jn:doc('db','late',1).items", "jn:doc('db','late',1).value",
+            "bit:fields(jn:doc('db','late',1))[0]", "bit:values(jn:doc('db','late',1))")) {
+          assertEquals("1", run(ctx, chain, "count(" + source + ")"), "explicit selection");
+          for (final String function : List.of("jn:last", "jn:first-existing", "jn:last-existing", "sdb:item-history")) {
+            assertEquals(pinned ? "0" : "1", run(ctx, chain, "count(" + function + "(" + source + "))"),
+                function + ": " + source);
+          }
+          assertEquals(pinned ? "true" : "false", run(ctx, chain, "sdb:is-deleted(" + source + ")"), source);
+        }
+        final String root = "sdb:select-item(jn:doc('db','late',1),0)";
+        assertEquals(pinned ? "0" : "1", run(ctx, chain, "sdb:most-recent-revision(" + root + ")"));
+        assertEquals(pinned ? "0" : "1", run(ctx, chain, "count(jn:future(" + root + ",true()))"));
+        assertEquals(pinned ? "0" : "1", run(ctx, chain, "count(jn:all-times(" + root + "))"));
+        assertEquals("0", run(ctx, chain, "count(jn:next(" + root + "))"));
+        assertEquals("1", run(ctx, chain, "count(jn:first(" + root + "))"));
+      }
+    }
+  }
+
   private void createHistory() throws Exception {
     createHistory(true);
   }

@@ -30,3 +30,6 @@ section: Added
   Embedders get the same through the stores' `implicitRevisions` builder option, which decides the
   revision every selection without a revision reads
   ([QRY-801](spec/QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)).
+
+Explicit timestamp source bootstrap retains projection serving without adding snapshot pins.
+Implicit revision zero also means no temporal head/history item, including node key zero.

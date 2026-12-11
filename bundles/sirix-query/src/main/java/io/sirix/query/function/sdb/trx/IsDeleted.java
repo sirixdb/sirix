@@ -49,6 +49,9 @@ public final class IsDeleted extends AbstractFunction {
     final var resourceSession = rtx.getResourceSession();
     // QRY-801: the store's implicit revision is the most recent one this query sees.
     final var mostRecentRevisionNumber = ImplicitRevisionResolver.forItem(ctx, item);
+    if (mostRecentRevisionNumber == 0) {
+      return Bool.TRUE;
+    }
     // Close the temporary transactions (try-with-resources): they used to leak unbounded within
     // a long-lived session when sdb:is-deleted was called repeatedly (ItemHistory closes
     // correctly; this function didn't).

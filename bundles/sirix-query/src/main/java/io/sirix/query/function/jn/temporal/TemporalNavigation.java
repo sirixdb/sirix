@@ -190,6 +190,9 @@ final class TemporalNavigation {
    * </p>
    */
   private static Sequence inRevision(final JsonDBItem item, final int revision) {
+    if (revision == 0) {
+      return null;
+    }
     final long nodeKey = item.getNodeKey();
     final JsonNodeReadOnlyTrx rtx = item.getTrx().getResourceSession().beginNodeReadOnlyTrx(revision);
     if (!rtx.moveTo(nodeKey)) {

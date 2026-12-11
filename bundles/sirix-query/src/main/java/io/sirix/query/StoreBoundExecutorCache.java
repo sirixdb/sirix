@@ -105,7 +105,7 @@ final class StoreBoundExecutorCache implements AutoCloseable {
   }
 
   /** A literal {@code jn:doc}/{@code jn:open} lifted from the parsed AST. */
-  record DocumentSource(String database, String resource, int revision) {
+  record DocumentSource(String database, String resource, int revision, boolean bootstrap) {
   }
 
   StoreBoundExecutorCache(final JsonDBStore store, final SirixVectorizedExecutor.ExecutionLifecycle executorLifecycle) {
@@ -175,7 +175,7 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     if (ref == null || ref.kind() != SourceRef.Kind.DOCUMENT) {
       return null;
     }
-    return resolve(new DocumentSource(ref.databaseName(), ref.resourceName(), ref.revision()));
+    return resolve(new DocumentSource(ref.databaseName(), ref.resourceName(), ref.revision(), false));
   }
 
   /** Open {@code source}'s resource through the store and bind (or reuse) an executor for it. */
@@ -194,7 +194,9 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     // columns for the revision it was pinned to, so reusing it afterwards answers from before the
     // write. Re-resolving here is what keeps an auto-wired chain honest across commits.
     // QRY-801: a source that names no revision reads the store's implicit revision.
-    final int revision = source.revision() == LATEST_REVISION
+    final int revision = source.bootstrap()
+        ? mostRecent
+        : source.revision() == LATEST_REVISION
         ? store.implicitRevisions().revision(source.database(), source.resource(), session)
         : source.revision();
     if (revision < 0 || revision > mostRecent) {
@@ -344,7 +346,7 @@ final class StoreBoundExecutorCache implements AutoCloseable {
           session.getResourceConfig().getResource().getFileName().toString(),
           revision == session.getMostRecentRevisionNumber()
               ? LATEST_REVISION
-              : revision);
+              : revision, false);
     } catch (final RuntimeException e) {
       // A closed transaction, a store shutting down: the binding simply does not name a document
       // this cache can reach, and the query compiles the generic pipeline as it always did.
@@ -362,7 +364,8 @@ final class StoreBoundExecutorCache implements AutoCloseable {
       return null;
     }
     final String localName = name.getLocalName();
-    if (!"doc".equals(localName) && !"open".equals(localName)) {
+    final boolean bitemporal = "open-bitemporal".equals(localName) && call.getChildCount() == 4;
+    if (!"doc".equals(localName) && !"open".equals(localName) && !bitemporal) {
       return null;
     }
     if (call.getChildCount() < 2) {
@@ -374,11 +377,14 @@ final class StoreBoundExecutorCache implements AutoCloseable {
       // A computed database or resource name — nothing to bind to at compile time.
       return null;
     }
+    if (bitemporal || "open".equals(localName) && call.getChildCount() == 3) {
+      return new DocumentSource(database, resource, LATEST_REVISION, true);
+    }
     if (call.getChildCount() == 2) {
-      return new DocumentSource(database, resource, LATEST_REVISION);
+      return new DocumentSource(database, resource, LATEST_REVISION, false);
     }
     final Integer revision = literalRevision(call.getChild(2));
-    return revision == null ? null : new DocumentSource(database, resource, revision);
+    return revision == null ? null : new DocumentSource(database, resource, revision, false);
   }
 
   /**

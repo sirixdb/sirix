@@ -1,6 +1,7 @@
 package io.sirix.axis.temporal;
 
 import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.index.IndexType;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
@@ -49,8 +50,18 @@ public final class RecordRevisionsLookup {
     if (!rtx.getResourceSession().getResourceConfig().storeNodeHistory()) {
       return null;
     }
-    final DataRecord record = rtx.getStorageEngineReader()
-        .getRecord(nodeKey, IndexType.RECORD_TO_REVISIONS, 0);
+    return readRevisions(rtx.getStorageEngineReader(), nodeKey);
+  }
+
+  public static int @Nullable [] revisionsFor(final StorageEngineReader reader, final long nodeKey) {
+    if (!reader.getResourceSession().getResourceConfig().storeNodeHistory()) {
+      return null;
+    }
+    return readRevisions(reader, nodeKey);
+  }
+
+  private static int @Nullable [] readRevisions(final StorageEngineReader reader, final long nodeKey) {
+    final DataRecord record = reader.getRecord(nodeKey, IndexType.RECORD_TO_REVISIONS, 0);
     if (!(record instanceof RevisionReferencesNode rrn)) {
       // Defensive — RECORD_TO_REVISIONS may return a placeholder of a different
       // kind on an empty slot. Treat as "no entry" rather than misinterpreting
