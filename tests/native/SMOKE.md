@@ -74,7 +74,7 @@ entire stderr line and the `sirix-snapshot-append-` worker to appear inside a
 structured native thread record, so a dump that merely contains either string still
 rejects. Both strings have been observed on Oracle GraalVM 25i5 (25.5.5.0.3) and on
 Oracle GraalVM 25.6.5.1, whose teardown-mutation run passed both omitted-shutdown
-controls (eefe499d9); GraalVM 25.0.3 instead emits the older
+controls (local run, 2026-12-11); GraalVM 25.0.3 instead emits the older
 `PlatformThreads.waitForTearDown` / `laggard isolateThread` form, which the
 contract rejects. Re-confirm both strings against the
 [pinned toolchain](../../docs/NATIVE_IMAGE.md#toolchain) on every pin move with
