@@ -18,7 +18,7 @@ Public-API controls executed the audited baseline and the merged fix in fresh JV
 
 The launcher regression was also run with the exact audited `Main.kt` through the existing mocked Vert.x boundary. The old entry point failed with `ArgumentsAreDifferent` because it supplied the developer config path; restoring the corrected entry point made the same test pass. The control never starts the old live server.
 
-The metadata byte option now documents an estimate (1,000 bytes per entry, minimum one), not a retained-heap byte guarantee. The explicit entry option wins. Invalid explicit caps fail with their property and value; allocator requests are startup-only and limited to 1 TiB. Defaults remain 50,000 metadata entries, 50% record cache and 18.75% fragment cache of the effective allowance.
+The metadata byte option now documents an estimate (1,000 bytes per entry, minimum one), not a retained-heap byte guarantee. The explicit entry option wins. Invalid explicit caps fail with their property and value; allocator requests are startup-only and limited to 1 TiB. The metadata default remains 50,000 entries; the record and fragment caches' shares of the allowance (then 50% and 18.75%) were removed with the per-cache caps of the frame caches — current defaults are owned by [cache budgets](../operations.md#4-cache-budgets).
 
 ## Cleanup: sharing a service requires independent actions and clean ownership
 

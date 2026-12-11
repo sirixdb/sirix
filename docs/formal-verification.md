@@ -747,7 +747,8 @@ linearly with cumulative commits past the cache's apparent capacity).
 ### Cache-exit paths and their Inv 10.2 status
 
 The cache-exit paths in {@code ShardedPageCache} (the dominant cache by
-byte volume) are:
+byte volume) at the time of that fix, with the method names and line numbers
+of that revision, were:
 
 | # | Path | Pre-fix `setPage(null)`? | Post-fix |
 |---|---|---|---|
