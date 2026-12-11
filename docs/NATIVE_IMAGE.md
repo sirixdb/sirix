@@ -13,11 +13,8 @@ build-time-initialized, address-less FFM downcall handles
 ([oracle/graal#14860](https://github.com/oracle/graal/issues/14860)), which costs the io_uring
 reader microseconds per Java-to-native call instead of nanoseconds. The innovation line has a
 shorter support window, so this pin has to move forward with each innovation release.
-Do not move it back to 25i5 (25.5.5.0.3): its Graal compiler intermittently computes a wrong
-AES keystream when cipher operations run in parallel
-([oracle/graal#15090](https://github.com/oracle/graal/issues/15090)), so a Tink streaming
-round trip of an encrypted resource's page can return different bytes of the same length that
-still pass the MAC. 25.6 carries the fix.
+Do not move it back to 25i5 (25.5.5.0.3): its Graal compiler miscompiles AES
+([oracle/graal#15090](https://github.com/oracle/graal/issues/15090)), which 25.6 fixes.
 
 For local native builds, select this toolchain with `JAVA_HOME` (or `GRAALVM_HOME` for
 `tests/native/run-smoke.sh`). For Gradle, pass `-Dorg.gradle.java.home=<graalvm>` to pin the
