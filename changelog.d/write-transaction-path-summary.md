@@ -10,8 +10,9 @@ section: Changed
   works the previous revision's paths out from the path nodes it removed and renamed since. Nothing
   a reader observes changes: update diffs, path summaries and revisions are byte for byte what they
   were. A revision import, a rollback and a revert read the summary from the storage as before.
-  Allocation of one committed subtree deletion in the write benchmark drops from 11.5 MB to 2.9 MB
-  on JSON and from 1.07 MB to 0.94 MB on XML; a single committed insert on JSON drops by 6 %.
+  No measured figure is quoted for the saving yet: the write-path acceptance of
+  [TXN-908](spec/TXN-transactions-durability.md#txn-908--write-path-timed-acceptance) is pending a
+  dedicated timing run.
 - **Maintaining descendant counts allocates nothing per operation.** The count maintenance of an
   insert or a delete no longer fetches the changed record a second time, no longer creates a
   closure when a count field changes its encoded width, and installs the path node the summary
