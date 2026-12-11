@@ -78,9 +78,8 @@ final class DeepDeletedPathInUpdateDiffTest {
                                     .getResource()
                                     .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())
                                     .resolve("diffFromRev1toRev2.json");
-        final JsonArray diffs = JsonParser.parseString(Files.readString(sidecar))
-                                          .getAsJsonObject()
-                                          .getAsJsonArray("diffs");
+        final JsonArray diffs =
+            JsonParser.parseString(Files.readString(sidecar)).getAsJsonObject().getAsJsonArray("diffs");
         assertEquals(1, diffs.size());
         final JsonObject deletion = diffs.get(0).getAsJsonObject().getAsJsonObject("delete");
         assertEquals(leaf, deletion.get("nodeKey").getAsLong());

@@ -36,6 +36,16 @@
   midpoint; and the page may load the stylesheet and images of the site that serves it. Requested by
   the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
   queries that looks like sirix.io).
+- Add [JAPI-114](JAPI-java-api.md#japi-114--path-summary-epoch-fidelity): a write transaction keeps
+  the path summary it holds over its own commits and lends it to the update diff of the revision it
+  has just committed, so every path-summary lookup by key, QName, level or local name must observe
+  the same current record including its statistics, a summary lent for the committed revision must
+  agree with a separately opened reader of that revision, and readers pinned to older revisions must
+  keep their older values. An update-diff deletion must report its path in the older revision,
+  worked out from what the epoch removed and renamed, at every depth public node insertion accepts
+  and without stack consumption proportional to that depth; missing epoch information keeps the
+  stored-summary fallback. Clarifies the existing expert path-summary and update-diff contracts; no
+  new default.
 - Add [REST-219](REST-api.md#rest-219--no-result-window-on-a-mutating-query): a query request
   with `startResultSeqIndex` fails with 400 before any effect whenever it would mutate — whether
   the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`

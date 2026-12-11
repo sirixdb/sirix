@@ -36,10 +36,20 @@ and that hints offered for the new revision never supply an old-revision deletio
 
 The caches are local to one serialization and become unreachable when it returns (the production
 test observer is absent). A long-lived transaction cannot accumulate caches from past commits.
-Each committed revision's cache lazily opens at most one path-summary reader when path resolution
-needs it, reuses it for that revision's tuples, and closes it when serialization returns. Readers are
-never shared between revisions or serialization calls; a frozen writer's summary is borrowed as
-described above. `pathSummaryReadersAreReusedOnlyWithinTheirRevisionAndSerialization` guards this lifetime.
+Each committed revision's cache uses at most one path-summary reader, lazily, when path resolution
+needs it, reuses it for that revision's tuples, and releases it when serialization returns. A
+serialization that is not a commit's own opens that reader from the storage; such readers are never
+shared between revisions or serialization calls, which
+`pathSummaryReadersAreReusedOnlyWithinTheirRevisionAndSerialization` guards. A commit's own
+serialization does not read the new revision's summary again where its transaction holds one:
+`PathSummaryReader.lendTo` gives that summary a second cursor over a read-only reader of the
+committed revision, and closing it closes that reader alone, so the path nodes stay the
+transaction's and must not change until the call returns. The old revision's paths come from that
+same summary and from what the committed epoch removed and renamed (`PathSummaryEpochChanges`),
+where the epoch began on the old revision; the old revision's own summary is opened only where the
+epoch cannot tell a path, and a frozen writer's summary is borrowed for the new revision as
+described above. [JAPI-114](../spec/JAPI-java-api.md#japi-114--path-summary-epoch-fidelity) owns
+what every lookup route must then observe and how deep a reconstructed path may be.
 Hints are borrowed read-only for one call and are never retained or modified here; the writing
 transaction owns their lifetime.
 

@@ -200,8 +200,7 @@ final class PathSummaryAcrossCommitsTest {
           trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"v\":1}"), JsonNodeTrx.Commit.NO);
           trx.commit();
         }
-        try (final PathSummaryReader old = session.openPathSummary(1);
-            final JsonNodeTrx trx = session.beginNodeTrx()) {
+        try (final PathSummaryReader old = session.openPathSummary(1); final JsonNodeTrx trx = session.beginNodeTrx()) {
           assertStatistics(old, 1);
           assertStatistics(trx.getPathSummary(), 1);
           for (int value = 2; value <= 3; value++) {
