@@ -3269,7 +3269,6 @@ final class JsonNodeTrxImpl extends
     }
     final long movedKey = moved.getNodeKey();
     final long oldParent = moved.getParentKey();
-    final long left = moved.getLeftSiblingKey();
     final long right = moved.getRightSiblingKey();
     final long anchorKey = anchor.getNodeKey();
     final long newParent = position == MovePosition.AS_FIRST_CHILD
@@ -3279,7 +3278,6 @@ final class JsonNodeTrxImpl extends
         ? anchor.getFirstChildKey()
         : anchor.getRightSiblingKey();
     hashes.capturePath(movedKey);
-    hashes.capturePath(left);
     hashes.capturePath(right);
     hashes.capturePath(anchorKey);
     hashes.capturePath(boundary);

@@ -89,11 +89,9 @@ final class JsonHashingMutation {
 
   void captureNeighborhood(final long key) {
     final StructNode node = writer.getRecord(key, IndexType.DOCUMENT, -1);
-    final long left = node.getLeftSiblingKey();
     final long right = node.getRightSiblingKey();
     final long first = node.getFirstChildKey();
     capturePath(key);
-    capturePath(left);
     capturePath(right);
     // Moving to first child changes the former first child's left link.
     capturePath(first);
