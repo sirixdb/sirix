@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Appending a forest must repair all new roots without rehashing the unchanged array prefix.
- * Observed for prefixes 16/4096: 18 reads, one old child, three new writes. Mutation checks:
+ * Observed for prefixes 16/4096: 14 reads, no old child, three new writes. Mutation checks:
  * rescanning siblings reads 81/12321 records (16/4096 old children); stopping after one new root
  * writes one identity instead of three. Both mutants fail their respective budgets.
  */
