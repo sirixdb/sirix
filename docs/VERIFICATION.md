@@ -261,7 +261,7 @@ artifact reads or the next module. Every invocation uses `--no-daemon`: its fres
 Gradle daemon is a descendant of that invocation's launcher. Daemon reuse was tried and dropped
 because a reused daemon could perform work outside the terminating launcher's ownership, including
 before publishing its identity during startup. The statuses of every class analysed before the kill
-survive: the lane's controlling-JVM agent drains PIT 1.25.5 analysis units in completion order,
+survive: the lane's controlling-JVM agent drains PIT 1.30.2 analysis units in completion order,
 then its `STREAM` listener flushes each delivered class. Without that adapter, PIT waits for
 earlier submitted units before invoking any result listener, even when later units have finished.
 Result interceptors and listeners still run serially on the reporting thread; the module remains
@@ -334,13 +334,14 @@ Mutants are generated **only on the PR's own lines**. The lane writes each modul
 map and activates `+CHANGEDLINES(file[...])`, the interceptor in
 [`tools/pit-changed-lines`](../tools/pit-changed-lines) on PIT's tool classpath, which removes
 every mutant of the analysed classes whose source file and line that map does not list. The
-feature takes that one parameter: PIT 1.25.5's parser reads a feature's first parameter and
-silently ignores the rest, so the census location is derived (`census.jsonl`, beside the map)
-rather than configured, and a test pins the parser behaviour that forced it. It runs
-before any sampling - PIT sorts a compound interceptor pipeline by `InterceptorType` and runs its
-`CLASSLIMIT` limit as a `FILTER`, and a test asserts that ordering against the pinned release - and
-the lane configures no per-class limit at all, so every mutant on a changed line is analysed and
-the changed-line counts are a complete measurement rather than a sample.
+feature takes that one parameter: CONV-205 derives the census location (`census.jsonl`, beside
+the map) rather than configuring a second one, so reporter and interceptor share one path. PIT
+1.30.2's parser reads comma-separated feature parameters, and a test pins that behaviour; the
+feature still does not take a census parameter. It runs before any sampling - PIT sorts a compound
+interceptor pipeline by `InterceptorType` and runs its `CLASSLIMIT` limit as a `FILTER`, and a
+test asserts that ordering against the pinned release - and the lane configures no per-class limit
+at all, so every mutant on a changed line is analysed and the changed-line counts are a complete
+measurement rather than a sample.
 [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns these rules.
 
 The interceptor records what it removed in `census.jsonl`, beside the map - identity, class,

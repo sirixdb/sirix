@@ -25,7 +25,7 @@ kotlin {
     jvmToolchain(25)
 }
 
-def pitestVersion = '1.25.5'
+def pitestVersion = '1.30.2'
 
 dependencies {
     testImplementation implLibraries.kotlinStdlib
