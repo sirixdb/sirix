@@ -261,7 +261,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.Directory
 
 [[association]]
 class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest"]
+tests = ["io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
@@ -296,7 +296,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 # MEM step 2: the cap and the byte relief of the caches are specified through the buffer manager.
 [[association]]
 class = "io.sirix.cache.ShardedPageCache"
-tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.ShardedPageCacheClockEvictionTest", "io.sirix.cache.ShardedPageCacheLoadReliefTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.cache.ShardedPageCacheFrameBytesTest", "io.sirix.page.chunked.ReliefUnderPageMonitorTest", "io.sirix.page.chunked.ReliefUnderRegionTableMonitorTest", "io.sirix.cache.RegionInstallEvictionGuardTest"]
+tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.ShardedPageCacheClockEvictionTest", "io.sirix.cache.ShardedPageCacheLoadReliefTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.cache.ShardedPageCacheFrameBytesTest", "io.sirix.page.chunked.ReliefUnderPageMonitorTest", "io.sirix.page.chunked.ReliefUnderRegionTableMonitorTest", "io.sirix.cache.RegionInstallEvictionGuardTest"]
 
 [[association]]
 class = "io.sirix.cache.CacheablePage"
@@ -308,7 +308,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 
 [[association]]
 class = "io.sirix.page.KeyValueLeafPage"
-tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest"]
+tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.page.NumberRegionInvalidationTest", "io.sirix.page.StringRegionIntegrationTest", "io.sirix.page.ColumnRegionInvalidationSymmetryTest", "io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"
@@ -458,7 +458,7 @@ tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
 
 [[association]]
 class = "io.sirix.page.pax.RegionTable"
-tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
+tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractHeadHandler"

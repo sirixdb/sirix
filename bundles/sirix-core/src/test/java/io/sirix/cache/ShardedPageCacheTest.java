@@ -1,5 +1,6 @@
 package io.sirix.cache;
 
+import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
@@ -30,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
@@ -187,6 +189,163 @@ class ShardedPageCacheTest {
       invalidReplacement.close();
       cache.clear();
     }
+  }
+
+  /** MEM-202: a failed pin detaches ownership, and an in-flight replacement wins by identity. */
+  @Test
+  void rejectedGuardRetiresTheDetachedPageAndKeepsItsSuccessor() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(90);
+    final FakePage old = spy(new FakePage(90));
+    final FakePage replacement = new FakePage(91);
+    cache.put(key, old);
+    old.rejectGuards = true;
+    assertNull(cache.getAndGuard(key));
+    assertTrue(old.isClosed(), "a detached page with no guard has no remaining owner");
+    assertEquals(0, cache.getCurrentWeightBytes());
+
+    final FakePage racing = spy(new FakePage(92));
+    cache.put(key, racing);
+    doAnswer(_ -> {
+      cache.put(key, replacement);
+      replacement.clearHot();
+      return false;
+    }).when(racing).acquireGuard();
+    assertSame(replacement, cache.getAndGuard(key));
+    assertEquals(1, replacement.getGuardCount());
+    assertTrue(replacement.isHot(), "a guarded hit earns a clock second chance");
+    replacement.releaseGuard();
+    cache.clear();
+  }
+
+  @Test
+  void aLoadThatCannotPinEitherPageRetiresBothDetachedOwners() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(100);
+    final FakePage old = new FakePage(100);
+    final FakePage candidate = new FakePage(101);
+    old.rejectGuards = true;
+    candidate.rejectGuards = true;
+    cache.put(key, old);
+    assertNull(cache.getOrLoadAndGuard(key, _ -> candidate));
+    assertTrue(old.isClosed());
+    assertTrue(candidate.isClosed());
+    assertEquals(0, cache.size());
+    assertEquals(0, cache.getCurrentWeightBytes());
+  }
+
+  @Test
+  void aSweeperKeepsAHotOrPinnedPageWithoutDetachingIt() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(1);
+    final FakePage page = new FakePage(103);
+    final PageReference key = keyFor(103);
+    assertTrue(page.acquireGuard());
+    cache.put(key, page);
+    final ClockSweeper sweeper =
+        new ClockSweeper(cache.getShard(key), cache, new RevisionEpochTracker(64), 100, 0, 0, 0);
+    try {
+      sweeper.sweep(); // hot second chance
+      sweeper.sweep(); // cold but still pinned
+      assertSame(page, cache.get(key));
+      assertEquals(1, page.getGuardCount());
+      assertEquals(0, sweeper.getPagesEvicted());
+      assertEquals(PAGE_BYTES, cache.getCurrentWeightBytes());
+    } finally {
+      page.releaseGuard();
+      cache.clear();
+    }
+  }
+
+  @Test
+  void aSweeperSurfacesRetirementFailureAfterDetachingOwnership() {
+    final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1);
+    final AssertionError failure = new AssertionError("retirement failure");
+    try (Arena arena = Arena.ofConfined()) {
+      final HOTLeafPage leaf = new HOTLeafPage(102, 1, IndexType.PATH, arena.allocate(HOTLeafPage.DEFAULT_SIZE), () -> {
+        throw failure;
+      }, new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
+      assertTrue(leaf.acquireGuard());
+      final PageReference key = keyFor(102);
+      cache.put(key, leaf);
+      leaf.releaseGuard();
+      leaf.clearHot();
+      final ClockSweeper sweeper =
+          new ClockSweeper(cache.getShard(key), cache, new RevisionEpochTracker(64), 100, 0, 0, 0);
+      assertSame(failure, assertThrows(AssertionError.class, sweeper::sweep));
+      assertEquals(0, cache.size());
+      assertEquals(0, cache.getCurrentWeightBytes());
+      assertTrue(leaf.isClosed());
+    }
+  }
+
+  @Test
+  void retryingAGuardedLoadReleasesEverySupersededPin() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(93);
+    final FakePage observed = spy(new FakePage(93));
+    final FakePage successor = new FakePage(94);
+    final FakePage loaded = new FakePage(95);
+    final AtomicInteger pins = new AtomicInteger();
+    doAnswer(invocation -> {
+      final boolean acquired = (boolean) invocation.callRealMethod();
+      if (pins.incrementAndGet() == 1) {
+        cache.put(key, successor);
+      }
+      return acquired;
+    }).when(observed).acquireGuard();
+    assertSame(successor, cache.getOrLoadAndGuard(key, k -> {
+      cache.put(k, observed);
+      return loaded;
+    }));
+    assertEquals(0, observed.getGuardCount(), "the superseded observation must release its pin");
+    assertTrue(observed.isClosed());
+    assertTrue(loaded.isClosed(), "the unused candidate has no owner");
+    assertEquals(1, successor.getGuardCount());
+    successor.releaseGuard();
+    cache.clear();
+  }
+
+  @Test
+  void retryingACandidateLoadReleasesItsPrivatePin() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(96);
+    final FakePage candidate = spy(new FakePage(96));
+    final FakePage successor = new FakePage(97);
+    doAnswer(invocation -> {
+      final boolean acquired = (boolean) invocation.callRealMethod();
+      cache.put(key, successor);
+      return acquired;
+    }).when(candidate).acquireGuard();
+    assertSame(successor, cache.getOrLoadAndGuard(key, _ -> candidate));
+    assertEquals(0, candidate.getGuardCount());
+    assertTrue(candidate.isClosed());
+    assertEquals(1, successor.getGuardCount());
+    successor.releaseGuard();
+    cache.clear();
+  }
+
+  @Test
+  void guardedHitFailureReleasesThePinAndPreservesBothFailures() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(98);
+    final FakePage winner = spy(new FakePage(98));
+    final FakePage unused = new FakePage(99);
+    final AssertionError accessFailure = new AssertionError("access failure");
+    final AssertionError releaseFailure = new AssertionError("release failure");
+    assertSame(accessFailure, assertThrows(AssertionError.class, () -> cache.getOrLoadAndGuard(key, k -> {
+      cache.put(k, winner);
+      doAnswer(_ -> {
+        throw accessFailure;
+      }).when(winner).markAccessed();
+      doAnswer(invocation -> {
+        invocation.callRealMethod();
+        throw releaseFailure;
+      }).when(winner).releaseGuard();
+      return unused;
+    })));
+    assertEquals(0, winner.getGuardCount());
+    assertSame(releaseFailure, accessFailure.getSuppressed()[0]);
+    cache.clear();
   }
 
   @Test

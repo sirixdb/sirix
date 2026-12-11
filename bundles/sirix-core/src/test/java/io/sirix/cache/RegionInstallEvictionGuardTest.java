@@ -4,12 +4,18 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.FrameSlotAllocator.FrameSlot;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.ObjectNamedBooleanNode;
 import io.sirix.node.json.ObjectNamedNumberNode;
 import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.pax.RegionTable;
+import io.sirix.page.pax.RecordOrdinalRegion;
+import io.sirix.page.pax.NumberRegion;
+import io.sirix.page.pax.StringRegion;
+import io.sirix.page.pax.BooleanRegion;
+import io.sirix.page.pax.StringDictSketch;
 import io.sirix.settings.Fixed;
 import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.Test;
@@ -18,14 +24,21 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.util.concurrent.Callable;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.doAnswer;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -82,6 +95,158 @@ final class RegionInstallEvictionGuardTest {
     decimal.setWriteSingleton(true);
     page.serializeNewRecord(decimal, 3L, 3);
     return page;
+  }
+
+  /** The public region request brings its documented companion columns and alignment certificate. */
+  @Test
+  void requestedCompanionColumnsPreserveOneObjectsThreeFields() {
+    try (Arena arena = Arena.ofConfined();
+        KeyValueLeafPage page = new KeyValueLeafPage(0L, IndexType.DOCUMENT,
+            new ResourceConfiguration.Builder("companion-regions").build(), 1, arena.allocate(65536), null)) {
+      final ObjectNode object =
+          new ObjectNode(0L, NULL_KEY, 0, 0, NULL_KEY, NULL_KEY, 1L, 3L, 3L, 3L, 0L, HASH, (byte[]) null);
+      object.setWriteSingleton(true);
+      page.serializeNewRecord(object, 0L, 0);
+      final ObjectNamedNumberNode number =
+          new ObjectNamedNumberNode(1L, 0L, 2L, NULL_KEY, 11, -1L, 0, 0, 0L, 42L, HASH, (byte[]) null);
+      number.setWriteSingleton(true);
+      page.serializeNewRecord(number, 1L, 1);
+      final ObjectNamedStringNode string = new ObjectNamedStringNode(2L, 0L, 3L, 1L, 12, -1L, 0, 0, 0L,
+          "value".getBytes(StandardCharsets.UTF_8), HASH, (byte[]) null, false, null);
+      string.setWriteSingleton(true);
+      page.serializeNewRecord(string, 2L, 2);
+      final ObjectNamedBooleanNode bool =
+          new ObjectNamedBooleanNode(3L, 0L, NULL_KEY, 2L, 13, -1L, 0, 0, 0L, true, HASH, (byte[]) null);
+      bool.setWriteSingleton(true);
+      page.serializeNewRecord(bool, 3L, 3);
+
+      page.ensureRegionsFor(
+          RegionTable.maskOf(RegionTable.KIND_NUMBER_ZONEMAP) | RegionTable.maskOf(RegionTable.KIND_STRING_DICT_SKETCH)
+              | RegionTable.maskOf(RegionTable.KIND_RECORD_ORDINAL));
+      assertNotNull(page.regionPayload(RegionTable.KIND_NUMBER_ZONEMAP));
+      final NumberRegion.Header numbers = page.getNumberRegionHeader();
+      assertNotNull(numbers);
+      assertEquals(1, numbers.count);
+      assertEquals(42L, NumberRegion.decodeValueAt(page.getNumberRegionPayload(), numbers, 0));
+      final MemorySegment sketch = page.regionPayload(RegionTable.KIND_STRING_DICT_SKETCH);
+      assertNotNull(sketch);
+      assertTrue(StringDictSketch.mayContain(sketch, "value".getBytes(StandardCharsets.UTF_8)));
+      final RecordOrdinalRegion.Header ordinals =
+          new RecordOrdinalRegion.Header().parseInto(page.regionPayload(RegionTable.KIND_RECORD_ORDINAL));
+      assertNotNull(ordinals);
+      assertEquals(3, ordinals.okCount);
+      assertEquals(1, ordinals.recordCount);
+      for (int field = 0; field < 3; field++) {
+        assertEquals(0,
+            RecordOrdinalRegion.ordinalAt(page.regionPayload(RegionTable.KIND_RECORD_ORDINAL), ordinals, field));
+      }
+    }
+  }
+
+  /** A builder which loses a concurrent install must return the column already installed. */
+  @ParameterizedTest
+  @EnumSource(value = Derivation.class, names = {"NUMBER", "STRING", "BOOLEAN"})
+  void concurrentGettersBothReturnTheirColumns(final Derivation derivation) throws Exception {
+    try (Arena arena = Arena.ofShared();
+        KeyValueLeafPage page = spy(records(arena));
+        var threads = Executors.newFixedThreadPool(2)) {
+      final AtomicInteger releases = new AtomicInteger();
+      doAnswer(invocation -> {
+        invocation.callRealMethod();
+        final int release = releases.incrementAndGet();
+        if (release <= 2) {
+          synchronized (page) {
+            if (release == 1) {
+              final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+              while (releases.get() < 2) {
+                final long remaining = deadline - System.nanoTime();
+                assertTrue(remaining > 0, "both walks must finish before either installs");
+                TimeUnit.NANOSECONDS.timedWait(page, remaining);
+              }
+            } else {
+              page.notifyAll();
+            }
+          }
+        }
+        return null;
+      }).when(page).releaseGuard();
+      final Callable<Object> read = () -> switch (derivation) {
+        case NUMBER -> page.getNumberRegionHeader();
+        case STRING -> page.getStringRegionHeader();
+        case BOOLEAN -> page.getBooleanRegionPayload();
+        default -> throw new AssertionError(derivation);
+      };
+      final var first = threads.submit(read);
+      final var second = threads.submit(read);
+      final Object[] results = {first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)};
+      for (final Object result : results) {
+        assertNotNull(result, "both callers must observe the one value in their requested column");
+        final int count = switch (derivation) {
+          case NUMBER -> ((NumberRegion.Header) result).count;
+          case STRING -> ((StringRegion.Header) result).count;
+          case BOOLEAN -> new BooleanRegion.Header().parseInto((MemorySegment) result).count;
+          default -> throw new AssertionError(derivation);
+        };
+        assertEquals(1, count);
+      }
+      assertEquals(0, page.getGuardCount());
+    }
+  }
+
+  /** MEM-202: a completed negative derivation is a lock-free resident-page hit. */
+  @ParameterizedTest
+  @EnumSource(Derivation.class)
+  void repeatedNegativeDerivationDoesNotWaitForThePageMonitor(final Derivation derivation) throws Exception {
+    try (Arena arena = Arena.ofShared();
+        KeyValueLeafPage page = new KeyValueLeafPage(0L, IndexType.DOCUMENT,
+            new ResourceConfiguration.Builder("negative-region").build(), 1, arena.allocate(65536), null);
+        var threads = Executors.newFixedThreadPool(2)) {
+      derivation.install(page);
+      assertNull(page.regionPayload(derivation.kind));
+      final CountDownLatch held = new CountDownLatch(1);
+      final CountDownLatch release = new CountDownLatch(1);
+      final var holder = threads.submit(() -> {
+        synchronized (page) {
+          held.countDown();
+          try {
+            assertTrue(release.await(20, TimeUnit.SECONDS));
+          } catch (final InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(failure);
+          }
+        }
+      });
+      try {
+        assertTrue(held.await(20, TimeUnit.SECONDS));
+        threads.submit(() -> derivation.install(page)).get(5, TimeUnit.SECONDS);
+      } finally {
+        release.countDown();
+      }
+      holder.get(20, TimeUnit.SECONDS);
+      assertNull(page.regionPayload(derivation.kind));
+    }
+  }
+
+  @Test
+  void lazyBooleanGetterReturnsItsNewlyBuiltColumn() {
+    try (Arena arena = Arena.ofConfined(); KeyValueLeafPage page = records(arena)) {
+      assertNotNull(page.getBooleanRegionPayload());
+      assertEquals(0, page.getGuardCount());
+    }
+  }
+
+  @Test
+  void anAllDoublePageKeepsItsDoubleColumnWithoutALongColumn() {
+    try (Arena arena = Arena.ofConfined();
+        KeyValueLeafPage page = new KeyValueLeafPage(0L, IndexType.DOCUMENT,
+            new ResourceConfiguration.Builder("double-region").build(), 1, arena.allocate(65536), null)) {
+      final ObjectNamedNumberNode decimal =
+          new ObjectNamedNumberNode(0L, NULL_KEY, NULL_KEY, NULL_KEY, 14, -1L, 0, 0, 0L, 3.25, HASH, (byte[]) null);
+      decimal.setWriteSingleton(true);
+      page.serializeNewRecord(decimal, 0L, 0);
+      assertNull(page.getNumberRegionHeader());
+      assertNotNull(page.regionPayload(RegionTable.KIND_DOUBLE));
+    }
   }
 
   @ParameterizedTest

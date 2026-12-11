@@ -11,6 +11,7 @@ import io.sirix.cache.ShardedPageCache;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
+import io.sirix.page.pax.RegionTable;
 import io.sirix.page.chunked.ChunkedPageGenerator.Body;
 import io.sirix.page.chunked.ChunkedPageGenerator.Hash;
 import io.sirix.page.chunked.ChunkedPageGenerator.Names;
@@ -23,7 +24,8 @@ import io.sirix.page.chunked.ChunkedPageGenerator.Values;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.lang.foreign.MemorySegment;
 
@@ -44,6 +46,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("Chunked page frame bytes")
 final class ChunkedPageFrameBytesTest {
+
+  private enum Admission {
+    PUT, PUT_IF_ABSENT, COMPUTE, LOAD
+  }
 
   private static final long NO_CAP = 0L;
 
@@ -82,9 +88,10 @@ final class ChunkedPageFrameBytesTest {
     return bytes;
   }
 
-  @Test
-  @DisplayName("MEM-202: what a lazily loaded record page holds unexpanded is no frame byte of its cache")
-  void whatALazyRecordPageHoldsUnexpandedIsNoFrameByte() {
+  @ParameterizedTest
+  @EnumSource(Admission.class)
+  @DisplayName("MEM-202: every admission excludes encoded chunks and arena payloads from frame bytes")
+  void whatALazyRecordPageHoldsUnexpandedIsNoFrameByte(final Admission admission) {
     final ResourceConfiguration config = new ResourceConfiguration.Builder(JsonTestHelper.RESOURCE).build();
     ChunkedBodyConfig.setTargetChunkBytesForTesting(TARGET_CHUNK_BYTES);
     final FrameSlotAllocator frames = FrameSlotAllocator.getInstance();
@@ -93,6 +100,11 @@ final class ChunkedPageFrameBytesTest {
     final long frameBytesBefore = liveFrameBytes(frames);
     final KeyValueLeafPage lazy = ChunkedPageHarness.deserializeLazily(config, wire);
     try {
+      // A table's own arena and encoded chunks are two independent non-frame representations.
+      // Neither may increase the cache's claim on the allocator's live slots (MEM-202).
+      final RegionTable table = RegionTable.newConfinedWriterTable();
+      table.set(RegionTable.KIND_BOOLEAN, new byte[23]);
+      lazy.setRegionTable(table);
       final long frame = liveFrameBytes(frames) - frameBytesBefore;
       final long size = lazy.getActualMemorySize();
       assertTrue(frame > 0, "a loaded page holds allocator frames");
@@ -101,7 +113,16 @@ final class ChunkedPageFrameBytesTest {
       assertTrue(size > frame, "and counts them, over its frames, in its memory size");
 
       final ShardedPageCache<KeyValueLeafPage> cache = new ShardedPageCache<>(NO_CAP);
-      cache.put(keyFor(1), lazy);
+      final PageReference key = keyFor(1);
+      switch (admission) {
+        case PUT -> cache.put(key, lazy);
+        case PUT_IF_ABSENT -> cache.putIfAbsent(key, lazy);
+        case COMPUTE -> cache.get(key, (_, _) -> lazy);
+        case LOAD -> {
+          cache.getOrLoadAndGuard(key, _ -> lazy);
+          lazy.releaseGuard();
+        }
+      }
 
       assertEquals(size, cache.getCurrentWeightBytes(), "what the page holds unexpanded weighs on the cache");
       assertEquals(frame, cache.getCurrentFrameBytes(), "and holds no frame of it");

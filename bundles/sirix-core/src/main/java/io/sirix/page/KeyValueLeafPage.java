@@ -7258,41 +7258,36 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Rebuild the field-name column from the slotted page. The counterpart of
-   * {@link #tryBuildNumberRegionFromSlottedPage} for {@link RegionTable#KIND_OBJECT_KEY_NAMEKEY}, and
-   * it must select exactly what the writer selects — the fused primitive OBJECT_NAMED_* kinds —
-   * because the scan's completeness oracle compares this column's slot count against a value region's
-   * tag count.
-   *
-   * @return the payload, or {@code null} when the page has no such slots or the dictionary exceeds
-   *         what the region can encode
+   * Build and install the field-name column and its record linkage when they are representable.
+   * Completed refusals are memoized; the dispatcher consumes the installed columns, not a return
+   * value.
    */
-  private byte[] tryBuildObjectKeyNameKeyRegionFromSlottedPage() {
+  private void tryBuildObjectKeyNameKeyRegionFromSlottedPage() {
     if ((regionDeriveAttempted & NAMES_DERIVE_MASK) != 0) {
-      return null; // completed once already; the installed payloads, if any, are in the table
+      return; // completed once already; the installed payloads, if any, are in the table
     }
     final byte[][] built; // {names payload, ordinals payload}, either possibly null
     if (!acquireGuard()) {
-      return null; // mid-close — nothing to derive from
+      return; // mid-close — nothing to derive from
     }
     try {
       if (slottedPage == null) {
-        return null; // deliberately unmemoized: there was nothing to walk
+        return; // deliberately unmemoized: there was nothing to walk
       }
       built = collectAndEncodeNameKeyRegion();
     } finally {
       releaseGuard();
     }
     if (!acquireGuard()) {
-      return null;
+      return;
     }
     try {
       synchronized (this) {
         if (isClosed()) {
-          return null;
+          return;
         }
         if ((regionDeriveAttempted & NAMES_DERIVE_MASK) != 0) {
-          return null; // a racing walk installed first
+          return; // a racing walk installed first
         }
         final byte[] payload = built[0];
         if (payload != null) {
@@ -7306,7 +7301,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           }
         }
         regionDeriveAttempted |= NAMES_DERIVE_MASK;
-        return payload;
       }
     } finally {
       releaseGuard();

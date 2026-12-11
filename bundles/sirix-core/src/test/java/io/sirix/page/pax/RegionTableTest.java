@@ -1,5 +1,6 @@
 package io.sirix.page.pax;
 
+import io.sirix.page.SirixLZ77Codec;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
@@ -25,6 +26,40 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("RegionTable")
 final class RegionTableTest {
+
+  /** MEM-202: retained arena allocations and deferred wire arrays count, even after replacement. */
+  @Test
+  void retainedFootprintFollowsArenaAndDeferredOwnership() {
+    final int slack = SirixLZ77Codec.NATIVE_OUTPUT_TAIL_SLACK;
+    try (RegionTable confined = RegionTable.newConfinedWriterTable()) {
+      confined.set(RegionTable.KIND_NUMBER, new byte[17]);
+      assertEquals(17L + slack, confined.retainedFootprintBytes());
+      assertEquals(17L + slack, confined.nonFrameRetainedBytes());
+      confined.set(RegionTable.KIND_NUMBER, new byte[29]);
+      assertEquals(46L + 2 * slack, confined.retainedFootprintBytes(), "an arena retains both allocations until close");
+      assertEquals(46L + 2 * slack, confined.nonFrameRetainedBytes());
+    }
+
+    final byte[] payload = compressiblePayload();
+    final byte[] wire = writeOne(RegionTable.KIND_STRING, payload);
+    try (RegionTable table =
+        RegionTable.read(Bytes.wrapForRead(wire), RegionTable.ALL_KINDS, RegionTable.maskOf(RegionTable.KIND_STRING))) {
+      final long encodedBytes = table.nonFrameRetainedBytes();
+      assertTrue(encodedBytes > 0 && encodedBytes < payload.length,
+          "sizing must retain the encoded representation without decoding it");
+      final int oversizedBytes = 262_145; // Above the allocator's largest 256 KiB frame class.
+      table.set(RegionTable.KIND_NUMBER, new byte[oversizedBytes]);
+      assertEquals(encodedBytes + oversizedBytes + slack, table.nonFrameRetainedBytes());
+      assertEquals(encodedBytes + oversizedBytes + slack, table.retainedFootprintBytes());
+      assertArrayEquals(payload, PaxTestSegments.bytes(table.payload(RegionTable.KIND_STRING)));
+      assertEquals(oversizedBytes + (long) slack, table.nonFrameRetainedBytes(),
+          "materializing a deferred payload drops its wire array and takes an allocator frame");
+      assertTrue(table.retainedFootprintBytes() > table.nonFrameRetainedBytes());
+      table.set(RegionTable.KIND_NUMBER, null);
+      assertEquals(oversizedBytes + (long) slack, table.nonFrameRetainedBytes(),
+          "invalidation cannot reclaim an individual arena allocation");
+    }
+  }
 
   @Test
   @DisplayName("diagnostic names cover every stable kind and remain total for future kinds")

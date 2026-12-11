@@ -86,6 +86,29 @@ is read through it, and its documentation now forbids a function that allocates 
 - Lesson: [the fragment](../lessons.d/undelivered-page-guard.md) — every guard a method takes is
   either handed to the caller or released on every path that does not return it.
 
+## CI follow-up: fragment validation outlived a failed load
+
+- Symptom: a refused fragment load left a cached page guarded by nobody, so relief could never
+  reclaim its frame.
+- Trigger: an unresolved global-string marker on a FULL-versioning page, a single fragment, or the
+  head or older member of a fragment chain. These are all exits before the guarded list reaches
+  its caller.
+- Root cause: loading outside the cache compute returns an already guarded page. The caller's
+  validation and materialization then ran outside the failure boundary which released that guard.
+  The existing catch covered only older-fragment loading, and released only the head.
+- Why tests missed it: successful loads and failures while reading older fragments were covered;
+  rejection after successful cache adoption was not. A returned exception alone does not reveal
+  the pin that the caller can no longer release.
+- Fix: FULL loads release their guard on failure. The other route keeps validation, chain
+  materialization and result creation inside one failure boundary and releases every accumulated
+  guard, preserving the original exception even if a release itself fails. Owned fragments already
+  close their owned list on failure; older-fragment loading already cleans its partial batch.
+- Regression: `NodeStorageEngineReaderTest.completeFragmentRefusalReturnsTheGuardToItsCache`
+  failed before the fix with expected guard count 0, actual 1. It covers all four routes, an error
+  after releasing the head's guard, and a normal cached retry which transfers one guard per page.
+- Lesson: extend [undelivered page guards](../lessons.d/undelivered-page-guard.md) to validation
+  after adoption, not only errors inside the cache.
+
 ## Review follow-up: the eviction callback took a region table's monitor
 
 - Fix / issue: found reviewing the change above; `ShardedPageCache.evictAtClockHand`.

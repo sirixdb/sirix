@@ -4,6 +4,13 @@
 package io.sirix.cache;
 
 import io.sirix.access.trx.RevisionEpochTracker;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.index.IndexType;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageReference;
+import java.lang.foreign.Arena;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -14,6 +21,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -176,6 +184,15 @@ final class BufferManagerImplSharedBudgetTest {
     try (BufferManagerImpl database = shared(32L << 20, Map.of())) {
       database.startClockSweepers(epochs);
       final List<String> sweepers = database.clockSweeperThreadNames();
+      // MEM-201's capped-cache sweepers must actually run and must not keep the JVM alive.
+      final Set<Thread> running = Thread.getAllStackTraces().keySet();
+      for (final String name : sweepers) {
+        final List<Thread> matching = running.stream().filter(thread -> thread.getName().equals(name)).toList();
+        assertTrue(!matching.isEmpty(), "a registered sweeper must be running");
+        for (final Thread thread : matching) {
+          assertTrue(thread.isDaemon(), "sweepers must not prevent process shutdown");
+        }
+      }
 
       assertEquals(List.of(), sweepersOfTheFrameCaches(sweepers),
           "a frame cache of a database's manager has no cap, so relief on a refused request is its only reclamation");
@@ -184,11 +201,32 @@ final class BufferManagerImplSharedBudgetTest {
       assertTrue(database.getHOTMiniPageCacheMaxWeightBytes() > 0, "the mini pages keep their heap cap");
       assertTrue(sweepers.contains("ClockSweeper-HOTMiniPage-GLOBAL"), sweepers.toString());
     }
-    try (BufferManagerImpl seam = seam(32L << 20, 64L << 20, 16L << 20)) {
+    try (Arena arena = Arena.ofShared(); BufferManagerImpl seam = seam(32L << 20, 2 * 65536L, 16L << 20)) {
       seam.startClockSweepers(epochs);
 
       assertEquals(FRAME_CACHE_SWEEPERS, sweepersOfTheFrameCaches(seam.clockSweeperThreadNames()),
           "a frame cache that the test seam caps keeps the sweeper that defends that cap");
+
+      // Names can be shared by another manager. Prove this manager's worker actually reclaims
+      // this cache, without a foreground put that could perform the eviction itself.
+      final Cache<PageReference, KeyValueLeafPage> cache = seam.getRecordPageCache();
+      final KeyValueLeafPage[] pages = new KeyValueLeafPage[3];
+      final ResourceConfiguration config = new ResourceConfiguration.Builder("sweeper-runtime").build();
+      for (int i = 0; i < pages.length; i++) {
+        pages[i] = new KeyValueLeafPage(i, IndexType.DOCUMENT, config, 1, arena.allocate(65536), null);
+        assertTrue(pages[i].acquireGuard());
+        cache.put(new PageReference().setKey(i).setDatabaseId(0).setResourceId(0), pages[i]);
+      }
+      assertEquals(3L, cache.asMap().size(), "pinned pages remain owned even above the cap");
+      for (final KeyValueLeafPage page : pages) {
+        page.releaseGuard();
+      }
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+      while (cache.asMap().size() == pages.length && System.nanoTime() - deadline < 0) {
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+      }
+      assertTrue(cache.asMap().size() < pages.length,
+          "the owning manager's sweeper must reclaim after pins are released");
     }
   }
 

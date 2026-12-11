@@ -2872,9 +2872,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         if (binarySearchOnly || packedBody != null) {
           throw new IllegalStateException("Encoded or compact HOT images are immutable; mutate a copy");
         }
-        if (slotMemory.byteSize() >= DEFAULT_SIZE) {
-          return;
-        }
+        // The single writer reaches this point only for a short image; encoded images were refused.
         final MemorySegmentAllocator allocator = Allocators.getInstance();
         // Construct the ownership handle before acquiring its native frame. The ordinary production
         // path therefore cannot fail with a Java-heap allocation between publication and releaser swap.

@@ -72,7 +72,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private CacheablePage conditionalRemovalExpected;
   private boolean conditionalRemovalSucceeded;
   private boolean conditionalRemovalRetires;
-  private RetirementFailures conditionalRemovalFailures;
+  private DeferredRetirements conditionalRemovalFailures;
   /** Preallocated callback + state guarded by evictionLock for the assertion-only ownership probe. */
   private final BiFunction<PageReference, V, V> forgottenKeyConfirmation;
   private CacheablePage forgottenKeyExpected;
@@ -85,7 +85,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * no position to skip to. Guarded by evictionLock.
    */
   private Iterator<PageReference> clockHand;
-  private final RetirementFailures clockFailures = new RetirementFailures();
+  private final DeferredRetirements clockFailures = new DeferredRetirements();
   private long clockFreedBytes;
   private boolean clockProgress;
   private boolean clockIgnoresHotBits;
@@ -260,7 +260,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * Slow-miss publication state; the cache-hit path allocates nothing. It also carries the load's
    * retained retirement failures, so one object serves an adoption instead of two.
    */
-  private static final class GuardedLoadState<T extends CacheablePage> extends RetirementFailures {
+  private static final class GuardedLoadState<T extends CacheablePage> extends DeferredRetirements {
     /** What the loader returned, before the map decides whether a mapping published meanwhile wins. */
     T loaded;
     T observed;
@@ -276,8 +276,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     boolean candidateGuarded;
   }
 
-  private static class RetirementFailures {
-    private Throwable first;
+  private static class DeferredRetirements extends RetirementFailures {
     private CacheablePage pendingRetire;
     private CacheablePage secondPendingRetire;
     private CacheablePage pendingEvicted;
@@ -309,17 +308,22 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       }
       first = retireEvictedPage(evicted, first);
     }
+  }
 
-    private void retain(final Throwable failure) {
+  /** Failure-only cleanup, including the per-publication ownership transfer, needs no page slots. */
+  private static class RetirementFailures {
+    Throwable first;
+
+    final void retain(final Throwable failure) {
       first = retainCleanupFailure(first, failure);
     }
 
-    private void throwIfPresent() {
+    final void throwIfPresent() {
       rethrowCleanupFailure(first);
     }
 
     /** Hand the retained failure over and forget it, so that one collector serves every eviction. */
-    private Throwable take() {
+    final Throwable take() {
       final Throwable failure = first;
       first = null;
       return failure;
@@ -333,7 +337,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
      * ERROR log plus a monotonic counter health checks and tests can watch. Operations that own the
      * failed page (clear, close, remove) keep {@link #throwIfPresent()}.
      */
-    private void logIfPresent(final String operation) {
+    final void logIfPresent(final String operation) {
       logEvictionRetirementFailure(operation, first);
     }
   }
@@ -496,7 +500,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * page-local version is bumped only when no holder deferred the close.
    * </p>
    */
-  private long detachAndUnchargeEvictedPage(PageReference reference, CacheablePage page, RetirementFailures failures) {
+  private long detachAndUnchargeEvictedPage(PageReference reference, CacheablePage page, DeferredRetirements failures) {
     final long frameBytes;
     failures.deferEvicted(page);
     try {
@@ -534,7 +538,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       throw new IllegalStateException("Nested exact cache removal is not supported");
     }
 
-    final RetirementFailures failures = new RetirementFailures();
+    final DeferredRetirements failures = new DeferredRetirements();
     final boolean removed = removeMappingIfSameWhileLocked(key, expected, false, failures);
     failures.throwIfPresent();
     return removed;
@@ -545,7 +549,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * the callback's mutable state; clear additionally owns the lifecycle write lock.
    */
   private boolean removeMappingIfSameWhileLocked(PageReference key, CacheablePage expected, boolean retire,
-      RetirementFailures failures) {
+      DeferredRetirements failures) {
     conditionalRemovalExpected = expected;
     conditionalRemovalSucceeded = false;
     conditionalRemovalRetires = retire;
@@ -675,10 +679,10 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   Throwable retireEvictedOutsideLock() {
     final CacheablePage page = clockFailures.pendingEvicted;
     clockFailures.pendingEvicted = null;
-    final Throwable failure = clockFailures.take();
     if (page == null) {
-      return failure;
+      return null; // No detach means no retirement failure was recorded for this step.
     }
+    final Throwable failure = clockFailures.take();
     evictionLock.unlock();
     try {
       return retireEvictedPage(page, failure);
@@ -844,18 +848,15 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           chargeWeight(k, newWeight, newNonFrame);
           if (existingValue != null) {
             clearSwizzleIfSame(k, existingValue, failures);
-            failures.deferRetire(existingValue);
           }
           return newPage;
         }
         if (existingValue != null) {
-          failures.deferRetire(existingValue);
           clearSwizzleIfSame(k, existingValue, failures);
           unchargeWeight(k, failures);
         }
         return null;
       });
-      failures.retirePending();
       failures.throwIfPresent();
     } finally {
       lifecycleLock.readLock().unlock();
@@ -886,7 +887,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         existing.markAccessed();
         return existing;
       }
-      final RetirementFailures failures = new RetirementFailures();
+      final DeferredRetirements failures = new DeferredRetirements();
       lifecycleLock.readLock().lock();
       try {
         map.compute(key, (k, current) -> {
@@ -939,7 +940,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
 
     final GuardedLoadState<V> loadState = new GuardedLoadState<>();
-    final RetirementFailures failures = loadState;
+    final DeferredRetirements failures = loadState;
     V page;
     loadState.loaded = loader.apply(key);
     lifecycleLock.readLock().lock();
@@ -1084,7 +1085,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private void finalizeDisplacedGuardedLoad(PageReference key, GuardedLoadState<V> state) {
     final V displaced = state.displaced;
     if (displaced != null && displaced != state.candidate) {
-      final RetirementFailures failures = new RetirementFailures();
+      final DeferredRetirements failures = new DeferredRetirements();
       clearSwizzleIfSame(key, displaced, failures);
       retireDetachedPage(displaced, failures);
       failures.throwIfPresent();
@@ -1145,7 +1146,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     final long valueWeight = saturatedAdd(value.getActualMemorySize(), valueHeap);
     final long valueNonFrame = valueHeap + nonFrameInsideMemorySize(value);
     value.markAccessed();
-    final RetirementFailures failures = new RetirementFailures();
+    final DeferredRetirements failures = new DeferredRetirements();
     lifecycleLock.readLock().lock();
     try {
       map.compute(key, (k, existing) -> {
@@ -1212,7 +1213,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   @Override
   public void clear() {
-    final RetirementFailures failures = new RetirementFailures();
+    final DeferredRetirements failures = new DeferredRetirements();
     final List<CacheablePage> detached;
     lifecycleLock.writeLock().lock();
     evictionLock.lock();
@@ -1542,7 +1543,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    *         are counted although this eviction released none of them (MEM-202's Gap/note)
    */
   public long evictBytesUnderPressure(final long bytes) {
-    if (bytes <= 0 || map.isEmpty()) {
+    if (map.isEmpty()) {
       return 0L;
     }
     final long freed;
@@ -1663,7 +1664,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   // The first pass clears hot bits, so the second call can evict after the first returns false.
   @SuppressWarnings("IdentityBinaryExpression")
   private boolean evictOneOfClass(final int classIdx, final boolean compactBlock, final String operation) {
-    final RetirementFailures failures = new RetirementFailures();
+    final DeferredRetirements failures = new DeferredRetirements();
     final boolean evicted;
     evictionLock.lock();
     try {
@@ -1678,7 +1679,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   private boolean evictOneOfClassPass(final int classIdx, final boolean compactBlock,
-      final RetirementFailures failures) {
+      final DeferredRetirements failures) {
     final boolean[] evicted = new boolean[1];
     final var iterator = map.entrySet().iterator();
     while (!evicted[0] && iterator.hasNext()) {

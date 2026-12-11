@@ -3205,11 +3205,16 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
                                                        key -> (KeyValueLeafPage) pageReader.read(key, config));
 
       if (page != null && !page.isClosed()) {
-        page.refuseUnresolvedGlobalTags(
-            "the FULL-versioning fragment load, which may run under the record-page cache's load lock");
-        page.ensureAllChunks();
-        return new PageFragmentsResult(Collections.singletonList(page), Collections.emptyList(),
-            pageReference.getKey());
+        try {
+          page.refuseUnresolvedGlobalTags(
+              "the FULL-versioning fragment load, which may run under the record-page cache's load lock");
+          page.ensureAllChunks();
+          return new PageFragmentsResult(Collections.singletonList(page), Collections.emptyList(),
+              pageReference.getKey());
+        } catch (final RuntimeException | Error failure) {
+          releaseFragmentGuardAfterFailure(page, failure);
+          throw failure;
+        }
       }
       return new PageFragmentsResult(Collections.emptyList(), Collections.emptyList(), pageReference.getKey());
     }
@@ -3244,28 +3249,34 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     assert page != null && !page.isClosed();
     pages.add(page);
 
-    if (originalPageFragments.isEmpty() || page.size() == Constants.NDP_NODE_COUNT) {
-      page.refuseUnresolvedGlobalTags(
-          "the single-fragment load, which may run under the record-page cache's load lock");
-      page.ensureAllChunks();
-      return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
-    }
-
-    // Load additional fragments for versioning reconstruction: one batch for every miss.
     try {
+      if (originalPageFragments.isEmpty() || page.size() == Constants.NDP_NODE_COUNT) {
+        page.refuseUnresolvedGlobalTags(
+            "the single-fragment load, which may run under the record-page cache's load lock");
+        page.ensureAllChunks();
+        return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
+      }
+
+      // Load additional fragments for versioning reconstruction: one batch for every miss.
       pages.addAll(getPreviousPageFragments(originalPageFragments));
+      materializeFragments(pages);
+      return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
     } catch (final RuntimeException | Error failure) {
-      // The first fragment's guard is this method's to release when its caller never sees the list.
-      try {
-        page.releaseGuard();
-      } catch (final Throwable releaseFailure) {
-        addSuppressedSafely(failure, releaseFailure);
+      // A refused materialization hands out no list: release every guard it would have transferred.
+      for (int i = 0, size = pages.size(); i < size; i++) {
+        releaseFragmentGuardAfterFailure((KeyValueLeafPage) pages.get(i), failure);
       }
       throw failure;
     }
+  }
 
-    materializeFragments(pages);
-    return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
+  /** Release an undelivered fragment guard while preserving the original failure. */
+  private static void releaseFragmentGuardAfterFailure(final KeyValueLeafPage page, final Throwable failure) {
+    try {
+      page.releaseGuard();
+    } catch (final Throwable releaseFailure) {
+      addSuppressedSafely(failure, releaseFailure);
+    }
   }
 
   /**

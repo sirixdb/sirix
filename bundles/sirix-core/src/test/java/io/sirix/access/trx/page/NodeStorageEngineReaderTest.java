@@ -5,32 +5,126 @@ import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.EmptyCache;
+import io.sirix.cache.ShardedPageCache;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.io.Reader;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.UberPage;
 import io.sirix.settings.Constants;
+import io.sirix.settings.VersioningType;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.List;
+import java.lang.foreign.Arena;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.when;
 
 public final class NodeStorageEngineReaderTest {
+
+  private enum FragmentRoute {
+    FULL, SINGLE, CHAIN_HEAD, CHAIN_OLDER
+  }
+
+  /** MEM-202: a fragment load transfers its guards only when it returns usable pages. */
+  @Test
+  public void completeFragmentRefusalReturnsTheGuardToItsCache() {
+    for (final FragmentRoute route : FragmentRoute.values()) {
+      final VersioningType versioning = route == FragmentRoute.FULL
+          ? VersioningType.FULL
+          : VersioningType.INCREMENTAL;
+      final boolean chain = route == FragmentRoute.CHAIN_HEAD || route == FragmentRoute.CHAIN_OLDER;
+      final ResourceConfiguration config =
+          new ResourceConfiguration.Builder("fragment-refusal").versioningApproach(versioning).build();
+      final InternalResourceSession<?, ?> session = createResourceManagerMock();
+      when(session.getResourceConfig()).thenReturn(config);
+      final ShardedPageCache<KeyValueLeafPage> cache = new ShardedPageCache<>(0);
+      final BufferManager buffer = mock(BufferManager.class);
+      when(buffer.getRecordPageCache()).thenReturn(cache);
+      when(buffer.getRecordPageFragmentCache()).thenReturn(cache);
+      final Reader storage = mock(Reader.class);
+      final RevisionRootPageReader roots = mock(RevisionRootPageReader.class);
+      final RevisionRootPage root = mock(RevisionRootPage.class);
+      when(root.getRevision()).thenReturn(2);
+      when(roots.loadRevisionRootPage(any(StorageEngineReader.class), eq(2))).thenReturn(root);
+      try (Arena arena = Arena.ofConfined();
+          KeyValueLeafPage page =
+              spy(new KeyValueLeafPage(1L, IndexType.DOCUMENT, config, 2, arena.allocate(65536), null));
+          KeyValueLeafPage older = new KeyValueLeafPage(1L, IndexType.DOCUMENT, config, 1, arena.allocate(65536), null);
+          var reader = new NodeStorageEngineReader(1, session, new UberPage(), 2, storage, buffer, roots,
+              mock(TransactionIntentLog.class))) {
+        // The decoder's public marker says that the selected page still owes dictionary resolution.
+        page.setHasGlobalStringTags(route != FragmentRoute.CHAIN_OLDER);
+        older.setHasGlobalStringTags(route == FragmentRoute.CHAIN_OLDER);
+        final AssertionError releaseFailure = new AssertionError("release after returning the pin");
+        doAnswer(invocation -> {
+          invocation.callRealMethod();
+          throw releaseFailure;
+        }).when(page).releaseGuard();
+        when(storage.read(any(PageReference.class), eq(config))).thenAnswer(
+            invocation -> ((PageReference) invocation.getArgument(0)).getKey() == 8192
+                ? older
+                : page);
+        when(storage.read(any(PageReference[].class), eq(config))).thenReturn(new KeyValueLeafPage[] {older});
+        final PageReference reference = new PageReference().setKey(4096);
+        if (chain) {
+          reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 8192, 0L, 0L)));
+        }
+        try {
+          final IllegalStateException failure =
+              assertThrows(IllegalStateException.class, () -> reader.getPageFragments(reference));
+          assertEquals("a refused load must transfer no guard to a caller", 0, page.getGuardCount());
+          assertEquals("failure after loading older fragments must release their guards too", 0, older.getGuardCount());
+          assertSame(releaseFailure, failure.getSuppressed()[0]);
+
+          // A normal load transfers one guard per returned page, including a cached retry.
+          doCallRealMethod().when(page).releaseGuard();
+          page.setHasGlobalStringTags(false);
+          older.setHasGlobalStringTags(false);
+          final var result = reader.getPageFragments(reference);
+          assertEquals(chain
+              ? 2
+              : 1, result.pages().size());
+          assertSame(page, result.pages().getFirst());
+          assertEquals(1, page.getGuardCount());
+          assertEquals(chain
+              ? 1
+              : 0, older.getGuardCount());
+          page.releaseGuard();
+          if (chain) {
+            older.releaseGuard();
+          }
+        } finally {
+          doCallRealMethod().when(page).releaseGuard();
+          while (page.getGuardCount() > 0) {
+            page.releaseGuard();
+          }
+          while (older.getGuardCount() > 0) {
+            older.releaseGuard();
+          }
+          cache.clear();
+        }
+      }
+    }
+  }
 
   @Test
   public void testPageKey() {
