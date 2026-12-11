@@ -276,12 +276,29 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     boolean candidateGuarded;
   }
 
+  /**
+   * Pages whose cache ownership has ended, held until their physical close can run outside the
+   * cache's locks (MEM-202).
+   *
+   * <p>
+   * Deferring the close is exactly why the ORPHAN MARK cannot wait for it. Between the detachment and
+   * the close the entry is unmapped, and {@link #removePage(CacheablePage)} answers "no mapping owns
+   * this page" for two states a caller must tell apart: a page this cache just handed over, and a
+   * page this cache is still about to close. A thread taking a page private — the HOT copy-on-write,
+   * moving a leaf into the transaction-intent log — would keep the second kind and lose its frames to
+   * that close. So every page deferred here is marked orphaned while the lock that serialized its
+   * detachment is still held, which is what lets the caller reject it. Marking is a flag write on all
+   * three page types and takes no monitor, so it does not reintroduce the close-side lock cycle; the
+   * deferred {@link CacheablePage#retire()} marks again, idempotently.
+   * </p>
+   */
   private static class DeferredRetirements extends RetirementFailures {
     private CacheablePage pendingRetire;
     private CacheablePage secondPendingRetire;
     private CacheablePage pendingEvicted;
 
     private void deferRetire(final CacheablePage page) {
+      page.markOrphaned();
       if (pendingRetire == null) {
         pendingRetire = page;
       } else {
@@ -290,6 +307,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
 
     private void deferEvicted(final CacheablePage page) {
+      page.markOrphaned();
       pendingEvicted = page;
     }
 
@@ -479,12 +497,18 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   /**
    * Retire a page whose cache ownership has ended. A live guard becomes the sole lifecycle owner and
    * performs the deferred physical close on its final release.
+   *
+   * <p>
+   * The retirement is unconditional: {@link CacheablePage#isClosed()} cannot stand in for "already
+   * torn down" once the detachment publishes the orphan mark, because a page whose close IS that mark
+   * — {@code HOTMiniPage}, which holds no frame to free — then reads as closed with its teardown
+   * still owed. {@link CacheablePage#retire()} is idempotent on every page type, so asking twice
+   * costs one call on a cold path and asking once too few drops a teardown.
+   * </p>
    */
   private static void retireDetachedPage(CacheablePage page, RetirementFailures failures) {
     try {
-      if (!page.isClosed()) {
-        page.retire();
-      }
+      page.retire();
     } catch (RuntimeException | Error retirementFailure) {
       failures.retain(retirementFailure);
     }
@@ -495,9 +519,10 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * {@code reference}'s map-compute lock, and count the eviction.
    *
    * <p>
-   * A guard can arrive after the caller's guard-count check. Retirement after the compute and
-   * eviction lock marks that page orphaned and defers its physical close to the holder; the
-   * page-local version is bumped only when no holder deferred the close.
+   * A guard can arrive after the caller's guard-count check. The detach marks the page orphaned here,
+   * under the compute and the eviction lock, so the mapping's absence is never visible without it;
+   * the physical close runs after both are released and a late guard holder defers it to its own last
+   * release. The page-local version is bumped only when no holder deferred the close.
    * </p>
    */
   private long detachAndUnchargeEvictedPage(PageReference reference, CacheablePage page, DeferredRetirements failures) {
@@ -696,9 +721,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       return failure;
     }
     try {
-      if (!page.isClosed()) {
-        page.retire();
-      }
+      // Unconditional, for the reason given on retireDetachedPage: the detachment's orphan mark can
+      // already satisfy isClosed(), and retire() is idempotent.
+      page.retire();
     } catch (final RuntimeException | Error retirementFailure) {
       failure = retainCleanupFailure(failure, retirementFailure);
     }

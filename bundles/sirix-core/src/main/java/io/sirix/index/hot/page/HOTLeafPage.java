@@ -4769,16 +4769,20 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Mark page as orphaned (removed from cache but still guarded). Uses atomic close-once to prevent
-   * TOCTOU race between releaseGuard and markOrphaned.
+   * Mark page as orphaned: it left its owning structure, so no new guard is handed out and the last
+   * {@link #releaseGuard()} tears the page down. The physical teardown of an UNGUARDED page is
+   * {@link #close()}'s job, exactly as {@link CacheablePage#markOrphaned()} specifies and as
+   * {@code KeyValueLeafPage} implements it — {@link CacheablePage#retire()} is the two together.
+   *
+   * <p>
+   * Marking takes no monitor, which is what lets a cache publish the orphan bit while still holding
+   * the lock that serializes its detachments: a thread that finds the mapping gone then also sees
+   * that the page is dead, rather than taking a page the cache is about to close as its own. Doing
+   * the teardown here would put {@link #releaseMemory()}'s monitor back under that lock (MEM-202).
+   * </p>
    */
   public void markOrphaned() {
     isOrphaned = true;
-    if (guardCount.get() == 0) {
-      if (closed.compareAndSet(false, true)) {
-        releaseMemory();
-      }
-    }
   }
 
   /**

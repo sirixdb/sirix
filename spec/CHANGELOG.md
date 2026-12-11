@@ -69,6 +69,15 @@
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
 
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  detached page be marked orphaned before the lock serializing the cache's detachments is released,
+  and that marking take no monitor. Deferring the physical close past that lock, as the entry below
+  requires, left the page unmapped and not yet dead for the length of the close, where a thread
+  taking a cached page private cannot tell a transfer of ownership from a page the cache is about to
+  close — the HOT copy-on-write kept a retired leaf and handed it to the transaction-intent log
+  ([write-up](../docs/postmortems/detached-page-orphan-handoff.md)). The orphan mark is part of the
+  detachment, not of the close. No new default.
+
 - Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
   a cache, under its eviction lock and inside its map-compute functions, do no more than detach an
   entry and leave the physical close of the detached page — which takes that page's monitor — to
