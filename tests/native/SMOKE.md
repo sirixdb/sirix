@@ -67,10 +67,15 @@ Builds remain sequential with two builder threads and a maximum 4 GiB heap.
 Each omission must be killed by the specific failure oracle above; an unrelated
 build failure or watchdog is not a constructor-mutation success.
 
-For the [pinned toolchain](../../docs/NATIVE_IMAGE.md#toolchain), each shutdown
-omission must finish its data work with 42, enter isolate teardown, and report
-`Teardown is taking too long` with a `sirix-snapshot-append-` worker in a
-native thread record. The external
+Each shutdown omission must finish its data work with 42, enter isolate teardown,
+and report `Teardown is taking too long` with a `sirix-snapshot-append-` worker in
+a native thread record. Those two strings are Oracle GraalVM 25i5 (25.5.5.0.3)
+diagnostics and 25i5 is the only toolchain they have been observed on:
+`check-teardown.sh` matches them literally, and 25.0.3 emits the older
+`PlatformThreads.waitForTearDown` / `laggard isolateThread` form instead, which the
+contract rejects. Re-confirm both strings against the
+[pinned toolchain](../../docs/NATIVE_IMAGE.md#toolchain) on every pin move; a
+reworded upstream dump rejects a correct run until the contract is re-derived. The external
 watchdog sends SIGKILL directly (exit 137); it must not depend on a hung runtime's
 SIGTERM handling. GraalVM can instead abort while dumping the laggard (SIGABRT,
 exit 134). Either signal outcome counts only with the same data, teardown-entry

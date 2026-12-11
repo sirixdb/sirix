@@ -17,8 +17,8 @@ format internals, see [DISK_FORMAT.md](DISK_FORMAT.md).
 |---|---|
 | **JDK** | Java 25 LTS (sourceCompatibility / targetCompatibility = 25). Earlier JDKs are not supported. |
 | **OS / arch** | Linux x86_64 — fully supported, including the bundled native LZ77 decoder. macOS and Windows run on the pure-Java LZ77 fallback (correct, slower). |
-| **Other JVMs** | OpenJDK HotSpot is the reference. GraalVM Community / EE work, **except Oracle GraalVM 25i5 (25.5.5.0.3)**: its Graal JIT intermittently computes a wrong AES keystream when cipher operations run in parallel (oracle/graal#15090), so concurrent Tink AES-CTR-HMAC streaming decryption of an encrypted resource's pages can return different bytes of the same length that still pass the MAC — the page decodes to garbage with no error. Use GraalVM 25.6 or later, or run with `-XX:-UseJVMCICompiler` (see *Other flags worth knowing* below). The perf-campaign baseline runs on a recent EA build for the MemorySegment fixes (see `graal-issue-13377.md` in project memory). |
-| **Native image** | Supported via GraalVM `native-image` for `sirix-rest-api` and `sirix-kotlin-cli`. See `docs/NATIVE_IMAGE.md`. |
+| **Other JVMs** | OpenJDK HotSpot is the reference. GraalVM Community / EE work, **except where the Graal JIT carries the AES miscompilation of oracle/graal#15090**: it intermittently computes a wrong AES keystream when cipher operations run in parallel, so concurrent Tink AES-CTR-HMAC streaming decryption of an encrypted resource's pages can return different bytes of the same length that still pass the MAC — the page decodes to garbage with no error. Measured here on Oracle GraalVM 25i5 (25.5.5.0.3), with GraalVM 25.0.3 and Temurin 25.0.5.1 clean; builds in between were not tested, so run **GraalVM 25.6 or later**, which carries the fix (details under *Other flags worth knowing* below). The perf-campaign baseline runs on a recent EA build for the MemorySegment fixes (see `graal-issue-13377.md` in project memory). |
+| **Native image** | Supported via GraalVM `native-image` for `sirix-rest-api` and `sirix-kotlin-cli`. See `docs/NATIVE_IMAGE.md`. Build on **25.6 or later**: whether oracle/graal#15090 reaches ahead-of-time-compiled code was not tested here, and `-XX:-UseJVMCICompiler` is JIT-only, so an image offers no runtime remedy — rebuild it on a fixed toolchain rather than reconfigure it. |
 | **Cluster** | Single-node only. No replication, no consensus. Multi-tenancy at the database level (one resource session writer per resource). |
 
 ---
@@ -108,16 +108,18 @@ guide has always asked for remains a safe setting for the server.
 
 ### Other flags worth knowing
 
-- `-XX:-UseJVMCICompiler` — workaround for two Graal JIT bugs. First, a speculation
-  bug (oracle/graal#13387) that caused 27% wall-clock regressions on
-  `conjunctiveCountByGroup` queries; see `graal-jit-speculation-bug.md`. Second, on
-  Oracle GraalVM 25i5 (25.5.5.0.3) only, the AES miscompilation
-  (oracle/graal#15090) that silently corrupts pages read from an encrypted resource
-  under concurrency: 7 mismatches in 10,000,000 Tink streaming round trips with the
-  Graal JIT on versus 0 in 10,000,000 with this flag, measured in
-  [this postmortem](postmortems/declared-temporal-aggregate-silently-dropped.md).
-  GraalVM 25.6 carries the fix and is the preferred remedy; the flag is for operators
-  who cannot move off 25i5 yet.
+- `-XX:-UseJVMCICompiler` — disables the Graal JIT; a workaround for two of its bugs.
+  First, a speculation bug (oracle/graal#13387) that caused 27% wall-clock regressions
+  on `conjunctiveCountByGroup` queries; see `graal-jit-speculation-bug.md`. Second, the
+  AES miscompilation (oracle/graal#15090) that silently corrupts pages read from an
+  encrypted resource under concurrency: 7 mismatches in 10,000,000 Tink streaming round
+  trips with the Graal JIT on versus 0 in 10,000,000 with this flag, measured on Oracle
+  GraalVM 25i5 (25.5.5.0.3) in
+  [this postmortem](postmortems/declared-temporal-aggregate-silently-dropped.md), which
+  also measured GraalVM 25.0.3 and Temurin 25.0.5.1 clean. Builds between those points
+  were not tested, so treat any unfixed Graal JIT as suspect. Moving to GraalVM 25.6 or
+  later is the remedy; this flag is the fallback where that is not yet possible, and
+  being JIT-only it does nothing for a native image.
 - `-Xlog:gc*=debug:file=gc.log` for production GC tracing.
 - `-Ddisable.single.threaded.check=true` — **obsolete, do not set.** This is a
   Chronicle-Bytes property; Chronicle Bytes is not a SirixDB dependency on the
