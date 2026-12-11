@@ -36,6 +36,12 @@
   relinking a leaf changes its hash without any write, so the ancestors have to follow in the same
   operation. An XML move that merged two texts also set the merged value on the moved text while
   that text was detached, and the value update walked the former ancestors.
+  Review also found that a reopened overflow namespace starts without a stored hash. Its lazy
+  getter computes the renamed own hash, so adding the rename difference to that getter applied
+  the change twice. The refresh now assigns the namespace's own hash directly while propagating
+  only the difference to ancestors. Draining captured keys from the front also shifted the
+  remaining array for every ancestor, making draining quadratic in depth; capture-order indexed
+  iteration and one final clear preserve the walks with linear draining.
 - Why tests missed it: the hash equivalence tests (`JsonDiffHashEquivalenceTest`,
   `XmlDiffHashEquivalenceTest`) generate inserts, updates and removals, never a move or a rename.
   `JsonStructuralHashInvariantTest` checks that stored hashes equal a recomputation from
@@ -43,6 +49,9 @@
   hashed diff with the full comparison after a move. The specification did not say which fields an
   own hash covers; its only statement on the subject, the rationale of TXN-311, described the hash
   as blind to every reorder, which made the real, narrower gap look like known behaviour.
+  Rename tests covered elements, attributes and processing instructions but omitted namespaces,
+  including their overflow representation after reopening; shallow edit histories also hid the
+  depth-dependent cost of draining captured keys.
 - Regression test: `JsonHashedDiffReorderTest`, `XmlHashedDiffReorderTest`,
   `XmlHashedDiffSubtreeAggregateTest` and `HashedDiffEditSequenceTest` in
   `bundles/sirix-core/src/test/java/io/sirix/diff/`
@@ -53,6 +62,11 @@
   the invariant, not an output: the hashed diff reports exactly the differences of the full
   comparison, for every edit kind at the first, a middle and the last position; and a move or
   rename leaves the difference between every stored hash and its recomputation unchanged.
+  `namespaceRenameAndRemovalPreserveHashContributionsAfterReopen` additionally covers inline and
+  overflow namespaces with stored Dewey IDs through a fresh database session. TXN-909 supplies
+  the namespace own-hash oracle; TXN-910 supplies the exact ancestor differences for rename and
+  subsequent removal in the same transaction. The old refresh instead stored
+  `2 * newOwn - oldOwn` on the overflow path.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see
