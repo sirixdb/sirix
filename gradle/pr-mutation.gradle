@@ -37,9 +37,8 @@ configure(mutationProject) {
         def changedLinesFile = providers.gradleProperty('prMutationChangedLinesFile').getOrNull()
         def pitFeatures = []
         if (changedLinesFile != null) {
-            // One parameter only: PIT 1.25.5's feature parser reads a feature's first parameter
-            // and silently ignores the rest, so the interceptor derives the census path from
-            // this one (census.jsonl beside the map).
+            // One parameter: CONV-205 derives the census beside the map, so reporter and
+            // interceptor share one path. A second feature parameter is not used.
             pitFeatures.add("+CHANGEDLINES(${featureArgument('file', changedLinesFile)})".toString())
         }
         // CONV-205: the closed list of Kotlin compiler-generated instruction shapes leaves the
