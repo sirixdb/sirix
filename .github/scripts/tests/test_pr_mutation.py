@@ -1082,7 +1082,7 @@ class LaneCommandTest(unittest.TestCase):
             self.assertEqual(self.argument(command, '-PprMutationChangedLinesFile='),
                              str(directory / mutation.CHANGED_LINES_FILE))
             # The interceptor writes the census beside the map, which is where the reporter
-            # reads it; PIT 1.25.5 cannot carry a second feature parameter.
+            # reads it; CONV-205 does not give the census a second feature parameter.
             self.assertEqual((directory / mutation.CHANGED_LINES_FILE).parent,
                              (directory / mutation.CENSUS_FILE).parent)
             self.assertTrue(result['restricted'])

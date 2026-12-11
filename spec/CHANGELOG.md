@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the interceptor, the
+  PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
+  comma-separated parameters. The census still follows from the changed-line map rather than from a
+  second feature parameter, so reporter and interceptor share one path. No new default.
+
 - Amend the Dashboard paragraph of
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
   element of it, and a listed change of a metric its group does not draw links to the card of its

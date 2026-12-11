@@ -169,7 +169,7 @@ enum KotlinGeneratedShape {
   }
 
   /**
-   * PIT 1.25.5 mutator ids, as {@code mutations.xml} reports them. A holder: enum constants cannot
+   * PIT 1.30.2 mutator ids, as {@code mutations.xml} reports them. A holder: enum constants cannot
    * name later statics.
    */
   static final class Mutators {

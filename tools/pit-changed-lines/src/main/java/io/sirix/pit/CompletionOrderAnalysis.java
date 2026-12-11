@@ -12,7 +12,7 @@ import org.pitest.mutationtest.build.MutationAnalysisUnit;
 import org.pitest.util.Unchecked;
 
 /**
- * PIT 1.25.5's execution protocol, draining completed units instead of submission-order futures.
+ * PIT 1.30.2's execution protocol, draining completed units instead of submission-order futures.
  */
 public final class CompletionOrderAnalysis {
   private CompletionOrderAnalysis() {}
