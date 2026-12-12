@@ -235,7 +235,7 @@ For each new live commit on a resource timeline, its commit timestamp MUST equal
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [NodeDelegate.java](../bundles/sirix-core/src/main/java/io/sirix/node/delegates/NodeDelegate.java):`getLastModifiedRevisionNumber`; [WriteLocksRegistry.java](../bundles/sirix-core/src/main/java/io/sirix/access/WriteLocksRegistry.java)
-- **Verified by:** No existing test mapped. **Planned:** ConditionalWritePreconditionConformance: for each target kind in the table below, a token taken before an interleaved foreign commit that does and does not touch the target, a concurrent reorder and a same-depth move that leave ancestor hashes unchanged, a deleted target, XML attribute and namespace insertion/removal on a non-root element followed by a stale conditional replacement, retained attribute/namespace value or name edits within an XML subtree, XML context-element membership changes at insertion points, unchanged first/last-child insertion points, before-first/after-last sibling inserts after disjoint opposite-end edits, empty-container inserts, opposite-side context-link changes, an anchor-container descendant update under ROLLING and NONE, a reused node key after revert, a token from before a truncate, resource replacement, database recreation and backup restore with coincident revision numbers, a token above the head, a pruned token revision, a document-root target, an empty foreign commit, and a rejected check followed by a successful retry; assert the rejection, the unchanged head and the committed result of the accepted write. Run each case with hashing enabled and disabled and assert the same verdicts. **Planned:** ConditionalWritePreconditionBudgetTest: record-read counters for a scalar target, a deep subtree and an insertion point (CONV-301).
+- **Verified by:** No existing test mapped. **Planned:** ConditionalWritePreconditionConformance: for each target kind in the table below, a token taken before an interleaved foreign commit that does and does not touch the target, a concurrent reorder and a same-depth move, a deleted target, XML attribute and namespace insertion/removal on a non-root element followed by a stale conditional replacement, retained attribute/namespace value or name edits within an XML subtree, XML context-element membership changes at insertion points, unchanged first/last-child insertion points, before-first/after-last sibling inserts after disjoint opposite-end edits, empty-container inserts, opposite-side context-link changes, an anchor-container descendant update under ROLLING and NONE, a reused node key after revert, a token from before a truncate, resource replacement, database recreation and backup restore with coincident revision numbers, a token above the head, a pruned token revision, a document-root target, an empty foreign commit, and a rejected check followed by a successful retry; assert the rejection, the unchanged head and the committed result of the accepted write. Run each case with hashing enabled and disabled and assert the same verdicts. **Planned:** ConditionalWritePreconditionBudgetTest: record-read counters for a scalar target, a deep subtree and an insertion point (CONV-301).
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** No conditional check exists at this baseline; REST's node-hash comparison (REST-204) is the only optimistic guard, it is unavailable with the 1.0 default `HashType.NONE` (CONF-104), and the rationale below records why it is not sound even when hashing is on. The predicate depends on VER-206 stamping and on the [FMT-209 metadata](FMT-disk-format.md#fmt-209--conditional-write-resource-metadata); that requirement owns the metadata implementation evidence and remaining gaps.
 
@@ -1150,10 +1150,12 @@ compute counts, and hashes when hashing is on, at each container's close:
 
 With ROLLING, changing a closed child's sibling links at the streaming frontier MUST refresh its
 own hash from the updated record fields, as the ordinary insertion path does through
-`JsonHashingMutation`. This applies to left and right links, container records, scalar records and
-fused primitive members, including imported roots and pre-existing boundary siblings. For a
-container, the writer MUST replace the old own-hash component while preserving its accumulated
-child, attribute and namespace contributions, and MUST store the corrected aggregate in the record.
+`JsonHashingMutation`. An own hash covers the left sibling key and not the right one
+([TXN-909](#txn-909--what-a-nodes-hash-covers)), so this applies to every record that gets a new
+left sibling, container records, scalar records and fused primitive members alike, including
+imported roots and pre-existing boundary siblings. For a container, the writer MUST replace the old
+own-hash component while preserving its accumulated child, attribute and namespace contributions,
+and MUST store the corrected aggregate in the record.
 For a leaf it MUST refresh the derived hash. It MUST replace the old contribution in the parent's running sum or the forest aggregate before that
 aggregate is used again. It MUST NOT add the corrected contribution a second time or traverse an
 unchanged child prefix. A hash correction alone MUST NOT modify a count. Pages needed by these
@@ -1569,14 +1571,16 @@ interruption, stalled workers and stale-forward secondary beacons.
 - TXN-802–806: durable replay/resume and timeline-aware token registration remain follow-up work. The implemented bounded queue, overflow policy and callback ownership are specified in those requirements; configuration is owned by CONF-201.
 - TXN-102: existing 5-second node-writer and 20-second page-writer admission bounds are recorded; any API consolidation is outside this P0 draft.
 - TXN-311: the check, its exception, the subtree walk and its work-budget assertion are unimplemented. It depends on VER-206 stamping and on the FMT-209 incarnation id and last-revert metadata, including generation at resource creation, TXN-404 truncate, TXN-405 replacement (REST-210 and the query replace functions) and TXN-613/614 restore.
-- Open (CONV-101), recorded here because TXN-311's rationale establishes it: the rolling hash does not
-  reflect child order or a node's placement among same-depth siblings, so an equal stored hash does
-  not imply equal content. Every other consumer that treats hash equality as content equality needs
-  auditing against that, in particular the hashed diff shortcut in
+- Was open (CONV-101) while the rolling hash was blind to some reorders: what a node's hash covers
+  and how a move and a rename maintain it are now specified by
+  [TXN-909](#txn-909--what-a-nodes-hash-covers) and
+  [TXN-910](#txn-910--hash-maintenance-of-moves-and-renames), and the hashed diff shortcut in
   [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java) and
-  [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java). No behavior
-  is chosen here and no claim is made about which consumers are affected; the audit is filed
-  separately.
+  [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) reports the
+  differences of the full comparison once those requirements hold (TXN-909 clause 4). Equal hashes
+  remain 64-bit non-cryptographic evidence of equal content, so a decision that needs proof of
+  equality does not rest on them (TXN-311,
+  [REST-308](REST-api.md#rest-308--change-sources-and-identical-results)).
 - TXN-404: fail-fast reader identification/admission fencing is decided; implementation and race tests remain pending. TXN-613/614 define the decided backup start snapshot and fail-fast drop policy.
 - TXN-901–908: descendant-count maintenance is decided (maintainer interview of 2026-11-28). Implemented since descendant-count step 2: per-operation maintenance under the `descendantCounts` gate (TXN-901, TXN-902), recovery without reservation exhaustion (TXN-906) and the ordinary-transaction budgets (TXN-907 clauses 1 to 3 and the ordinary half of clause 5). Unimplemented: close-time computation that replaces the postorder pass and the JSON repair walk, lazy pinning of the active-path frontier defined by TXN-904, with left and right neighbours at the current insertion position whether pre-existing or imported, at flushes with bounded identity retirement (or the explicitly justified TXN-904 fallback), stamping at commit boundaries, the import budgets and the timed gate. The maintainer's review of 2026-11-28 settled the remaining choices: a pin reservation sized as (pre-existing insertion-point depth + import nesting limit + 2) × record-page frame outside the storage-epoch intent-log bound, zero re-reads within it and ordinary cache reads whenever needed on exhaustion, counted and reported without a fixed bound or import failure (TXN-904/907); frontier own-hash refresh with replacement of accumulated contributions across commit boundaries and writer reinstantiation under TXN-904's record lifetime (TXN-903/905); refusal on leaves as well as containers (JAPI-112); and path-summary counts under the same `descendantCounts` gate (FMT-501).
 - TXN-405: the staged resource, the publish, the reopen cleanup and the incarnation-id draw are

@@ -271,9 +271,10 @@ public enum NodeKind implements DeweyIdSerializer {
   },
 
   /**
-   * Node kind is text. Note: Hash is NOT serialized for text nodes because sibling keys affect the
-   * hash, and sibling key changes don't trigger hash recalculation. The hash is computed on-the-fly
-   * when needed.
+   * Node kind is text. Note: Hash is NOT serialized for text nodes. A record that cannot have
+   * children stores no hash (TXN-909 clause 3): its hash covers its left sibling key and its value,
+   * and is computed on-the-fly from the present fields, so a changed link cannot leave a stale stored
+   * value behind.
    */
   TEXT((byte) 3) {
     @Override
@@ -388,9 +389,10 @@ public enum NodeKind implements DeweyIdSerializer {
   },
 
   /**
-   * Node kind is comment. Note: Hash is NOT serialized for comment nodes because sibling keys affect
-   * the hash, and sibling key changes don't trigger hash recalculation. The hash is computed
-   * on-the-fly when needed.
+   * Node kind is comment. Note: Hash is NOT serialized for comment nodes. A record that cannot have
+   * children stores no hash (TXN-909 clause 3): its hash covers its left sibling key and its value,
+   * and is computed on-the-fly from the present fields, so a changed link cannot leave a stale stored
+   * value behind.
    */
   COMMENT((byte) 8) {
     @Override
@@ -856,7 +858,8 @@ public enum NodeKind implements DeweyIdSerializer {
   /**
    * JSON fused object-key + boolean value (single record per {@code {"name": true|false}}). On-wire
    * layout mirrors {@link ObjectNamedBooleanNode}'s flyweight serialization: structural fields first
-   * (parent, siblings), then nameKey + pathNodeKey, then revisions + hash + value.
+   * (parent, siblings), then nameKey + pathNodeKey, then revisions + value: a fused leaf stores no
+   * hash (TXN-909 clause 3).
    */
   OBJECT_NAMED_BOOLEAN((byte) 48) {
     @Override

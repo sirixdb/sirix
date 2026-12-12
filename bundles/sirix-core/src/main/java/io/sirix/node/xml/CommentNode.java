@@ -186,7 +186,7 @@ public final class CommentNode extends AbstractFlyweightNode
     this.leftSiblingKey = readDeltaField(NodeFieldLayout.COMMENT_LEFT_SIB_KEY, nk);
     this.previousRevision = readSignedField(NodeFieldLayout.COMMENT_PREV_REVISION);
     this.lastModifiedRevision = readSignedField(NodeFieldLayout.COMMENT_LAST_MOD_REVISION);
-    // Hash is not stored on the slotted page; keep current in-memory value
+    // No hash to read back: a comment has none stored and derives it from its present fields
     // Payload needs to be read from page before unbinding
     if (!valueParsed) {
       readPayloadFromPage();

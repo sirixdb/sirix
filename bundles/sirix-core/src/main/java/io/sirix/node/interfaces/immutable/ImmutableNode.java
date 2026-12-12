@@ -26,7 +26,8 @@ public interface ImmutableNode extends DataRecord {
   boolean isSameItem(@Nullable Node other);
 
   /**
-   * Getting the stored hash.
+   * Getting the hash: the stored one where the record stores one, and otherwise the hash derived from
+   * the record's present fields (TXN-909 clause 3).
    *
    * @return the hash code
    */
