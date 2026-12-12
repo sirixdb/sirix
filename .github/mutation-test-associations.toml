@@ -76,11 +76,11 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRever
 
 [[association]]
 class = "io.sirix.page.PageExtensions"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.page.ReservedEncryptionIdsConformanceTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest"]
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
@@ -311,7 +311,7 @@ tests = ["io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValue
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"
-tests = ["io.sirix.format.FormatVersionBaselineTest", "io.sirix.access.FormatRepairBoundaryTest"]
+tests = ["io.sirix.format.FormatVersionBaselineTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.page.ReservedEncryptionIdsConformanceTest"]
 
 [[association]]
 class = "io.sirix.io.filechannel.FileChannelStorage"
@@ -457,7 +457,7 @@ tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
 
 [[association]]
 class = "io.sirix.page.pax.RegionTable"
-tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest"]
+tests = ["io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.page.ReservedFormatIdsConformanceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractHeadHandler"
@@ -822,3 +822,13 @@ tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 [[association]]
 class = "io.sirix.query.json.ValidTimeIndexes"
 tests = ["io.sirix.query.json.ValidTimeFreshAllocationTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
+
+# FMT-220: a chunked-body frame refuses the reserved codec ID; its tests live in the chunked package.
+[[association]]
+class = "io.sirix.page.LazyChunkedBody"
+tests = ["io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.chunked.ChunkedBodySabotageTest"]
+
+# FMT-222: the refusal of the reserved incompat bit is asserted beside the reserved extension tags.
+[[association]]
+class = "io.sirix.page.StoreFeatures"
+tests = ["io.sirix.page.ReservedEncryptionIdsConformanceTest"]

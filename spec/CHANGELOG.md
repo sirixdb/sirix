@@ -7,6 +7,30 @@
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
 
+- Add [FMT-222](FMT-disk-format.md#fmt-222--reserved-store-feature-bit-for-access-group-encryption)
+  and [FMT-223](FMT-disk-format.md#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids),
+  reservations for a later access-group encryption feature (keys for single subtrees, a key
+  generation per revision, group keys wrapped for each member). `incompat` store feature bit 0 is
+  reserved to mark a store that holds group-encrypted content, and the shared required
+  page-extension tags `0x81`, `0x82` and `0x83` are reserved for a page's key generation, its
+  access group and a marker that it carries key IDs per record. A 1.0 writer emits none of them and
+  the extension-block writer refuses the tags; a 1.0 reader refuses each, naming the reservation.
+  All four were refused as unknown before, so no stored byte and no accepted image changes, and
+  1.0 gains no key hierarchy, file or setting. Amend FMT-203 and FMT-204 with one sentence each
+  that points to the reservation. Requested by the maintainer on 2026-12-11.
+
+- Add [FMT-220](FMT-disk-format.md#fmt-220--reserved-zstandard-codec-id) and
+  [FMT-221](FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag), the two
+  reservations made before the format freeze. Codec ID 5 is reserved for Zstandard in every
+  page-local codec ID field (the monolith, inline and chunked record-page bodies, region payloads
+  and overflow payloads), and flag `0x01` of an indirect page (kind 4) is reserved to announce a
+  reference form other than the 1.0 form. A 1.0 writer emits neither; a 1.0 reader refuses each,
+  naming the reservation. Both values were refused as unknown before, so no stored byte and no
+  accepted image changes, and 1.0 gains no codec, setting or feature bit. Decided by the maintainer
+  on 2026-11-15 (footprint plan items S5 and S6): a later 1.x release can then add Zstandard as an
+  opt-in setting for cold data and a denser indirect-page reference form without a second format
+  generation.
+
 - Amend the Dashboard paragraph of
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
   element of it, and a listed change of a metric its group does not draw links to the card of its

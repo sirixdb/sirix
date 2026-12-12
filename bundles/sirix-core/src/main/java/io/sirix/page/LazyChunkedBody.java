@@ -380,8 +380,8 @@ final class LazyChunkedBody {
       MemorySegment.copy(src, 0, dst, ValueLayout.JAVA_BYTE, dstOff, encLen);
       decoded = encLen;
     } else {
-      throw new SirixIOException(
-          "page " + recordPageKey + " " + frameName(chunkIndex) + " uses unsupported codec " + codec);
+      throw new SirixIOException(FormatReservations.refusedCodecMessage(codec,
+          "page " + recordPageKey + " " + frameName(chunkIndex) + " uses unsupported codec " + codec));
     }
     if (decoded != rawLen) {
       throw new SirixIOException("page " + recordPageKey + " " + frameName(chunkIndex) + " decoded " + decoded

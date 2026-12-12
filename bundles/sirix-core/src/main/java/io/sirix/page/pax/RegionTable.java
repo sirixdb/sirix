@@ -6,6 +6,7 @@ import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.io.SharedArenas;
+import io.sirix.page.FormatReservations;
 import io.sirix.page.PageSectionDiag;
 import io.sirix.page.SirixLZ77Codec;
 
@@ -1189,8 +1190,14 @@ public final class RegionTable implements AutoCloseable {
       requireAvailable(source, encodedLen, kind, "compressed");
       source.skip(encodedLen);
     } else {
-      throw new IllegalStateException("region kind " + kind + " has unknown codec " + codec);
+      throw unknownCodec(kind, codec);
     }
+  }
+
+  /** The refusal of a region whose codec no reader of this version decodes (FMT-220). */
+  private static IllegalStateException unknownCodec(final byte kind, final byte codec) {
+    return new IllegalStateException(
+        FormatReservations.refusedCodecMessage(codec, "region kind " + kind + " has unknown codec " + codec));
   }
 
   /** Copy a region's wire bytes verbatim; decompression waits for {@code payload(kind)}. */
@@ -1199,7 +1206,7 @@ public final class RegionTable implements AutoCloseable {
     // Validate the codec first — treating an unrecognised byte as LZ77 would read a length int
     // that is not there and misparse the rest of the table, where the skip branch throws.
     if (codec != PAYLOAD_RAW && codec != PAYLOAD_LZ77) {
-      throw new IllegalStateException("region kind " + kind + " has unknown codec " + codec);
+      throw unknownCodec(kind, codec);
     }
     final int wireLen = codec == PAYLOAD_RAW
         ? rawLen
@@ -1242,7 +1249,7 @@ public final class RegionTable implements AutoCloseable {
       return t.copyIn(in, 0, rawLen);
     }
     if (codec != PAYLOAD_LZ77) {
-      throw new IllegalStateException("region kind " + kind + " has unknown codec " + codec);
+      throw unknownCodec(kind, codec);
     }
     final int encodedLen = source.readInt();
     if (encodedLen <= 0 || rawLen <= 0) {
