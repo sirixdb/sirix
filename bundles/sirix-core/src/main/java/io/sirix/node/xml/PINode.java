@@ -98,7 +98,7 @@ public final class PINode extends AbstractFlyweightNode
 
   /**
    * Upper bound on the serialized size of everything except the value payload (kind byte + offset
-   * table + delta varints + hash + flags + payload-length varint). Used by
+   * table + delta varints + flags + payload-length varint). Used by
    * {@link #estimateSerializedSize()}.
    */
   private static final int SERIALIZED_METADATA_UPPER_BOUND = 119;
