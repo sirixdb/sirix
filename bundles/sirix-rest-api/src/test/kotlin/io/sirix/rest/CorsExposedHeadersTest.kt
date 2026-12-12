@@ -41,7 +41,7 @@ class CorsExposedHeadersTest {
         OfflineRestServer.withHttp(directory) { client, port ->
             val schema = client.get(port, HOST, "/openapi.yaml").send().coAwait()
             assertEquals(200, schema.statusCode())
-            val documented = documentedResponseHeaders(schema.bodyAsString())
+            val documented = documentedResponseHeaders(schema.bodyAsString()!!)
             // Guard: the walk below must have reached the response headers it is meant to check.
             assertTrue("etag" in documented, "the schema walk found no ETag: $documented")
             assertTrue("sirix-diff-source" in documented, "the schema walk found no Sirix-Diff-Source: $documented")
@@ -82,7 +82,7 @@ class CorsExposedHeadersTest {
         OfflineRestServer.withHttp(directory) { client, port ->
             val schema = client.get(port, HOST, "/openapi.yaml").send().coAwait()
             assertEquals(200, schema.statusCode())
-            val documented = documentedRequestHeaders(schema.bodyAsString())
+            val documented = documentedRequestHeaders(schema.bodyAsString()!!)
             // Guard: the walk below must have reached the precondition headers it is meant to check.
             assertTrue("if-match" in documented, "the schema walk found no If-Match: $documented")
             assertTrue("if-none-match" in documented, "the schema walk found no If-None-Match: $documented")
@@ -110,7 +110,7 @@ class CorsExposedHeadersTest {
         OfflineRestServer.withHttp(directory) { client, port ->
             val schema = client.get(port, HOST, "/openapi.yaml").send().coAwait()
             assertEquals(200, schema.statusCode())
-            val transport = transportRequestHeaders(schema.bodyAsString())
+            val transport = transportRequestHeaders(schema.bodyAsString()!!)
             assertEquals(
                 setOf("authorization", "content-type"), transport,
                 "the schema declares a bearer scheme and request bodies, so both are needed"

@@ -48,7 +48,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         // and serialization inside already offload via executeBlocking), so cold session opens
         // stalled the loop and queued every concurrent request on it.
         withContext(Dispatchers.IO) {
-            get(databaseName, ctx, resource, query, context, ctx.get("user") as User, jsonBody)
+            get(databaseName, ctx, resource, query, context, ctx.get<User>("user")!!, jsonBody)
         }
         return ctx.currentRoute()!!
     }

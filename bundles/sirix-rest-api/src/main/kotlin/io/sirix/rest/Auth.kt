@@ -24,7 +24,7 @@ class Auth(private val keycloak: OAuth2Auth, private val authz: AuthorizationPro
             // stream does not need to be paused. See NoneAuth and the startup warning logged by
             // SirixVerticle when this mode is active.
             ctx.put("user", NoneAuth.createUser())
-            return ctx.currentRoute()
+            return ctx.currentRoute()!!
         }
 
         // A BodyHandler may already have consumed a POST query before authentication runs.
@@ -35,7 +35,7 @@ class Auth(private val keycloak: OAuth2Auth, private val authz: AuthorizationPro
 
         if (token == null || !token.regionMatches(0, BEARER_PREFIX, 0, BEARER_PREFIX.length, ignoreCase = true)) {
             ctx.fail(HttpResponseStatus.UNAUTHORIZED.code())
-            return ctx.currentRoute()
+            return ctx.currentRoute()!!
         }
 
         val credentials = TokenCredentials(token.substring(BEARER_PREFIX.length))
@@ -43,7 +43,7 @@ class Auth(private val keycloak: OAuth2Auth, private val authz: AuthorizationPro
             keycloak.authenticate(credentials).coAwait()
         } catch (e: Exception) {
             ctx.fail(HttpResponseStatus.UNAUTHORIZED.code())
-            return ctx.currentRoute()
+            return ctx.currentRoute()!!
         }
         val database = ctx.pathParam("database")
 
@@ -58,13 +58,13 @@ class Auth(private val keycloak: OAuth2Auth, private val authz: AuthorizationPro
 
         if (!isAuthorized && !RoleBasedAuthorization.create(role.keycloakRole()).match(user)) {
             ctx.fail(HttpResponseStatus.FORBIDDEN.code())
-            return ctx.currentRoute()
+            return ctx.currentRoute()!!
         }
 
         ctx.put("user", user)
 
         if (pauseRequest) ctx.request().resume()
-        return ctx.currentRoute()
+        return ctx.currentRoute()!!
     }
 
     companion object {

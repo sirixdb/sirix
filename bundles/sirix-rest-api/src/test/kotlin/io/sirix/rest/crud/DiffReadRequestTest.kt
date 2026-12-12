@@ -39,7 +39,7 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             assertEquals(200, flat.statusCode(), flat.bodyAsString())
             assertNull(flat.getHeader("Sirix-Diff-Source"))
             val json = flat.bodyAsJsonObject()
-            assertEquals(1, json.getJsonArray("diffs").size())
+            assertEquals(1, json!!.getJsonArray("diffs").size())
             assertTrue(json.getJsonArray("diffs").getJsonObject(0).containsKey("update"))
         }
     }
@@ -69,7 +69,7 @@ internal class DiffReadRequestTest : DiffReadFixture() {
                 val root = read(resource = hash.name)
                 assertEquals(setOf("metadata", "value", "diff"), root.fieldNames())
                 assertEquals(root, latest.bodyAsJsonObject())
-                assertArrayEquals(latest.body().bytes, get("$path&revision=2").body().bytes)
+                assertArrayEquals(latest.body()!!.bytes, get("$path&revision=2").body()!!.bytes)
                 assertEquals(JsonObject().put("version", 1).put("database", "db").put("resource", hash.name)
                     .put("old-revision", 1).put("new-revision", 2).put("hashed", hash != HashType.NONE)
                     .put("grouped", false).put("totalChanges", 1).put("totalChangeCounts", counts(u = 1)), root.diff)

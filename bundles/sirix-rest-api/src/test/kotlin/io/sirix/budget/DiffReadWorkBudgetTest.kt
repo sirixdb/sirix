@@ -35,7 +35,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             assertEquals(200, response.statusCode(), path)
             assertEquals(source, response.getHeader("Sirix-Diff-Source"), path)
             monitor.awaitFinished()
-            val root = response.bodyAsJsonObject()
+            val root = response.bodyAsJsonObject()!!
             fun records(node: JsonObject): Int = 1 + node.children.sumOf(::records)
             val work = monitor.snapshot()
             assertTrue(work.recordReads > 0, "inactive record counter for $path")
@@ -48,7 +48,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             }
             assertEquals(work.positions, positions, "every positioning must have one purpose")
             assertEquals(work.recordReads, positions.values.sum(), "every record read must be observed")
-            return Sample(work, records(root), response.body().length(), root)
+            return Sample(work, records(root), response.body()!!.length(), root)
         }
     }
 
