@@ -1,5 +1,6 @@
 package io.sirix.page.pax;
 
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.page.SirixLZ77Codec;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
@@ -73,6 +74,39 @@ final class RegionTableTest {
     }
     assertEquals("unknown(-1)", RegionTable.kindName(-1));
     assertEquals("unknown(12)", RegionTable.kindName(RegionTable.KIND_COUNT));
+  }
+
+  @Test
+  void replacingDeferredRegionsReleasesTheirWireBytesAndPreservesBothFrameClasses() {
+    final byte[] original = {1, 2, 3};
+    final byte[] replacement = new byte[5000];
+    final BytesOut<MemorySegment> wire = Bytes.elasticHeapByteBuffer();
+    try (RegionTable source = new RegionTable()) {
+      source.set(RegionTable.KIND_STRING, original);
+      source.set(RegionTable.KIND_BOOLEAN, original);
+      source.write(wire, false);
+    }
+    final int kinds = RegionTable.maskOf(RegionTable.KIND_STRING) | RegionTable.maskOf(RegionTable.KIND_BOOLEAN);
+    try (RegionTable table = RegionTable.read(wire.bytesForRead(), kinds, kinds)) {
+      final long oneWireBuffer = original.length + SirixLZ77Codec.NATIVE_INPUT_TAIL_SLACK;
+      assertEquals(2 * oneWireBuffer, table.nonFrameRetainedBytes());
+      table.set(RegionTable.KIND_STRING, replacement);
+      assertEquals(oneWireBuffer, table.nonFrameRetainedBytes());
+      assertEquals(2, table.size());
+      assertArrayEquals(original, PaxTestSegments.bytes(table.payload(RegionTable.KIND_BOOLEAN)));
+      assertEquals(0L, table.nonFrameRetainedBytes());
+      assertEquals(2, table.size());
+      for (final int length : new int[] {original.length, replacement.length}) {
+        assertTrue(table.releasesFrameOfClass(
+            FrameSlotAllocator.indexForSize(length + SirixLZ77Codec.NATIVE_OUTPUT_TAIL_SLACK)));
+      }
+      final BytesOut<MemorySegment> sink = Bytes.elasticHeapByteBuffer();
+      table.write(sink, false);
+      try (RegionTable reopened = RegionTable.read(sink.bytesForRead())) {
+        assertArrayEquals(replacement, PaxTestSegments.bytes(reopened.payload(RegionTable.KIND_STRING)));
+        assertArrayEquals(original, PaxTestSegments.bytes(reopened.payload(RegionTable.KIND_BOOLEAN)));
+      }
+    }
   }
 
   /** A payload that compresses hard, so "materialized" and "still on the wire" differ in size. */

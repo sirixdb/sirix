@@ -772,6 +772,44 @@ class ShardedPageCacheTest {
   }
 
   @Test
+  void clearPublishesEveryDetachmentBeforeClosingTheFirstFrame() {
+    try (Arena arena = Arena.ofConfined()) {
+      final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(0L);
+      final PageReference guardedKey = keyFor(310);
+      final HOTLeafPage guarded = hotLeaf(arena, 310, 0);
+      final HOTLeafPage[] unguarded = new HOTLeafPage[2];
+      final Runnable onFrameRelease = () -> {
+        assertEquals(0L, cache.size());
+        assertEquals(0L, cache.getCurrentFrameBytes());
+        assertNull(guardedKey.getPage());
+        assertTrue(guarded.isOrphaned());
+        assertFalse(guarded.isClosed());
+        for (final HOTLeafPage leaf : unguarded) {
+          assertTrue(leaf.isOrphaned(), "even the last page to retire must already be detached");
+        }
+      };
+      cache.put(guardedKey, guarded);
+      guardedKey.setPage(guarded);
+      for (int i = 0; i < unguarded.length; i++) {
+        final long key = 311L + i;
+        unguarded[i] = new HOTLeafPage(key, 1, IndexType.PROJECTION, arena.allocate(HOTLeafPage.DEFAULT_SIZE),
+            onFrameRelease, new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
+        cache.put(keyFor(key), unguarded[i]);
+      }
+      assertTrue(guarded.acquireGuard());
+      try {
+        cache.clear();
+        for (final HOTLeafPage leaf : unguarded) {
+          assertTrue(leaf.isClosed());
+        }
+      } finally {
+        guarded.releaseGuard();
+      }
+      assertTrue(guarded.isClosed());
+    }
+  }
+
+  @Test
   @DisplayName("clear retires every page before propagating a retirement Error")
   void clearDrainsEveryOwnerBeforeRethrowing() {
     try (Arena arena = Arena.ofConfined()) {
@@ -1033,6 +1071,22 @@ class ShardedPageCacheTest {
     cache.clear();
     assertTrue(view.isEmpty(), "the observational view must remain live");
     assertTrue(page.isClosed());
+  }
+
+  @Test
+  void removePageReportsAFailedKeyForgetAfterReleasingTheCharge() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0L);
+    final FakePage page = new FakePage(340);
+    final PageReference key = keyFor(340);
+    cache.put(key, page);
+    final AssertionError failure = new AssertionError("cannot forget cache key");
+    page.lastCacheKeyFailure = failure;
+
+    assertSame(failure, assertThrows(AssertionError.class, () -> cache.removePage(page)));
+    assertNull(cache.asMap().get(key));
+    assertEquals(0L, cache.getCurrentFrameBytes());
+    assertFalse(page.isOrphanedForTest());
+    assertFalse(page.isClosed());
   }
 
   @Test

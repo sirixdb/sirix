@@ -243,7 +243,11 @@ public final class RegionTable implements AutoCloseable {
   /** The part of {@link #allocatedBytes} this table took from an arena of its own. */
   private volatile long ownArenaBytes;
 
-  /** Heap bytes of the wire buffers {@link #retainedFootprintBytes()} counts as deferred. */
+  /**
+   * Heap bytes of the wire buffers {@link #retainedFootprintBytes()} counts as deferred. Published
+   * once by {@link #read(BytesIn, int, int)} on a table no other thread can reach yet, and afterwards
+   * only decremented under this table's monitor as each kind's buffer is released.
+   */
   private volatile long deferredWireBytes;
 
   /**
@@ -376,10 +380,9 @@ public final class RegionTable implements AutoCloseable {
     final MemorySegment payload = rawLen == wireLen
         ? copyIn(wire, 0, rawLen)
         : decompressInto(wire, wireLen, rawLen, kind);
-    // Install BEFORE clearing the wire slot: both are seen by readers that re-enter this method,
-    // and the reverse order leaves a window where neither slot holds the region.
+    // The install releases the wire slot, in that order: both are seen by readers that re-enter this
+    // method, and the reverse order leaves a window where neither slot holds the region.
     setSegment(kind, payload);
-    clearDeferred(kind);
     if (READ_DIAG) {
       MATERIALIZED_BYTES[kind].add(rawLen);
     }
@@ -423,6 +426,10 @@ public final class RegionTable implements AutoCloseable {
       try {
         retainAllocatorAllocation(allocation);
         retained = true;
+        final int classIdx = FrameSlotAllocator.indexForSize(allocation.byteSize());
+        if (classIdx >= 0) {
+          allocatorClassMask |= 1 << classIdx;
+        }
         allocatedBytes = Math.addExact(allocatedBytes, allocation.byteSize());
         return allocation.asSlice(0, bytes);
       } finally {
@@ -453,10 +460,6 @@ public final class RegionTable implements AutoCloseable {
       allocatorAllocations = retained;
     }
     retained[allocatorAllocationCount++] = allocation;
-    final int classIdx = FrameSlotAllocator.indexForSize(allocation.byteSize());
-    if (classIdx >= 0) {
-      allocatorClassMask |= 1 << classIdx;
-    }
   }
 
   // Not a try-with-resources resource by design: the returned arena becomes this table's #arena
@@ -499,30 +502,6 @@ public final class RegionTable implements AutoCloseable {
           "region kind " + kind + " decompressed to " + decoded + " bytes, expected " + rawLen);
     }
     return full.asSlice(0, rawLen);
-  }
-
-  /**
-   * Forget the deferred wire bytes for {@code kind}, and drop the whole deferred view once the last
-   * one is gone.
-   *
-   * <p>
-   * Nulling the array is what lets {@link #payload} return to its lock-free fast path: while
-   * {@code deferredWire} is non-null, a lookup of an ABSENT kind falls into the synchronized
-   * materializer just to discover there is nothing there — once per page, on shared tables, on the
-   * hot scan loop.
-   */
-  private void clearDeferred(final byte kind) {
-    if (deferredWire == null || deferredWire[kind] == null) {
-      return;
-    }
-    deferredWireBytes -= deferredWire[kind].length;
-    deferredWire[kind] = null;
-    deferredCount--;
-    if (deferredCount == 0) {
-      deferredWire = null;
-      deferredRawLen = null;
-      deferredWireLen = null;
-    }
   }
 
   /**
@@ -586,14 +565,12 @@ public final class RegionTable implements AutoCloseable {
     return deferred != null && deferred[kind] != null;
   }
 
-  /** Installs an already-native payload. Pass {@code null} to clear. */
+  /**
+   * Installs an already-native payload. Pass {@code null} to clear. Either way the kind ends up with
+   * exactly one representation: a wire buffer still held deferred for it is released here, so the
+   * region is counted once and {@link #write(BytesOut, boolean)} can serialize it.
+   */
   public synchronized void setSegment(final byte kind, final MemorySegment payload) {
-    if (payload == null) {
-      // Clearing has to reach the deferred form too. hasRegion() reports a deferred region as
-      // present, so an invalidation that consulted it and then called this would otherwise believe
-      // it had dropped the region while the next payload() quietly re-materialized the stale one.
-      clearDeferred(kind);
-    }
     final MemorySegment prev = payloads[kind];
     if (prev == null && payload != null) {
       liveCount++;
@@ -604,6 +581,21 @@ public final class RegionTable implements AutoCloseable {
     // PAYLOAD_SLOT — only lazy materialization actually needs this, but a store-release costs
     // nothing on x86 and one accessor is easier to keep correct than two.
     PAYLOAD_SLOT.setRelease(payloads, (int) kind, payload);
+    // Replacing, materializing and invalidating a region all relinquish its old wire buffer, so the
+    // release belongs here rather than in the two of those three that used to ask for it.
+    if (deferredWire != null && deferredWire[kind] != null) {
+      deferredWireBytes -= deferredWire[kind].length;
+      deferredWire[kind] = null;
+      // Nulling the whole view once the last one is gone is what lets payload() return to its
+      // lock-free fast path: while deferredWire is non-null, a lookup of an ABSENT kind falls into
+      // the synchronized materializer just to discover there is nothing there — once per page, on
+      // shared tables, on the hot scan loop.
+      if (--deferredCount == 0) {
+        deferredWire = null;
+        deferredRawLen = null;
+        deferredWireLen = null;
+      }
+    }
   }
 
   /**
@@ -681,7 +673,6 @@ public final class RegionTable implements AutoCloseable {
       deferredWireLen = new int[KIND_COUNT];
     }
     deferredWire[kind] = wire;
-    deferredWireBytes += wire.length;
     deferredRawLen[kind] = rawLen;
     // Held separately because the buffer is deliberately longer than the frame; see the read path.
     deferredWireLen[kind] = wireLen;
@@ -1156,6 +1147,7 @@ public final class RegionTable implements AutoCloseable {
       if (count == 0) {
         return t;
       }
+      long deferredBytes = 0L;
       // Bits still outstanding. When this hits zero the rest of the table is of no interest and the
       // read returns without touching it — which is what makes a bounded, partial page read possible.
       int remaining = kindMask;
@@ -1176,7 +1168,7 @@ public final class RegionTable implements AutoCloseable {
           continue;
         }
         if ((deferMask & (1 << kind)) != 0) {
-          deferRegion(t, source, kind, codec, rawLen);
+          deferredBytes += deferRegion(t, source, kind, codec, rawLen);
           remaining &= ~(1 << kind);
           continue;
         }
@@ -1187,6 +1179,8 @@ public final class RegionTable implements AutoCloseable {
           MATERIALIZED_BYTES[kind].add(rawLen);
         }
       }
+      // Only this reader owns the table until it returns. Publish its initial wire charge once.
+      t.deferredWireBytes = deferredBytes;
       return t;
     } catch (final RuntimeException | Error failure) {
       try {
@@ -1225,7 +1219,7 @@ public final class RegionTable implements AutoCloseable {
   }
 
   /** Copy a region's wire bytes verbatim; decompression waits for {@code payload(kind)}. */
-  private static void deferRegion(final RegionTable t, final BytesIn<?> source, final byte kind, final byte codec,
+  private static int deferRegion(final RegionTable t, final BytesIn<?> source, final byte kind, final byte codec,
       final int rawLen) {
     // Validate the codec first — treating an unrecognised byte as LZ77 would read a length int
     // that is not there and misparse the rest of the table, where the skip branch throws.
@@ -1254,6 +1248,7 @@ public final class RegionTable implements AutoCloseable {
       source.read(wire, 0, wireLen);
     }
     t.defer(kind, wire, rawLen, wireLen);
+    return wire.length;
   }
 
   /** Read a wanted region's payload, decompressing straight into the table's own memory. */

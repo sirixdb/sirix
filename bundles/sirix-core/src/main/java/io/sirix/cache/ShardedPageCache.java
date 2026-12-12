@@ -71,8 +71,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private final BiFunction<PageReference, V, V> conditionalRemovalFunction;
   private CacheablePage conditionalRemovalExpected;
   private boolean conditionalRemovalSucceeded;
-  private boolean conditionalRemovalRetires;
-  private DeferredRetirements conditionalRemovalFailures;
+  private RetirementFailures conditionalRemovalFailures;
   /** Preallocated callback + state guarded by evictionLock for the assertion-only ownership probe. */
   private final BiFunction<PageReference, V, V> forgottenKeyConfirmation;
   private CacheablePage forgottenKeyExpected;
@@ -553,7 +552,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   /**
    * Exact conditional removal without a per-call holder or capturing lambda allocation. The callback
-   * and its mutable success state are cache-owned and serialized by evictionLock.
+   * and its mutable success state are cache-owned and serialized by evictionLock. The {@code finally}
+   * below restores that state, so the callback's result starts out false on every call and the entry
+   * needs no second reset of it.
    */
   private boolean removeMappingIfSameWhileLocked(PageReference key, CacheablePage expected) {
     if (!evictionLock.isHeldByCurrentThread()) {
@@ -563,29 +564,16 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       throw new IllegalStateException("Nested exact cache removal is not supported");
     }
 
-    final DeferredRetirements failures = new DeferredRetirements();
-    final boolean removed = removeMappingIfSameWhileLocked(key, expected, false, failures);
-    failures.throwIfPresent();
-    return removed;
-  }
-
-  /**
-   * Preallocated-callback removal used by both instance transfer and clear. The eviction lock owns
-   * the callback's mutable state; clear additionally owns the lifecycle write lock.
-   */
-  private boolean removeMappingIfSameWhileLocked(PageReference key, CacheablePage expected, boolean retire,
-      DeferredRetirements failures) {
+    final RetirementFailures failures = new RetirementFailures();
     conditionalRemovalExpected = expected;
-    conditionalRemovalSucceeded = false;
-    conditionalRemovalRetires = retire;
     conditionalRemovalFailures = failures;
     try {
       map.compute(key, conditionalRemovalFunction);
+      failures.throwIfPresent();
       return conditionalRemovalSucceeded;
     } finally {
       conditionalRemovalExpected = null;
       conditionalRemovalSucceeded = false;
-      conditionalRemovalRetires = false;
       conditionalRemovalFailures = null;
     }
   }
@@ -594,9 +582,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private V removeExpectedMapping(PageReference reference, V current) {
     if (current != conditionalRemovalExpected) {
       return current;
-    }
-    if (conditionalRemovalRetires) {
-      conditionalRemovalFailures.deferRetire(current);
     }
     clearSwizzleIfSame(reference, current, conditionalRemovalFailures);
     unchargeWeight(reference, conditionalRemovalFailures);
@@ -1238,20 +1223,23 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   @Override
   public void clear() {
-    final DeferredRetirements failures = new DeferredRetirements();
+    final RetirementFailures failures = new RetirementFailures();
     final List<CacheablePage> detached;
     lifecycleLock.writeLock().lock();
     evictionLock.lock();
     try {
       detached = new ArrayList<>(map.size());
+      // The write and eviction locks exclude replacement. Detach the current owner of each key
+      // under its compute lock, preserving the orphan handoff until physical retirement below.
+      final BiFunction<PageReference, V, V> detach = (key, page) -> {
+        page.markOrphaned();
+        clearSwizzleIfSame(key, page, failures);
+        unchargeWeight(key, failures);
+        detached.add(page);
+        return null;
+      };
       for (final PageReference key : map.keySet()) {
-        final V page = map.get(key);
-        if (page != null) {
-          if (removeMappingIfSameWhileLocked(key, page, true, failures)) {
-            detached.add(failures.pendingRetire);
-            failures.pendingRetire = null;
-          }
-        }
+        map.computeIfPresent(key, detach);
       }
       // A prior accounting failure may have left a charge without a mapping. Clear such diagnostics
       // only after every actual page owner has been retired.
