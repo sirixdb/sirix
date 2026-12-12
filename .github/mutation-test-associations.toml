@@ -896,6 +896,12 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
 tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
+# Which revision a document source reads is observable through the executor's source gate: the
+# serving contract tests decide it for a source with and without a revision.
+[[association]]
+class = "io.sirix.query.scan.ImplicitDocumentRevision"
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.VectorizedSourceRefServingTest"]
+
 # QRY-801: a forward temporal navigation stops at the store's implicit revision.
 [[association]]
 class = "io.sirix.query.function.jn.temporal.TemporalNavigation"

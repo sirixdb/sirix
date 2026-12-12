@@ -1795,9 +1795,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Whether a concrete {@code jn:doc}/{@code jn:open} source matches this executor's bound resource.
+   * Whether a concrete {@code jn:doc}/{@code jn:open} source matches this executor's bound resource
+   * and the revision it is pinned to. A source that names no revision reads the store's implicit one
+   * (QRY-801), so {@link ImplicitDocumentRevision} resolves it first and one comparison decides both
+   * kinds of source. The resolution runs inside this guard's {@code try}, so a resolver that refuses
+   * declines the fast path exactly as any other resolution failure does.
    */
-  private boolean acceptsDocument(final SourceRef source) {
+  private boolean acceptsDocument(SourceRef source) {
     try {
       final Path resourcePath = session.getResourceConfig().getResource();
       final String resourceName = resourcePath.getFileName().toString();
@@ -1806,11 +1810,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (!databaseName.equals(source.databaseName()) || !resourceName.equals(source.resourceName())) {
         return false;
       }
-      if (source.opensLatestRevision()) {
-        // A bare jn:doc opens the store's implicit revision (QRY-801), by default the most recent one,
-        // so a pinned executor may serve it only when it is itself bound to that revision.
-        return revision == implicitRevisions.revision(session);
-      }
+      source = ImplicitDocumentRevision.resolve(source, implicitRevisions, session);
       return source.revision() == revision;
     } catch (final RuntimeException e) {
       // Never let the fast-path guard throw — an unresolvable binding simply declines (stays correct).
