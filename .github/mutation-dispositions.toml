@@ -684,7 +684,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [19]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "6dcef79b897bf35be99aef75331873f5bbef21e4"
+checked_at = "a297554c255b97b248b9c4a8640fb7902088625b"
 justification = """storedLength <= 0 becomes storedLength < 0; the only input that changes arm is a stored length of zero.
 The mutant reads no frame bytes. validateOverflowHeader refuses a stale scratch marker mismatch,
 an invalid count or a size that differs from decodedLength. If the stale header matches, a payload

@@ -5,7 +5,8 @@ import io.sirix.exception.UnsupportedStoreFeatureException;
 /**
  * Active store requirements, published atomically with the uber beacon. Bits are unsigned u32
  * values. The only implemented bit is readOnlyCompat {@link #CONDITIONAL_WRITE_METADATA} (FMT-209);
- * reserving any other bit does not make it supported.
+ * reserving any other bit does not make it supported. Incompat bit 0 is reserved (FMT-222,
+ * {@link FormatReservations#RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION}).
  */
 public record StoreFeatures(int incompat, int readOnlyCompat, int compat) {
   public static final StoreFeatures NONE = new StoreFeatures(0, 0, 0);
@@ -41,7 +42,10 @@ public record StoreFeatures(int incompat, int readOnlyCompat, int compat) {
   }
 
   public void requireReadable() {
-    requireKnown("incompat", incompat);
+    if (incompat != 0) {
+      throw new UnsupportedStoreFeatureException(
+          FormatReservations.refusedIncompatFeaturesMessage(incompat, unknownBits("incompat", incompat)));
+    }
   }
 
   public void requireWritable() {
@@ -57,8 +61,12 @@ public record StoreFeatures(int incompat, int readOnlyCompat, int compat) {
 
   private static void requireKnown(final String word, final int unknown) {
     if (unknown != 0) {
-      throw new UnsupportedStoreFeatureException("Unknown store feature bits in " + word + ": 0x"
-          + Integer.toHexString(unknown) + "; upgrade to a release supporting these bits before this operation");
+      throw new UnsupportedStoreFeatureException(unknownBits(word, unknown));
     }
+  }
+
+  private static String unknownBits(final String word, final int unknown) {
+    return "Unknown store feature bits in " + word + ": 0x" + Integer.toHexString(unknown)
+        + "; upgrade to a release supporting these bits before this operation";
   }
 }

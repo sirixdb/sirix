@@ -1804,7 +1804,8 @@ record PageFragmentKey(
 
 During commit, the storage engine:
 1. Serializes the modified page (full or delta based on strategy)
-2. Compresses using LZ4 or Zstd
+2. Compresses with the page's body codec and the configured byte-handler pipeline
+   (the [page codecs and their reserved ids](DISK_FORMAT.md#2-pages) are authoritative)
 3. Writes to append-only data file
 4. Creates `PageFragmentKey` pointing to new fragment
 5. Links to previous fragments in `PageReference.pageFragments`
@@ -1831,7 +1832,7 @@ When reading a page, fragments must be **fetched** from storage and **recombined
 │  Fetching (NodeStorageEngineReader.getRecordPage):                        │
 │  ─────────────────────────────────────────────────                        │
 │  1. Read current fragment from offset 12345                               │
-│  2. Decompress (LZ4/Zstd)                                                 │
+│  2. Decompress (body codec, byte pipeline)                                │
 │  3. Deserialize into KeyValueLeafPage                                     │
 │  4. If delta page, fetch previous fragments from pageFragments chain      │
 │  5. Repeat until full page found or chain exhausted                       │

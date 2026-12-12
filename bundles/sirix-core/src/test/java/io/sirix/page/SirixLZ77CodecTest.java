@@ -634,9 +634,10 @@ final class SirixLZ77CodecTest {
       System.out.printf(
           "[SirixLZ77Codec] decode: %.2f ns/byte (%.2f GB/s) " + "(encoded=%d, uncompressed=%d, ratio=%.2fx)%n",
           nsPerByte, gbPerSec, encoded, n, (double) n / encoded);
-      // HFT-grade target: ≥ 2 GB/s (≤ 0.5 ns/byte) on modern hardware.
-      // CI boxes can be ~5× slower — use a loose sanity ceiling instead.
-      assertTrue(nsPerByte < 20.0, "decode too slow: " + nsPerByte + " ns/byte");
+      // Printed as a diagnostic and deliberately not asserted. A throughput threshold on a shared
+      // runner is flaky and cannot say what changed, so decode work is bounded by counters
+      // (OverflowPayloadDecodeWorkBudgetTest) and ns/byte is judged on one known machine under the
+      // benchmark protocol — see io/sirix/budget/README.md, "Why there are no wall-clock assertions".
     }
   }
 
@@ -675,9 +676,8 @@ final class SirixLZ77CodecTest {
       final double nsPerByte = (t1 - t0) / ((double) iters * n);
       final double mbPerSec = 1000.0 / nsPerByte;
       System.out.printf("[SirixLZ77Codec] encode: %.2f ns/byte (%.0f MB/s)%n", nsPerByte, mbPerSec);
-      // HFT-grade target: ≥ 500 MB/s (≤ 2.0 ns/byte) on modern hardware.
-      // CI boxes can be ~5× slower — use a loose sanity ceiling.
-      assertTrue(nsPerByte < 50.0, "encode too slow: " + nsPerByte + " ns/byte");
+      // Printed, never asserted, for the reason given in decodeSpeedMicrobench above. Encode
+      // throughput is judged by the PageCodecEncodeBenchmark JMH arm, not here.
     }
   }
 }
