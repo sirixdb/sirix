@@ -15,7 +15,6 @@ import java.util.SplittableRandom;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Focused performance + correctness harness for the native LZ77 decoder path. Validates that the C
@@ -103,7 +102,7 @@ final class SirixLZ77NativeDecoderBenchTest {
   }
 
   @Test
-  @DisplayName("native decoder ns/byte bench — targets ≥ 5 GB/s")
+  @DisplayName("native decoder ns/byte bench — measured, not asserted")
   @Tag("benchmark")
   void nativeDecodeSpeedBench() {
     if (!SirixLZ77NativeDecoder.isAvailable()) {
@@ -130,7 +129,8 @@ final class SirixLZ77NativeDecoderBenchTest {
       final double gbPerSec = 1.0 / nsPerByte;
       System.out.printf("[native] decode: %.2f ns/byte (%.2f GB/s) (encoded=%d → %d bytes)%n", nsPerByte, gbPerSec,
           encoded.length(), PAGE);
-      assertTrue(nsPerByte < 10.0, "too slow: " + nsPerByte + " ns/byte");
+      // Printed, never asserted: see SirixLZ77CodecTest.decodeSpeedMicrobench for why a wall-clock
+      // threshold does not belong in this suite.
     }
   }
 
