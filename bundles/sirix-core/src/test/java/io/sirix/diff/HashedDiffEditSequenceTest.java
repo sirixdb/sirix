@@ -453,6 +453,9 @@ final class HashedDiffEditSequenceTest {
   private static void jsonEdit(final JsonNodeTrx writer, final Random random, final int step,
       final List<String> history) {
     final Nodes nodes = new Nodes(writer);
+    if (nodes.size() < 2) {
+      return;
+    }
     final int choice = random.nextInt(10);
     final int index = 1 + random.nextInt(nodes.size() - 1);
     final long key = nodes.keys.getLong(index);

@@ -56,6 +56,11 @@
   recomputation and refresh now skip those writes, and XML update/removal walks start at the
   parent after reading a value contribution. Comment hashing writes raw value bytes instead of
   allocating a String and re-encoding it with a length prefix.
+  Replay corruption fixtures also retained a leaf's former hash after changing its links, so
+  payload validation rejected them before reachability could be tested. The fixtures now derive
+  the rewritten hash from a detached production record; replay keeps the uniform hash comparison.
+  The edit-history generator stops when only the JSON root remains, before choosing a non-root
+  index from an empty range.
 - Why tests missed it: the hash equivalence tests (`JsonDiffHashEquivalenceTest`,
   `XmlDiffHashEquivalenceTest`) generate inserts, updates and removals, never a move or a rename.
   `JsonStructuralHashInvariantTest` checks that stored hashes equal a recomputation from
@@ -103,6 +108,8 @@
   zero inserted-leaf writes and zero captured-leaf preparations, with canonical recomputation
   checking every root's contribution. `XmlHashRefreshWorkBudgetTest` covers short and overflow
   value updates and removals, requiring one contribution read and no leaf hash persist.
+  `JsonReplayTransitionValidatorTest` preserves its sibling-cycle, parent-cycle and Dewey-boundary
+  diagnostics while requiring failed imports to leave the destination able to accept a valid retry.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see

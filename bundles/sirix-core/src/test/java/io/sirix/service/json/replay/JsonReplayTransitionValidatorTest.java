@@ -6,9 +6,13 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
 import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.StorageType;
+import io.sirix.index.IndexType;
+import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.StructNode;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -19,8 +23,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Path;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
+import static io.sirix.access.trx.node.AbstractNodeHashing.isValueNode;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -34,30 +39,30 @@ final class JsonReplayTransitionValidatorTest {
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void rejectsDetachedReciprocalSiblingCycleWithoutCountsOrDewey(final VersioningType versioning) {
-    rejectsAndRetries(versioning, "[0,0,0,0]", false, records -> {
-      replace(records, 1, 0, -1, -1, 2, 2);
-      replace(records, 2, 1, -1, -1, -1, -1);
-      replace(records, 3, 1, 5, 4, -1, -1);
-      replace(records, 4, 1, 3, 5, -1, -1);
-      replace(records, 5, 1, 4, 3, -1, -1);
+    rejectsAndRetries(versioning, "[0,0,0,0]", false, (records, source) -> {
+      replace(records, source, 1, 0, -1, -1, 2, 2);
+      replace(records, source, 2, 1, -1, -1, -1, -1);
+      replace(records, source, 3, 1, 5, 4, -1, -1);
+      replace(records, source, 4, 1, 3, 5, -1, -1);
+      replace(records, source, 5, 1, 4, 3, -1, -1);
     }, "Unreachable changed replay child");
   }
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void rejectsDetachedParentCycleWithoutCountsOrDewey(final VersioningType versioning) {
-    rejectsAndRetries(versioning, "[[[]]]", false, records -> {
-      replace(records, 0, -1, -1, -1, -1, -1);
-      replace(records, 1, 3, -1, -1, 2, 2);
-      replace(records, 2, 1, -1, -1, 3, 3);
-      replace(records, 3, 2, -1, -1, 1, 1);
+    rejectsAndRetries(versioning, "[[[]]]", false, (records, source) -> {
+      replace(records, source, 0, -1, -1, -1, -1, -1);
+      replace(records, source, 1, 3, -1, -1, 2, 2);
+      replace(records, source, 2, 1, -1, -1, 3, 3);
+      replace(records, source, 3, 2, -1, -1, 1, 1);
     }, "Replay parent cycle");
   }
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void rejectsMissingLeftSiblingDeweyIDAndRetries(final VersioningType versioning) {
-    rejectsAndRetries(versioning, "[0,0]", true, records -> {
+    rejectsAndRetries(versioning, "[0,0]", true, (records, source) -> {
       final var left = requireNonNull(records.get(2));
       assertNotNull(left.deweyID());
       records.put(left.key(),
@@ -69,7 +74,7 @@ final class JsonReplayTransitionValidatorTest {
   }
 
   private void rejectsAndRetries(final VersioningType versioning, final String json, final boolean dewey,
-      final Consumer<Long2ObjectMap<JsonReplayRecord>> corrupt, final String diagnostic) {
+      final BiConsumer<Long2ObjectMap<JsonReplayRecord>, JsonNodeReadOnlyTrx> corrupt, final String diagnostic) {
     try (final var sourceDb = create(directory.resolve("source"), versioning, dewey);
         final var targetDb = create(directory.resolve("target"), versioning, dewey);
         final var source = sourceDb.beginResourceSession("resource");
@@ -86,7 +91,7 @@ final class JsonReplayTransitionValidatorTest {
         importer.importRevision(JsonIdentityDeltaReader.snapshot(first, 1), first);
         final var valid = JsonIdentityDeltaReader.between(first, second, 2);
         final var records = new Long2ObjectOpenHashMap<>(JsonIdentityDeltaReader.snapshot(second, 1).puts());
-        corrupt.accept(records);
+        corrupt.accept(records, second);
         final var invalid = new JsonIdentityDelta(valid.manifest(), records, LongSets.emptySet());
         final var failure = assertThrows(IllegalStateException.class, () -> importer.importRevision(invalid, second));
         final String message = requireNonNull(failure.getMessage());
@@ -100,12 +105,21 @@ final class JsonReplayTransitionValidatorTest {
     }
   }
 
-  private static void replace(final Long2ObjectMap<JsonReplayRecord> records, final long key, final long parent,
-      final long left, final long right, final long first, final long last) {
+  private static void replace(final Long2ObjectMap<JsonReplayRecord> records, final JsonNodeReadOnlyTrx source,
+      final long key, final long parent, final long left, final long right, final long first, final long last) {
     final var old = records.get(key);
+    long hash = old.hash();
+    if (isValueNode(old.kind())) {
+      final FlyweightNode original = source.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+      final StructNode rewritten = (StructNode) original.toSnapshot();
+      rewritten.setParentKey(parent);
+      rewritten.setLeftSiblingKey(left);
+      rewritten.setRightSiblingKey(right);
+      hash = rewritten.getHash();
+    }
     records.put(key,
         new JsonReplayRecord(key, old.kind(), parent, left, right, first, last, old.childCount(), old.descendantCount(),
-            old.pathKey(), old.nameKey(), old.previousRevision(), old.lastModifiedRevision(), old.hash(), old.deweyID(),
+            old.pathKey(), old.nameKey(), old.previousRevision(), old.lastModifiedRevision(), hash, old.deweyID(),
             old.name(), old.stringValue(), old.numberValue(), old.booleanValue()));
   }
 

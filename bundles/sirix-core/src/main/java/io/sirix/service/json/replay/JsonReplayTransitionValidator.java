@@ -16,8 +16,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
-import static io.sirix.access.trx.node.AbstractNodeHashing.isValueNode;
-
 /**
  * Validate an exact transition from the already validated base graph. Every changed record and both
  * its old and new boundaries participate. Parent chains prove ancestry; affected sibling lists
@@ -365,12 +363,8 @@ public final class JsonReplayTransitionValidator {
         && expected.firstChild() == actual.firstChild() && expected.lastChild() == actual.lastChild()
         && expected.childCount() == actual.childCount() && expected.descendantCount() == actual.descendantCount()
         && expected.pathKey() == actual.pathKey() && expected.nameKey() == actual.nameKey()
-        // A record that stores no hash derives it from the key, parent, kind, left sibling key, name
-        // key and value (TXN-909 clause 3): the field comparisons here already decide it, and the
-        // import never writes it. Comparing it again would only replace a precise structural
-        // diagnostic with this one. The cheap equality runs first: it holds for every valid record.
-        && (expected.hash() == actual.hash() || isValueNode(expected.kind()))
-        && Objects.equals(expected.deweyID(), actual.deweyID()) && Objects.equals(expected.name(), actual.name())
+        && expected.hash() == actual.hash() && Objects.equals(expected.deweyID(), actual.deweyID())
+        && Objects.equals(expected.name(), actual.name())
         && Objects.equals(expected.stringValue(), actual.stringValue())
         && Objects.equals(expected.numberValue(), actual.numberValue())
         && expected.booleanValue() == actual.booleanValue()
