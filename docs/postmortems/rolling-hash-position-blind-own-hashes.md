@@ -110,6 +110,11 @@
 
 ## String singleton metadata
 
+This is the second occurrence of one wire-format hazard: [the singleton reader of a processing
+instruction](pi-singleton-reader-read-a-hash-nobody-wrote.md) read a hash nobody wrote, and the
+lesson for both is recorded on that write-up's row of [LESSONS.md](../LESSONS.md) rather than on
+this change's.
+
 The ROLLING string singleton reader skipped eight bytes after the two revision fields, although
 the string wire image contains no hash there. The compression flag and value length were therefore
 read from inside the payload, yielding corrupted values or an out-of-bounds read. History shows
