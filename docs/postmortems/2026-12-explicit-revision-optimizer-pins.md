@@ -318,3 +318,43 @@ before this branch. The empty-sequence shortcut for an absent path segment still
 - Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
 
 Contract class: **restore**.
+
+## Review follow-up: the identity was re-derived from the request, not taken from what was opened
+
+- Fix / issue: review finding `snapshot-database-key-noncanonical-fallback`; maintainer decision
+  019; REST-402, CONF-105.
+- Symptom: no request could be shown to reach it, which is the finding: the previous section's
+  writer canonicalized the name a request supplied and kept a branch that recorded the raw spelling
+  when the name had no canonical form - `a/db`, a name with a NUL byte. Decoding refuses exactly
+  those keys, so had the branch ever run, the page reporting more results would have answered a
+  token whose continuation is a 400. Either way it was a path the intent does not ask for.
+- Trigger: none demonstrable through the API. `PathValidation.validatePathParam` keeps a path
+  parameter to one segment, and a query literal can only name a database that already exists under
+  the store location, which a multipart name does not.
+- Root cause: the identity was being reconstructed from the request at every recording, instead of
+  read off the object the request had already resolved. A name is one spelling of a database; the
+  directory the engine opened is the database. Reconstruction needs a rule for every spelling that
+  resolves to nothing, which is where the extra branch came from.
+- Correction: a pin now takes both names from the open resource session - the resource by
+  `resourceConfig.name`, its database by the directory the resource lies in, read as
+  `SirixVectorizedExecutor.acceptsDocument` reads it - so `revisionFor` needs no name argument and
+  no normalization per call, and two spellings of one physical database share one pin. The
+  recorded-resource check takes the same identity from the database it was handed, so it needs no
+  name argument either. The one place with no object to ask, a lookup that found no database,
+  resolves the name it was given and answers nothing for a name with no canonical form; the raw
+  fallback is gone. Decoding is unchanged, and so is the behaviour of every name that is invalid
+  under the existing rules.
+- Why tests missed it: the previous round's tests passed canonical and aliased names, both of which
+  the canonicalizing writer handled; nothing asserted where the recorded identity comes from, so a
+  writer reconstructing it and a writer reading it off the session were indistinguishable.
+- Regression: `QuerySnapshotTest.aPinNamesTheDirectoryTheResourceLiesIn` records through sessions
+  opened in `./db` and `db/`, asserts the single recorded pin and the token's JSON, that an open
+  database spelled `./db` answers for the pin, and that a lookup which found no database refuses a
+  recorded spelling but not a name that names no directory of the location.
+  `QueryRevisionPagingTest.aWindowOfAnAliasedSourceContinuesItsSnapshot` keeps paging
+  `jn:doc('./db','./res')` over HTTP under one token. Oracles are REST-402's token content and
+  CONF-105's naming rule.
+- Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
+
+Contract class: **restore**.
+

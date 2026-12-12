@@ -870,7 +870,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.LastExisting"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.LastExistingTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.GetMostRecentRevision"

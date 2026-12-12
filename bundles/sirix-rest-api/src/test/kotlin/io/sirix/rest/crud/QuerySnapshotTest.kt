@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.Database
 import io.sirix.api.ResourceSession
@@ -21,6 +22,7 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.time.Instant
 import java.util.Base64
 
@@ -33,19 +35,22 @@ class QuerySnapshotTest {
 
     private val began: Instant = Instant.parse("2026-12-09T16:30:45.123456Z")
 
+    /** The store location every database of a test lies in. */
+    private val location: Path = Path.of("/sirix")
+
     // REST-403: resolution ----------------------------------------------------------------------
 
     /** Without a token an implicit selection reads the head and the token records it. */
     @Test
     fun aNewSnapshotReadsTheHeadAndRecordsIt() {
         val snapshot = QuerySnapshot.begin(began)
-        assertEquals(7, snapshot.revisionFor("db", session(head = 7, incarnation = 42L, atInstant = 3, resource = "res")))
+        assertEquals(7, snapshot.revisionFor(session(head = 7, incarnation = 42L, atInstant = 3, resource = "res")))
         // Recorded: the snapshot is gone with the resource and the database it read, and has
         // nothing to say about a database it never read.
         assertEquals(
             "Snapshot is gone: resource 'db/res' no longer exists",
             assertThrows(HttpException::class.java) {
-                snapshot.requireRecordedResourcesExist("db", emptyDatabase())
+                snapshot.requireRecordedResourcesExist(emptyDatabase("db"))
             }.payload
         )
         assertEquals(
@@ -57,7 +62,7 @@ class QuerySnapshotTest {
         snapshot.requireRecordedDatabaseExists("other", exists = false)
         // The recorded revision holds after the head moved.
         val continued = QuerySnapshot.decode(snapshot.encode())
-        assertEquals(7, continued.revisionFor("db", session(head = 9, incarnation = 42L, atInstant = 9, resource = "res")))
+        assertEquals(7, continued.revisionFor(session(head = 9, incarnation = 42L, atInstant = 9, resource = "res")))
     }
 
     /** A continued snapshot reads an unrecorded resource at the snapshot instant, then keeps that revision. */
@@ -65,34 +70,34 @@ class QuerySnapshotTest {
     fun aContinuedSnapshotReadsAnUnrecordedResourceAtItsInstant() {
         val continued = QuerySnapshot.decode(QuerySnapshot.begin(began).encode())
         val other = session(head = 5, incarnation = 1L, atInstant = 2, resource = "other")
-        assertEquals(2, continued.revisionFor("db", other))
+        assertEquals(2, continued.revisionFor(other))
         Mockito.verify(other).getRevisionNumber(began, 5)
         assertEquals(
             "Snapshot is gone: resource 'db/other' no longer exists",
             assertThrows(HttpException::class.java) {
-                continued.requireRecordedResourcesExist("db", emptyDatabase())
+                continued.requireRecordedResourcesExist(emptyDatabase("db"))
             }.payload
         )
         val later = QuerySnapshot.decode(continued.encode())
-        assertEquals(2, later.revisionFor("db", session(head = 8, incarnation = 1L, atInstant = 6, resource = "other")))
+        assertEquals(2, later.revisionFor(session(head = 8, incarnation = 1L, atInstant = 6, resource = "other")))
     }
 
     @Test
     fun aReplacedResourceIsGone() {
-        val token = QuerySnapshot.begin(began).also { it.revisionFor("db", session(3, 42L, 3, resource = "res")) }.encode()
+        val token = QuerySnapshot.begin(began).also { it.revisionFor(session(3, 42L, 3, resource = "res")) }.encode()
         val failure = assertThrows(HttpException::class.java) {
-            QuerySnapshot.decode(token).revisionFor("db", session(head = 3, incarnation = 43L, atInstant = 3, resource = "res"))
+            QuerySnapshot.decode(token).revisionFor(session(head = 3, incarnation = 43L, atInstant = 3, resource = "res"))
         }
         assertEquals(410, failure.statusCode)
     }
 
     @Test
     fun aRecordedRevisionBeyondTheHeadIsRefused() {
-        val token = QuerySnapshot.begin(began).also { it.revisionFor("db", session(4, 42L, 4, resource = "res")) }.encode()
+        val token = QuerySnapshot.begin(began).also { it.revisionFor(session(4, 42L, 4, resource = "res")) }.encode()
         val snapshot = QuerySnapshot.decode(token)
-        assertEquals(4, snapshot.revisionFor("db", session(head = 4, incarnation = 42L, atInstant = 4, resource = "res")))
+        assertEquals(4, snapshot.revisionFor(session(head = 4, incarnation = 42L, atInstant = 4, resource = "res")))
         val failure = assertThrows(HttpException::class.java) {
-            snapshot.revisionFor("db", session(head = 3, incarnation = 42L, atInstant = 3, resource = "res"))
+            snapshot.revisionFor(session(head = 3, incarnation = 42L, atInstant = 3, resource = "res"))
         }
         assertEquals(400, failure.statusCode)
     }
@@ -116,16 +121,16 @@ class QuerySnapshotTest {
     @Test
     fun aTokenWithoutNewPinsIsReturnedUnchanged() {
         val first = QuerySnapshot.begin(began)
-        first.revisionFor("b", session(2, 7L, 2, resource = "y"))
-        first.revisionFor("a", session(1, -1L, 1, resource = "x"))
-        first.revisionFor("b", session(3, 0L, 3, resource = "x"))
+        first.revisionFor(session(2, 7L, 2, resource = "y", database = "b"))
+        first.revisionFor(session(1, -1L, 1, resource = "x", database = "a"))
+        first.revisionFor(session(3, 0L, 3, resource = "x", database = "b"))
         val token = first.encode()
         val continued = QuerySnapshot.decode(token)
         assertEquals(token, continued.encode())
         assertEquals(began, continued.instant)
-        assertEquals(1, continued.revisionFor("a", session(5, -1L, 5, resource = "x")))
+        assertEquals(1, continued.revisionFor(session(5, -1L, 5, resource = "x", database = "a")))
         assertEquals(token, continued.encode())
-        continued.revisionFor("c", session(5, 9L, 4, resource = "z"))
+        continued.revisionFor(session(5, 9L, 4, resource = "z", database = "c"))
         assertNotEquals(token, continued.encode())
     }
 
@@ -198,7 +203,7 @@ class QuerySnapshotTest {
         )
         assertEquals(
             revision,
-            snapshot.revisionFor("db", session(head = 3, incarnation = incarnation, atInstant = 0, resource = "res"))
+            snapshot.revisionFor(session(head = 3, incarnation = incarnation, atInstant = 0, resource = "res"))
         )
     }
 
@@ -210,41 +215,51 @@ class QuerySnapshotTest {
     @CsvSource("db,res", "my-db_1,my.resource-2", "db.2,res..2", "\u0434\u0431,\u0440\u0435\u0441\u0443\u0440\u0441")
     fun aTokenRoundTripsTheNamesTheApiAccepts(database: String, resource: String) {
         val snapshot = QuerySnapshot.begin(began)
-        assertEquals(3, snapshot.revisionFor(database, session(head = 3, incarnation = 42L, atInstant = 0, resource = resource)))
+        val recording = session(head = 3, incarnation = 42L, atInstant = 0, resource = resource, database = database)
+        assertEquals(3, snapshot.revisionFor(recording))
         val continued = QuerySnapshot.decode(snapshot.encode())
-        assertEquals(3, continued.revisionFor(database, session(head = 9, incarnation = 42L, atInstant = 9, resource = resource)))
+        val next = session(head = 9, incarnation = 42L, atInstant = 9, resource = resource, database = database)
+        assertEquals(3, continued.revisionFor(next))
     }
 
     /**
-     * A spelling a query literal may carry but a path parameter never does - `./res`, `res/`,
-     * `./db` - records the canonical pin (CONF-105): one target has one pin however the requests of
-     * a snapshot spell it, and the token this server issues is one it decodes again.
+     * A pin names its target as the engine opened it (CONF-105): the resource by its own name, its
+     * database by the directory the resource lies in. One target therefore has one pin however the
+     * requests of a snapshot spell it - a query literal may carry `./db` or `db/`, which a path
+     * parameter never does - and the token this server issues is one it decodes again.
      */
     @Test
-    fun anAliasedSpellingRecordsTheCanonicalPin() {
+    fun aPinNamesTheDirectoryTheResourceLiesIn() {
         val snapshot = QuerySnapshot.begin(began)
-        assertEquals(4, snapshot.revisionFor("./db", session(head = 4, incarnation = 42L, atInstant = 0, resource = "res")))
-        // The canonical spelling of the same target finds that pin instead of recording a second.
-        assertEquals(4, snapshot.revisionFor("db", session(head = 9, incarnation = 42L, atInstant = 9, resource = "res")))
+        val aliased = session(head = 4, incarnation = 42L, atInstant = 0, resource = "res", database = "./db")
+        assertEquals(4, snapshot.revisionFor(aliased))
+        // Another spelling of the one directory finds that pin instead of recording a second.
+        val trailing = session(head = 9, incarnation = 42L, atInstant = 9, resource = "res", database = "db/")
+        assertEquals(4, snapshot.revisionFor(trailing))
         assertEquals(
             """{"v":1,"t":"$began","r":{"db":{"res":{"n":4,"i":"000000000000002a"}}}}""",
             String(Base64.getUrlDecoder().decode(snapshot.encode()), StandardCharsets.UTF_8)
         )
         val continued = QuerySnapshot.decode(snapshot.encode())
-        assertEquals(4, continued.revisionFor("db/", session(head = 9, incarnation = 42L, atInstant = 9, resource = "res")))
-        // The recorded-target checks answer for every spelling of the database they are asked about.
+        assertEquals(4, continued.revisionFor(session(head = 9, incarnation = 42L, atInstant = 9, resource = "res")))
+        // An open database answers for the directory it lies in, whatever the request spelled.
         assertEquals(
             410,
             assertThrows(HttpException::class.java) {
-                continued.requireRecordedResourcesExist("./db", emptyDatabase())
+                continued.requireRecordedResourcesExist(emptyDatabase("./db"))
             }.statusCode
         )
+        // Only a lookup that found no database resolves the name it was given: a spelling of the
+        // recorded database is the snapshot's business, a name that names no directory of the
+        // location is not.
         assertEquals(
             410,
             assertThrows(HttpException::class.java) {
                 continued.requireRecordedDatabaseExists("./db", exists = false)
             }.statusCode
         )
+        continued.requireRecordedDatabaseExists("db/sub", exists = false)
+        continued.requireRecordedDatabaseExists("", exists = false)
     }
 
     // REST-402: the request ----------------------------------------------------------------------
@@ -266,7 +281,7 @@ class QuerySnapshotTest {
         val begun = QuerySnapshot.fromRequest(null, paged = true)
         assertTrue(begun != null && begun.instant.isAfter(before) && !begun.instant.isAfter(Instant.now()))
         // A new snapshot reads heads, not the instant.
-        assertEquals(6, begun!!.revisionFor("db", session(head = 6, incarnation = 1L, atInstant = 0, resource = "res")))
+        assertEquals(6, begun!!.revisionFor(session(head = 6, incarnation = 1L, atInstant = 0, resource = "res")))
     }
 
     /** A paged request that sends a token continues that snapshot, instant and pins included. */
@@ -275,7 +290,7 @@ class QuerySnapshotTest {
         val token = encode("""{"v":1,"t":"$began","r":{"db":{"res":{"n":2,"i":"000000000000002a"}}}}""")
         val continued = QuerySnapshot.fromRequest(token, paged = true)
         assertEquals(began, continued?.instant)
-        assertEquals(2, continued!!.revisionFor("db", session(head = 5, incarnation = 42L, atInstant = 0, resource = "res")))
+        assertEquals(2, continued!!.revisionFor(session(head = 5, incarnation = 42L, atInstant = 0, resource = "res")))
     }
 
     @Test
@@ -293,20 +308,20 @@ class QuerySnapshotTest {
     @Test
     fun aRecordedTargetThatIsGoneIsRefused() {
         val snapshot = QuerySnapshot.begin(began)
-        snapshot.revisionFor("db", session(head = 2, incarnation = 1L, atInstant = 0, resource = "res"))
-        snapshot.revisionFor("db", session(head = 3, incarnation = 2L, atInstant = 0, resource = "keep"))
-        val database = Mockito.mock(Database::class.java)
-        Mockito.`when`(database.existsResource(Mockito.anyString())).thenReturn(true)
+        snapshot.revisionFor(session(head = 2, incarnation = 1L, atInstant = 0, resource = "res"))
+        snapshot.revisionFor(session(head = 3, incarnation = 2L, atInstant = 0, resource = "keep"))
+        val missing = mutableSetOf<String>()
+        val recorded = database("db") { it !in missing }
 
         snapshot.requireRecordedDatabaseExists("db", exists = true)
         snapshot.requireRecordedDatabaseExists("other", exists = false)
-        snapshot.requireRecordedResourcesExist("db", database)
-        snapshot.requireRecordedResourcesExist("other", database)
+        snapshot.requireRecordedResourcesExist(recorded)
+        snapshot.requireRecordedResourcesExist(database("other") { true })
 
         // Validation is fresh for every request: the page that finds the resource gone is refused.
-        Mockito.`when`(database.existsResource("keep")).thenReturn(false)
+        missing.add("keep")
         val resourceGone = assertThrows(HttpException::class.java) {
-            QuerySnapshot.decode(snapshot.encode()).requireRecordedResourcesExist("db", database)
+            QuerySnapshot.decode(snapshot.encode()).requireRecordedResourcesExist(recorded)
         }
         assertEquals(410, resourceGone.statusCode)
         assertEquals("Snapshot is gone: resource 'db/keep' no longer exists", resourceGone.payload)
@@ -326,29 +341,28 @@ class QuerySnapshotTest {
     @Test
     fun aRequestChecksEachRecordedResourceOnce() {
         val snapshot = QuerySnapshot.begin(began)
-        snapshot.revisionFor("db", session(head = 2, incarnation = 1L, atInstant = 0, resource = "first"))
-        snapshot.revisionFor("db", session(head = 3, incarnation = 2L, atInstant = 0, resource = "second"))
-        snapshot.revisionFor("other", session(head = 1, incarnation = 3L, atInstant = 0, resource = "only"))
+        snapshot.revisionFor(session(head = 2, incarnation = 1L, atInstant = 0, resource = "first"))
+        snapshot.revisionFor(session(head = 3, incarnation = 2L, atInstant = 0, resource = "second"))
+        snapshot.revisionFor(session(head = 1, incarnation = 3L, atInstant = 0, resource = "only", database = "other"))
         val checks = mutableMapOf<String, Int>()
-        val database = Mockito.mock(Database::class.java)
-        Mockito.`when`(database.existsResource(Mockito.anyString())).thenAnswer { invocation ->
-            val resource = invocation.getArgument<String>(0)
+        val counting = { resource: String ->
             checks[resource] = (checks[resource] ?: 0) + 1
             true
         }
+        val counted = database("db", counting)
 
         val request = QuerySnapshot.decode(snapshot.encode())
-        repeat(3) { request.requireRecordedResourcesExist("db", database) }
+        repeat(3) { request.requireRecordedResourcesExist(counted) }
         assertEquals(mapOf("first" to 1, "second" to 1), checks)
 
-        request.revisionFor("db", session(head = 4, incarnation = 4L, atInstant = 0, resource = "late"))
-        repeat(2) { request.requireRecordedResourcesExist("db", database) }
+        request.revisionFor(session(head = 4, incarnation = 4L, atInstant = 0, resource = "late"))
+        repeat(2) { request.requireRecordedResourcesExist(counted) }
         assertEquals(mapOf("first" to 1, "second" to 1, "late" to 1), checks)
 
-        request.requireRecordedResourcesExist("other", database)
+        request.requireRecordedResourcesExist(database("other", counting))
         assertEquals(mapOf("first" to 1, "second" to 1, "late" to 1, "only" to 1), checks)
 
-        QuerySnapshot.decode(request.encode()).requireRecordedResourcesExist("db", database)
+        QuerySnapshot.decode(request.encode()).requireRecordedResourcesExist(counted)
         assertEquals(mapOf("first" to 2, "second" to 2, "late" to 2, "only" to 1), checks)
     }
 
@@ -358,17 +372,28 @@ class QuerySnapshotTest {
         Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(StandardCharsets.UTF_8))
 
     /** A database that holds no resource: every resource a snapshot records for it is gone. */
-    private fun emptyDatabase(): Database<*> {
+    private fun emptyDatabase(name: String): Database<*> = database(name) { false }
+
+    /** A database the engine opened at [name] under [location], holding what [holds] answers. */
+    private fun database(name: String, holds: (String) -> Boolean): Database<*> {
         val database = Mockito.mock(Database::class.java)
-        Mockito.`when`(database.existsResource(Mockito.anyString())).thenReturn(false)
+        Mockito.`when`(database.databaseConfig).thenReturn(DatabaseConfiguration(location.resolve(name)))
+        Mockito.`when`(database.existsResource(Mockito.anyString()))
+            .thenAnswer { holds(it.getArgument<String>(0)) }
         return database
     }
 
-    private fun session(head: Int, incarnation: Long, atInstant: Int, resource: String): ResourceSession<*, *> {
+    private fun session(
+        head: Int, incarnation: Long, atInstant: Int, resource: String, database: String = "db"
+    ): ResourceSession<*, *> {
         val configuration = Mockito.mock(ResourceConfiguration::class.java)
         Mockito.`when`(configuration.incarnationId).thenReturn(incarnation)
-        // The engine opens a resource under its canonical name, which is what a pin records.
+        // The engine opens a resource under its canonical name, in its database's directory: the
+        // identity a pin records.
         Mockito.`when`(configuration.name).thenReturn(resource)
+        Mockito.`when`(configuration.resource).thenReturn(
+            location.resolve(database).resolve(DatabaseConfiguration.DatabasePaths.DATA.file).resolve(resource)
+        )
         val session = Mockito.mock(ResourceSession::class.java)
         Mockito.`when`(session.mostRecentRevisionNumber).thenReturn(head)
         Mockito.`when`(session.resourceConfig).thenReturn(configuration)

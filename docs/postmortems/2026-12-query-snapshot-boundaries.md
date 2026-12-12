@@ -122,3 +122,29 @@ pipeline checks and commit-bound evidence manifests. No complete repository test
 run. The earlier comparison report named by the intent is absent from this worktree; it was not
 sought in another checkout. The explicit recorded decisions and QRY-801/REST-403 define this fix's
 scope.
+
+## Review follow-up: a rejected probe reader outlived the call that opened it
+
+- Fix / issue: review finding `last-existing-leaks-reader-on-deleted-node`; maintainer decision
+  019; QRY-801 reader ownership.
+- Symptom: `jn:last-existing` retained one hidden transaction per call on a removed record. The
+  reader it opens at the record's last change revision is neither yielded nor closed when the move
+  into it fails, and the answer comes from a second reader on the revision before it, so a
+  long-lived embedded session accumulated readers without bound while every answer stayed right.
+- Trigger: evaluate `jn:last-existing($item)` repeatedly for an item whose record was removed - the
+  function's main case, and the same mechanism `sdb:is-deleted` reads.
+- Root cause: the branch that proves the deletion was the one branch of the function that accounted
+  for nothing. Its two siblings close or transfer the reader, and the fallback scan below closes on
+  failure; a failed move reads as "not here" rather than as "this reader is now mine to release",
+  so the discard was invisible at the call site. The pin made it less frequent, not absent: a
+  snapshot earlier than the removal answers from the pinned revision instead.
+- Correction: close that reader before falling back. Ownership of the returned reader, the
+  historical values and the pinned behaviour are untouched.
+- Why tests missed it: `LastExistingTest` asserted the answered revision for exactly this case, and
+  the answer is right either way; no test watched the session's readers across repeated calls.
+- Regression: `LastExistingTest.repeatedCallsOnARemovedRecordRetainOnlyTheirAnswer` binds the
+  removed record once and calls the function three times, asserting that the session's
+  `activeTrxCount` grows by exactly the one reader each call yields. The oracle is QRY-801's
+  ownership rule; before the fix the count grows by two per call.
+- Lesson: [temporal reader ownership](../lessons.d/query-temporal-reader-ownership.md).
+

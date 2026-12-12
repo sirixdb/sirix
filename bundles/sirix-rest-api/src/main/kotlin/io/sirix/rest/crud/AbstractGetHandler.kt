@@ -79,7 +79,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         val database = openDatabase(databasePath)
 
         database.use {
-            snapshot?.requireRecordedResourcesExist(databaseName, database)
+            snapshot?.requireRecordedResourcesExist(database)
             val manager = database.beginResourceSession(resource)
 
             manager.use {
@@ -136,7 +136,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         val contextRevision = if (snapshot != null && manager != null && revisionNumber != null &&
             contextRevisionImplicit
         ) {
-            intArrayOf(snapshot.revisionFor(requireNotNull(routingContext.pathParam("database")), manager))
+            intArrayOf(snapshot.revisionFor(manager))
         } else {
             revisionNumber
         }
@@ -157,9 +157,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             val jsonStore = BasicJsonDBStore.newBuilder().location(location).storeDeweyIds(true)
             val xmlStore = BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true)
             if (snapshot != null) {
-                val pinnedRevisions = ImplicitRevisionResolver { database, _, session ->
-                    snapshot.revisionFor(database, session)
-                }
+                val pinnedRevisions = ImplicitRevisionResolver { _, _, session -> snapshot.revisionFor(session) }
                 jsonStore.implicitRevisions(pinnedRevisions)
                 xmlStore.implicitRevisions(pinnedRevisions)
             }

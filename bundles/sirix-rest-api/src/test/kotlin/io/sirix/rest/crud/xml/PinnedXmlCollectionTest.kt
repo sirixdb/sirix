@@ -46,7 +46,7 @@ class PinnedXmlCollectionTest {
         pinned(snapshot).use { store ->
             store.create("single", DocumentParser("<value>seed</value>"))
             // The first selection of the resource records its most recent revision, 1.
-            snapshot.revisionFor("single", store.lookup("single").database.beginResourceSession("resource1"))
+            snapshot.revisionFor(store.lookup("single").database.beginResourceSession("resource1"))
             run(store, "insert node <i/> into xn:doc('single','resource1', 1)/value")
 
             val collection = store.lookup("single")
@@ -111,9 +111,9 @@ class PinnedXmlCollectionTest {
             store.create("keep", DocumentParser("<b/>"))
             // Records a resource and deletes it: the state a page after the recording one finds.
             val gone = store.lookup("gone").database
-            gone.beginResourceSession("resource1").use { snapshot.revisionFor("gone", it) }
+            gone.beginResourceSession("resource1").use { snapshot.revisionFor(it) }
             gone.removeResource("resource1")
-            snapshot.revisionFor("keep", store.lookup("keep").database.beginResourceSession("resource1"))
+            snapshot.revisionFor(store.lookup("keep").database.beginResourceSession("resource1"))
 
             val session = sessionStore(store, snapshot)
             val failure = assertThrows(HttpException::class.java) { session.lookup("gone") }
@@ -127,7 +127,7 @@ class PinnedXmlCollectionTest {
     private fun pinned(snapshot: QuerySnapshot): BasicXmlDBStore =
         BasicXmlDBStore.newBuilder()
             .location(directory)
-            .implicitRevisions { database, _, session -> snapshot.revisionFor(database, session) }
+            .implicitRevisions { _, _, session -> snapshot.revisionFor(session) }
             .build()
 
     private fun sessionStore(store: BasicXmlDBStore, snapshot: QuerySnapshot): XmlSessionDBStore =

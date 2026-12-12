@@ -181,7 +181,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                             query, databaseName, resourceName, requireContextItemOnly = true
                         ) || (
                             VectorizedServingGate.targetsOnlyResource(query, databaseName, resourceName) &&
-                                revision == (snapshot?.revisionFor(databaseName, manager)
+                                revision == (snapshot?.revisionFor(manager)
                                     ?: manager.mostRecentRevisionNumber)
                             )
                         )

@@ -48,22 +48,23 @@ class QuerySnapshot private constructor(
     private val verifiedResources = TreeMap<String, MutableSet<String>>()
 
     /**
-     * The revision an implicit selection of [session]'s resource in [database] reads (REST-403),
-     * recorded for the response token.
+     * The revision an implicit selection of [session]'s resource reads (REST-403), recorded for the
+     * response token.
      *
-     * A pin names its target canonically: the resource by the name the engine opened it under,
-     * [database] by its own canonical form. Every spelling a query accepts therefore records and
+     * A pin names its target as the engine opened it: the resource by its own name, its database by
+     * the directory the resource lies in. Every spelling a query accepts therefore records and
      * resolves one pin, and the token this server issues is one it decodes again.
      *
      * @throws HttpException 410 if the recorded resource was replaced (another incarnation id), 400
      *   if the recorded revision does not exist
      */
     @Synchronized
-    fun revisionFor(database: String, session: ResourceSession<*, *>): Int {
-        val databaseKey = databaseKey(database)
-        val resource = session.resourceConfig.name
+    fun revisionFor(session: ResourceSession<*, *>): Int {
+        val resourceConfig = session.resourceConfig
+        val databaseKey = databaseNameOf(resourceConfig)
+        val resource = resourceConfig.name
         val mostRecent = session.mostRecentRevisionNumber
-        val incarnationId = session.resourceConfig.incarnationId
+        val incarnationId = resourceConfig.incarnationId
         val pin = pins[databaseKey]?.get(resource)
         if (pin != null) {
             if (pin.incarnationId != incarnationId) {
@@ -85,17 +86,30 @@ class QuerySnapshot private constructor(
         return revision
     }
 
+    /**
+     * Refuses a request whose snapshot records [database], which this request did not find
+     * (REST-403).
+     *
+     * There is no database to take the recorded name from, so the name the request carries is
+     * resolved to it; a name with no canonical form (CONF-105) names no database of this server's
+     * location and so no pin, and its absence is answered as without a token.
+     *
+     * @throws HttpException 410 if the snapshot records the database
+     */
     @Synchronized
     fun requireRecordedDatabaseExists(database: String, exists: Boolean) {
-        val databaseKey = databaseKey(database)
-        if (!exists && pins.containsKey(databaseKey)) {
+        if (exists) {
+            return
+        }
+        val databaseKey = recordedDatabaseKey(database) ?: return
+        if (pins.containsKey(databaseKey)) {
             throw HttpException(410, "Snapshot is gone: database '$databaseKey' no longer exists")
         }
     }
 
     /**
-     * Refuses a request whose snapshot records a resource of [database] that is gone (REST-403),
-     * before anything opens it.
+     * Refuses a request whose snapshot records a resource of the [open] database that is gone
+     * (REST-403), before anything opens it.
      *
      * A query looks the same database up once per selection, so each recorded resource is checked
      * against the file system once for this request; a resource first recorded by a later
@@ -104,8 +118,8 @@ class QuerySnapshot private constructor(
      * @throws HttpException 410 if a recorded resource no longer exists
      */
     @Synchronized
-    fun requireRecordedResourcesExist(database: String, open: Database<*>) {
-        val databaseKey = databaseKey(database)
+    fun requireRecordedResourcesExist(open: Database<*>) {
+        val databaseKey = open.databaseConfig.databaseName
         val recorded = pins[databaseKey]?.keys ?: return
         val verified = verifiedResources.getOrPut(databaseKey) { HashSet() }
         for (resource in recorded) {
@@ -209,18 +223,25 @@ class QuerySnapshot private constructor(
         }
 
         /**
-         * The name a pin of [name]'s database is keyed by: its canonical form (CONF-105), so one
-         * database has one pin however a query spells it. A name with no canonical form addresses
-         * no database of this server's location and is kept as it is, for [requireAddressableName]
-         * to refuse when it comes back as a token.
+         * The name a pin of an open resource's database is keyed by: the directory the engine
+         * opened the resource in, whatever spelling the request used. The layout is
+         * `<database>/<data>/<resource>`, as `SirixVectorizedExecutor` reads it.
          */
-        private fun databaseKey(name: String): String =
+        private fun databaseNameOf(resourceConfig: ResourceConfiguration): String =
+            resourceConfig.resource.parent.parent.fileName.toString()
+
+        /**
+         * The pin key [name] can name where no open database answers it: its canonical form
+         * (CONF-105), which is the directory name a pin records; `null` for a name that normalizes
+         * to no single relative name, which names no database of this server's location.
+         */
+        private fun recordedDatabaseKey(name: String): String? =
             try {
                 ResourceConfiguration.canonicalResourceName(name)
             } catch (e: SirixUsageException) {
-                name
+                null
             } catch (e: InvalidPathException) {
-                name
+                null
             }
 
         /**

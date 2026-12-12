@@ -1102,11 +1102,14 @@ too. The token records:
   then is its context item such an implicit selection.
 
 A recorded database and resource MUST be named canonically
-([CONF-105](CONF-configuration.md#conf-105--input-bounds)): the resource by the name the engine
-opened it under and the database by its own canonical form, whatever spelling the request used - a
-query literal is not a path parameter and reaches the engine as written. One target therefore has
-one pin however the requests of a snapshot spell it, and every token this server issues is one it
-decodes again.
+([CONF-105](CONF-configuration.md#conf-105--input-bounds)) and as the engine opened them: the
+resource by its own name and its database by the directory the resource lies in, whatever spelling
+the request used - a query literal is not a path parameter and reaches the engine as written. One
+physical target therefore has one pin however the requests of a snapshot spell it, and every token
+this server issues is one it decodes again. A lookup that finds no database has none to take the
+name from and MUST resolve the name it was given to its canonical form to decide whether the
+snapshot records that database; a name with no canonical form names no database of the server's
+location, so it names no pin and its absence is answered as without a token.
 
 The server MUST NOT keep any state for a snapshot between requests: any server instance serving the
 same storage MUST continue a snapshot from the token alone, and a token never expires. The token

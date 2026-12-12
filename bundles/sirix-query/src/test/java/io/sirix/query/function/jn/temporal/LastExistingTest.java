@@ -1,9 +1,12 @@
 package io.sirix.query.function.jn.temporal;
 
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.brackit.query.Query;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.Sequence;
 import io.brackit.query.util.io.IOUtils;
 import io.brackit.query.util.serialize.StringSerializer;
 import org.junit.jupiter.api.Test;
@@ -76,6 +79,49 @@ public final class LastExistingTest {
       }
 
       assertEquals(3L, Long.valueOf(buf.toString()));
+    }
+  }
+
+  /**
+   * QRY-801 reader ownership (spec/QRY-query-execution.md): every reader a run opens it either
+   * yields to its consumer or closes itself. The last revision a removed record changed in no
+   * longer holds it, so the probe opened at that revision is rejected and the answer comes from the
+   * revision before it - a reader of the run's own, which the run must close.
+   *
+   * <p>
+   * The oracle is that ownership rule: a call retains exactly the one reader it yields, the item it
+   * answers with, however often it is called. A call that kept its rejected probe would add two
+   * readers per call to the session and never give them back until the session closes. The answer
+   * is asserted as the premise that the rejected-probe branch is the one that ran.
+   * </p>
+   */
+  @Test
+  public void repeatedCallsOnARemovedRecordRetainOnlyTheirAnswer() throws IOException {
+    try (final var store = BasicJsonDBStore.newBuilder().location(SIRIX_DB_PATH.getParent()).build();
+        final var ctx = SirixQueryContext.createWithJsonStore(store);
+        final var chain = SirixCompileChain.createWithJsonStore(store)) {
+
+      SetupRevisions.setupRevisions(ctx, chain);
+
+      final Sequence selected = new Query(chain,
+          "sdb:select-item(jn:doc('json-path1','mydoc.jn',2), " + HELLOO_KEY + ")").execute(ctx);
+      ctx.bind(new QNm("item"), selected);
+      final JsonResourceSession session =
+          store.lookup("json-path1").getDatabase().beginResourceSession("mydoc.jn");
+      final int before = session.activeTrxCount();
+
+      for (int call = 1; call <= 3; call++) {
+        final Sequence answer = new Query(chain,
+            "declare variable $item external; sdb:revision(jn:last-existing($item))").execute(ctx);
+
+        final var buf = IOUtils.createBuffer();
+        try (final var serializer = new StringSerializer(buf)) {
+          serializer.serialize(answer);
+        }
+
+        assertEquals(3L, Long.valueOf(buf.toString().trim()), "call " + call);
+        assertEquals(before + call, session.activeTrxCount(), "readers after call " + call);
+      }
     }
   }
 }

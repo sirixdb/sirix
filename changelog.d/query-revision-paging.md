@@ -44,8 +44,8 @@ refuses - opens no reader for the empty revision and leaves the resource session
 the database handle that owns it, so every borrower keeps using it.
 A snapshot token naming a database or resource no request can address is refused as malformed, and a
 request checks each resource its token records for existence once, afresh on every page. A token
-names its targets canonically, so a query that spells a source `./res` or `res/` pages on like any
-other.
+names each target as the engine opened it, so a query that spells a source `./db` or `res/` pages on
+like any other, on the one pin of the one target.
 
 This is the server stage of the paging work. The Query view's "Load more" row and the keyed,
 revision-pinned expansion of a single huge stored item are a follow-up in the `sirixdb-web-gui`

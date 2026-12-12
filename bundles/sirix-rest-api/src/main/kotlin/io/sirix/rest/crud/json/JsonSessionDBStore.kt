@@ -65,7 +65,7 @@ class JsonSessionDBStore(
             snapshot?.requireRecordedDatabaseExists(name, exists = false)
             return null
         }
-        snapshot?.requireRecordedResourcesExist(name, collection.getDatabase())
+        snapshot?.requireRecordedResourcesExist(collection.getDatabase())
         return wrap(collection)
     }
 

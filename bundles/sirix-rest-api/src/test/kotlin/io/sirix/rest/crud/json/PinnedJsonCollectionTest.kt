@@ -47,7 +47,7 @@ class PinnedJsonCollectionTest {
         pinned(snapshot).use { store ->
             store.create("single", "res", "[1,2]")
             // The first selection of the resource records its most recent revision, 1.
-            snapshot.revisionFor("single", store.lookup("single").database.beginResourceSession("res"))
+            snapshot.revisionFor(store.lookup("single").database.beginResourceSession("res"))
             run(store, "append json 3 into jn:doc('single','res')")
 
             val collection = store.lookup("single")
@@ -98,9 +98,9 @@ class PinnedJsonCollectionTest {
             store.create("keep", "res", "[1]")
             // Records a resource and deletes it: the state a page after the recording one finds.
             val gone = store.lookup("gone").database
-            gone.beginResourceSession("deleted").use { snapshot.revisionFor("gone", it) }
+            gone.beginResourceSession("deleted").use { snapshot.revisionFor(it) }
             gone.removeResource("deleted")
-            snapshot.revisionFor("keep", store.lookup("keep").database.beginResourceSession("res"))
+            snapshot.revisionFor(store.lookup("keep").database.beginResourceSession("res"))
 
             val session = sessionStore(store, snapshot)
             val failure = assertThrows(HttpException::class.java) { session.lookup("gone") }
@@ -114,7 +114,7 @@ class PinnedJsonCollectionTest {
     private fun pinned(snapshot: QuerySnapshot): BasicJsonDBStore =
         BasicJsonDBStore.newBuilder()
             .location(directory)
-            .implicitRevisions { database, _, session -> snapshot.revisionFor(database, session) }
+            .implicitRevisions { _, _, session -> snapshot.revisionFor(session) }
             .build()
 
     private fun sessionStore(store: BasicJsonDBStore, snapshot: QuerySnapshot): JsonSessionDBStore =

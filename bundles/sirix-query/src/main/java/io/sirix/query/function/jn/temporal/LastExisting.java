@@ -77,6 +77,7 @@ public final class LastExisting extends AbstractFunction {
           return new JsonItemFactory().getSequence(rtx, item.getCollection());
         }
       } else {
+        rtx.close();
         return getJsonItem(item, revision - 1, resourceSession);
       }
     }
