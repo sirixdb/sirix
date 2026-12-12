@@ -77,12 +77,12 @@ class QueryRevisionPagingTest {
         serve { client, port ->
             createItems(client, port)
             val first = query(client, port, page("jn:doc('db','res').items", 0, 0))
-            val rest = first.bodyAsJsonObject().getJsonArray("rest")
+            val rest = first.bodyAsJsonObject()!!.getJsonArray("rest")
             assertEquals(1, rest.size())
             assertTrue(rest.encode().contains("[0,1,2,3,4,5,6,7,8,9]"), rest.encode())
             assertEquals("false", first.getHeader(QuerySnapshot.MORE_HEADER))
             val second = query(client, port, page("jn:doc('db','res').items", 1, 1))
-            assertEquals(0, second.bodyAsJsonObject().getJsonArray("rest").size())
+            assertEquals(0, second.bodyAsJsonObject()!!.getJsonArray("rest").size())
             assertEquals("false", second.getHeader(QuerySnapshot.MORE_HEADER))
         }
     }
@@ -226,7 +226,7 @@ class QueryRevisionPagingTest {
                     .addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
             }
             assertEquals(400, response.statusCode(), response.bodyAsString())
-            val message = response.bodyAsJsonObject().getString("message")
+            val message = response.bodyAsJsonObject()!!.getString("message")
             assertTrue(message.contains(QuerySnapshot.PARAMETER) && message.contains("startResultSeqIndex"), message)
             assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
             assertNull(response.getHeader(QuerySnapshot.MORE_HEADER))
@@ -612,7 +612,7 @@ class QueryRevisionPagingTest {
                 query(client, port, page("jn:doc('db','res',1).items[]", 0, 3).put(QuerySnapshot.PARAMETER, token))
             }
             assertEquals(410, response.statusCode(), response.bodyAsString())
-            val message = response.bodyAsJsonObject().getString("message")
+            val message = response.bodyAsJsonObject()!!.getString("message")
             assertTrue(message.contains("pruned"), message)
             assertFalse(message.contains("Snapshot is gone"), "an explicit revision is not a gone snapshot: $message")
         }
@@ -625,7 +625,7 @@ class QueryRevisionPagingTest {
             createItems(client, port)
             val response = query(client, port, page(items, 0, 3).put(QuerySnapshot.PARAMETER, token))
             assertEquals(400, response.statusCode(), response.bodyAsString())
-            assertTrue(response.bodyAsJsonObject().getString("message").contains("snapshot"), response.bodyAsString())
+            assertTrue(response.bodyAsJsonObject()!!.getString("message").contains("snapshot"), response.bodyAsString())
             assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
         }
     }
@@ -647,7 +647,7 @@ class QueryRevisionPagingTest {
                 .encodeToString(content.toByteArray(StandardCharsets.UTF_8))
             val response = query(client, port, page(items, 0, 3).put(QuerySnapshot.PARAMETER, token))
             assertEquals(400, response.statusCode(), response.bodyAsString())
-            assertTrue(response.bodyAsJsonObject().getString("message").contains("snapshot"), response.bodyAsString())
+            assertTrue(response.bodyAsJsonObject()!!.getString("message").contains("snapshot"), response.bodyAsString())
             assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
         }
     }
@@ -871,7 +871,7 @@ class QueryRevisionPagingTest {
                 assertEquals(listOf(2), itemsOf(first), "$shape/$selection")
                 val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
                 assertNotNull(token)
-                QuerySnapshot.decode(token)
+                QuerySnapshot.decode(token!!)
                 val payload = JsonObject(String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8))
                 val pins = payload.getJsonObject("r")
                 val implicit = selection in listOf("implicit", "sentinel", "empty", "dynamicHead")
@@ -931,7 +931,7 @@ class QueryRevisionPagingTest {
                 else -> resourceQuery(client, port, updating, 0, 3, null)
             }
             assertEquals(400, response.statusCode(), response.bodyAsString())
-            val message = response.bodyAsJsonObject().getString("message")
+            val message = response.bodyAsJsonObject()!!.getString("message")
             assertTrue(message.contains("startResultSeqIndex") && message.contains(QuerySnapshot.PARAMETER), message)
             assertEquals(headBefore, headRevision(client, port), "a refused updating query commits nothing")
             assertEquals((0..9).toList(), itemsOf(query(client, port, JsonObject().put("query", items))))
@@ -966,7 +966,7 @@ class QueryRevisionPagingTest {
                     .addQueryParam("startResultSeqIndex", "0").addQueryParam("endResultSeqIndex", "3").send().coAwait()
             }
             assertEquals(400, response.statusCode(), response.bodyAsString())
-            val message = response.bodyAsJsonObject().getString("message")
+            val message = response.bodyAsJsonObject()!!.getString("message")
             assertTrue(message.contains(QuerySnapshot.PARAMETER), message)
             assertEquals(headBefore, headRevision(client, port), "a refused mutating call commits nothing")
             Databases.openJsonDatabase(directory.resolve("sirix-data/db")).use { database ->
@@ -1051,18 +1051,18 @@ class QueryRevisionPagingTest {
     private suspend fun headRevision(client: WebClient, port: Int): Int {
         val response = query(client, port, JsonObject().put("query", "sdb:revision(jn:doc('db','res'))"))
         assertEquals(200, response.statusCode(), response.bodyAsString())
-        return response.bodyAsJsonObject().getJsonArray("rest").getValue(0).let { (it as Number).toInt() }
+        return response.bodyAsJsonObject()!!.getJsonArray("rest").getValue(0).let { (it as Number).toInt() }
     }
 
     /** The stored document's items, as a read without a query serializes them: the document itself. */
     private fun documentItemsOf(response: HttpResponse<Buffer>): List<Int> {
-        val stored: JsonArray = response.bodyAsJsonObject().getJsonArray("items")
+        val stored: JsonArray = response.bodyAsJsonObject()!!.getJsonArray("items")
         return (0 until stored.size()).map { (stored.getValue(it) as Number).toInt() }
     }
 
     private fun itemsOf(response: HttpResponse<Buffer>): List<Int> {
         assertEquals(200, response.statusCode(), response.bodyAsString())
-        val rest: JsonArray = response.bodyAsJsonObject().getJsonArray("rest")
+        val rest: JsonArray = response.bodyAsJsonObject()!!.getJsonArray("rest")
         // A stored node item is wrapped with its revision; an atomic item is the value itself.
         return (0 until rest.size()).map { index ->
             when (val item = rest.getValue(index)) {
@@ -1076,6 +1076,6 @@ class QueryRevisionPagingTest {
 
     private fun xmlItemsOf(response: HttpResponse<Buffer>): List<Int> {
         assertEquals(200, response.statusCode(), response.bodyAsString())
-        return Regex("<i[^>]*>(\\d+)</i>").findAll(response.bodyAsString()).map { it.groupValues[1].toInt() }.toList()
+        return Regex("<i[^>]*>(\\d+)</i>").findAll(response.bodyAsString()!!).map { it.groupValues[1].toInt() }.toList()
     }
 }
