@@ -4,6 +4,7 @@ import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
 import io.brackit.query.jdm.DocumentException;
+import io.brackit.query.jdm.Stream;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.api.Database;
 import io.sirix.exception.SirixIOException;
@@ -279,7 +280,7 @@ class XmlCollectionQueryRegressionTest {
 
       assertNull(selection.equals("document")
           ? collection.getDocument("resource1")
-          : collection.getDocuments().next(), "the empty revision held no document");
+          : firstDocumentOf(collection), "the empty revision held no document");
 
       if (inUse) {
         assertEquals("seed", explicit.getValue().stringValue(), "the other reader keeps reading");
@@ -366,6 +367,13 @@ class XmlCollectionQueryRegressionTest {
       assertEquals("value", reader.getName().getLocalName(), "the seed's root element");
       assertTrue(reader.moveToFirstChild(), "the root element's text");
       assertEquals("seed", reader.getValue(), "the borrowed session still reads the document");
+    }
+  }
+
+  /** The collection's first document, from a stream this test owns and closes. */
+  private static XmlDBNode firstDocumentOf(final XmlDBCollection collection) {
+    try (final Stream<XmlDBNode> documents = collection.getDocuments()) {
+      return documents.next();
     }
   }
 

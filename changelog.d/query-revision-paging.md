@@ -8,9 +8,11 @@ section: Added
   and the context item of a resource query, read the revision the first window read, whatever was
   committed since. The server keeps no cursor: the token names the revisions, it never expires, and
   any server instance can continue it. Send the token with the window it continues: `snapshot`
-  without `startResultSeqIndex` is refused with 400. A token whose resource was replaced or removed,
-  or whose revision was pruned, answers 410 Gone, and a resource that held no document at the
-  snapshot instant contributes none. A query that changes data sent with `snapshot` is refused with
+  without `startResultSeqIndex` is refused with 400. It belongs to a query: a read without `query`
+  ignores it and is served at the revision `revision`, `revision-timestamp` or the head selects.
+  A token whose resource was replaced or removed, or whose revision was pruned, answers 410 Gone,
+  and a resource that held no document at the snapshot instant contributes none. A query that
+  changes data sent with `snapshot` is refused with
   400, as one sent with a result window already is, and cross-origin browsers can read both
   headers ([REST-401 to REST-404](spec/REST-api.md#rest-401--query-result-window-and-continuation-signal)).
   The pin holds on every route the optimizer picks (index scans, projections, the vectorized

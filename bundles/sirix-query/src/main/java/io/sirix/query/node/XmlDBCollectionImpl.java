@@ -268,10 +268,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
     try {
-      final int version = revision == -1
-          ? resourceSession.getMostRecentRevisionNumber()
-          : revision;
-      final XmlNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(version);
+      final XmlNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(rtx), this);
     } catch (final Exception e) {
       closeResourceSession(resourceSession);

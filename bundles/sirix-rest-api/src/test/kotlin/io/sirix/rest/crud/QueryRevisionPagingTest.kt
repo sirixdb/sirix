@@ -236,6 +236,39 @@ class QueryRevisionPagingTest {
         }
     }
 
+    /**
+     * REST-402: `snapshot` is a parameter of a query request. A read without `query` - the plain
+     * resource read and the two listings - ignores it, is served at the revision it selects
+     * normally and answers no token, as the served OpenAPI's `snapshot` parameter describes.
+     */
+    @Test
+    fun aReadWithoutAQueryIgnoresTheToken() = runBlocking {
+        serve { client, port ->
+            createItems(client, port)
+            val token = query(client, port, page(items, 0, 0)).getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            update(client, port, "delete json jn:doc('db','res').items[0]")
+
+            val head = client.get(port, "localhost", "/db/res")
+                .addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+            assertEquals(200, head.statusCode(), head.bodyAsString())
+            assertEquals((1..9).toList(), documentItemsOf(head), "the read is served at the most recent revision")
+            assertNull(head.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+            assertNull(head.getHeader(QuerySnapshot.MORE_HEADER))
+
+            val byRevision = client.get(port, "localhost", "/db/res").addQueryParam("revision", "1")
+                .addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+            assertEquals(200, byRevision.statusCode(), byRevision.bodyAsString())
+            assertEquals((0..9).toList(), documentItemsOf(byRevision), "`revision` pins a read without a query")
+
+            for (path in listOf("/", "/db")) {
+                val listing = client.get(port, "localhost", path)
+                    .addQueryParam(QuerySnapshot.PARAMETER, token).send().coAwait()
+                assertEquals(200, listing.statusCode(), listing.bodyAsString())
+                assertNull(listing.getHeader(QuerySnapshot.SNAPSHOT_HEADER), path)
+            }
+        }
+    }
+
     /** A resource-scoped query pins its context item; an explicit revision is served as asked. */
     @Test
     fun aResourceScopedQueryPinsItsContextItem() = runBlocking {
@@ -1019,6 +1052,12 @@ class QueryRevisionPagingTest {
         val response = query(client, port, JsonObject().put("query", "sdb:revision(jn:doc('db','res'))"))
         assertEquals(200, response.statusCode(), response.bodyAsString())
         return response.bodyAsJsonObject().getJsonArray("rest").getValue(0).let { (it as Number).toInt() }
+    }
+
+    /** The stored document's items, as a read without a query serializes them: the document itself. */
+    private fun documentItemsOf(response: HttpResponse<Buffer>): List<Int> {
+        val stored: JsonArray = response.bodyAsJsonObject().getJsonArray("items")
+        return (0 until stored.size()).map { (stored.getValue(it) as Number).toInt() }
     }
 
     private fun itemsOf(response: HttpResponse<Buffer>): List<Int> {

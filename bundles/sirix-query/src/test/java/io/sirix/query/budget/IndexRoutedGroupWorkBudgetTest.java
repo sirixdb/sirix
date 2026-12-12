@@ -127,6 +127,8 @@ final class IndexRoutedGroupWorkBudgetTest {
 
   @Test
   void routedGroupReadsOnlyMaskedLeavesAndMaterialisesNoObjects() throws Exception {
+    // BoundDocumentHint is a thread-local that no compile clears: a fresh thread is this test's
+    // no-binding precondition.
     try (var worker = Executors.newSingleThreadExecutor()) {
       worker.submit(() -> {
         build(false);
@@ -206,6 +208,8 @@ final class IndexRoutedGroupWorkBudgetTest {
 
   @Test
   void timestampSourceKeepsHistoricalProjectionServingWithoutBootstrapPins() throws Exception {
+    // BoundDocumentHint is a thread-local that no compile clears: a fresh thread is this test's
+    // no-binding precondition.
     try (var worker = Executors.newSingleThreadExecutor()) {
       worker.submit(() -> {
         build(true);

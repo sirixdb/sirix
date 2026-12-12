@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Scope [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) to query requests: `snapshot` is
+  a parameter of a query, so a read without `query` ignores it, is served at the revision it selects
+  normally and answers no `Sirix-Snapshot` header, and the window-pair refusal is a query request's.
+  This is what the server does and what the served OpenAPI documents; only the prose was unscoped.
+  `revision` and `revision-timestamp` remain the way to pin a read without a query. No new default.
 - Amend [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision):
   the implicit-revision resolver is asked with the resource's session alone. The session names the
   resource the engine opened and the database directory it lies in, which is the identity a REST

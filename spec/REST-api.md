@@ -1089,9 +1089,12 @@ requesting the next window, starting at `endResultSeqIndex + 1`, with the snapsh
 - **Gap/note:** Both headers are listed in `Access-Control-Expose-Headers` (REST-220), so a cross-origin browser can read them. A query that opens many resources makes a long token: send it in the JSON body, because a query string is bounded by the server's request-line limit.
 
 Every successful response to a query request that carries `startResultSeqIndex` MUST carry the
-header `Sirix-Snapshot`, an opaque token. A `snapshot` is accepted only together with
-`startResultSeqIndex` (REST-403), so every request that continues a snapshot carries the header
-too. The token records:
+header `Sirix-Snapshot`, an opaque token. `snapshot` is a parameter of a query request only: a read
+without `query` - a plain resource read, or a database or resource listing - MUST ignore it, MUST be
+served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent
+one, and MUST NOT carry the header, so those two parameters stay the way to pin such a read. On a
+query request a `snapshot` is accepted only together with `startResultSeqIndex` (REST-403), so every
+request that continues a snapshot carries the header too. The token records:
 
 - the *snapshot instant*: the instant the first request of the snapshot began, at microsecond
   precision; a request without `snapshot` begins a new snapshot;
@@ -1161,9 +1164,10 @@ one evaluation of the query over the recorded revisions returns at those indexes
 committed between or during the requests.
 
 A `snapshot` pins the revisions of the window it continues, and pins nothing on its own, so it MUST
-be sent together with `startResultSeqIndex`: a request carrying `snapshot` without
+be sent together with `startResultSeqIndex`: a query request carrying `snapshot` without
 `startResultSeqIndex` MUST be refused with status 400 and the REST-209 error object, whose message
-names both parameters, before the query is evaluated and without any effect.
+names both parameters, before the query is evaluated and without any effect. A request without
+`query` has no window to continue and is not refused either: it ignores the parameter (REST-402).
 
 A resource whose implicit revision resolves to the internal empty revision 0, because no commit of
 it lies at or before the snapshot instant, held no document then: it contributes no document to the
