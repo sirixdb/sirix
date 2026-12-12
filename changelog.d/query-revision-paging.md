@@ -33,8 +33,8 @@ section: Added
   axes are the exception: `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::`
   read the most recent revision, the head, and not the pinned revision; bounding them by the pin is
   a recorded follow-up.
-  Embedders get the same through the stores' `implicitRevisions` builder option, which decides the
-  revision every selection without a revision reads
+  Embedders get the same through the stores' `implicitRevisions` builder option, which is asked with
+  the resource's session and decides the revision every selection without a revision reads
   ([QRY-801](spec/QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)).
 
 Explicit timestamp source bootstrap retains projection serving without adding snapshot pins.

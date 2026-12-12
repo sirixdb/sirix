@@ -402,7 +402,7 @@ public final class IndexExpr implements Expr {
 
   /** QRY-801: a selection that names no revision reads the store's implicit revision. */
   private int implicitRevision(final SirixQueryContext context, final JsonResourceSession session) {
-    return context.getJsonItemStore().implicitRevisions().revision(databaseName, resourceName, session);
+    return context.getJsonItemStore().implicitRevisions().revision(session);
   }
 
   @SuppressWarnings("unchecked")

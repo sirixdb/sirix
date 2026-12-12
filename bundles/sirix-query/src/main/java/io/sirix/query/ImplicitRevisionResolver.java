@@ -24,17 +24,20 @@ import io.sirix.query.node.XmlDBStore;
 public interface ImplicitRevisionResolver {
 
   /** The most recent revision: what an implicit selection reads without another resolver. */
-  ImplicitRevisionResolver MOST_RECENT = (database, resource, session) -> session.getMostRecentRevisionNumber();
+  ImplicitRevisionResolver MOST_RECENT = ResourceSession::getMostRecentRevisionNumber;
 
   /**
-   * The revision an implicit selection of {@code resource} reads.
+   * The revision an implicit selection of {@code session}'s resource reads.
    *
-   * @param database the database (collection) name
-   * @param resource the resource name
+   * <p>
+   * The session names the resource the engine opened and the database directory it lies in, so a
+   * resolver needs no query-visible name to decide.
+   * </p>
+   *
    * @param session the resource's session
    * @return a revision of the resource, at most its most recent one
    */
-  int revision(String database, String resource, ResourceSession<?, ?> session);
+  int revision(ResourceSession<?, ?> session);
 
   /**
    * The revision the functions that start from the most recent revision treat as the most recent one
@@ -54,8 +57,7 @@ public interface ImplicitRevisionResolver {
           : null;
       return store == null
           ? session.getMostRecentRevisionNumber()
-          : store.implicitRevisions()
-                 .revision(json.getCollection().getName(), session.getResourceConfig().getName(), session);
+          : store.implicitRevisions().revision(session);
     }
     if (item instanceof XmlDBNode xml) {
       final ResourceSession<?, ?> session = xml.getTrx().getResourceSession();
@@ -64,8 +66,7 @@ public interface ImplicitRevisionResolver {
           : null;
       return store == null
           ? session.getMostRecentRevisionNumber()
-          : store.implicitRevisions()
-                 .revision(xml.getCollection().getName(), session.getResourceConfig().getName(), session);
+          : store.implicitRevisions().revision(session);
     }
     throw new IllegalArgumentException("Not a stored item: " + item);
   }

@@ -157,7 +157,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             val jsonStore = BasicJsonDBStore.newBuilder().location(location).storeDeweyIds(true)
             val xmlStore = BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true)
             if (snapshot != null) {
-                val pinnedRevisions = ImplicitRevisionResolver { _, _, session -> snapshot.revisionFor(session) }
+                val pinnedRevisions = ImplicitRevisionResolver(snapshot::revisionFor)
                 jsonStore.implicitRevisions(pinnedRevisions)
                 xmlStore.implicitRevisions(pinnedRevisions)
             }

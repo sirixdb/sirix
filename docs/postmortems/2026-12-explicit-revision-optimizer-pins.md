@@ -358,3 +358,40 @@ Contract class: **restore**.
 
 Contract class: **restore**.
 
+## Review follow-up: the identity was read off the session on every row
+
+- Fix / issue: review findings `snapshot-pin-key-recomputed-per-row` and
+  `resolver-interface-carries-unread-name-arguments`; maintainer decision 020; QRY-801, REST-402.
+- Symptom: taking the pin's identity from the open resource session moved work into the hot path.
+  `QuerySnapshot.revisionFor` walked `resourceConfig.resource.parent.parent.fileName.toString()` -
+  three `Path` objects and a decoded `String` - on every resolution, and a resolution is a
+  per-query-row event under a token: `sdb:most-recent-revision`, `sdb:is-deleted`,
+  `sdb:item-history`, `jn:first-existing`, `jn:last-existing` and the four forward navigations all
+  ask the resolver once per call. Before the pin existed those functions read a session field and
+  allocated nothing, which is what AGENTS.md's hot-path rule requires of work done per row.
+- Trigger: a paged query under a token whose rows call any of those functions, one walk per row.
+- Root cause: the identity is invariant for an open session - a resource does not change directory
+  while it is open - but it was being derived at the point of use rather than once per handle. The
+  same round's correction also left the resolver seam carrying `database` and `resource`, which no
+  implementation read any more: every call site still had to produce them, and the REST resolver
+  was written `{ _, _, session -> … }`.
+- Correction: the request's snapshot memoizes the database name per `ResourceConfiguration` it has
+  resolved, by identity, so a resolution after the first for an open resource does no path work;
+  the memo lives on the request's snapshot and nothing is shared between pages. The resolver seam
+  is narrowed to `int revision(ResourceSession<?, ?> session)` - the session names the resource and
+  its directory - and every call site, the two collections, the index and vectorized routes, the
+  store-bound executors, the optimizer probe and `forItem` drop the two arguments they computed
+  only to pass on. `MOST_RECENT` keeps answering the session's most recent revision.
+- Why tests missed it: the suite asserted resolver answers and call counts, and both are unchanged
+  by where the key comes from; no test asked how much work one resolution does, and the work
+  budgets cover query-module read paths rather than the REST snapshot.
+- Regression: `QuerySnapshotTest.theDatabaseOfAnOpenResourceIsWalkedOncePerRequest` resolves one
+  configuration three times and asserts the session's configuration is asked for its path once,
+  that a second resource is asked once for itself, and that a continued snapshot asks again - no
+  cross-request cache. The oracle is AGENTS.md's hot-path rule plus REST-402's token content, which
+  the asserted token bytes pin down. `ImplicitRevisionResolverTest.theResolverIsAskedForTheResourceItResolves`
+  now reads database and resource off the session it is handed, which is QRY-801's narrowed contract.
+- Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
+
+Contract class: **restore**.
+

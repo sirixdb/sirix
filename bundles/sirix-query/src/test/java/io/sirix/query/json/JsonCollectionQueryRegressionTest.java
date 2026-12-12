@@ -58,7 +58,7 @@ class JsonCollectionQueryRegressionTest {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
         final BasicJsonDBStore refusing = BasicJsonDBStore.newBuilder()
                                                           .location(directory)
-                                                          .implicitRevisions((database, resource, session) -> {
+                                                          .implicitRevisions(session -> {
                                                             throw refusal;
                                                           })
                                                           .build()) {
@@ -94,7 +94,7 @@ class JsonCollectionQueryRegressionTest {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
         final BasicJsonDBStore empty = BasicJsonDBStore.newBuilder()
                                                        .location(directory)
-                                                       .implicitRevisions((database, resource, session) -> 0)
+                                                       .implicitRevisions(session -> 0)
                                                        .build()) {
       final Database<JsonResourceSession> database = seed(store);
       final JsonDBCollection collection = new JsonDBCollectionImpl("collection", database, empty);
@@ -123,7 +123,7 @@ class JsonCollectionQueryRegressionTest {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
         final BasicJsonDBStore empty = BasicJsonDBStore.newBuilder()
                                                       .location(directory)
-                                                      .implicitRevisions((database, resource, session) -> 0)
+                                                      .implicitRevisions(session -> 0)
                                                       .build()) {
       final Database<JsonResourceSession> database = seed(store);
       final JsonResourceSession session = database.beginResourceSession("resource1");

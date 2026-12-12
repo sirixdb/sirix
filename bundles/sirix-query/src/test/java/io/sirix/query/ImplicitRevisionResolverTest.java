@@ -135,7 +135,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .implicitRevisions(session -> PINNED)
                                                         .build()) {
       assertEquals(pinned, run(store, query), "under the resolver");
     }
@@ -154,7 +154,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .implicitRevisions(session -> PINNED)
                                                         .build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
@@ -167,14 +167,20 @@ public final class ImplicitRevisionResolverTest {
     }
   }
 
-  /** The resolver is asked with the database, the resource and that resource's session. */
+  /**
+   * The resolver is asked with the session of the resource whose revision it resolves: QRY-801's
+   * session names the resource the engine opened and the database directory it lies in, so a
+   * resolver reads both off it.
+   */
   @Test
   public void theResolverIsAskedForTheResourceItResolves() throws Exception {
     createHistory();
     final List<String> asked = new ArrayList<>();
     try (final BasicJsonDBStore store =
-        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions((database, resource, session) -> {
-          asked.add(database + "/" + resource + "@" + session.getMostRecentRevisionNumber());
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> {
+          final Path opened = session.getResourceConfig().getResource();
+          asked.add(opened.getParent().getParent().getFileName() + "/" + opened.getFileName() + "@"
+              + session.getMostRecentRevisionNumber());
           return PINNED;
         }).build()) {
       assertEquals("3", run(store, "sum(for $r in jn:doc('db','ages')[] return $r.age)"));
@@ -205,7 +211,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory(false);
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> resolved)
+                                                        .implicitRevisions(session -> resolved)
                                                         .build()) {
       assertEquals(expected, run(store, query));
     }
@@ -222,7 +228,7 @@ public final class ImplicitRevisionResolverTest {
     try (
         final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                        .location(directory)
-                                                       .implicitRevisions((database, resource, session) -> PINNED)
+                                                       .implicitRevisions(session -> PINNED)
                                                        .build();
         final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
@@ -246,7 +252,7 @@ public final class ImplicitRevisionResolverTest {
     try (
         final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                        .location(directory)
-                                                       .implicitRevisions((database, resource, session) -> PINNED)
+                                                       .implicitRevisions(session -> PINNED)
                                                        .build();
         final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
@@ -278,7 +284,7 @@ public final class ImplicitRevisionResolverTest {
     SirixVectorizedExecutor.resetProjectionAggregateCounters();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .implicitRevisions(session -> PINNED)
                                                         .build()) {
       assertEquals("3", run(store, "sum(for $r in jn:doc('db','ages')[] return $r.age)"));
       assertEquals("2", run(store, "max(for $r in jn:doc('db','ages')[] return $r.age)"));
@@ -301,7 +307,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> 1)
+                                                        .implicitRevisions(session -> 1)
                                                         .build()) {
       assertEquals(expected, run(store, query));
     }
@@ -326,7 +332,7 @@ public final class ImplicitRevisionResolverTest {
     }
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
                                                       .location(directory)
-                                                      .implicitRevisions((database, resource, session) -> 1)
+                                                      .implicitRevisions(session -> 1)
                                                       .build()) {
       assertEquals(pinned, runXml(store, query), "under the resolver");
     }
@@ -345,7 +351,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> 0)
+                                                        .implicitRevisions(session -> 0)
                                                         .build()) {
       assertEquals("0", run(store, "count(jn:doc('db','ages'))"));
       assertEquals("0", run(store, "count(jn:collection('db'))"));
@@ -355,7 +361,7 @@ public final class ImplicitRevisionResolverTest {
     }
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
                                                       .location(directory)
-                                                      .implicitRevisions((database, resource, session) -> 0)
+                                                      .implicitRevisions(session -> 0)
                                                       .build()) {
       assertEquals("0", runXml(store, "count(xn:doc('xdb','res'))"));
       assertEquals("0", runXml(store, "count(collection('xdb'))"));
@@ -377,7 +383,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> 0)
+                                                        .implicitRevisions(session -> 0)
                                                         .build()) {
       final QueryException failure = assertThrows(QueryException.class, () -> run(store, query));
       assertTrue(failure.getMessage().contains("Resource not found"), failure.getMessage());
@@ -393,7 +399,7 @@ public final class ImplicitRevisionResolverTest {
     }
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
                                                       .location(directory)
-                                                      .implicitRevisions((database, resource, session) -> 0)
+                                                      .implicitRevisions(session -> 0)
                                                       .build()) {
       final QueryException failure =
           assertThrows(QueryException.class, () -> runXml(store, "xn:diff('xdb','res', 1, 2)"));
@@ -422,7 +428,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .implicitRevisions(session -> PINNED)
                                                         .build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
@@ -439,7 +445,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .implicitRevisions(session -> PINNED)
                                                         .build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
@@ -474,7 +480,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> 3)
+                                                        .implicitRevisions(session -> 3)
                                                         .build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
@@ -512,7 +518,7 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> PINNED)
+                                                        .implicitRevisions(session -> PINNED)
                                                         .build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
@@ -557,7 +563,7 @@ public final class ImplicitRevisionResolverTest {
     }
     final AtomicInteger resolutions = new AtomicInteger();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory)
-        .implicitRevisions((database, resource, session) -> {
+        .implicitRevisions(session -> {
           resolutions.incrementAndGet();
           return 2;
         }).build();
@@ -616,7 +622,7 @@ public final class ImplicitRevisionResolverTest {
     final AtomicReference<RuntimeException> refusal = new AtomicReference<>();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
                                                         .location(directory)
-                                                        .implicitRevisions((database, resource, session) -> {
+                                                        .implicitRevisions(session -> {
                                                           final IllegalStateException thrown =
                                                               new IllegalStateException("pin is gone");
                                                           refusal.set(thrown);
@@ -653,7 +659,7 @@ public final class ImplicitRevisionResolverTest {
     for (final boolean pinned : new boolean[] {true, false}) {
       final var builder = BasicJsonDBStore.newBuilder().location(directory);
       if (pinned) {
-        builder.implicitRevisions((database, resource, session) -> 0);
+        builder.implicitRevisions(session -> 0);
       }
       try (final BasicJsonDBStore store = builder.build();
           final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
@@ -731,7 +737,7 @@ public final class ImplicitRevisionResolverTest {
 
     final AtomicInteger resolutions = new AtomicInteger();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory)
-        .implicitRevisions((database, resource, session) -> {
+        .implicitRevisions(session -> {
           resolutions.incrementAndGet();
           return session.getMostRecentRevisionNumber();
         }).build();

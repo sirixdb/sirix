@@ -15,6 +15,7 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import java.util.Base64
+import java.util.IdentityHashMap
 import java.util.TreeMap
 
 /**
@@ -48,6 +49,15 @@ class QuerySnapshot private constructor(
     private val verifiedResources = TreeMap<String, MutableSet<String>>()
 
     /**
+     * The database name of every resource configuration this request has resolved a revision for.
+     *
+     * An open resource lies in one directory for the lifetime of its session, so the walk to that
+     * directory is work this request does once per configuration: resolution itself is a per-row
+     * path under a token, and must do none of it.
+     */
+    private val databaseNames = IdentityHashMap<ResourceConfiguration, String>()
+
+    /**
      * The revision an implicit selection of [session]'s resource reads (REST-403), recorded for the
      * response token.
      *
@@ -61,7 +71,7 @@ class QuerySnapshot private constructor(
     @Synchronized
     fun revisionFor(session: ResourceSession<*, *>): Int {
         val resourceConfig = session.resourceConfig
-        val databaseKey = databaseNameOf(resourceConfig)
+        val databaseKey = databaseNames.getOrPut(resourceConfig) { databaseNameOf(resourceConfig) }
         val resource = resourceConfig.name
         val mostRecent = session.mostRecentRevisionNumber
         val incarnationId = resourceConfig.incarnationId

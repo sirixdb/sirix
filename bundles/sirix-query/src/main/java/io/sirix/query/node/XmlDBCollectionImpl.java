@@ -190,7 +190,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
     if (revision == -1) {
       final XmlResourceSession session = database.beginResourceSession(resName);
-      final int resolved = implicitRevision(resName, session);
+      final int resolved = implicitRevision(session);
       if (resolved == 0) {
         // Revision 0 is the internal empty state, before the first committed document.
         return null;
@@ -262,8 +262,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
    * handle that owns its lifetime, as {@link Database#beginResourceSession(String)} defines.
    * </p>
    */
-  private int implicitRevision(final String resourceName, final XmlResourceSession session) {
-    return implicitRevisions.revision(getName(), resourceName, session);
+  private int implicitRevision(final XmlResourceSession session) {
+    return implicitRevisions.revision(session);
   }
 
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
@@ -441,7 +441,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     resources.forEach(resourcePath -> {
       final String resourceName = resourcePath.getFileName().toString();
       final XmlResourceSession resource = database.beginResourceSession(resourceName);
-      final int resolved = implicitRevision(resourceName, resource);
+      final int resolved = implicitRevision(resource);
       // Revision 0 is the internal empty state: the resource held no document then.
       if (resolved == 0) {
         return;

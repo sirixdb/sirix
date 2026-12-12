@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision):
+  the implicit-revision resolver is asked with the resource's session alone. The session names the
+  resource the engine opened and the database directory it lies in, which is the identity a REST
+  pin records, so the database and resource names it used to be passed told it nothing its one
+  argument does not. Resolution is a per-row path, and it now reads that identity once per open
+  resource. No new default.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the interceptor, the
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a

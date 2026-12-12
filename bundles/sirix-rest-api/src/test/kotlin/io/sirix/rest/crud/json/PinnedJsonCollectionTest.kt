@@ -114,7 +114,7 @@ class PinnedJsonCollectionTest {
     private fun pinned(snapshot: QuerySnapshot): BasicJsonDBStore =
         BasicJsonDBStore.newBuilder()
             .location(directory)
-            .implicitRevisions { _, _, session -> snapshot.revisionFor(session) }
+            .implicitRevisions(snapshot::revisionFor)
             .build()
 
     private fun sessionStore(store: BasicJsonDBStore, snapshot: QuerySnapshot): JsonSessionDBStore =

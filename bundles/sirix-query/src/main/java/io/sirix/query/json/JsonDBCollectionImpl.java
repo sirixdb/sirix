@@ -156,7 +156,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
   private JsonDBItem getDocumentInternal(final String resName, final int revision) {
     final JsonResourceSession resource = database.beginResourceSession(resName);
     final int version = revision == -1
-        ? implicitRevision(resName, resource)
+        ? implicitRevision(resource)
         : revision;
     try {
       return openDocument(resource, version);
@@ -190,7 +190,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final String resourceName = resources.get(0).getFileName().toString();
     final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
     final int version = revision == -1
-        ? implicitRevision(resourceName, resourceSession)
+        ? implicitRevision(resourceSession)
         : revision;
     try {
       return openDocument(resourceSession, version);
@@ -211,11 +211,11 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
    * handle that owns its lifetime, as {@link Database#beginResourceSession(String)} defines.
    * </p>
    */
-  private int implicitRevision(final String resourceName, final JsonResourceSession session) {
+  private int implicitRevision(final JsonResourceSession session) {
     final JsonDBStore store = jsonDbStore;
     return store == null
         ? session.getMostRecentRevisionNumber()
-        : store.implicitRevisions().revision(name, resourceName, session);
+        : store.implicitRevisions().revision(session);
   }
 
   /**
@@ -437,7 +437,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     resources.forEach(resourcePath -> {
       final String resourceName = resourcePath.getFileName().toString();
       final JsonResourceSession resource = database.beginResourceSession(resourceName);
-      final int version = implicitRevision(resourceName, resource);
+      final int version = implicitRevision(resource);
       try {
         final JsonDBItem item = openDocument(resource, version);
         if (item != null)

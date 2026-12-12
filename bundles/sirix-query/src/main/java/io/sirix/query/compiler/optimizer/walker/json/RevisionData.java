@@ -35,7 +35,7 @@ public record RevisionData(String databaseName, String resourceName, int revisio
       return session.getMostRecentRevisionNumber();
     }
     return revision == -1
-        ? resolver.revision(databaseName, resourceName, session)
+        ? resolver.revision(session)
         : revision;
   }
 

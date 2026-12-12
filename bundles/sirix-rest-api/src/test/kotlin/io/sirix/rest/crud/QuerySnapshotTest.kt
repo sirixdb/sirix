@@ -262,6 +262,31 @@ class QuerySnapshotTest {
         continued.requireRecordedDatabaseExists("", exists = false)
     }
 
+    /**
+     * Resolving a revision is work this request does per query row (AGENTS.md, low-latency hot
+     * paths), and an open resource does not move: the walk to its database directory happens once
+     * per resource configuration, and the memo belongs to the request that made it.
+     */
+    @Test
+    fun theDatabaseOfAnOpenResourceIsWalkedOncePerRequest() {
+        val snapshot = QuerySnapshot.begin(began)
+        val pinned = session(head = 4, incarnation = 1L, atInstant = 0, resource = "res", database = "./db")
+        repeat(3) { assertEquals(4, snapshot.revisionFor(pinned)) }
+        Mockito.verify(pinned.resourceConfig, Mockito.times(1)).resource
+        // Another resource of the same database is its own configuration, walked once for itself.
+        val other = session(head = 4, incarnation = 2L, atInstant = 0, resource = "other", database = "db")
+        repeat(2) { assertEquals(4, snapshot.revisionFor(other)) }
+        Mockito.verify(other.resourceConfig, Mockito.times(1)).resource
+        assertEquals(
+            """{"v":1,"t":"$began","r":{"db":{"other":{"n":4,"i":"0000000000000002"},""" +
+                """"res":{"n":4,"i":"0000000000000001"}}}}""",
+            String(Base64.getUrlDecoder().decode(snapshot.encode()), StandardCharsets.UTF_8)
+        )
+        // The next page is another request: it walks for itself and caches nothing across the two.
+        assertEquals(4, QuerySnapshot.decode(snapshot.encode()).revisionFor(pinned))
+        Mockito.verify(pinned.resourceConfig, Mockito.times(2)).resource
+    }
+
     // REST-402: the request ----------------------------------------------------------------------
 
     @Test

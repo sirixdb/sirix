@@ -525,9 +525,11 @@ on whether its resource has counts.
 - **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. What remains open: the XQuery temporal axes on XML nodes - `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::` - are stepped by brackit's accessor through the node itself, with no query context, so no resolver bounds them: they read the most recent revision, the head, and not the pinned revision. Under a snapshot pin `future::`, `next::`, `last::` and `all-time::` therefore answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
 
 A query's store, `JsonDBStore` for JSON and `XmlDBStore` for XML, carries an *implicit-revision
-resolver*. Given a database name, a resource name and the resource's session, it answers the
-revision that a selection naming no revision reads. The default answers the session's most recent
-revision, so a query on a store without another resolver MUST behave as before.
+resolver*. Given the resource's session, it answers the revision that a selection naming no
+revision reads; the session names the resource the engine opened and the database directory it lies
+in, so the resolver is asked with that one argument and no query-visible name. The default answers
+the session's most recent revision, so a query on a store without another resolver MUST behave as
+before.
 
 Every read path that selects a revision the query does not name MUST resolve it through its
 store's resolver, and through nothing else:

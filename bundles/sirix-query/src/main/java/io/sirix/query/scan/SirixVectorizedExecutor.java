@@ -1809,7 +1809,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (source.opensLatestRevision()) {
         // A bare jn:doc opens the store's implicit revision (QRY-801), by default the most recent one,
         // so a pinned executor may serve it only when it is itself bound to that revision.
-        return revision == implicitRevisions.revision(databaseName, resourceName, session);
+        return revision == implicitRevisions.revision(session);
       }
       return source.revision() == revision;
     } catch (final RuntimeException e) {

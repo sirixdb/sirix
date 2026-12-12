@@ -232,7 +232,7 @@ class XmlCollectionQueryRegressionTest {
       final XmlResourceSession session = database.beginResourceSession("resource1");
       final IllegalStateException refusal = new IllegalStateException("pin is gone");
       final XmlDBCollection collection = new XmlDBCollectionImpl("collection", database,
-          BasicXmlDBStore.newBuilder().resourceOptions(), (name, resource, resourceSession) -> {
+          BasicXmlDBStore.newBuilder().resourceOptions(), resourceSession -> {
             throw refusal;
           });
       assertEquals(0, session.activeTrxCount(), "the premise: nothing reads through the session yet");
@@ -267,7 +267,7 @@ class XmlCollectionQueryRegressionTest {
       seed.add("resource1", new DocumentParser("<value>seed</value>")).getTrx().close();
       final Database<XmlResourceSession> database = seed.getDatabase();
       final XmlDBCollection collection = new XmlDBCollectionImpl("collection", database,
-          BasicXmlDBStore.newBuilder().resourceOptions(), (name, resource, resourceSession) -> 0);
+          BasicXmlDBStore.newBuilder().resourceOptions(), resourceSession -> 0);
       final XmlResourceSession session = database.beginResourceSession("resource1");
       assertEquals(0, session.activeTrxCount(), "the premise: nothing reads through the session yet");
       final XmlDBNode explicit = inUse

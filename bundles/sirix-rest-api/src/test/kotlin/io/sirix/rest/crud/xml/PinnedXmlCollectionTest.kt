@@ -127,7 +127,7 @@ class PinnedXmlCollectionTest {
     private fun pinned(snapshot: QuerySnapshot): BasicXmlDBStore =
         BasicXmlDBStore.newBuilder()
             .location(directory)
-            .implicitRevisions { _, _, session -> snapshot.revisionFor(session) }
+            .implicitRevisions(snapshot::revisionFor)
             .build()
 
     private fun sessionStore(store: BasicXmlDBStore, snapshot: QuerySnapshot): XmlSessionDBStore =

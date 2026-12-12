@@ -197,7 +197,7 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     final int revision = source.bootstrap()
         ? mostRecent
         : source.revision() == LATEST_REVISION
-        ? store.implicitRevisions().revision(source.database(), source.resource(), session)
+        ? store.implicitRevisions().revision(session)
         : source.revision();
     if (revision < 0 || revision > mostRecent) {
       return null;

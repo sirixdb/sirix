@@ -23,7 +23,8 @@ import java.nio.file.Path
 /**
  * The request-scoped JSON store a REST query runs against. [resultWindow] marks a request served as
  * a window of the result sequence, which is evaluated once per page and therefore must not mutate:
- * the authorizer this store hands to [MutationAuthorization] refuses every mutation (REST-219). * The caller sets it for a request under a [snapshot] too, which reads the database as of an
+ * the authorizer this store hands to [MutationAuthorization] refuses every mutation (REST-219).
+ * The caller sets it for a request under a [snapshot] too, which reads the database as of an
  * earlier instant and must not mutate either (REST-404).
  */
 class JsonSessionDBStore(

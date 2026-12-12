@@ -132,7 +132,7 @@ final class IndexRoutedGroupWorkBudgetTest {
         build(false);
         final AtomicInteger implicitReads = new AtomicInteger();
         try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL)
-            .implicitRevisions((database, resource, session) -> {
+            .implicitRevisions(session -> {
               implicitReads.incrementAndGet();
               return 0;
             }).build()) {
@@ -211,7 +211,7 @@ final class IndexRoutedGroupWorkBudgetTest {
         build(true);
         final AtomicInteger implicitReads = new AtomicInteger();
         try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL)
-            .implicitRevisions((database, resource, session) -> {
+            .implicitRevisions(session -> {
               implicitReads.incrementAndGet();
               return 0;
             }).build()) {
