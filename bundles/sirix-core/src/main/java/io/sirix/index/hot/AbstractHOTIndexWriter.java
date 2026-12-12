@@ -1829,7 +1829,8 @@ public abstract class AbstractHOTIndexWriter<K> {
         try {
           // Serialize exact cache removal with pressure eviction. A guard acquired after eviction's
           // zero-count observation cannot by itself prevent retirement; removal either transfers
-          // ownership here or waits for that retirement, which the orphan check then rejects.
+          // ownership here, or finds the mapping already detached by that eviction — which marked the
+          // page orphaned under the same lock, so the orphan check below rejects it.
           storageEngineWriter.getBufferManager().getHOTLeafPageCache().removePage(sourceLeaf);
           if (!sourceLeaf.isOrphaned() && !sourceLeaf.isClosed()) {
             HOTLeafPage modifiedLeaf = null;

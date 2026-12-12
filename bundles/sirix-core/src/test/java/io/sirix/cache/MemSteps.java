@@ -30,7 +30,7 @@ final class MemSteps {
   static final boolean STEP_1_LANDED = true;
 
   /** Whether MEM-201..203 have landed. */
-  static final boolean STEP_2_LANDED = false;
+  static final boolean STEP_2_LANDED = true;
 
   /** Whether MEM-301, MEM-302 have landed. */
   static final boolean STEP_3_LANDED = true;

@@ -137,6 +137,20 @@ final class ShardedPageCacheFrameClassEvictionTest {
   }
 
   @Test
+  @DisplayName("MEM-103: slot relief counts the entry it evicts, in a cache with no cap")
+  void slotReliefCountsTheEvictedEntry() {
+    final ShardedPageCache<CacheablePage> cache = new ShardedPageCache<>(0L);
+    FramePageStub.ofFrame(1, SIXTY_FOUR_KIB).cachedIn(cache);
+    final long countedBefore = ShardedPageCache.getCacheEvictions();
+
+    assertTrue(cache.evictOneFrameOfClass(SIXTY_FOUR));
+
+    assertEquals(0L, cache.size());
+    assertTrue(ShardedPageCache.getCacheEvictions() - countedBefore >= 1L,
+        "a slot the allocator recycled came from an entry the cache dropped, and that is an eviction");
+  }
+
+  @Test
   @DisplayName("MEM-103: slot relief leaves the cache's eviction open to other threads")
   void slotReliefReleasesTheEvictionLock() throws Exception {
     final ShardedPageCache<CacheablePage> cache = cache();

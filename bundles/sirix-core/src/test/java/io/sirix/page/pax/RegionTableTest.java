@@ -1,5 +1,7 @@
 package io.sirix.page.pax;
 
+import io.sirix.cache.FrameSlotAllocator;
+import io.sirix.page.SirixLZ77Codec;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
@@ -26,6 +28,40 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("RegionTable")
 final class RegionTableTest {
 
+  /** MEM-202: retained arena allocations and deferred wire arrays count, even after replacement. */
+  @Test
+  void retainedFootprintFollowsArenaAndDeferredOwnership() {
+    final int slack = SirixLZ77Codec.NATIVE_OUTPUT_TAIL_SLACK;
+    try (RegionTable confined = RegionTable.newConfinedWriterTable()) {
+      confined.set(RegionTable.KIND_NUMBER, new byte[17]);
+      assertEquals(17L + slack, confined.retainedFootprintBytes());
+      assertEquals(17L + slack, confined.nonFrameRetainedBytes());
+      confined.set(RegionTable.KIND_NUMBER, new byte[29]);
+      assertEquals(46L + 2 * slack, confined.retainedFootprintBytes(), "an arena retains both allocations until close");
+      assertEquals(46L + 2 * slack, confined.nonFrameRetainedBytes());
+    }
+
+    final byte[] payload = compressiblePayload();
+    final byte[] wire = writeOne(RegionTable.KIND_STRING, payload);
+    try (RegionTable table =
+        RegionTable.read(Bytes.wrapForRead(wire), RegionTable.ALL_KINDS, RegionTable.maskOf(RegionTable.KIND_STRING))) {
+      final long encodedBytes = table.nonFrameRetainedBytes();
+      assertTrue(encodedBytes > 0 && encodedBytes < payload.length,
+          "sizing must retain the encoded representation without decoding it");
+      final int oversizedBytes = 262_145; // Above the allocator's largest 256 KiB frame class.
+      table.set(RegionTable.KIND_NUMBER, new byte[oversizedBytes]);
+      assertEquals(encodedBytes + oversizedBytes + slack, table.nonFrameRetainedBytes());
+      assertEquals(encodedBytes + oversizedBytes + slack, table.retainedFootprintBytes());
+      assertArrayEquals(payload, PaxTestSegments.bytes(table.payload(RegionTable.KIND_STRING)));
+      assertEquals(oversizedBytes + (long) slack, table.nonFrameRetainedBytes(),
+          "materializing a deferred payload drops its wire array and takes an allocator frame");
+      assertTrue(table.retainedFootprintBytes() > table.nonFrameRetainedBytes());
+      table.set(RegionTable.KIND_NUMBER, null);
+      assertEquals(oversizedBytes + (long) slack, table.nonFrameRetainedBytes(),
+          "invalidation cannot reclaim an individual arena allocation");
+    }
+  }
+
   @Test
   @DisplayName("diagnostic names cover every stable kind and remain total for future kinds")
   void kindNamesCoverTheStableKindSpace() {
@@ -38,6 +74,39 @@ final class RegionTableTest {
     }
     assertEquals("unknown(-1)", RegionTable.kindName(-1));
     assertEquals("unknown(12)", RegionTable.kindName(RegionTable.KIND_COUNT));
+  }
+
+  @Test
+  void replacingDeferredRegionsReleasesTheirWireBytesAndPreservesBothFrameClasses() {
+    final byte[] original = {1, 2, 3};
+    final byte[] replacement = new byte[5000];
+    final BytesOut<MemorySegment> wire = Bytes.elasticHeapByteBuffer();
+    try (RegionTable source = new RegionTable()) {
+      source.set(RegionTable.KIND_STRING, original);
+      source.set(RegionTable.KIND_BOOLEAN, original);
+      source.write(wire, false);
+    }
+    final int kinds = RegionTable.maskOf(RegionTable.KIND_STRING) | RegionTable.maskOf(RegionTable.KIND_BOOLEAN);
+    try (RegionTable table = RegionTable.read(wire.bytesForRead(), kinds, kinds)) {
+      final long oneWireBuffer = original.length + SirixLZ77Codec.NATIVE_INPUT_TAIL_SLACK;
+      assertEquals(2 * oneWireBuffer, table.nonFrameRetainedBytes());
+      table.set(RegionTable.KIND_STRING, replacement);
+      assertEquals(oneWireBuffer, table.nonFrameRetainedBytes());
+      assertEquals(2, table.size());
+      assertArrayEquals(original, PaxTestSegments.bytes(table.payload(RegionTable.KIND_BOOLEAN)));
+      assertEquals(0L, table.nonFrameRetainedBytes());
+      assertEquals(2, table.size());
+      for (final int length : new int[] {original.length, replacement.length}) {
+        assertTrue(table.releasesFrameOfClass(
+            FrameSlotAllocator.indexForSize(length + SirixLZ77Codec.NATIVE_OUTPUT_TAIL_SLACK)));
+      }
+      final BytesOut<MemorySegment> sink = Bytes.elasticHeapByteBuffer();
+      table.write(sink, false);
+      try (RegionTable reopened = RegionTable.read(sink.bytesForRead())) {
+        assertArrayEquals(replacement, PaxTestSegments.bytes(reopened.payload(RegionTable.KIND_STRING)));
+        assertArrayEquals(original, PaxTestSegments.bytes(reopened.payload(RegionTable.KIND_BOOLEAN)));
+      }
+    }
   }
 
   /** A payload that compresses hard, so "materialized" and "still on the wire" differ in size. */

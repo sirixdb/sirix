@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A cache's eviction callback asked a page how much memory it holds, which took the monitor of the page's region table. A thread materializing a region holds that monitor across its allocator request, and a refused request enters relief, which takes the eviction lock: two threads waited for each other, and every later refusal queued behind them. | A pressure listener runs on whatever thread the allocator refused, so list the locks an allocating caller can hold and keep every one of them off the listener's path. Let the cache account from what it charged at admission rather than by reading the page, and make the few figures it must read from a live object lock-free fields its mutators maintain. | [Load relief write-up](postmortems/cache-load-relief-reentrancy.md), `ReliefUnderRegionTableMonitorTest` |

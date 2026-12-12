@@ -2862,47 +2862,54 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /** Cold first-mutation path; the monitor never touches an already-mutable leaf's hot write path. */
-  private synchronized void ensureMutableSlotMemorySlow() {
-    assert !binarySearchOnly : "Compact HOT fragments are immutable; mutate a copy";
-    if (binarySearchOnly || packedBody != null) {
-      throw new IllegalStateException("Encoded or compact HOT images are immutable; mutate a copy");
+  private void ensureMutableSlotMemorySlow() {
+    if (!acquireGuard()) {
+      throw new IllegalStateException("Cannot make a closed HOT leaf mutable");
     }
-    if (slotMemory.byteSize() >= DEFAULT_SIZE) {
-      return;
-    }
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
-    // Construct the ownership handle before acquiring its native frame. The ordinary production
-    // path therefore cannot fail with a Java-heap allocation between publication and releaser swap.
-    final AllocatorSegmentReleaser newFrame = new AllocatorSegmentReleaser(allocator);
-    boolean published = false;
     try {
-      final MemorySegment previousMemory = slotMemory;
-      final MemorySegment newMemory = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));
-      newFrame.bind(newMemory);
-      MemorySegment.copy(previousMemory, 0, newMemory, 0, usedSlotMemorySize);
-      final long coordinates = slotCoordinatesOf(newMemory, null);
-      if (closed.get()) {
-        throw new IllegalStateException("Cannot make a closed HOT leaf mutable");
-      }
+      synchronized (this) {
+        assert !binarySearchOnly : "Compact HOT fragments are immutable; mutate a copy";
+        if (binarySearchOnly || packedBody != null) {
+          throw new IllegalStateException("Encoded or compact HOT images are immutable; mutate a copy");
+        }
+        // The single writer reaches this point only for a short image; encoded images were refused.
+        final MemorySegmentAllocator allocator = Allocators.getInstance();
+        // Construct the ownership handle before acquiring its native frame. The ordinary production
+        // path therefore cannot fail with a Java-heap allocation between publication and releaser swap.
+        final AllocatorSegmentReleaser newFrame = new AllocatorSegmentReleaser(allocator);
+        boolean published = false;
+        try {
+          final MemorySegment previousMemory = slotMemory;
+          final MemorySegment newMemory = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));
+          newFrame.bind(newMemory);
+          MemorySegment.copy(previousMemory, 0, newMemory, 0, usedSlotMemorySize);
+          final long coordinates = slotCoordinatesOf(newMemory, null);
+          if (closed.get()) {
+            throw new IllegalStateException("Cannot make a closed HOT leaf mutable");
+          }
 
-      final Runnable oldReleaser = releaser;
-      // Both calls below are non-allocating and non-throwing. releaseMemory() takes the same monitor,
-      // so teardown can observe only the old pair or the new pair, never a new segment with the old
-      // frame owner.
-      publishSlotMemory(newMemory, coordinates);
-      releaser = newFrame;
-      published = true;
+          final Runnable oldReleaser = releaser;
+          // Both calls below are non-allocating and non-throwing. releaseMemory() takes the same monitor,
+          // so teardown can observe only the old pair or the new pair, never a new segment with the old
+          // frame owner.
+          publishSlotMemory(newMemory, coordinates);
+          releaser = newFrame;
+          published = true;
 
-      // The old slot becomes recyclable only after every old stamp was invalidated by publication.
-      // If an external releaser reports a failure, the page remains valid and owns the new frame.
-      if (oldReleaser != null) {
-        oldReleaser.run();
+          // The old slot becomes recyclable only after every old stamp was invalidated by publication.
+          // If an external releaser reports a failure, the page remains valid and owns the new frame.
+          if (oldReleaser != null) {
+            oldReleaser.run();
+          }
+        } catch (final RuntimeException | Error failure) {
+          if (!published) {
+            releaseAfterFailure(failure, newFrame);
+          }
+          throw failure;
+        }
       }
-    } catch (final RuntimeException | Error failure) {
-      if (!published) {
-        releaseAfterFailure(failure, newFrame);
-      }
-      throw failure;
+    } finally {
+      releaseGuard();
     }
   }
 
@@ -4762,16 +4769,20 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Mark page as orphaned (removed from cache but still guarded). Uses atomic close-once to prevent
-   * TOCTOU race between releaseGuard and markOrphaned.
+   * Mark page as orphaned: it left its owning structure, so no new guard is handed out and the last
+   * {@link #releaseGuard()} tears the page down. The physical teardown of an UNGUARDED page is
+   * {@link #close()}'s job, exactly as {@link CacheablePage#markOrphaned()} specifies and as
+   * {@code KeyValueLeafPage} implements it — {@link CacheablePage#retire()} is the two together.
+   *
+   * <p>
+   * Marking takes no monitor, which is what lets a cache publish the orphan bit while still holding
+   * the lock that serializes its detachments: a thread that finds the mapping gone then also sees
+   * that the page is dead, rather than taking a page the cache is about to close as its own. Doing
+   * the teardown here would put {@link #releaseMemory()}'s monitor back under that lock (MEM-202).
+   * </p>
    */
   public void markOrphaned() {
     isOrphaned = true;
-    if (guardCount.get() == 0) {
-      if (closed.compareAndSet(false, true)) {
-        releaseMemory();
-      }
-    }
   }
 
   /**

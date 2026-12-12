@@ -1506,25 +1506,3 @@ description = "Replaced long addition with subtraction"
 kind = "equivalent"
 checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
 justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA counter that the compare-and-set only compares for equality. Stepping it down by 2^32 instead of up changes it on every push and pop just the same and wraps after the same 2^32 operations, while the low word naming the top block is unchanged. Results, errors and allocation are identical; concurrentLeasesAreExclusive exercises the stack under contention."""
-
-# MEM-301 compact-image pool: a warning arm a request of zero bytes cannot reach
-
-[[mutant]]
-class = "io.sirix.cache.BufferManagerImpl"
-method = "<init>"
-descriptor = "(JJJIIILio/sirix/cache/HeapCacheBudget;Z)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [84]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "6b9e36bae299bc61ec0bd8a7519df257824017c5"
-justification = """MEM-301 sub-slab share warning: this conditional renders the requested value of
-sirix.hotHeapCache.maxBytes, and `configuredBytes() < 0` versus `<= 0` differs only for a request of
-exactly 0 B, which cannot reach the line. HeapCacheBudget rejects a negative property value and
-records -1 for an absent one, so a request is -1 or a non-negative byte count, and the effective
-share is min(request, ceiling); a request of 0 therefore makes the share 0, and the warning's guard
-`effectiveShareBytes(share) != share` is false for a zero share, which already equals its own usable
-part. The line runs only for -1 or at least 1 B, where both forms choose the same arm, so the
-message, the caches built from the share and the allocation are identical, as is the one comparison
-each form performs. BufferManagerImplPressureTest#theCompactShareWarningPrintsTheShareTheRequestAndTheCeiling
-reads both arms and kills the negated-conditional mutant of this same instruction."""

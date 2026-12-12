@@ -566,20 +566,15 @@ under memory pressure. The actual design avoids this in two layers:
    therefore guards at most one page at a time — the one its cursor is
    currently positioned on — never the whole working set.
 
-2. **The watermark is consulted only by per-resource sweepers, not the
-   global sweeper.** The eviction filter in
-   `ClockSweeper.sweep` is gated by
-   `if (!isGlobalSweeper && page.getRevision() >= minActiveRev)`. Under
-   memory pressure the global sweeper, instantiated by
-   `Databases.startClockSweepers(GLOBAL_EPOCH_TRACKER)`, walks all shards
-   and bypasses the watermark — any page that is not currently
-   `PageGuard`-pinned and not `HOT` is evictable regardless of its
-   revision.
+2. **Frame-cache eviction does not consult the revision watermark.**
+   [MEM-201 and MEM-202](../spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)
+   own frame-cache reclamation. It runs synchronously on allocator refusal;
+   uncapped frame caches have no background sweeper. A page's revision does
+   not pin it in memory.
 
-Pages dropped from cache by the global sweeper remain durable on disk;
-the rtx's next `moveTo` re-fetches via the normal page-load path. The
-watermark is therefore a *recency hint* the per-resource sweepers use to
-prefer keeping recently-committed pages warm, not a memory pin. ∎
+Pages dropped from cache remain durable on disk; the rtx's next `moveTo`
+re-fetches via the normal page-load path. The watermark is not a frame-cache
+memory pin. ∎
 
 This separation matches the architecture of Umbra and LeanStore (TUM):
 buffer eviction is independent of long-running readers — Umbra evicts
@@ -752,7 +747,8 @@ linearly with cumulative commits past the cache's apparent capacity).
 ### Cache-exit paths and their Inv 10.2 status
 
 The cache-exit paths in {@code ShardedPageCache} (the dominant cache by
-byte volume) are:
+byte volume) at the time of that fix, with the method names and line numbers
+of that revision, were:
 
 | # | Path | Pre-fix `setPage(null)`? | Post-fix |
 |---|---|---|---|

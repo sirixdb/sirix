@@ -24,6 +24,7 @@ import java.util.TreeSet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -140,21 +141,21 @@ final class MemoryConfigurationTest {
 
   @Test
   @MemPlanned(step = 2, value = {"MEM-401", "MEM-201"})
-  @DisplayName("MEM-401: the caps of MEM-201 apply only when set")
-  void theCapsApplyOnlyWhenSet() {
+  @DisplayName("MEM-401: the frame caches have no cap property; the removed caps of MEM-201 are refused when set")
+  void theRemovedCapsAreRefusedWhenSet() {
     final HeapCacheBudget heap = new HeapCacheBudget(Runtime.getRuntime().maxMemory(), ignored -> null);
     final long frameLimit = 28 * MIB;
     try (BufferManagerImpl unset = MemCacheSeam.newBufferManager(frameLimit, Map.of(), heap)) {
       assertTrue(MemCacheSeam.isUncapped(unset.getRecordPageCacheMaxWeightBytes(), frameLimit),
-          "MEM-401: no record-page cap by default: " + unset.getRecordPageCacheMaxWeightBytes());
+          "MEM-401: no record-page cap: " + unset.getRecordPageCacheMaxWeightBytes());
       assertTrue(MemCacheSeam.isUncapped(unset.getRecordPageFragmentCacheMaxWeightBytes(), frameLimit),
-          "MEM-401: no fragment cap by default: " + unset.getRecordPageFragmentCacheMaxWeightBytes());
+          "MEM-401: no fragment cap: " + unset.getRecordPageFragmentCacheMaxWeightBytes());
     }
-    try (BufferManagerImpl capped = MemCacheSeam.newBufferManager(frameLimit, Map.of(Databases.PROP_RECORD_PAGE_CACHE,
-        Long.toString(4 * MIB), Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE, Long.toString(2 * MIB)), heap)) {
-      assertEquals(4 * MIB, capped.getRecordPageCacheMaxWeightBytes(), "MEM-401: the record-page cap applies when set");
-      assertEquals(2 * MIB, capped.getRecordPageFragmentCacheMaxWeightBytes(),
-          "MEM-401: the fragment cap applies when set");
+    for (final String removed : List.of(Databases.PROP_RECORD_PAGE_CACHE, Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE)) {
+      final IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+          () -> MemCacheSeam.newBufferManager(frameLimit, Map.of(removed, Long.toString(4 * MIB)), heap),
+          "MEM-401: " + removed + " is no configuration any more");
+      assertTrue(refusal.getMessage().contains(removed), "MEM-401: the refusal names the property: " + refusal);
     }
   }
 }

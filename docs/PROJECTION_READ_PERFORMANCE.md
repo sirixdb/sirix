@@ -113,9 +113,9 @@ of 1,024 stripes, hashed from the resource and the durable key, so promoting one
 image normally neither serialises nor rejects a concurrent resolution of an unrelated leaf. A hash
 collision does reject one, which costs nothing but a correct answer left uncached. A bulk clear
 fences every stripe.
-Their budget is one sixteenth of the existing complete-HOT allowance, capped by the mini-page
-share of the shared heap envelope and the compact-image ceiling, taken from that complete allowance. Complete adoption discards the corresponding
-mini page.
+Their budget is derived from the allocator allowance and capped by the mini-page share of the
+shared heap envelope and the compact-image ceiling; see [HOT cache sizing](#hot-cache-sizing).
+Complete adoption discards the corresponding mini page.
 
 Committed sorted slots also have a byte-bounded `ProjectionBlobCache`. It retains private copies of
 length/hash-verified payloads under database/resource identity, committed root offset and integrity,
@@ -149,13 +149,13 @@ preserves the existing codec and validates the encoded slice without reading reu
 Fragment side trailers reserve their validated reference count once and hold their lifecycle guard
 for the batch; resource-ID fixup walks the map without constructing a temporary reference list.
 
-This cache reserves half the mini-page allowance from the remaining complete-HOT share, preserving
-the total HOT budget. Its fixed associative sets account for retained bytes and object/table
-allowances, reject payloads above 32 KiB, and evict within their byte limits. Resource/database clear,
-truncate and rollback invalidate entries and fence in-flight admissions by generation. Allocator
-pressure also clears the retained payloads. Writers bypass this committed-payload cache.
+This cache takes at most half the mini-page allowance, subject to its own heap share (below).
+Its fixed associative sets account for retained bytes and object/table allowances, reject payloads
+above 32 KiB, and evict within their byte limits. Resource/database clear,
+truncate and rollback invalidate entries and fence in-flight admissions by generation. Writers
+bypass this committed-payload cache.
 
-HOT cache sweepers skip guarded images.
+### HOT cache sizing
 
 The raw-fragment cache is split by allocation ownership. A committed fragment decodes
 into an allocator frame on every backend that does not implement the compact reads — `MEMORY_MAPPED`,
@@ -164,31 +164,35 @@ memory-segment support; on `FILE_CHANNEL` with a segment-capable pipeline, it us
 compact-image pool. One budget cannot bound both honestly, so `HOTFragmentCache` holds two
 separately weighted halves and consults both on lookup, routing compact images and any heap-backed
 images to `compactImages()`, and allocator-frame images to `nativeImages()`. The allocator-frame half
-keeps the pre-existing off-heap fragment share in full, with the allocator pressure listener still
-behind it, so native capacity on `MEMORY_MAPPED` or a non-segment pipeline is
-unchanged. For a positive HOT allowance `q = maxRecordPageCacheWeight / 4`, the native fragment
-share is `min(q/2, max(q/4, 32 × 64 KiB))`; the remainder is the complete-leaf allowance before
-reserving mini pages and sorted payloads. The compact half retains pool-block native bytes plus heap
-metadata; the mini cache retains heap bytes. Each is charged its packed bytes plus the page's
-conservative fixed per-page heap estimate. Compact images and mini pages have disjoint shares
-of the shared heap envelope; `sirix.hotHeapCache.maxBytes` bounds compact images and also caps
-the mini share. Overrides accept non-negative decimal byte counts, are capped by their shares,
-and zero disables retention: the compact half retains nothing, and neither its sweeper nor the
-pool's relief is installed. A positive value below the pool's 256 KiB slab unit still funds every
-cache that owns no pool block, the compact half included, but the pool can carve no block from it,
-so native compact images are read through scratch without being retained and the configuration read
-warns.
-Malformed values fail configuration. See
-[Derived query-cache memory](DERIVED_QUERY_CACHES.md) for the allocation table. The compact half spends no native fragment allowance; the mini reservation comes from the
-complete-leaf share described above. The compact-image pool reserves its slabs from the allocator
-budget, in 256 KiB units and never above the same `HOT_IMAGES` share, and keeps them until the
-allocator shuts down; a block freed by an evicted image is reused by the next image of its size
-class. When a class has no free block and the account cannot grow, the decoder evicts one unguarded
-compact image of that class from the compact half and retries before it falls back to scratch.
-Retaining one image pins only its own block. Neither compact fragments nor mini pages hold an
-allocator frame, so these caches have their own clock sweepers rather than relying on allocator
-pressure. Point fragment walks,
-including walks answered from cached raw images, contribute to `EngineWorkCounters.HOT_LEAF_LOADS`;
+and complete leaves share the frame budget without per-cache caps; their reclamation is owned by
+[MEM-201 and MEM-202](../spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager).
+The compact half retains pool-block native bytes plus heap metadata; the mini cache retains heap bytes.
+Each is charged its packed bytes plus the page's conservative fixed per-page heap estimate.
+Compact images and mini pages have disjoint shares of the shared heap envelope;
+`sirix.hotHeapCache.maxBytes` bounds compact images and also caps the mini share. Overrides accept
+non-negative decimal byte counts, are capped by their shares, and zero disables retention: the
+compact half retains nothing, and neither its sweeper nor the pool's relief is installed. A positive
+value below the pool's 256 KiB slab unit still funds every cache that owns no pool block, the compact
+half included, but the pool can carve no block from it, so native compact images are read through
+scratch without being retained and the configuration read warns. Malformed values fail configuration.
+See [Derived query-cache memory](DERIVED_QUERY_CACHES.md) for the allocation table.
+
+Heap-only cache sizing still uses the former HOT split: for effective allocator allowance `B`,
+`q = (B / 2) / 4`, the former native fragment share is
+`f = min(q/2, max(q/4, 32 × 64 KiB))`, and the former complete-leaf share is `c = q - f`.
+The mini-page budget is `min(c/16, HOT_IMAGES, HOT_MINI_PAGES)`. The projection-blob budget is
+`min(miniBudget/2, PROJECTION_BLOBS)`, with retention disabled below 1 KiB. These calculations
+size only the heap-only caches in a database's buffer manager; they reserve no part of the frame
+budget. The compact half uses `HOT_IMAGES` independently of that split. The compact-image pool
+reserves its slabs from the allocator budget, in 256 KiB units and never above the same `HOT_IMAGES`
+share, and keeps them until the allocator shuts down; a block freed by an evicted image is reused by
+the next image of its size class. When a class has no free block and the account cannot grow, the
+decoder evicts one unguarded compact image of that class from the compact half and retries before it
+falls back to scratch. Retaining one image pins only its own block. Neither compact fragments nor
+mini pages hold an allocator frame, so these caches have their own clock sweepers, which skip guarded
+images, rather than relying on allocator pressure. Allocator pressure leaves all heap-only caches
+intact. Point fragment walks, including walks answered from cached raw images, contribute to
+`EngineWorkCounters.HOT_LEAF_LOADS`;
 older point fragments contribute to `HOT_FRAGMENTS_WALKED`, and complete-leaf or mini-page hits
 contribute neither. A FULL-versioned resource still bypasses the merge and contributes nothing.
 Existing work-budget bounds are unchanged.

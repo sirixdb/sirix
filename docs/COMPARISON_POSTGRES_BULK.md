@@ -589,10 +589,13 @@ Reading all of this honestly:
 
 ## 7. Reproduction
 
-**Every number in this document is produced by one committed script.** That is not a convenience;
-it is the point. An earlier revision was measured with throwaway drivers in a scratch directory,
-and when the machine was recycled the numbers could not be re-run or even checked. Anything that
-cannot be reproduced is not evidence.
+**Every number in this document was produced by one committed script.** An earlier revision was
+measured with throwaway drivers in a scratch directory, and when the machine was recycled the
+numbers could not be re-run or even checked. The current script uses the shared frame budget
+described in [Cache budgets](operations.md#4-cache-budgets); its query-regime settings are in
+[`run-postgres-bulk.sh`](bench/run-postgres-bulk.sh). The historical cache settings in §1 no longer
+apply, and the reported query figures have not been re-measured under the current settings. The commands
+run the current experiment; they do not reproduce the historical memory policy.
 
 ```bash
 # 0. Build the corpus itself from the checkout -- 3,482,208 records, 2,114,044,225 B, ~11 s.

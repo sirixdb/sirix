@@ -2204,7 +2204,7 @@ graph TB
     end
 
     subgraph "Eviction"
-        CLOCK[ClockSweeper<br/>Background thread]
+        CLOCK[Allocator pressure relief<br/>proportional, on the refused thread]
     end
 
     READ[Read Path] --> RPC
@@ -2239,7 +2239,7 @@ graph TB
 │   3. Reader releases guard:                                                 │
 │      page.releaseGuard();    // guardCount--                                │
 │                                                                             │
-│   4. ClockSweeper checks:                                                   │
+│   4. Eviction checks:                                                       │
 │      if (guardCount == 0 && !hotBit) {                                      │
 │          evict(page);                                                       │
 │      }                                                                      │
@@ -2252,12 +2252,13 @@ graph TB
 ### Cache Hierarchy
 
 Capacities, units and startup overrides are owned by
-[Cache budgets](operations.md#4-cache-budgets).
+[Cache budgets](operations.md#4-cache-budgets); frame-cache reclamation by
+[MEM-202](../spec/MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall).
 
 | Cache | Purpose | Eviction Policy |
 |-------|---------|-----------------|
-| **RecordPageCache** | Hot data pages | Clock sweep |
-| **RecordPageFragmentCache** | Version fragments | Clock sweep |
+| **RecordPageCache** | Hot data pages | Clock with second chance, on allocator pressure |
+| **RecordPageFragmentCache** | Version fragments | Clock with second chance, on allocator pressure |
 | **PageCache** | Metadata pages | Caffeine LRU |
 | **RevisionRootPageCache** | Revision roots | Caffeine LRU |
 | **PathSummaryCache** | Path summary data | Caffeine LRU |

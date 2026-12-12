@@ -193,7 +193,7 @@ Every corner case from the four surveys, consolidated. **Behavior** = what the d
 |---|---|---|---|
 | 45 | Lazy materialize on a shared cached page vs concurrent readers | `synchronized(page)` materialize + VarHandle release-store bit / acquire-load gate (RegionTable :176-244 pattern; note RegionTable was thread-confined, KVLP is not — hence the monitor) | stress suite |
 | 46 | Materialize vs ClockSweeper eviction / `close()` releasing the pooled segment (:3053-3072) | close under the same monitor; guard counts remain the only liveness protection; failed-acquire-means-dead-mapping respected (`ShardedPageCache.java:253-286`) | stress suite |
-| 47 | `serveFromCached` seqlock; FSST table load must run OUTSIDE cache compute (:1327-1334) | Both unchanged; fsstDictId read from prefix does not alter the resolution point | X |
+| 47 | `serveFromCached` seqlock; FSST table load must precede the page load (see `NodeStorageEngineReader.ensureFsstSymbolTablesLoaded`) | Both unchanged; fsstDictId read from prefix does not alter the resolution point | X |
 | 48 | Native decoder tail-slack precondition — sized-exactly buffers silently fall back to Java decoder (RegionTable :796-804 caught this) | Pending-chunk buffers and decode targets carry IN=16/OUT=64 slack; test suite asserts the native-decoder-hit counter | G(counter assert) |
 
 ### Platform

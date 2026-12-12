@@ -176,7 +176,7 @@ class HOTLeafWriterGuardTest {
 
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     try {
-      final Future<?> eviction = executor.submit(cache::evictUnderPressure);
+      final Future<?> eviction = executor.submit(() -> cache.evictBytesUnderPressure(Long.MAX_VALUE));
       assertTrue(evictionObservedZero.await(5, TimeUnit.SECONDS));
       final Future<HOTLeafPage> copy =
           executor.submit(() -> invokeCow(new TestIndexWriter(storageEngineWriter), reference, retired.page()));
@@ -209,7 +209,7 @@ class HOTLeafWriterGuardTest {
 
     when(source.page().copyForRevision(anyInt())).thenAnswer(_ -> {
       assertEquals(1, source.guards().get(), "the combined source must be guarded before copy allocation");
-      cache.evictUnderPressure();
+      cache.evictBytesUnderPressure(Long.MAX_VALUE);
       assertNull(cache.get(reference), "the index writer must own the versioning source before copy");
       return modified;
     });
@@ -581,6 +581,17 @@ class HOTLeafWriterGuardTest {
       }
       return null;
     }).when(page).releaseGuard();
+    // Mark-only, as CacheablePage.markOrphaned() specifies and HOTLeafPage implements it. The cache
+    // publishes the orphan bit HERE, while it still holds the lock that serialized the detachment,
+    // and defers the physical close past that lock (MEM-202). A double that left this a no-op would
+    // only orphan in the deferred retire() below — after the lock is released — so whether this
+    // page reads as dead when the writer asks would depend on who wins that handoff.
+    doAnswer(_ -> {
+      orphaned.set(true);
+      return null;
+    }).when(page).markOrphaned();
+    // retire() is markOrphaned() plus close(); an unguarded orphan is torn down at once, a guarded
+    // one by its last releaseGuard() above.
     doAnswer(_ -> {
       orphaned.set(true);
       if (guards.get() == 0) {
