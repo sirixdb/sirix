@@ -221,9 +221,9 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * the reader its predecessor built, with every path node in it, so a transaction decodes its path
    * summary once and not once per commit; see {@link PathSummaryReader#continueOn} for why the
    * carried nodes equal the committed ones. The successor reads nothing until its first path
-   * operation, which moves the carried reader onto this epoch's storage, and closing one that no
-   * path operation reached releases its storage without constructing a reader at all. A predecessor
-   * that never built its reader, or whose epoch wrote path records without it
+   * operation, which moves the carried reader onto this epoch's storage, and closing one that no path
+   * operation reached releases its storage without constructing a reader at all. A predecessor that
+   * never built its reader, or whose epoch wrote path records without it
    * ({@link #pathRecordsWrittenDirectly()}), hands over nothing, and neither does no predecessor at
    * all; the successor then reads the summary from its storage on its first path operation.
    *
@@ -239,8 +239,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   public static <R extends NodeCursor & NodeReadOnlyTrx> PathSummaryWriter<R> createSuccessor(
       final @Nullable PathSummaryWriter<R> predecessor, final StorageEngineWriter storageEngineWriter,
       final ResourceSession<R, ? extends NodeTrx> resMgr, final NodeFactory nodeFactory, final R rtx) {
-    final PathSummaryWriter<R> successor =
-        new PathSummaryWriter<>(storageEngineWriter, resMgr, nodeFactory, rtx, true);
+    final PathSummaryWriter<R> successor = new PathSummaryWriter<>(storageEngineWriter, resMgr, nodeFactory, rtx, true);
     if (predecessor != null && !predecessor.writtenDirectly) {
       final PathSummaryReader reader = predecessor.pathSummaryReader != null
           ? predecessor.pathSummaryReader

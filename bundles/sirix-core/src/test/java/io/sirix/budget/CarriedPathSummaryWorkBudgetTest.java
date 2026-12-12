@@ -113,8 +113,7 @@ final class CarriedPathSummaryWorkBudgetTest {
   }
 
   /** The path work of one commit that deletes {@code deletions} fields and writes an update diff. */
-  private long pathStepsOfOneCommitDeleting(final String name, final int fields, final int deletions)
-      throws Exception {
+  private long pathStepsOfOneCommitDeleting(final String name, final int fields, final int deletions) throws Exception {
     final Path databasePath = directory.resolve(name);
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {

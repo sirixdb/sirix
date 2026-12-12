@@ -35,13 +35,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * Descendant-count maintenance hands the storage writer the path node the summary already holds, so
- * the first modification of a path record in a commit decodes nothing. The engine can only install a
- * record whose owner alone modifies it: a {@link FlyweightNode} is a view bound to the memory of a
- * page shared between transactions, and installing one would publish that memory as the modified
+ * the first modification of a path record in a commit decodes nothing. The engine can only install
+ * a record whose owner alone modifies it: a {@link FlyweightNode} is a view bound to the memory of
+ * a page shared between transactions, and installing one would publish that memory as the modified
  * page's record. The only source of known records the engine has is the path summary, whose records
- * are {@link PathNode}, a heap class, and this exercises every path node of the fixture through that
- * source. The oracle for the counts is {@link CountOracle}, which walks the summary's links and
- * reads no stored count.
+ * are {@link PathNode}, a heap class, and this exercises every path node of the fixture through
+ * that source. The oracle for the counts is {@link CountOracle}, which walks the summary's links
+ * and reads no stored count.
  */
 final class KnownRecordInstallationTest {
 
@@ -80,7 +80,8 @@ final class KnownRecordInstallationTest {
               storage.prepareKnownRecordForModification(pathNodeKey, IndexType.PATH_SUMMARY, 0, known);
           assertSame(known, installed,
               "the modified page holds a decoded copy of path node " + pathNodeKey + " instead of the known record");
-          assertSame(installed, storage.prepareKnownRecordForModification(pathNodeKey, IndexType.PATH_SUMMARY, 0, known),
+          assertSame(installed,
+              storage.prepareKnownRecordForModification(pathNodeKey, IndexType.PATH_SUMMARY, 0, known),
               "the page must answer with the record it already holds for path node " + pathNodeKey);
         }
 

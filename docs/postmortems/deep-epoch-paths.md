@@ -15,8 +15,9 @@
 - Regression test: `DeepDeletedPathInUpdateDiffTest.deepDeletionKeepsItsOldPath` creates
   12,000 nested fields through public inserts and checks the published deletion sidecar's
   exact path against the constructed document, not another summary. It covers retained
-  and removed path classes, synchronous commit and a threshold-triggered frozen asynchronous
-  commit. Revision readers also verify that only the newer revision lost the field.
+  and removed path classes, and both commit routes: `AfterCommitState.KEEP_OPEN` for the
+  synchronous one and `KEEP_OPEN_ASYNC_COMMIT` for the frozen asynchronous one. Revision
+  readers also verify that only the newer revision lost the field.
 - Fix: gather ancestor keys in reader-owned reusable primitive storage, then append steps
   in reverse order. Former-name resolution, unresolved removed-node refusal and the caller's
   stored-summary fallback retain their existing meaning. Cached paths still bypass traversal.

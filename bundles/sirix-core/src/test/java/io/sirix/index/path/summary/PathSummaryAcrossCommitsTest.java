@@ -201,8 +201,8 @@ final class PathSummaryAcrossCommitsTest {
    * the epoch after it reads the committed summary from storage again. What a user sees of that is
    * the update diff of the first commit following the import: its deletion must carry the path the
    * node had in the imported revision. Two oracles, neither of them a path summary: the path the
-   * fixture gives the node after its rename, and the field names read off the imported revision's
-   * own document.
+   * fixture gives the node after its rename, and the field names read off the imported revision's own
+   * document.
    */
   @Test
   void theCommitAfterARevisionImportReportsTheImportedRevisionsPaths() throws IOException {
@@ -229,9 +229,9 @@ final class PathSummaryAcrossCommitsTest {
             final JsonNodeReadOnlyTrx first = sourceSession.beginNodeReadOnlyTrx(1);
             final JsonNodeTrx trx = session.beginNodeTrx()) {
           new JsonResourceCopy.Builder(trx, first, InsertPosition.AS_FIRST_CHILD).commitAfterwards()
-                                                                                .copyAllRevisionsUpToMostRecent()
-                                                                                .build()
-                                                                                .call();
+                                                                                 .copyAllRevisionsUpToMostRecent()
+                                                                                 .build()
+                                                                                 .call();
           assertEquals(imported, session.getMostRecentRevisionNumber());
 
           moveToField(trx, "renamed");
@@ -258,7 +258,9 @@ final class PathSummaryAcrossCommitsTest {
     }
   }
 
-  /** The field names from the document root down to {@code nodeKey}, read off that revision itself. */
+  /**
+   * The field names from the document root down to {@code nodeKey}, read off that revision itself.
+   */
   private static List<String> fieldStepsTo(final JsonNodeReadOnlyTrx rtx, final long nodeKey) {
     assertTrue(rtx.moveTo(nodeKey), "node " + nodeKey + " must exist in that revision");
     final List<String> steps = new ArrayList<>();

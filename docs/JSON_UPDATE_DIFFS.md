@@ -4,8 +4,10 @@
 the first child or a cached sibling and assigns ordinals while unwinding the visited node keys.
 The cache key is a node key in one read-only revision; it never depends on a path, field, or value.
 A commit may additionally hand the *new* revision the ordinals a shredder already learned while
-appending, through `serializeSidecar(Long2IntMap)`: a hinted lookup then walks nothing, and every
-other lookup still takes the walk described here.
+appending, through `serializeSidecarAfterCommit` or, on the pipelined path,
+`serializeSidecarFromFrozenEpoch`: a hinted lookup then walks nothing, and every other lookup still
+takes the walk described here. `serializeSidecar(Long2IntMap)` takes the same hints without a
+commit's summary.
 [`UPDATE_DIFF_INGEST_POSITIONS.md`](UPDATE_DIFF_INGEST_POSITIONS.md) owns that fast path, its
 capture gate, and its measurement. This changes traversal work, not the path syntax, operation
 order, payload, or integrity metadata.

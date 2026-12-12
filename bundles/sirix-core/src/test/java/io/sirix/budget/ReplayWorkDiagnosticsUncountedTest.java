@@ -26,19 +26,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * it re-reads the summary through the cursor that raises a path step per move: without the rule its
  * reads would be charged to the commit it checks and every budget around that commit would bound
  * the check instead. The known-record check reads through the page container it already holds,
- * which raises no event, so it needs no wrapper. The converse is what makes the rule dangerous: a wrapper
- * around engine work takes that work out of every capture, which is a broken budget made green
- * without widening a bound. The budget README beside this class states the rule; these are the
- * behaviours it stands on, each read through the engine's own counters rather than through the
+ * which raises no event, so it needs no wrapper. The converse is what makes the rule dangerous: a
+ * wrapper around engine work takes that work out of every capture, which is a broken budget made
+ * green without widening a bound. The budget README beside this class states the rule; these are
+ * the behaviours it stands on, each read through the engine's own counters rather than through the
  * suppression flag.
  */
 @Isolated
 final class ReplayWorkDiagnosticsUncountedTest {
 
   /**
-   * Three counters of the family {@code counting()} guards, so suppression is observed as the
-   * budgets observe it. A capture fails outright when {@code -Dsirix.replay.workDiag=true} is absent,
-   * which is this suite's half of the gate's assert-and-provide contract.
+   * Three counters of the family {@code counting()} guards, so suppression is observed as the budgets
+   * observe it. A capture fails outright when {@code -Dsirix.replay.workDiag=true} is absent, which
+   * is this suite's half of the gate's assert-and-provide contract.
    */
   private static final WorkCapture EVENTS = WorkCapture.of(EngineWorkCounters.REPLAY_PATH_STEPS,
       EngineWorkCounters.REPLAY_RECORD_VISITS, EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS);
@@ -144,7 +144,6 @@ final class ReplayWorkDiagnosticsUncountedTest {
       return null;
     }), "the handover assertion reads a null difference as 'the held summary equals the stored one'");
 
-    assertEquals(2, runs.get(),
-        "the check runs exactly once per call, with the diagnostics gate off as well as on");
+    assertEquals(2, runs.get(), "the check runs exactly once per call, with the diagnostics gate off as well as on");
   }
 }
