@@ -63,7 +63,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   private Long2LongOpenHashMap ownHashBaselines;
 
   /**
-   * The captured node keys in capture order, a record before its ancestors; drained by the finish.
+   * The captured node keys in insertion order; drained by the finish.
    */
   private LongArrayList ownHashBaselineKeys;
 
@@ -265,12 +265,12 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    */
   public void finishOwnHashRefresh() {
     ownHashRefreshActive = false;
-    // Capture order puts a record before its ancestors; two paths to the root and their neighbours
-    // make the list's length follow the document depth.
+    // Moves queue boundaries before the moved and anchor paths; renames queue the renamed record.
+    // Two paths to the root and their boundaries make the list's length follow the document depth.
     for (int i = 0; i < ownHashBaselineKeys.size(); i++) {
       long key = ownHashBaselineKeys.getLong(i);
-      // The change of the hash of the record below on this walk; a record's own change is applied
-      // on the first walk that reaches it, so a chain of ancestors costs one walk.
+      // Each remaining baseline is consumed on its first walk; later carried deltas still
+      // propagate through already visited ancestors.
       long carried = 0L;
       while (key >= 0 && (carried != 0L || ownHashBaselines.containsKey(key))) {
         final DataRecord record = storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);

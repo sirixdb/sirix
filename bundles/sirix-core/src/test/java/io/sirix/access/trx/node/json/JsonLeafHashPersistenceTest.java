@@ -9,8 +9,13 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.cache.IndexLogKey;
 import io.sirix.diff.JsonDiffIntegrity;
 import io.sirix.io.StorageType;
+import io.sirix.index.IndexType;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageLayout;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
@@ -19,6 +24,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -32,6 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Hashes and hash-pruned diffs must survive leaf updates, structural edits, and cold revision
@@ -43,6 +51,55 @@ final class JsonLeafHashPersistenceTest {
 
   @TempDir
   Path directory;
+
+  @ParameterizedTest
+  @ValueSource(ints = {1008, 1010, 1032})
+  void rollingArrayStringSurvivesInlineRawAndOverflowStorage(final int length) {
+    final Path path = directory.resolve("raw-string");
+    final String expected = "abc".repeat(length / 3) + "a".repeat(length % 3);
+    final long key;
+    final long hash;
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashKind(HashType.ROLLING)
+                                                   .useTextCompression(false)
+                                                   .useDeweyIDs(false)
+                                                   .build());
+      try (final var session = database.beginResourceSession(RESOURCE); final var writer = session.beginNodeTrx()) {
+        writer.insertArrayAsFirstChild();
+        writer.insertStringValueAsFirstChild(expected);
+        key = writer.getNodeKey();
+        hash = writer.getHash();
+        assertEquals(expected, writer.getValue(), "the writing transaction must read the exact input");
+        writer.commit();
+        assertTrue(writer.moveTo(key));
+        assertEquals(expected, writer.getValue(), "the committed writer must decode the same string");
+        assertEquals(hash, writer.getHash());
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var reader = session.beginNodeReadOnlyTrx()) {
+      assertTrue(reader.moveTo(key));
+      assertEquals(expected, reader.getValue(), "cold reads must preserve every string byte");
+      assertEquals(hash, reader.getHash());
+      if (length == 1010) {
+        final var storage = reader.getStorageEngineReader();
+        final var loaded = storage.getRecordPage(new IndexLogKey(IndexType.DOCUMENT,
+            storage.pageKey(key, IndexType.DOCUMENT), 0, reader.getRevisionNumber()));
+        assertNotNull(loaded);
+        final var page = (KeyValueLeafPage) loaded.page();
+        final int slot = StorageEngineReader.recordPageOffset(key);
+        assertEquals(0, PageLayout.getDirNodeKindId(page.getSlottedPage(), slot),
+            "this fixture must exercise the raw-record singleton reader");
+        assertNotNull(page.getSlot(slot));
+        assertNull(page.getPageReference(key), "the raw string fits inline without an overflow reference");
+      }
+    }
+  }
 
   static Stream<Arguments> configurations() {
     return Stream.of(VersioningType.values()).map(versioning -> Arguments.of(versioning, HashType.ROLLING));

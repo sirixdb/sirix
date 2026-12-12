@@ -530,10 +530,10 @@ final class XmlNodeTrxImpl extends
     final long newRightKey = insertPos == InsertPos.ASFIRSTCHILD
         ? anchor.getFirstChildKey()
         : anchor.getRightSiblingKey();
-    nodeHashing.captureOwnHashPath(movedKey);
-    nodeHashing.captureOwnHashPath(anchorKey);
     captureOwnHashWithRightSibling(formerRightKey);
     captureOwnHashWithRightSibling(newRightKey);
+    nodeHashing.captureOwnHashPath(movedKey);
+    nodeHashing.captureOwnHashPath(anchorKey);
     return true;
   }
 

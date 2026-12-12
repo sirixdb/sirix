@@ -33,7 +33,6 @@ import io.sirix.node.LE;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.api.visitor.JsonNodeVisitor;
 import io.sirix.api.visitor.VisitResult;
@@ -105,7 +104,6 @@ public final class NumberNode extends AbstractFlyweightNode
   private long lazyOffset; // Offset where lazy metadata fields start
   private boolean metadataParsed; // Whether prevRev and lastModRev are parsed
   private boolean valueParsed; // Whether Number value is parsed
-  private boolean hasHash; // Whether hash is stored (from config)
   private long valueOffset; // Offset where value starts (after metadata)
 
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
@@ -980,7 +978,6 @@ public final class NumberNode extends AbstractFlyweightNode
     this.lazyOffset = source.position();
     this.metadataParsed = false;
     this.valueParsed = false;
-    this.hasHash = config.hashType != HashType.NONE;
     this.valueOffset = 0;
 
     // Initialize lazy fields to defaults (will be populated on demand)
@@ -990,8 +987,8 @@ public final class NumberNode extends AbstractFlyweightNode
   }
 
   /**
-   * Parse metadata fields on demand (cheap - just varints and optionally a long). Called by getters
-   * that access prevRev or lastModRev.
+   * Parse metadata fields on demand (cheap - just varints). Called by getters that access prevRev or
+   * lastModRev.
    */
   private void parseMetadataFields() {
     if (metadataParsed) {

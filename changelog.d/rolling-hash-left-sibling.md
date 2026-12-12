@@ -18,3 +18,5 @@ section: Fixed
   behind the node, and changes when one is inserted directly before it. An XML element's stored
   hash changes on neither, because an XML insertion does not replace the own hash of the record it
   relinks (the known gap TXN-909 states).
+  String array values on ROLLING resources also read raw-record metadata without skipping a
+  nonexistent hash field, preventing corrupted values or out-of-bounds reads after that fallback.
