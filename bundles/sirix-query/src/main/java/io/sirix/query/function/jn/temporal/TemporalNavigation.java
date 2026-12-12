@@ -20,11 +20,10 @@ import io.sirix.axis.temporal.PrefetchedPastAxis;
 import io.sirix.axis.temporal.PreviousAxis;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.function.jn.JNFun;
-import io.sirix.query.json.AbstractJsonDBArray;
-import io.sirix.query.json.FieldNameJsonDBItem;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonItemFactory;
 import io.sirix.query.json.TemporalJsonDBItem;
+import io.sirix.query.stream.json.TemporalSirixJsonItemStream;
 
 /**
  * The single dispatch point of the temporal navigation functions (spec:
@@ -112,7 +111,7 @@ final class TemporalNavigation {
       case NEXT -> new NextAxis<>(session, rtx);
     };
     if (axis.hasNext()) {
-      return JsonItemFactory.INSTANCE.getSequence(axis.next(), item.getCollection(), isFieldName(item));
+      return TemporalSirixJsonItemStream.materialize(item, axis.next());
     }
     return null;
   }
@@ -166,28 +165,11 @@ final class TemporalNavigation {
       case FUTURE -> new PrefetchedFutureAxis<>(session, rtx, include, ImplicitRevisionResolver.forItem(context, item));
       case ALL_TIMES -> new PrefetchedAllTimeAxis<>(session, rtx, ImplicitRevisionResolver.forItem(context, item));
     };
-    return new Stream<Item>() {
-      @Override
-      public Item next() {
-        return axis.hasNext() ? materialize(item, axis.next()) : null;
-      }
-
-      @Override
-      public void close() {
-        axis.close();
-      }
-    };
+    return new TemporalSirixJsonItemStream(axis, item);
   }
 
   /**
    * The item's node in {@code revision}: {@code null} (empty) when the node does not exist there.
-   *
-   * <p>
-   * {@link JsonItemFactory} dispatches on the node kind alone, which answers an array node with the
-   * whole array. An item that is a view of its array - a positional slice, an object's key or value
-   * array - therefore rebuilds its own view, as every other temporal navigation of it does. Every
-   * other item is the node itself, which the factory materializes for the revision.
-   * </p>
    */
   private static Sequence inRevision(final JsonDBItem item, final int revision) {
     if (revision == 0) {
@@ -199,13 +181,7 @@ final class TemporalNavigation {
       rtx.close();
       return null;
     }
-    return materialize(item, rtx);
-  }
-
-  private static Item materialize(final JsonDBItem item, final JsonNodeReadOnlyTrx rtx) {
-    return item instanceof AbstractJsonDBArray<?> array
-        ? array.createInstance(rtx, array.getCollection())
-        : JsonItemFactory.INSTANCE.getSequence(rtx, item.getCollection(), isFieldName(item));
+    return TemporalSirixJsonItemStream.materialize(item, rtx);
   }
 
   /**
@@ -216,9 +192,5 @@ final class TemporalNavigation {
     final JsonNodeReadOnlyTrx rtx = item.getTrx();
     rtx.moveTo(item.getNodeKey());
     return rtx;
-  }
-
-  private static boolean isFieldName(final JsonDBItem item) {
-    return item instanceof FieldNameJsonDBItem;
   }
 }

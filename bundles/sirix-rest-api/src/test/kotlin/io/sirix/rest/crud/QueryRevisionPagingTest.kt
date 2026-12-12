@@ -567,6 +567,28 @@ class QueryRevisionPagingTest {
         }
     }
 
+    /**
+     * A token naming a database or resource no request can address (CONF-105) is not one this
+     * server issued: it is refused as malformed, before anything resolves the name.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["db:../res", "db/sub:res", "db:sub/res", "db:"])
+    fun aTokenNamingAnUnaddressableTargetIsRefused(pin: String) = runBlocking {
+        serve { client, port ->
+            createItems(client, port)
+            val database = pin.substringBefore(':')
+            val resource = pin.substringAfter(':')
+            val content = """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"$database":""" +
+                """{"$resource":{"n":1,"i":"000000000000002a"}}}}"""
+            val token = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(content.toByteArray(StandardCharsets.UTF_8))
+            val response = query(client, port, page(items, 0, 3).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(400, response.statusCode(), response.bodyAsString())
+            assertTrue(response.bodyAsJsonObject().getString("message").contains("snapshot"), response.bodyAsString())
+            assertNull(response.getHeader(QuerySnapshot.SNAPSHOT_HEADER))
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["xmlDeletedResource", "xmlDeletedDatabase"])
     fun aSnapshotOfAnXmlResourceThatIsGoneAnswers410(change: String) = runBlocking {

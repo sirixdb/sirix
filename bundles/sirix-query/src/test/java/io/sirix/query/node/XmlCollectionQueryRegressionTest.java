@@ -219,13 +219,13 @@ class XmlCollectionQueryRegressionTest {
 
   /**
    * QRY-801: a resolver that refuses (a REST snapshot whose pin is gone) propagates its refusal and
-   * releases the session it was asked about - but only when this lookup was the session's only
-   * user. A reader of another selection holds a transaction on the shared session and must survive
-   * the refusal, with its document and the resource still readable.
+   * leaves the session it was asked about to the database handle that owns it, open and usable for
+   * every borrower - the reader of another selection that holds a transaction on it, and the one
+   * that holds the session itself without yet having begun a transaction.
    */
   @ParameterizedTest
   @CsvSource({"document, false", "document, true", "documents, false", "documents, true"})
-  void aRefusingResolverReleasesOnlyAnUnusedResourceSession(final String selection, final boolean inUse) {
+  void aRefusingResolverKeepsTheBorrowedResourceSessionUsable(final String selection, final boolean inUse) {
     try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
       final Database<XmlResourceSession> database =
           store.create("collection", new DocumentParser("<value>seed</value>")).getDatabase();
@@ -244,24 +244,24 @@ class XmlCollectionQueryRegressionTest {
           : collection::getDocuments);
       assertSame(refusal, thrown);
       if (inUse) {
-        assertFalse(session.isClosed(), "a session another reader holds must survive a refusal");
         assertEquals("seed", explicit.getValue().stringValue(), "the other reader keeps reading");
         assertEquals(1, session.activeTrxCount(), "the refusal retains no reader of its own");
       } else {
-        assertTrue(session.isClosed(), "the refused selection releases the session nobody else uses");
+        assertEquals(0, session.activeTrxCount(), "the refusal retains no reader of its own");
       }
+      assertBorrowedSessionIsUsable(database, session);
       assertEquals("seed", collection.getDocument("resource1", 1).getValue().stringValue());
     }
   }
 
   /**
-   * QRY-801: a resolved empty revision 0 answers no document, and the session opened for that
-   * answer is released only when this lookup was its only user - a reader of another selection,
-   * which holds a transaction on the shared session, must survive it.
+   * QRY-801: a resolved empty revision 0 answers no document and leaves the session opened for that
+   * answer open and usable, for the reader of another selection that holds a transaction on it and
+   * for a borrower that holds the session alone.
    */
   @ParameterizedTest
   @CsvSource({"document, false", "document, true", "documents, false", "documents, true"})
-  void anEmptyRevisionReleasesOnlyAnUnusedResourceSession(final String selection, final boolean inUse) {
+  void anEmptyRevisionKeepsTheBorrowedResourceSessionUsable(final String selection, final boolean inUse) {
     try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
       final XmlDBCollection seed = store.create("collection");
       seed.add("resource1", new DocumentParser("<value>seed</value>")).getTrx().close();
@@ -282,13 +282,12 @@ class XmlCollectionQueryRegressionTest {
           : collection.getDocuments().next(), "the empty revision held no document");
 
       if (inUse) {
-        assertFalse(session.isClosed(), "a session another reader holds must survive an empty answer");
         assertEquals("seed", explicit.getValue().stringValue(), "the other reader keeps reading");
         assertEquals(1, session.activeTrxCount(), "the empty answer retains no reader of its own");
       } else {
-        assertTrue(session.isClosed(), "an empty answer releases the session nobody else uses");
+        assertEquals(0, session.activeTrxCount(), "the empty answer retains no reader of its own");
       }
-      // Either way the resource stays selectable: a released session is reopened on the next read.
+      assertBorrowedSessionIsUsable(database, session);
       assertEquals("seed", collection.getDocument("resource1", 1).getValue().stringValue());
     }
   }
@@ -351,6 +350,22 @@ class XmlCollectionQueryRegressionTest {
       assertEquals("new", collection.getDocument("resource1", 1).getValue().stringValue());
       assertEquals("new",
           collection.getDocument("resource1", Instant.parse("2100-01-01T00:00:00Z")).getValue().stringValue());
+    }
+  }
+
+  /**
+   * The session a borrower holds is still the database's session for the resource and still reads
+   * the committed document through a transaction begun after the lookup read nothing through it.
+   */
+  private static void assertBorrowedSessionIsUsable(final Database<XmlResourceSession> database,
+      final XmlResourceSession session) {
+    assertFalse(session.isClosed(), "the session the lookup borrowed stays open");
+    assertSame(session, database.beginResourceSession("resource1"), "and stays the database's session");
+    try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1)) {
+      assertTrue(reader.moveToFirstChild(), "the document's root element");
+      assertEquals("value", reader.getName().getLocalName(), "the seed's root element");
+      assertTrue(reader.moveToFirstChild(), "the root element's text");
+      assertEquals("seed", reader.getValue(), "the borrowed session still reads the document");
     }
   }
 

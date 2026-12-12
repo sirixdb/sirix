@@ -1168,12 +1168,23 @@ A context-independent query still executes, and invalid explicit node keys are s
 Explicit `revision` and `revision-timestamp` selections retain their existing behavior.
 
 A token that is not one this server issued (not decodable, unknown version, a malformed field)
-MUST be refused with 400 before the query is evaluated. When the token records a resource whose
+MUST be refused with 400 before the query is evaluated. Decoding MUST check every recorded database
+and resource name against the canonical naming rule of
+[CONF-105](CONF-configuration.md#conf-105--input-bounds): a name that is
+not a canonical single relative name - empty, absolute, multipart, `..`, or any spelling that
+normalizes to a different string - addresses nothing this server issued a token for, and MUST make
+the token malformed and answer that same 400, so no name a client sends back is resolved against the
+file system unchecked. Every name the API accepts MUST keep round-tripping through the token. When
+the token records a resource whose
 incarnation id differs from the resource's current one, that no longer exists, or whose recorded
 revision was pruned, the request MUST fail with 410 Gone and serialize nothing. A recorded database
 or resource that no longer exists MUST answer that 410 before the request opens it, on the
 resource-scoped route as in a collection lookup: a request addressing it is refused as a gone
-snapshot, never as a failed open. A recorded revision
+snapshot, never as a failed open. That check belongs to the request: within one request each
+recorded resource MUST be checked for existence once, however many times the request looks its
+database up, and a resource the request records while it evaluates MUST be checked by the next
+lookup that covers it; every continued request MUST check afresh, so a resource removed between two
+pages makes the later page gone. A recorded revision
 beyond the resource's most recent revision MUST be refused with 400.
 
 A revision the request names explicitly that retention pruned answers the same 410 a pruned pin

@@ -193,7 +193,6 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final int resolved = implicitRevision(resName, session);
       if (resolved == 0) {
         // Revision 0 is the internal empty state, before the first committed document.
-        releaseUnusedResourceSession(session);
         return null;
       }
       return createXmlDBNode(resolved, session);
@@ -234,23 +233,6 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     closeResourceSession(database.beginResourceSession(requireNonNull(resourceName)));
   }
 
-  /**
-   * Releases a session this lookup opened and found nothing to read through.
-   *
-   * <p>
-   * The database hands out one session per resource, so the same object may already serve another
-   * reader - a cached document of this collection, a selection at an explicit revision, or a
-   * writer. Every such holder keeps a transaction open on it, so an open transaction means the
-   * session is still in use and is kept; with none, this lookup was its only user and closing it
-   * costs nothing but the reopen a later selection does anyway.
-   * </p>
-   */
-  private void releaseUnusedResourceSession(final XmlResourceSession resource) {
-    if (resource.activeTrxCount() == 0) {
-      closeResourceSession(resource);
-    }
-  }
-
   private void closeResourceSession(final XmlResourceSession resource) {
     final String canonicalName = resource.getResourceConfig().getName();
     documentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
@@ -276,18 +258,12 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
    * QRY-801: the revision a selection that names none reads.
    *
    * <p>
-   * A refusal releases the session this lookup opened for the question under the same rule as an
-   * answer of no document, see {@link #releaseUnusedResourceSession(XmlResourceSession)}, and
-   * reaches the caller unchanged.
+   * A refusal reaches the caller unchanged. The session this lookup opened stays on the database
+   * handle that owns its lifetime, as {@link Database#beginResourceSession(String)} defines.
    * </p>
    */
   private int implicitRevision(final String resourceName, final XmlResourceSession session) {
-    try {
-      return implicitRevisions.revision(getName(), resourceName, session);
-    } catch (final RuntimeException e) {
-      releaseUnusedResourceSession(session);
-      throw e;
-    }
+    return implicitRevisions.revision(getName(), resourceName, session);
   }
 
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
@@ -468,7 +444,6 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final int resolved = implicitRevision(resourceName, resource);
       // Revision 0 is the internal empty state: the resource held no document then.
       if (resolved == 0) {
-        releaseUnusedResourceSession(resource);
         return;
       }
       try {

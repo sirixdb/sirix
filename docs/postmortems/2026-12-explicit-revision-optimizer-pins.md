@@ -53,6 +53,57 @@ runtime index checks and fallback. Borrowed stores/sessions remain borrowed. No 
 at execution: Doc, DocByPointInTime and IndexExpr already distinguish implicit revision defaults
 from explicit revision/instant operands. Duplicate literal parsing is removed from the walkers.
 
+## Review follow-up: the borrowed session had no owner, and a token's names were never checked
+
+- Fix / issue: review findings `unused-session-release-races-in-flight-acquisition`,
+  `vectorized-pipeline-refusal-closes-shared-session`, `snapshot-token-resource-name-unvalidated`,
+  `snapshot-resource-existence-rechecked-per-lookup`, `temporal-stream-class-left-dead`; QRY-801,
+  REST-402, REST-403, CONF-105.
+- Symptom: (1) the release rule of the section above closed a session whose only holder had not yet
+  begun a transaction: a caller that had taken the handle from `beginResourceSession` and was about
+  to read through it found it closed by another thread's refused or empty lookup, and
+  `activeTrxCount` cannot tell an idle holder from no holder. (2) The vectorized pipeline resolved
+  inside the scope that closes the session when a reader fails to open, so a refusal there closed
+  the shared session as the collections used to; the routing stages that build that expression are
+  disabled in `SirixOptimizer`, so today only its own interface reaches it. (3) A snapshot token's database and resource names
+  were decoded without any check, so a client-supplied `../x` reached the lookup path as a name.
+  (4) Every collection lookup of a request re-ran `existsResource` for every recorded pin, so a
+  query with many selections paid repeated file-system work for an answer that is fixed per request.
+  (5) `TemporalSirixJsonItemStream` had no production caller left and the navigation it was written
+  for built an anonymous stream over a private copy of its rule.
+- Trigger: (1) hold a session handle without a transaction while another selection resolves to an
+  empty revision or is refused. (2) Evaluate a vectorized pipeline expression under a refusing resolver. (3) Send
+  a token naming `db/../res`. (4) Page a query that looks the same database up per selection.
+- Root cause: the release rule inferred ownership from a count that does not record ownership.
+  `Database.beginResourceSession` defines the opposite: it hands out one session per resource and
+  keeps its lifetime, and a borrower owns only the transactions it starts. The reviewed fix of the
+  previous round made the lookup a second owner of a session it merely borrowed, which no in-use
+  signal available to it can make safe. The token's names were trusted because validation had been
+  written for the fields that encode numbers, not for the keys that name targets, and the existence
+  check was written per lookup because the snapshot had no memory of what this request had checked.
+- Correction: the collections and the vectorized pipeline release nothing for an answer of no
+  document or a refusal; the session stays cached on the database handle that owns it, and only a
+  failed reader open still tears the resource down. `QuerySnapshot.decode` checks every recorded
+  database and resource name with `ResourceConfiguration.canonicalResourceName`, the one canonical
+  naming rule of the engine, and answers the existing malformed-token 400 for anything else, and
+  the snapshot remembers the recorded resources it has verified for this request so each is checked
+  once, while a resource it records during evaluation is checked by the next lookup that covers it.
+  The temporal navigation's materialization rule moved into `TemporalSirixJsonItemStream`, which
+  `jn:past`/`jn:future`/`jn:all-times` now return and `jn:last` shares.
+- Why tests missed it: the collection regressions asserted the release rule itself, which is why
+  they passed while it was wrong; no test held a session without a transaction across a lookup. The
+  vectorized source had no refusal case, every token test was built from names a server issues, and
+  no test counted file-system work per request.
+- Regression: the refusal and empty-revision cases of both collection regressions now prove a
+  borrowed idle session is still the database's session and still reads the document afterwards;
+  `ImplicitRevisionResolverTest.aRefusedVectorizedSourceKeepsTheBorrowedResourceSessionUsable`
+  builds the pipeline expression from the routing stage's properties and asserts the same; `QuerySnapshotTest` covers every
+  unaddressable name shape, the round trip of the names the API accepts, and one existence check per
+  recorded resource per request with a counting database; `QueryRevisionPagingTest` answers 400 for
+  a token naming an unaddressable target over HTTP. Oracles are
+  `Database.beginResourceSession`'s documented ownership, CONF-105's naming rule and REST-402/403.
+- Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
+
 Contract class: **restore**.
 
 | Vision rule | Verdict | Diff evidence |
@@ -179,16 +230,18 @@ before this branch. The empty-sequence shortcut for an absent path segment still
   whole evaluation, which read pinned and explicitly named revisions alike.
 - Correction: (1) both empty-revision arms release the session when no other reader holds an open
   transaction on it - the signal that this lookup was its only user - and keep it otherwise, so a
-  cached document, an explicit selection or a writer sharing the session is untouched. (2) the 410
+  cached document, an explicit selection or a writer sharing the session is untouched; that release
+  rule is withdrawn by the last section, while the answer of no document itself stands. (2) the 410
   stays, as every pruned-revision route of this API answers it; the message now names the revision
   as one this request reads and scopes the new-snapshot guidance to a pinned one.
 - Why tests missed it: the session invariant was asserted for the refusal arm only, and the pruned
   tests asserted the status and the absent token header, never the message a client acts on.
-- Regression: XmlCollectionQueryRegressionTest.anEmptyRevisionReleasesOnlyAnUnusedResourceSession
-  covers the disposable and the already-in-use session for both arms through the real collection,
-  and QueryRevisionPagingTest.aPrunedRevisionIsNotAttributedToTheSnapshot pages an explicit
-  revision, prunes it and asserts the 410 body does not claim a pin. Oracles are QRY-801's absence
-  rule, `activeTrxCount` as the session's own in-use signal, and REST-403's attribution rule.
+- Regression: XmlCollectionQueryRegressionTest.anEmptyRevisionKeepsTheBorrowedResourceSessionUsable
+  covers the idle and the already-reading borrowed session for both arms through the real
+  collection, and QueryRevisionPagingTest.aPrunedRevisionIsNotAttributedToTheSnapshot pages an
+  explicit revision, prunes it and asserts the 410 body does not claim a pin. Oracles are QRY-801's
+  absence rule, `activeTrxCount` as the session's own reader count, and REST-403's attribution
+  rule.
 - Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
 
 ## Review follow-up: a refused resolution closed a session other readers held
@@ -212,23 +265,22 @@ before this branch. The empty-sequence shortcut for an absent path segment still
   owns anything at all. And the empty-revision rule was written into the arms the previous finding
   named, the two XML ones, so the JSON half of the same spec sentence was never implemented.
 - Correction: every implicit resolution in either collection now goes through the one method that
-  asks the resolver, and that method releases the session by the same rule as an empty answer -
-  closed when no transaction is open on it, kept when a reader, a cached document or a writer holds
-  one - while the refusal reaches the caller unchanged. The JSON collection gained that rule for its
-  named document, single document and document sequence, and answers an empty revision without
-  opening a reader for it. A failed reader open keeps the pre-existing contract, so
+  asks the resolver, the refusal reaches the caller unchanged, and the JSON collection answers an
+  empty revision without opening a reader for it, for its named document, single document and
+  document sequence alike. A failed reader open keeps the pre-existing contract, so
   `failedOperationsReleaseReadersAndAllowAFreshHistoricalRead` and
-  `failedImportsReleaseTheirSessionAtBothTransactionBoundaries` still hold.
+  `failedImportsReleaseTheirSessionAtBothTransactionBoundaries` still hold. The release half of this
+  correction - closing the session when no transaction was open on it - was withdrawn by the next
+  section; the opening-no-reader half and the unchanged refusal stand.
 - Why tests missed it: the refusal test held no transaction on the session it watched, so the
   destructive rule and the safe one both passed it; the JSON side of the ownership sentence had no
-  test at all. `JsonCollectionRootTest` did hold the session - as a bare handle with no transaction,
-  which QRY-801 counts as not in use - and reused it after the empty lookups; it now re-reads the
-  session for each answer, keeping every assertion it made about readers.
-- Regression: XmlCollectionQueryRegressionTest.aRefusingResolverReleasesOnlyAnUnusedResourceSession
-  and the three routes of JsonCollectionQueryRegressionTest cover a refusal and an empty revision
-  with a disposable session and with a real reader of another selection open, and assert that no
-  reader is opened for revision 0. Oracles are QRY-801's ownership rule and `activeTrxCount` as the
-  session's own in-use signal.
+  test at all. `JsonCollectionRootTest` did hold the session - as a bare handle with no transaction -
+  and reused it after the empty lookups, which is what made the withdrawn release rule visible.
+- Regression: the refusal and empty-revision cases of `XmlCollectionQueryRegressionTest` and the
+  three routes of `JsonCollectionQueryRegressionTest` cover a refusal and an empty revision with an
+  idle borrowed session and with a real reader of another selection open, and assert that no reader
+  is opened for revision 0. Oracles are QRY-801's ownership rule and `activeTrxCount` as the
+  session's own reader count.
 - Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
 
 Contract class: **restore**.

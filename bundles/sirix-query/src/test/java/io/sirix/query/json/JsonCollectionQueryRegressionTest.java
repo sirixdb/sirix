@@ -31,12 +31,12 @@ import static org.mockito.Mockito.verify;
  * revision 0 and so no document is read through that session.
  *
  * <p>
- * The oracle is QRY-801's ownership rule: an answer of no document must not retain the session the
- * lookup opened when no other reader holds an open transaction on it, and must not close one that
- * is still in use, because the database hands out one session per resource. {@code activeTrxCount}
- * is the session's own in-use signal. The wrong behaviours these tests reject are the two sides of
- * that rule - closing a session an explicit selection still reads through, and keeping one nobody
- * reads through - plus opening a reader for a revision known to hold no document.
+ * The oracle is QRY-801's ownership rule, which defers to
+ * {@link Database#beginResourceSession(String)}: the database hands out one session per resource and
+ * owns its lifetime, so a lookup that reads no document through it releases nothing.
+ * The wrong behaviour these tests reject is closing that shared session - a borrower that already
+ * holds it, whether it is reading through it or has not begun its transaction yet, loses a session
+ * it is entitled to use - plus opening a reader for a revision known to hold no document.
  * </p>
  */
 class JsonCollectionQueryRegressionTest {
@@ -47,12 +47,13 @@ class JsonCollectionQueryRegressionTest {
 
   /**
    * A resolver that refuses - a REST snapshot whose pin is gone - propagates its refusal unchanged
-   * and releases the session it was asked about, unless another reader holds a transaction on it.
+   * and leaves the session it was asked about open and usable, whether or not another reader holds
+   * a transaction on it.
    */
   @ParameterizedTest
   @CsvSource({"document, false", "document, true", "singleDocument, false", "singleDocument, true",
       "documents, false", "documents, true"})
-  void aRefusingResolverReleasesOnlyAnUnusedResourceSession(final String selection, final boolean inUse) {
+  void aRefusingResolverKeepsTheBorrowedResourceSessionUsable(final String selection, final boolean inUse) {
     final IllegalStateException refusal = new IllegalStateException("pin is gone");
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
         final BasicJsonDBStore refusing = BasicJsonDBStore.newBuilder()
@@ -72,24 +73,24 @@ class JsonCollectionQueryRegressionTest {
       assertSame(refusal, assertThrows(RuntimeException.class, select(collection, selection)));
 
       if (inUse) {
-        assertFalse(session.isClosed(), "a session another reader holds must survive a refusal");
         assertEquals("seed", valueOf(explicit), "the other reader keeps reading");
         assertEquals(1, session.activeTrxCount(), "the refusal retains no reader of its own");
       } else {
-        assertTrue(session.isClosed(), "the refused selection releases the session nobody else uses");
+        assertEquals(0, session.activeTrxCount(), "the refusal retains no reader of its own");
       }
+      assertBorrowedSessionIsUsable(database, session);
       assertEquals("seed", valueOf(collection.getDocument("resource1", 1)), "the resource stays selectable");
     }
   }
 
   /**
-   * The empty revision 0 answers no document, and releases the session opened for that answer only
-   * when this lookup was its only user.
+   * The empty revision 0 answers no document and leaves the session opened for that answer open and
+   * usable, whether or not another reader holds a transaction on it.
    */
   @ParameterizedTest
   @CsvSource({"document, false", "document, true", "singleDocument, false", "singleDocument, true",
       "documents, false", "documents, true"})
-  void anEmptyRevisionReleasesOnlyAnUnusedResourceSession(final String selection, final boolean inUse) {
+  void anEmptyRevisionKeepsTheBorrowedResourceSessionUsable(final String selection, final boolean inUse) {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
         final BasicJsonDBStore empty = BasicJsonDBStore.newBuilder()
                                                        .location(directory)
@@ -106,12 +107,12 @@ class JsonCollectionQueryRegressionTest {
       assertNull(select(collection, selection).get(), "the empty revision held no document");
 
       if (inUse) {
-        assertFalse(session.isClosed(), "a session another reader holds must survive an empty answer");
         assertEquals("seed", valueOf(explicit), "the other reader keeps reading");
         assertEquals(1, session.activeTrxCount(), "the empty answer retains no reader of its own");
       } else {
-        assertTrue(session.isClosed(), "an empty answer releases the session nobody else uses");
+        assertEquals(0, session.activeTrxCount(), "the empty answer retains no reader of its own");
       }
+      assertBorrowedSessionIsUsable(database, session);
       assertEquals("seed", valueOf(collection.getDocument("resource1", 1)), "the resource stays selectable");
     }
   }
@@ -135,7 +136,23 @@ class JsonCollectionQueryRegressionTest {
       assertNull(collection.getDocument("resource1"), "the empty revision held no document");
 
       verify(watched, never()).beginNodeReadOnlyTrx(anyInt());
-      assertTrue(session.isClosed(), "an empty answer releases the session nobody else uses");
+      assertBorrowedSessionIsUsable(database, session);
+    }
+  }
+
+  /**
+   * The session a borrower holds is still the database's session for the resource and still reads
+   * the committed document through a transaction begun after the lookup read nothing through it.
+   */
+  private static void assertBorrowedSessionIsUsable(final Database<JsonResourceSession> database,
+      final JsonResourceSession session) {
+    assertFalse(session.isClosed(), "the session the lookup borrowed stays open");
+    assertSame(session, database.beginResourceSession("resource1"), "and stays the database's session");
+    try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1)) {
+      assertTrue(reader.moveToFirstChild(), "the seed document's object");
+      assertTrue(reader.moveToFirstChild(), "the seed object's field");
+      assertEquals("value", reader.getName().getLocalName(), "the seed's only field");
+      assertEquals("seed", reader.getValue(), "the borrowed session still reads the document");
     }
   }
 

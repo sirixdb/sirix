@@ -56,11 +56,12 @@ class JsonCollectionRootTest {
                                              .customCommitTimestamps(true)
                                              .build());
       final var collection = new JsonDBCollectionImpl("root", db);
-      assertEmptyReaders(collection, db,
-          List.of(collection::getDocument, () -> collection.getDocument("root"), () -> collection.getDocument(-1),
-              () -> collection.getDocument("root", -1), () -> collection.getDocument(FIRST),
-              () -> collection.getDocument("root", FIRST)));
       try (final var session = db.beginResourceSession("root")) {
+        final List<Supplier<JsonDBItem>> readers =
+            List.of(collection::getDocument, () -> collection.getDocument("root"), () -> collection.getDocument(-1),
+                () -> collection.getDocument("root", -1), () -> collection.getDocument(FIRST),
+                () -> collection.getDocument("root", FIRST));
+        assertEmptyReaders(collection, session, readers);
         final List<String> kinds = List.of("string", "integer", "decimal", "true", "false", "null", "object", "array");
         int revision = 0;
         for (final String kind : kinds) {
@@ -117,7 +118,7 @@ class JsonCollectionRootTest {
           writer.remove();
           writer.commit(null, FIRST.plusSeconds(revision));
         }
-        assertEmptyReaders(collection, db, List.of(collection::getDocument, () -> collection.getDocument("root")));
+        assertEmptyReaders(collection, session, List.of(collection::getDocument, () -> collection.getDocument("root")));
       }
     }
   }
@@ -164,18 +165,22 @@ class JsonCollectionRootTest {
   }
 
   /**
-   * An answer of no document transfers no reader. The session is re-read for every answer because
-   * QRY-801 lets an empty revision release the one it opened when no transaction is open on it.
+   * An answer of no document transfers no reader and leaves the session it was asked through open:
+   * QRY-801 leaves the shared session to the database handle that owns it, so the borrower holding
+   * it here keeps reading and writing through it afterwards.
    */
-  private static void assertEmptyReaders(final JsonDBCollection collection,
-      final Database<JsonResourceSession> database, final List<Supplier<JsonDBItem>> readers) {
+  private static void assertEmptyReaders(final JsonDBCollection collection, final JsonResourceSession session,
+      final List<Supplier<JsonDBItem>> readers) {
+    final int baseline = session.activeTrxCount();
     for (final var reader : readers) {
       assertNull(reader.get());
-      assertEquals(0, database.beginResourceSession("root").activeTrxCount());
+      assertEquals(baseline, session.activeTrxCount());
+      assertFalse(session.isClosed());
     }
     try (final var stream = collection.getDocuments()) {
       assertNull(stream.next());
     }
-    assertEquals(0, database.beginResourceSession("root").activeTrxCount());
+    assertEquals(baseline, session.activeTrxCount());
+    assertFalse(session.isClosed());
   }
 }

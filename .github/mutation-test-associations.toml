@@ -899,7 +899,12 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 # QRY-801: a forward temporal navigation stops at the store's implicit revision.
 [[association]]
 class = "io.sirix.query.function.jn.temporal.TemporalNavigation"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.TemporalNavigationTest"]
+
+# The temporal navigations' one materialization rule lives with the stream that yields its items.
+[[association]]
+class = "io.sirix.query.stream.json.TemporalSirixJsonItemStream"
+tests = ["io.sirix.query.stream.json.TemporalSirixJsonItemStreamTest", "io.sirix.query.function.jn.temporal.TemporalNavigationTest", "io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.Next"

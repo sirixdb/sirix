@@ -8,13 +8,20 @@ import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
+import io.brackit.query.jdm.Expr;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Iter;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Array;
 import io.sirix.JsonTestHelper;
+import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.ProjectionIndexRegistry;
+import io.sirix.query.compiler.expression.VectorizedPipelineExpr;
+import io.sirix.query.compiler.optimizer.VectorizedRoutingStage;
+import io.sirix.query.compiler.vectorized.ColumnType;
+import io.sirix.query.compiler.vectorized.ComparisonOperator;
+import io.sirix.query.compiler.vectorized.VectorizedPredicate;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBStore;
 import io.sirix.query.json.JsonDBItem;
@@ -35,7 +42,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -584,6 +593,52 @@ public final class ImplicitRevisionResolverTest {
             assertEquals(0, resolutions.get(), query);
           }
         }
+      }
+    }
+  }
+
+  /**
+   * QRY-801: a refusal from the resolver the vectorized pipeline asks reaches the caller unchanged
+   * and leaves the resource session it asked about open, so a borrower that already holds the
+   * database's shared session keeps reading through it.
+   *
+   * <p>
+   * The expression is built here as {@code SirixTranslator} builds it, from the properties the
+   * vectorized routing stage writes: that stage is disabled in {@code SirixOptimizer}, so no query
+   * shape reaches this expression, and only its own interface can state its contract.
+   * </p>
+   */
+  @Test
+  public void aRefusedVectorizedSourceKeepsTheBorrowedResourceSessionUsable() throws Exception {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      run(store, "jn:store('db','probe','[{\"age\":1}]')");
+    }
+    final AtomicReference<RuntimeException> refusal = new AtomicReference<>();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
+                                                        .location(directory)
+                                                        .implicitRevisions((database, resource, session) -> {
+                                                          final IllegalStateException thrown =
+                                                              new IllegalStateException("pin is gone");
+                                                          refusal.set(thrown);
+                                                          throw thrown;
+                                                        })
+                                                        .build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store)) {
+      final Database<JsonResourceSession> database = store.lookup("db").getDatabase();
+      final JsonResourceSession session = database.beginResourceSession("probe");
+      assertEquals(0, session.activeTrxCount(), "the premise: nothing reads through the session yet");
+      final Expr pipeline = new VectorizedPipelineExpr(Map.of("databaseName", "db", "resourceName", "probe",
+          VectorizedRoutingStage.VECTORIZED_PREDICATES,
+          List.of(new VectorizedPredicate("age", ComparisonOperator.EQ, 1L, ColumnType.INT64)),
+          VectorizedRoutingStage.VECTORIZED_ROUTE, "columnar"));
+
+      final RuntimeException caught = assertThrows(RuntimeException.class, () -> pipeline.evaluate(ctx, null));
+
+      assertSame(refusal.get(), caught, "the refusal reaches the caller unchanged");
+      assertFalse(session.isClosed(), "the borrowed session stays open");
+      assertSame(session, database.beginResourceSession("probe"), "and stays the database's session");
+      try (final var reader = session.beginNodeReadOnlyTrx(1)) {
+        assertTrue(reader.moveToFirstChild(), "the borrowed session still reads the document");
       }
     }
   }

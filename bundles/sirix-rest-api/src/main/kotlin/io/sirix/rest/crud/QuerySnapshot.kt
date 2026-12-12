@@ -4,6 +4,7 @@ import io.sirix.access.ResourceConfiguration
 import io.sirix.api.Database
 import io.sirix.api.ResourceSession
 import io.sirix.exception.SirixRevisionPrunedException
+import io.sirix.exception.SirixUsageException
 import io.vertx.core.json.DecodeException
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.RoutingContext
@@ -38,6 +39,12 @@ class QuerySnapshot private constructor(
 ) {
 
     private class Pin(val revision: Int, val incarnationId: Long)
+
+    /**
+     * The recorded resources this request has found on disk, per database. One instance serves one
+     * request, so a name verified here needs no second look for that request.
+     */
+    private val verifiedResources = TreeMap<String, MutableSet<String>>()
 
     /**
      * The revision an implicit selection of [resource] in [database] reads (REST-403), recorded for
@@ -75,12 +82,28 @@ class QuerySnapshot private constructor(
         }
     }
 
+    /**
+     * Refuses a request whose snapshot records a resource of [database] that is gone (REST-403),
+     * before anything opens it.
+     *
+     * A query looks the same database up once per selection, so each recorded resource is checked
+     * against the file system once for this request; a resource first recorded by a later
+     * [revisionFor] is checked by the next lookup that covers it.
+     *
+     * @throws HttpException 410 if a recorded resource no longer exists
+     */
     @Synchronized
     fun requireRecordedResourcesExist(database: String, open: Database<*>) {
-        for (resource in pins[database]?.keys ?: return) {
+        val recorded = pins[database]?.keys ?: return
+        val verified = verifiedResources.getOrPut(database) { HashSet() }
+        for (resource in recorded) {
+            if (resource in verified) {
+                continue
+            }
             if (!open.existsResource(resource)) {
                 throw HttpException(410, "Snapshot is gone: resource '$database/$resource' no longer exists")
             }
+            verified.add(resource)
         }
     }
 
@@ -147,19 +170,21 @@ class QuerySnapshot private constructor(
                 val pins = TreeMap<String, TreeMap<String, Pin>>()
                 val databases = json.getJsonObject(RESOURCES_FIELD) ?: throw malformed()
                 for (database in databases.fieldNames()) {
+                    requireAddressableName(database)
                     val resources = databases.getJsonObject(database) ?: throw malformed()
                     if (resources.isEmpty) {
                         throw malformed()
                     }
                     val decoded = TreeMap<String, Pin>()
                     for (resource in resources.fieldNames()) {
+                        requireAddressableName(resource)
                         decoded[resource] = decodePin(resources.getJsonObject(resource) ?: throw malformed())
                     }
                     pins[database] = decoded
                 }
                 return QuerySnapshot(instant, true, pins)
             } catch (e: IllegalArgumentException) {
-                // Base64 alphabet violations.
+                // Base64 alphabet violations and names that are no path of this file system.
                 throw malformed()
             } catch (e: DecodeException) {
                 throw malformed()
@@ -167,6 +192,23 @@ class QuerySnapshot private constructor(
                 // A field of the wrong JSON type.
                 throw malformed()
             } catch (e: DateTimeParseException) {
+                throw malformed()
+            }
+        }
+
+        /**
+         * Refuses a database or resource name no request can address (CONF-105): a name this server
+         * recorded is the canonical single relative name of a database directory or of a resource
+         * in one, and only the recorded name itself is ever looked up, so a name whose canonical
+         * form differs names nothing either.
+         */
+        private fun requireAddressableName(name: String) {
+            val canonical = try {
+                ResourceConfiguration.canonicalResourceName(name)
+            } catch (e: SirixUsageException) {
+                throw malformed()
+            }
+            if (canonical != name) {
                 throw malformed()
             }
         }

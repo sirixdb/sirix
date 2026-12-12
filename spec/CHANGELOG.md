@@ -6,6 +6,21 @@
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
+- Correct [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision):
+  a lookup that answers no document - an empty revision 0, or a resolver that refuses - releases
+  nothing. The database hands out one session per resource and owns its lifetime, and a borrower
+  holds that session before it begins its first transaction, so the transaction-count release rule
+  of the entry below is withdrawn; the session stays cached and usable until the database closes.
+  Opening no reader for revision 0 and the unchanged refusal stay, and the vectorized pipeline
+  resolves outside the scope that closes a session when a reader fails to open. No new default.
+- Amend [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): decoding a token checks every
+  recorded database and resource name against
+  [CONF-105](CONF-configuration.md#conf-105--input-bounds)'s canonical naming rule and answers the
+  existing malformed-token 400 for any other name, and the recorded-existence check belongs to the
+  request - each recorded resource is checked once per request, a resource recorded while the
+  request evaluates by the next lookup that covers it, and every continued request checks afresh.
+  No new default.
 - Extend [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) to
   every collection route that resolves a revision the selection does not name: a refused resolution
   reaches the caller unchanged and releases only a session no reader holds a transaction on, and a

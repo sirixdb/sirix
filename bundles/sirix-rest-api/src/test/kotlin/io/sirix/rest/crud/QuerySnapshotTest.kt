@@ -166,7 +166,20 @@ class QuerySnapshotTest {
             """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"00000000000000/0"}}}}""",
             """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"00000000000000:0"}}}}""",
             """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"00000000000000`0"}}}}""",
-            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"000000000000002a","x":0}}}}"""
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":1,"i":"000000000000002a","x":0}}}}""",
+            // CONF-105: a name no request can address names no database and no resource.
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"":{"res":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"..":{"res":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"../db":{"res":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"/db":{"res":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db/sub":{"res":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{".":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"..":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"../res":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"sub/res":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res/":{"n":1,"i":"000000000000002a"}}}}""",
+            """{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res/.":{"n":1,"i":"000000000000002a"}}}}"""
         ]
     )
     fun aTokenThisServerDidNotIssueIsRefused(content: String) {
@@ -184,6 +197,19 @@ class QuerySnapshotTest {
             encode("""{"v":1,"t":"2026-12-09T16:30:45.123456Z","r":{"db":{"res":{"n":$revision,"i":"$incarnationId"}}}}""")
         )
         assertEquals(revision, snapshot.revisionFor("db", "res", session(head = 3, incarnation = incarnation, atInstant = 0)))
+    }
+
+    /**
+     * Every name a request can address round-trips: the canonical single relative name of a
+     * database directory or of a resource in one (CONF-105), whatever characters it is written in.
+     */
+    @ParameterizedTest
+    @CsvSource("db,res", "my-db_1,my.resource-2", "db.2,res..2", "\u0434\u0431,\u0440\u0435\u0441\u0443\u0440\u0441")
+    fun aTokenRoundTripsTheNamesTheApiAccepts(database: String, resource: String) {
+        val snapshot = QuerySnapshot.begin(began)
+        assertEquals(3, snapshot.revisionFor(database, resource, session(head = 3, incarnation = 42L, atInstant = 0)))
+        val continued = QuerySnapshot.decode(snapshot.encode())
+        assertEquals(3, continued.revisionFor(database, resource, session(head = 9, incarnation = 42L, atInstant = 9)))
     }
 
     // REST-402: the request ----------------------------------------------------------------------
@@ -242,9 +268,10 @@ class QuerySnapshotTest {
         snapshot.requireRecordedResourcesExist("db", database)
         snapshot.requireRecordedResourcesExist("other", database)
 
+        // Validation is fresh for every request: the page that finds the resource gone is refused.
         Mockito.`when`(database.existsResource("keep")).thenReturn(false)
         val resourceGone = assertThrows(HttpException::class.java) {
-            snapshot.requireRecordedResourcesExist("db", database)
+            QuerySnapshot.decode(snapshot.encode()).requireRecordedResourcesExist("db", database)
         }
         assertEquals(410, resourceGone.statusCode)
         assertEquals("Snapshot is gone: resource 'db/keep' no longer exists", resourceGone.payload)
@@ -254,6 +281,40 @@ class QuerySnapshotTest {
         }
         assertEquals(410, databaseGone.statusCode)
         assertEquals("Snapshot is gone: database 'db' no longer exists", databaseGone.payload)
+    }
+
+    /**
+     * REST-403: one request checks each recorded resource against the file system once, however
+     * many times its query looks the database up; a resource first recorded while the query runs is
+     * checked by the next lookup that covers it, and the next request checks everything again.
+     */
+    @Test
+    fun aRequestChecksEachRecordedResourceOnce() {
+        val snapshot = QuerySnapshot.begin(began)
+        snapshot.revisionFor("db", "first", session(head = 2, incarnation = 1L, atInstant = 0))
+        snapshot.revisionFor("db", "second", session(head = 3, incarnation = 2L, atInstant = 0))
+        snapshot.revisionFor("other", "only", session(head = 1, incarnation = 3L, atInstant = 0))
+        val checks = mutableMapOf<String, Int>()
+        val database = Mockito.mock(Database::class.java)
+        Mockito.`when`(database.existsResource(Mockito.anyString())).thenAnswer { invocation ->
+            val resource = invocation.getArgument<String>(0)
+            checks[resource] = (checks[resource] ?: 0) + 1
+            true
+        }
+
+        val request = QuerySnapshot.decode(snapshot.encode())
+        repeat(3) { request.requireRecordedResourcesExist("db", database) }
+        assertEquals(mapOf("first" to 1, "second" to 1), checks)
+
+        request.revisionFor("db", "late", session(head = 4, incarnation = 4L, atInstant = 0))
+        repeat(2) { request.requireRecordedResourcesExist("db", database) }
+        assertEquals(mapOf("first" to 1, "second" to 1, "late" to 1), checks)
+
+        request.requireRecordedResourcesExist("other", database)
+        assertEquals(mapOf("first" to 1, "second" to 1, "late" to 1, "only" to 1), checks)
+
+        QuerySnapshot.decode(request.encode()).requireRecordedResourcesExist("db", database)
+        assertEquals(mapOf("first" to 2, "second" to 2, "late" to 2, "only" to 1), checks)
     }
 
     // Helpers -----------------------------------------------------------------------------------

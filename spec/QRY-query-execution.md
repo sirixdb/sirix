@@ -520,7 +520,7 @@ on whether its resource has counts.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java); [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java) and [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java), the one owner of every document a store's collection answers, REST-403's pinned documents included; the read sites listed below
-- **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); [IndexRoutedGroupWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRoutedGroupWorkBudgetTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
+- **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); [JsonCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonCollectionQueryRegressionTest.java); [XmlCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlCollectionQueryRegressionTest.java); [IndexRoutedGroupWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRoutedGroupWorkBudgetTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. What remains open: the XQuery temporal axes on XML nodes - `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::` - are stepped by brackit's accessor through the node itself, with no query context, so no resolver bounds them: they read the most recent revision, the head, and not the pinned revision. Under a snapshot pin `future::`, `next::`, `last::` and `all-time::` therefore answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
 
@@ -572,15 +572,19 @@ single document of a single-resource collection, in the JSON and in the XML coll
 `jn:doc` / `xn:doc` of it MUST answer the empty sequence, and a function that reads the resource's
 document - `jn:diff`, `xml:diff`, `jn:valid-at`, `jn:open-bitemporal` - MUST fail with a query
 error naming the resource, as for a resource that is not there, and never dereference the absent
-document. Answering no document MUST NOT retain the resource session the lookup opened for it when
-no other reader holds an open transaction on that session, and MUST NOT close one that is still in
-use - the database hands out one session per resource, so a cached document, a selection at an
-explicit revision and a writer share it. A lookup that resolves the revision before it reads MUST
-reach that answer without opening a reader for revision 0; a point-in-time lookup, which learns the
-floor revision from the reader it opens, MUST close that reader instead. A resolver that refuses,
-raising instead of answering, MUST reach the caller unchanged and MUST release the session it was
-asked about by that same rule; this holds for the JSON and the XML collection alike, on every route
-that resolves a revision the selection does not name. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
+document. Answering no document MUST NOT close the resource session the lookup opened for it: the
+database hands out one session per resource and owns its lifetime, so a cached document, a
+selection at an explicit revision, a writer, and a borrower that holds the session before it begins
+its transaction all share that one object, and a lookup that reads nothing through it releases
+nothing - it stays cached and usable until the database closes, whatever the session's active
+transaction count. A lookup that resolves the revision before it reads MUST reach that answer
+without opening a reader for revision 0; a point-in-time lookup, which learns the floor revision
+from the reader it opens, MUST close that reader instead. A resolver that refuses, raising instead
+of answering, MUST reach the caller unchanged and MUST leave that session alone by the same rule;
+this holds for the JSON and the XML collection alike, and for the vectorized pipeline, on every
+route that resolves a revision the selection does not name. A reader a lookup fails to open is a
+different matter: the operation that fails there still releases the resource session and evicts its
+cached documents. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
 have no context item, even when `nodeId=0` names the internal bootstrap root. Context-independent
 queries still execute; a query requiring an absent context item raises the ordinary undefined-context
 query error rather than reading that root. Explicit node-key validation still applies. A selection
