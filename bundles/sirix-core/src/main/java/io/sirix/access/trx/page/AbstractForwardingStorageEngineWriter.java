@@ -55,6 +55,12 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   }
 
   @Override
+  public <V extends DataRecord> V prepareKnownRecordForModification(final long recordKey, final IndexType indexType,
+      final int index, final DataRecord known) {
+    return delegate().prepareKnownRecordForModification(recordKey, indexType, index, known);
+  }
+
+  @Override
   public <V extends DataRecord> V prepareRecordForModificationDocument(final long recordKey) {
     return delegate().prepareRecordForModificationDocument(recordKey);
   }

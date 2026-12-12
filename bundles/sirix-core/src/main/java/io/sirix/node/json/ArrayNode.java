@@ -781,7 +781,7 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
 
   private void resizeDescendantCount(final long value) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_DESCENDANT_COUNT,
-        NodeFieldLayout.ARRAY_FIELD_COUNT, (target, off) -> DescendantCountCodec.write(target, off, value));
+        NodeFieldLayout.ARRAY_FIELD_COUNT, DescendantCountCodec.widthChangeEncoder(value));
   }
 
   public long getPathNodeKey() {

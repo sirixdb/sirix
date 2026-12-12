@@ -1442,6 +1442,60 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
+   * Installs {@code known} as the modified page's object where that page holds none, so the first
+   * modification of such a record in a commit decodes nothing. A known record is a heap record its
+   * owner alone modifies - the path summary's {@link io.sirix.index.path.summary.PathNode} - never a
+   * flyweight, which lives in page memory and is bound rather than installed.
+   */
+  @SuppressWarnings("unchecked")
+  @Override
+  public <V extends DataRecord> V prepareKnownRecordForModification(final long recordKey, final IndexType indexType,
+      final int index, final DataRecord known) {
+    requireNonNull(known);
+    assert !(known instanceof FlyweightNode) : "a known record is a heap record, never a flyweight bound to a page";
+    ReplayWorkDiagnostics.recordVisited(indexType);
+    storageEngineReader.assertNotClosed();
+    checkArgument(recordKey >= 0, "recordKey must be >= 0!");
+    checkArgument(known.getNodeKey() == recordKey, "the known record must have the key to prepare");
+    requireNonNull(indexType);
+    NodeStorageEngineReader.validateKeyedTrieRoute(storageEngineReader, indexType, index);
+
+    final long recordPageKey = storageEngineReader.pageKey(recordKey, indexType);
+    final PageContainer cont = prepareRecordPage(recordPageKey, index, indexType);
+    final var modifiedPage = cont.getModifiedAsKeyValuePage();
+    final DataRecord record = modifiedPage.getRecord(StorageEngineReader.recordPageOffset(recordKey));
+    if (record != null) {
+      return (V) record;
+    }
+    // Zero allocation: the caller's object becomes the page's object; decoding would make a copy.
+    assert equalsStoredRecord(known, cont, recordKey)
+        : "the known record " + recordKey + " of " + indexType + " differs from the stored record";
+    modifiedPage.setRecord(known);
+    return (V) known;
+  }
+
+  /**
+   * Assertion only: {@code known} serializes to the bytes of the record a decode would have returned,
+   * read as {@link #prepareRecordForModification(long, IndexType, int)} reads it (from the modified
+   * page, else from the complete page).
+   */
+  private boolean equalsStoredRecord(final DataRecord known, final PageContainer cont, final long recordKey) {
+    DataRecord stored = storageEngineReader.getValue(cont.getModifiedAsKeyValuePage(), recordKey);
+    if (stored == null) {
+      stored = storageEngineReader.getValue(cont.getCompleteAsKeyValuePage(), recordKey);
+    }
+    if (stored == null || stored.getClass() != known.getClass()) {
+      return false;
+    }
+    final ResourceConfiguration config = getResourceSession().getResourceConfig();
+    final BytesOut<?> knownBytes = Bytes.elasticOffHeapByteBuffer();
+    final BytesOut<?> storedBytes = Bytes.elasticOffHeapByteBuffer();
+    config.recordPersister.serialize(knownBytes, known, config);
+    config.recordPersister.serialize(storedBytes, stored, config);
+    return Arrays.equals(knownBytes.toByteArray(), storedBytes.toByteArray());
+  }
+
+  /**
    * Fast-path variant for the DOCUMENT index type on the insert hot path. Skips assertNotClosed(),
    * argument validation, and the IndexType switch in pageKey().
    */

@@ -6,6 +6,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableXmlNode;
 import io.sirix.access.trx.node.AbstractNodeHashing;
+import org.jspecify.annotations.Nullable;
 
 final class XmlNodeHashing extends AbstractNodeHashing<ImmutableXmlNode, XmlNodeReadOnlyTrx> {
 
@@ -27,6 +28,13 @@ final class XmlNodeHashing extends AbstractNodeHashing<ImmutableXmlNode, XmlNode
   @Override
   protected StructNode getStructuralNode() {
     return nodeReadOnlyTrx.getStructuralNode();
+  }
+
+  @Override
+  protected @Nullable StructNode structuralNodeViewOrNull() {
+    return nodeReadOnlyTrx.isStructuralNode()
+        ? nodeReadOnlyTrx.getStructuralNodeView()
+        : null;
   }
 
 }

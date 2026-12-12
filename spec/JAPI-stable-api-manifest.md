@@ -62,7 +62,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.RevisionInfo` | stable | [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java) | `99730608dfa0c9f220695d1857aa314ca715d8bb66a1faca138a217bbe26beaa` |
 | `io.sirix.api.SirixAxis` | expert | [SirixAxis.java](../bundles/sirix-core/src/main/java/io/sirix/api/SirixAxis.java) | `31c7981411ab28a693c301d86d0adef2ead62f6233d93aaf5e7e1a6c7801c38f` |
 | `io.sirix.api.StorageEngineReader` | internal | [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java) | `8ab08eb98512b7153f8e603aae7009729eccd75af302b7bedcdd3ddc1777c2d2` |
-| `io.sirix.api.StorageEngineWriter` | internal | [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java) | `59877fcd868ca33437d72e01e19a1e5b64c0fd9a395e053e1132a040251ebec3` |
+| `io.sirix.api.StorageEngineWriter` | internal | [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java) | `1ac0a6acb45f1cc7331d7e940360832f8e3db0bbf93168ae3c8ed947963cdca5` |
 | `io.sirix.api.Transaction` | internal | [Transaction.java](../bundles/sirix-core/src/main/java/io/sirix/api/Transaction.java) | `087b01babaddf7444d2cc38eb4e515362d47e884dd47e1e96b86934063496478` |
 | `io.sirix.api.TransactionManager` | internal | [TransactionManager.java](../bundles/sirix-core/src/main/java/io/sirix/api/TransactionManager.java) | `f57a11b05cd671e7f1485db5f20015a5378cde37c127d57fbf0bdf099e65b429` |
 | `io.sirix.api.json.JsonNodeReadOnlyTrx` | stable | [JsonNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeReadOnlyTrx.java) | `d4c8c67a6147f1a90611208c97ab9d6932bb730fac253c4f9b43779e0b155951` |
@@ -510,6 +510,7 @@ Source: [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/
 [internal] StorageEngineWriter appendLogRecord(PageReference reference, PageContainer page);
 [internal] <V extends DataRecord> V createRecord(V record, IndexType indexType, int index);
 [internal] <V extends DataRecord> V prepareRecordForModification(long key, IndexType indexType, int index);
+[internal] default <V extends DataRecord> V prepareKnownRecordForModification(final long key, final IndexType indexType, final int index, final DataRecord known);
 [internal] @SuppressWarnings("unchecked") default <V extends DataRecord> V prepareRecordForModificationDocument(final long key);
 [internal] void persistRecord(DataRecord record, IndexType indexType, int index);
 [internal] default byte[] encodeStringValueForInsert(KeyValueLeafPage page, byte[] value, int off, int len);

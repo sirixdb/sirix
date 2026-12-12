@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -93,9 +94,27 @@ public final class JsonDiffSerializer {
   }
 
   /**
+   * Serializes the sidecar of a revision its write transaction has just committed, reading the new
+   * revision's paths through that transaction's path summary instead of opening the summary again.
+   *
+   * @param knownNewArrayPositions ordinals captured while ingesting the new revision, under the rules
+   *        of {@link #serializeSidecar(Long2IntMap)}, or {@code null}
+   * @param committedSummary the committing transaction's path summary, which must describe
+   *        {@code newRevisionNumber} and stay unchanged during this call, or {@code null} to open the
+   *        summary of the new revision
+   */
+  public String serializeSidecarAfterCommit(final @Nullable Long2IntMap knownNewArrayPositions,
+      final @Nullable PathSummaryReader committedSummary) {
+    return serialize(false, true, knownNewArrayPositions, null, committedSummary);
+  }
+
+  /**
    * Serialize a frozen pipelined epoch before it becomes visible to public revision readers. The
    * caller owns the commit lock and must keep this writer immutable until return. Both its document
    * and path cursors are borrowed, restored and never closed; no unpublished reader is registered.
+   *
+   * @param frozen the writer that owns the frozen revision
+   * @param knownNewArrayPositions ordinals captured while ingesting the new revision, or {@code null}
    */
   public String serializeSidecarFromFrozenEpoch(final JsonNodeTrx frozen,
       final @Nullable Long2IntMap knownNewArrayPositions) {
@@ -108,7 +127,7 @@ public final class JsonDiffSerializer {
     }
     final long saved = frozen.getNodeKey();
     try {
-      return serialize(false, true, knownNewArrayPositions, frozen);
+      return serialize(false, true, knownNewArrayPositions, frozen, null);
     } finally {
       frozen.moveTo(saved);
     }
@@ -116,11 +135,12 @@ public final class JsonDiffSerializer {
 
   private String serialize(final boolean emitFromDiffAlgorithm, final boolean includeIntegrityMetadata,
       final @Nullable Long2IntMap knownNewArrayPositions) {
-    return serialize(emitFromDiffAlgorithm, includeIntegrityMetadata, knownNewArrayPositions, null);
+    return serialize(emitFromDiffAlgorithm, includeIntegrityMetadata, knownNewArrayPositions, null, null);
   }
 
   private String serialize(final boolean emitFromDiffAlgorithm, final boolean includeIntegrityMetadata,
-      final @Nullable Long2IntMap knownNewArrayPositions, final @Nullable JsonNodeTrx frozen) {
+      final @Nullable Long2IntMap knownNewArrayPositions, final @Nullable JsonNodeTrx frozen,
+      final @Nullable PathSummaryReader committedSummary) {
     final var resourceName = resourceSession.getResourceConfig().getName();
 
     final JsonObject json = createMetaInfo(databaseName, resourceName, oldRevisionNumber, newRevisionNumber);
@@ -148,8 +168,8 @@ public final class JsonDiffSerializer {
         final var ownedNewRtx = frozen == null
             ? beginRead(newRevisionNumber)
             : null;
-        final var oldArrayPositions = new ArrayPositionCache(null);
-        final var newArrayPositions = new ArrayPositionCache(knownNewArrayPositions)) {
+        final var oldArrayPositions = new ArrayPositionCache(null, null);
+        final var newArrayPositions = new ArrayPositionCache(knownNewArrayPositions, committedSummary)) {
       final JsonNodeReadOnlyTrx newRtx = frozen == null
           ? Objects.requireNonNull(ownedNewRtx)
           : frozen;
@@ -175,8 +195,8 @@ public final class JsonDiffSerializer {
   public final class OperationSerializer implements AutoCloseable {
     private final JsonNodeReadOnlyTrx oldRtx;
     private final JsonNodeReadOnlyTrx newRtx;
-    private final ArrayPositionCache oldArrayPositions = new ArrayPositionCache(null);
-    private final ArrayPositionCache newArrayPositions = new ArrayPositionCache(null);
+    private final ArrayPositionCache oldArrayPositions = new ArrayPositionCache(null, null);
+    private final ArrayPositionCache newArrayPositions = new ArrayPositionCache(null, null);
 
     private OperationSerializer() {
       oldRtx = beginRead(oldRevisionNumber);
@@ -705,13 +725,29 @@ public final class JsonDiffSerializer {
     /** Lazily opened once for this revision and closed at the serialization boundary. */
     private @Nullable PathSummaryReader pathSummary;
 
+    /** The committing transaction's summary of this revision, lent for this serialization. */
+    private final @Nullable PathSummaryReader committedSummary;
+
     private PathSummaryReader pathSummary(final JsonResourceSession session, final int revision) {
       PathSummaryReader reader = pathSummary;
       if (reader == null) {
-        reader = session.openPathSummary(revision);
+        reader = committedSummary == null
+            ? session.openPathSummary(revision)
+            : borrow(committedSummary, session, revision);
         pathSummary = reader;
       }
       return reader;
+    }
+
+    private static PathSummaryReader borrow(final PathSummaryReader committedSummary, final JsonResourceSession session,
+        final int revision) {
+      final StorageEngineReader committed = session.createStorageEngineReader(revision);
+      try {
+        return committedSummary.lendTo(committed);
+      } catch (final RuntimeException | Error failure) {
+        committed.close();
+        throw failure;
+      }
     }
 
     @Override
@@ -735,8 +771,10 @@ public final class JsonDiffSerializer {
     /** Read-only, commit-scoped hints; the fallback cache never modifies the ingest map. */
     private final @Nullable Long2IntMap knownPositions;
 
-    private ArrayPositionCache(final @Nullable Long2IntMap knownPositions) {
+    private ArrayPositionCache(final @Nullable Long2IntMap knownPositions,
+        final @Nullable PathSummaryReader committedSummary) {
       this.knownPositions = knownPositions;
+      this.committedSummary = committedSummary;
     }
 
     /** Reused across lookups; holds the keys of one walk, nearest sibling last. */

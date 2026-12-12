@@ -195,6 +195,32 @@ naming the rejected input and the supported kinds, NONE and ROLLING. No resource
 or changed by that refusal. When the implementation lands, the stable manifest MUST drop the
 POSTORDER constant before the 1.0 API is frozen.
 
+### JAPI-114 — Path-summary epoch fidelity
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** `PathSummaryReader`, `PathSummaryWriter`, `JsonDiffSerializer`
+- **Verified by:** `PathSummaryAcrossCommitsTest.statisticsLookupsFollowCommittedReplacements`,
+  `DeepDeletedPathInUpdateDiffTest.deepDeletionKeepsItsOldPath`, `DeletedPathInUpdateDiffTest`, and
+  `CarriedPathSummaryWorkBudgetTest.aSecondDeletionInACommitCostsTheSamePathWorkForFewAndManyPaths`
+  for the one open per diff.
+- **Evidence class:** code+test (focused local execution; default-lane evidence pending)
+- **Gap/note:** Clarifies the existing expert path-summary and update-diff contracts; no new default.
+
+Every path-summary lookup by key, QName, level or local name MUST observe the same current
+record, including statistics, after a write transaction commits and continues. A summary lent
+for the just-committed revision MUST agree with a separately opened reader of that revision;
+readers pinned to older revisions MUST retain their older values. Record replacement MUST NOT
+scan unrelated paths or allocate per ancestor during count maintenance.
+
+An update-diff deletion MUST report the path from the older revision, including array positions
+and names the epoch changed afterwards, read from that revision's own path summary. One diff MUST
+open that summary at most once and reuse it for every tuple that asks for a path. Reporting the
+path MUST accept every depth accepted by public node insertion, with no stack consumption
+proportional to depth, in synchronous and in frozen asynchronous epochs. Repeating the question for
+one path node MUST allocate nothing.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST
@@ -265,6 +291,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-111 | No existing test mapped. **Planned:** JavaConditionalWriteConformance: each precondition kind accepted and rejected in both hash modes with identical verdicts, concurrent reorder and same-depth move, all insertion modes and context-boundary cases including XML membership changes, XML attribute/namespace membership and retained-record edits rejecting stale subtree replacements, mismatched incarnation id, exception fields, unchanged head, reusable transaction, closed-writer rejection, a mutation followed by successful rollback on the same writer then a successful current-token check and guarded commit, argument-versus-precondition separation and the guarded commit. | proposed |
 | JAPI-112 | See [JAPI-112 verification](#japi-112--descendant-count-option-and-honest-refusal). | partial |
 | JAPI-113 | See [JAPI-113 verification](#japi-113--hash-kind-api-domain). | [See requirement](#japi-113--hash-kind-api-domain) |
+| JAPI-114 | See [JAPI-114 verification](#japi-114--path-summary-epoch-fidelity). | partial |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |

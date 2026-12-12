@@ -687,7 +687,7 @@ final class XmlNodeTrxImpl extends
       final long nodeKey = node.getNodeKey();
 
       adaptForInsert(node, InsertPos.ASFIRSTCHILD);
-      nodeHashing.adaptHashesWithAdd(nodeKey);
+      nodeHashing.adaptHashesWithAddedLeaf(nodeKey, parentKey);
       moveToJustInsertedNode(nodeKey);
 
       notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT, nodeReadOnlyTrx.getCurrentNode(), pathNodeKey);
@@ -731,7 +731,7 @@ final class XmlNodeTrxImpl extends
       final long nodeKey = node.getNodeKey();
 
       adaptForInsert(node, InsertPos.ASLEFTSIBLING);
-      nodeHashing.adaptHashesWithAdd(nodeKey);
+      nodeHashing.adaptHashesWithAddedLeaf(nodeKey, parentKey);
       moveToJustInsertedNode(nodeKey);
 
       notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT, nodeReadOnlyTrx.getCurrentNode(), pathNodeKey);
@@ -775,7 +775,7 @@ final class XmlNodeTrxImpl extends
       final long nodeKey = node.getNodeKey();
 
       adaptForInsert(node, InsertPos.ASRIGHTSIBLING);
-      nodeHashing.adaptHashesWithAdd(nodeKey);
+      nodeHashing.adaptHashesWithAddedLeaf(nodeKey, parentKey);
       moveToJustInsertedNode(nodeKey);
 
       notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT, nodeReadOnlyTrx.getCurrentNode(), pathNodeKey);
@@ -1043,7 +1043,7 @@ final class XmlNodeTrxImpl extends
 
       // Adapt local nodes and hashes.
       adaptForInsert(node, pk.pos());
-      nodeHashing.adaptHashesWithAdd(nodeKey);
+      nodeHashing.adaptHashesWithAddedLeaf(nodeKey, pk.parentKey());
       moveToJustInsertedNode(nodeKey);
 
       notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT, nodeReadOnlyTrx.getCurrentNode(), pathNodeKey);
@@ -1111,7 +1111,7 @@ final class XmlNodeTrxImpl extends
 
       // Adapt local nodes and hashes.
       adaptForInsert(node, pk.pos());
-      nodeHashing.adaptHashesWithAdd(nodeKey);
+      nodeHashing.adaptHashesWithAddedLeaf(nodeKey, pk.parentKey());
       moveToJustInsertedNode(nodeKey);
 
       notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT, nodeReadOnlyTrx.getCurrentNode(), pathNodeKey);
@@ -1164,7 +1164,7 @@ final class XmlNodeTrxImpl extends
 
       // Adapt local nodes and hashes.
       adaptForInsert(node, InsertPos.ASFIRSTCHILD);
-      nodeHashing.adaptHashesWithAdd(nodeKey);
+      nodeHashing.adaptHashesWithAddedLeaf(nodeKey, parentKey);
       moveToJustInsertedNode(nodeKey);
 
       // Index text value.
@@ -1237,7 +1237,7 @@ final class XmlNodeTrxImpl extends
 
       // Adapt local nodes and hashes.
       adaptForInsert(node, InsertPos.ASLEFTSIBLING);
-      nodeHashing.adaptHashesWithAdd(nodeKey);
+      nodeHashing.adaptHashesWithAddedLeaf(nodeKey, parentKey);
 
       // Get the path node key.
       moveToJustInsertedNode(nodeKey);
@@ -1318,7 +1318,7 @@ final class XmlNodeTrxImpl extends
 
       // Adapt local nodes and hashes.
       adaptForInsert(node, InsertPos.ASRIGHTSIBLING);
-      nodeHashing.adaptHashesWithAdd(nodeKey);
+      nodeHashing.adaptHashesWithAddedLeaf(nodeKey, parentKey);
 
       // Get the path node key.
       moveToJustInsertedNode(nodeKey);
