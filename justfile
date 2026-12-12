@@ -24,6 +24,10 @@ test:
 format:
     ./gradlew spotlessApply
 
+# Check that every document under docs/ is listed in docs/README.md.
+docs-index:
+    python3 .github/scripts/docs_index.py check
+
 # Run one JMH benchmark; `just bench JsonWritePathBenchmark compressionPipeline=NONE`.
 bench name params="":
     # `name` is a class-name pattern; `params` overrides JMH @Param values
