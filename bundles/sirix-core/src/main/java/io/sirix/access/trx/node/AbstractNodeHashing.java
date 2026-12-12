@@ -437,7 +437,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         ? ((StructNode) startNode).getDescendantCount()
         : 0;
     long hashToRemove = startNode.getHash();
-    if (hashToRemove == 0L && !startNodeIsValue) {
+    if (hashToRemove == 0L) {
       hashToRemove = startNode.computeHash(bytes);
     }
     if (!keepStartHash && ownHashRefreshActive && startNodeIsValue && ownHashBaselines.containsKey(startNodeKey)) {

@@ -19,8 +19,9 @@ deliberate (see §2, "PathStats trailer").
 The current V0 layout omits the eight-byte hash and its offset-table entry from fused JSON primitive leaves
 (`OBJECT_NAMED_BOOLEAN`, `OBJECT_NAMED_NUMBER`, `OBJECT_NAMED_STRING`, `OBJECT_NAMED_NULL`).
 Their hashes are computed on demand from the existing node identity, links, name, and typed
-payload inputs. Objects, arrays, and document roots retain stored subtree hashes. The page
-version byte remains 0; this unreleased layout changes in place without a migration reader.
+payload inputs, as for every other record that cannot have children; which kinds keep a stored
+hash is stated under §2, "Node records". The page version byte remains 0; this unreleased layout
+changes in place without a migration reader.
 File superblocks and independently versioned projection structures retain their versions.
 
 ## 1. Files
