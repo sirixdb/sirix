@@ -1068,7 +1068,7 @@ paths:
         of a JSON or XML resource. This operation requires VIEW access to the
         database and always returns JSON. Rows are in path-summary preorder
         and exclude the synthetic document root. Use typed segments for
-        structural identity; the path string is a Brackit display label.
+        structural identity. The path string is a Brackit display label.
         If the index is disabled or has no classes at the selected revision,
         the response still identifies the revision and contains an empty list.
       operationId: getPathSummary

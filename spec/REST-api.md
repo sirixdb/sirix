@@ -1291,7 +1291,7 @@ windows and unpaged responses, including results inside a query-plan envelope. X
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `getPathSummary`. Handler conformance is planned.
-- **Verified by:** **Planned:** `RestPathSummaryRequestConformance`.
+- **Verified by:** [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt) (active schema check and gated HTTP selection and pinning).
 - **Evidence class:** doc-only (proposed).
 - **Gap/note:** The maintainer approved typed rows as the default response on the existing experimental route before 1.0.
 
@@ -1305,7 +1305,7 @@ _Verify: live HTTP (omitted revision for JSON and XML, explicit historical JSON 
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `PathSummary`. Handler conformance is planned.
-- **Verified by:** **Planned:** `RestPathSummaryEntriesConformance`.
+- **Verified by:** [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt) (gated HTTP rows and reader differential).
 - **Evidence class:** doc-only (proposed).
 - **Gap/note:** `path` serves display clients. The root cursor is internal to the index.
 
@@ -1322,7 +1322,7 @@ _Verify: live HTTP (slash name versus nested keys, same-display/same-level array
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `getPathSummary`. Handler conformance is planned.
-- **Verified by:** **Planned:** `RestPathSummaryErrorConformance`.
+- **Verified by:** [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt) (gated HTTP empty responses and refusals) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` (gated authorization ordering).
 - **Evidence class:** doc-only (proposed).
 - **Gap/note:** Revision validation is independent of index configuration. Pruned-read mapping here is specific to this route.
 
@@ -1347,7 +1347,7 @@ _Verify: live HTTP (on indexed and disabled resources, malformed, out-of-range a
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** Planned in the REST handler and path-summary read seam.
-- **Verified by:** **Planned:** `RestPathSummaryWorkBudgetTest`, path-summary serialization allocation measurements, and the GUI DWS-191 perf script.
+- **Verified by:** [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt) (gated counted HTTP reads). **Planned:** path-summary serialization allocation measurements and the GUI DWS-191 perf script.
 - **Evidence class:** doc-only (proposed).
 - **Gap/note:** Repeating full ancestry makes the output proportional to the sum of depths as well as name bytes. The GUI's render budget is independent of the number of index rows returned.
 
@@ -1607,7 +1607,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-403 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt) | partial |
 | REST-404 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
 | REST-405 | [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt) | implemented |
-| REST-501 | **Planned:** RestPathSummaryRequestConformance (selection, pinning and schema). | proposed |
-| REST-502 | **Planned:** RestPathSummaryEntriesConformance (typed rows, JSON/XML, reader differential). | proposed |
-| REST-503 | **Planned:** RestPathSummaryErrorConformance (empty successes, refusal and unchanged head). | proposed |
-| REST-504 | **Planned:** RestPathSummaryWorkBudgetTest (counted reads), allocation measurements and GUI DWS-191 measurements. | proposed |
+| REST-501 | [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt) (active schema check and gated HTTP selection and pinning). | proposed |
+| REST-502 | [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt) (gated HTTP rows and reader differential). | proposed |
+| REST-503 | [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt) (gated HTTP empty responses and refusals) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` (gated authorization ordering). | proposed |
+| REST-504 | [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt) (gated counted HTTP reads). **Planned:** allocation measurements and GUI DWS-191 measurements. | proposed |
