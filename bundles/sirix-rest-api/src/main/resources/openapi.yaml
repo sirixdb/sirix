@@ -1062,24 +1062,46 @@ paths:
       - $ref: '#/components/parameters/resource'
     get:
       tags: [versioning]
-      summary: Path summary of a resource (EXPERIMENTAL)
+      summary: Typed path summary of a resource (EXPERIMENTAL)
       description: |
-        EXPERIMENTAL. The distinct paths present in the resource (the path
-        summary index), per revision. Resources built without a path summary
-        return an empty list.
+        EXPERIMENTAL. Read the stored path classes for one committed revision
+        of a JSON or XML resource. This operation requires VIEW access to the
+        database and always returns JSON. Rows are in path-summary preorder
+        and exclude the synthetic document root. Use typed segments for
+        structural identity; the path string is a Brackit display label.
+        If the index is disabled or has no classes at the selected revision,
+        the response still identifies the revision and contains an empty list.
       operationId: getPathSummary
+      security:
+        - bearerAuth: []
       parameters:
-        - $ref: '#/components/parameters/revision'
+        - name: revision
+          in: query
+          description: |
+            Select one readable revision. Use the committed head at selection
+            time when omitted. Supply one value consisting of decimal digits,
+            even if the summary index is disabled. Zero selects bootstrap.
+          schema: { type: integer, format: int32, minimum: 0, maximum: 2147483647 }
       responses:
         '200':
-          description: The path summary.
+          description: The selected revision and its typed path-summary rows.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PathSummary'
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400':
+          description: Invalid path component or invalid revision, including a revision greater than the head.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410':
+          description: The selected revision exists but its contents were pruned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '500': { $ref: '#/components/responses/ServerError' }
 
 components:
@@ -1830,22 +1852,73 @@ components:
 
     PathSummary:
       type: object
-      required: [pathSummary]
+      required: [revision, pathSummary]
       properties:
+        revision:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 2147483647
+          description: The revision that supplied the rows, including for an empty list.
         pathSummary:
           type: array
           items:
             type: object
-            required: [nodeKey, path, references, level]
+            required: [nodeKey, path, references, level, segments]
             properties:
-              nodeKey: { type: integer, format: int64 }
+              nodeKey:
+                type: integer
+                format: int64
+                minimum: 1
+                maximum: 9223372036854775807
+                description: Index path-node key at this revision.
               path:
                 type: string
-                description: The distinct path (e.g. `/store/__array__/title`).
+                description: Brackit display label, for example `/store/[]/title`.
               references:
                 type: integer
-                description: Number of nodes in the resource on this path.
-              level: { type: integer, format: int32 }
+                format: int32
+                minimum: 1
+                maximum: 2147483647
+                description: Stored count of document occurrences represented by this row.
+              level:
+                type: integer
+                format: int32
+                minimum: 1
+                maximum: 2147483647
+                description: Index depth, starting at 1 for top-level rows.
+              segments:
+                type: array
+                minItems: 1
+                description: Root-to-leaf structural steps, one for each level.
+                items: { $ref: '#/components/schemas/PathSummarySegment' }
+
+    PathSummarySegment:
+      type: object
+      required: [kind]
+      not: { required: [index] }
+      oneOf:
+        - required: [name]
+          properties:
+            kind: { const: key }
+            name: { type: string, description: Exact JSON member name. }
+        - properties:
+            kind: { const: array }
+          not: { required: [name] }
+        - required: [name, namespaceUri]
+          properties:
+            kind: { enum: [element, attribute] }
+            name: { type: string, minLength: 1, description: XML local name. }
+            namespaceUri: { type: string, description: Empty for no namespace. }
+        - required: [name, namespaceUri]
+          properties:
+            kind: { const: namespace }
+            name: { type: string, description: Declared prefix (empty for the default binding). }
+            namespaceUri: { type: string, description: Bound namespace URI. }
+        - required: [name]
+          properties:
+            kind: { const: processingInstruction }
+            name: { type: string, minLength: 1, description: Processing-instruction target. }
 
     TokenRequest:
       type: object

@@ -27,6 +27,13 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
   pin records, so the database and resource names it used to be passed told it nothing its one
   argument does not. Resolution is a per-row path, and it now reads that identity once per open
   resource. No new default.
+- Add [REST-501 to REST-504](REST-api.md#rest-501--path-summary-request-and-revision-selection).
+  The existing experimental path-summary route always returns the served revision and typed JSON
+  or XML path segments alongside its display fields. It validates revision selection even for
+  disabled indexes and gives explicit refusals for invalid requests, absent resources and pruned
+  revisions. The contract bounds indexed read work independently of document multiplicity.
+  Pre-1.0 change to the default response and error statuses, approved by the maintainer.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the interceptor, the
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
