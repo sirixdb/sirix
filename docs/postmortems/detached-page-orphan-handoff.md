@@ -37,11 +37,37 @@
   `all` scope — a mini page's retirement failure stopped reaching the sweep's aggregated error. The
   gates are gone rather than taught to spot the cache's own mark: `retire()` is idempotent on every
   page type, so the check protected nothing and cost a dropped teardown.
+- Third defect, also in the fix: the early mark closed the window in production but not in the test
+  that reproduced it. `HOTLeafWriterGuardTest`'s leaf double stubs `retire()` and left
+  `markOrphaned()` a no-op, which was accidentally faithful while the two were one step — the
+  double's orphan bit arrived with the only method the cache ever called on a detached page. Once
+  the detach published the mark by itself, the double still orphaned only in the deferred `retire()`,
+  after the eviction lock was released, so the writer's `isOrphaned()` check raced that retirement
+  exactly as before the fix. The test failed again on
+  [run 48896325367](https://github.com/sirixdb/sirix/actions/runs/48896325367) with the identical
+  null on the lane that lost the handoff, while the `ubuntu-24.04-arm` lane of the same commit
+  passed — a disagreement between two lanes over one commit, which places the remaining defect in
+  the ordering rather than in the production path. The double now marks from `markOrphaned()`,
+  as all three real page types do, so the bit is set inside the detach's `map.compute` and the
+  writer's `removePage` cannot reach the eviction lock before it is visible.
 - Why tests missed it: the interleaving was covered, but only probabilistically. The guard test pins
   every step up to the handoff with latches and then races the writer's `removePage` against the
   evictor's retirement; whichever thread the scheduler picks decides the result, so the test passes
   on a machine where the evictor runs on. Nothing asserted the ordering itself, and no test observed
-  the cache from inside the window the deferred close opens.
+  the cache from inside the window the deferred close opens. A fake of the page lifecycle hid the
+  rest: implementing only the methods the pre-split code happened to call made the double's own
+  teardown atomic, so it could not express the state the split created.
+- Why the mutation lane did not catch it either: both early marks survived the pull request's
+  changed-line run (`SURVIVED | ShardedPageCache$DeferredRetirements | deferRetire | 301 | removed
+  call to markOrphaned`, and the same for `deferEvicted`), and so did the two
+  `NodeStorageEngineReader.getPageFragments` calls to `ensureAllChunks`. All four are detected by a
+  test the lane never ran: selection takes the name-matched `<Class>Test` plus the CONV-204
+  associations of the file, and `DetachedPageOrphanHandoffTest` and `LazyFragmentMaterializationTest`
+  were in neither. CONV-201 calls that a selection miss, to be resolved by an association rather
+  than a disposition, so `.github/mutation-test-associations.toml` now associates them with
+  `io.sirix.cache.ShardedPageCache` and `io.sirix.access.trx.page.NodeStorageEngineReader`. A new
+  suite whose name does not begin with the class it pins is invisible to the lane until it is named
+  there.
 - Regression test: `DetachedPageOrphanHandoffTest` parks the deferred retirement of a detached page
   at its ENTRY — before `CacheablePage.retire()`'s own `markOrphaned()`, so an orphan bit the main
   thread sees while parked can only come from the detachment — and asserts that `removePage` reports
@@ -54,11 +80,15 @@
   cannot be met by orphaning every page that leaves. `./gradlew :sirix-core:test --tests
   'io.sirix.cache.DetachedPageOrphanHandoffTest'` fails with either early mark removed ("a page
   relief detached must be orphaned by the time removePage reports no mapping ==> expected: <true>
-  but was: <false>", and the same for the displacing put) and passes with both in place. The
-  end-to-end reproduction stays `HOTLeafWriterGuardTest`'s
-  `abstractIndexWriterRejectsLateGuardEvictionAndReloadsByIdentity`, which the mark also makes
-  deterministic: the writer's `removePage` can only reach the eviction lock after the detach that
-  holds it has published the bit.
+  but was: <false>", and the same for the displacing put) and passes with both in place. Each early
+  mark is pinned by one case and only that case, so either mutant alone is caught. The end-to-end
+  reproduction stays `HOTLeafWriterGuardTest`'s
+  `abstractIndexWriterRejectsLateGuardEvictionAndReloadsByIdentity`, which the mark makes
+  deterministic only once that test's leaf double publishes the bit from `markOrphaned()` as the real
+  page types do: the writer's `removePage` can then only reach the eviction lock after the detach
+  that holds it has published the bit. Delaying the deferred retirement by 300 ms, so the writer
+  always wins the handoff, turns the race into a decision — the test fails with the identical null
+  while the double leaves `markOrphaned()` unstubbed and passes once it marks.
 - Lesson: see [`lessons.d/detached-page-orphan-handoff.md`](../lessons.d/detached-page-orphan-handoff.md),
   destined for [LESSONS.md](../LESSONS.md) (see the
   [fragment convention](../../changelog.d/README.md)).
