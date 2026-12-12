@@ -21,47 +21,68 @@
 
 package io.sirix.axis
 
-import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import io.sirix.api.NodeCursor
 import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.NodeTrx
 import io.sirix.api.ResourceSession
+import io.sirix.api.StorageEngineReader
+import io.sirix.cache.IndexLogKey
+import io.sirix.index.IndexType
+import io.sirix.settings.Constants
 import io.sirix.settings.Fixed
-import io.sirix.utils.LogWrapper
-import org.slf4j.LoggerFactory
-import java.util.*
-import kotlin.coroutines.CoroutineContext
+import it.unimi.dsi.fastutil.longs.LongArrayList
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * <h1>CoroutineDescendantAxis</h1>
  * <p>
- * DescendantAxis which simultaneously compute all right sibling results in another task.
- * The CoroutineDescendantAxis gets the computed right sibling results from a common producer consumer channel
- * after it finishes left node processing. As soon as the end of the computed result sequence is reached (marked by the
- * NULL_NODE_KEY), the CoroutineDescendantAxis returns <code>false</code>.
+ * Descendant axis which returns the same preorder sequence as [DescendantAxis] while issuing
+ * the I/O for not-yet-cached record pages ahead of the actual traversal in a second read-only
+ * trx. The traversal itself stays on the caller's cursor, so results are always in document
+ * order and the axis never duplicates work in a producer.
+ * </p>
+ * <p>
+ * The prefetch is driven by page boundaries: whenever a first child or a right sibling is
+ * located on a record page which has not been touched yet, that page is read in the background.
+ * While the main cursor still walks the current page, the background reader warms the shared
+ * buffer cache. Pages which are already cached (the common case for the small test documents)
+ * are never re-fetched, which keeps the warm-cache path as cheap as the serial axis.
  * </p>
  */
 class CoroutineDescendantAxis<R, W> :
     AbstractAxis where R : NodeReadOnlyTrx, R : NodeCursor, W : NodeTrx, W : NodeCursor {
-    /** Logger  */
-    private val logger =
-        LogWrapper(LoggerFactory.getLogger(CoroutineDescendantAxis::class.java))
-
-    /** Right page coroutine producer  */
-    private var producer: Producer
-
-    /** Axis current resource session  */
-    private var resourceSession: ResourceSession<R, W>
+    /** Axis current resource session.  */
+    private var resourceSession: ResourceSession<R, W>? = null
 
     /** Determines if it's the first call to hasNext().  */
-    private var first = false
+    private var first = true
 
-    /** Determines if left page still has any results to compute.  */
-    private var left = true
+    /** Signals that the fields have been initialized by a constructor.  */
+    private var initialized = false
 
-    /** Capacity of the results queue.  */
-    private val capacity = 200
+    /** Stack for remembering next nodeKey in document order.  */
+    private var rightSiblingKeyStack = LongArrayList()
+
+    /** Right sibling key of the start node, used to detect the end of the traversal.  */
+    private var startNodeRightSiblingKey = Fixed.NULL_NODE_KEY.standardProperty
+
+    /** Lazily computed traversal state for the current reset.  */
+    private var traversalInitialized = false
+
+    /** Highest document record page which has been handed to the prefetcher.  */
+    private var lastPrefetchedPageKey = -1L
+
+    /** Background reader and executor, only created once a new page is actually crossed.  */
+    private var prefetchReader: StorageEngineReader? = null
+    private var prefetchExecutor: ExecutorService? = null
+    private var prefetchUnsupported = false
+    @Volatile
+    private var prefetchShutdown = false
+    private val prefetchBusy = AtomicBoolean(false)
 
     /**
      * Constructor initializing internal state.
@@ -70,7 +91,7 @@ class CoroutineDescendantAxis<R, W> :
      */
     constructor(resourceSession: ResourceSession<R, W>) : super(resourceSession.beginNodeReadOnlyTrx()) {
         this.resourceSession = resourceSession
-        producer = Producer()
+        initialized = true
     }
 
     /**
@@ -84,7 +105,7 @@ class CoroutineDescendantAxis<R, W> :
         includeSelf: IncludeSelf
     ) : super(resourceSession.beginNodeReadOnlyTrx(), includeSelf) {
         this.resourceSession = resourceSession
-        producer = Producer()
+        initialized = true
     }
 
     /**
@@ -99,99 +120,163 @@ class CoroutineDescendantAxis<R, W> :
         includeSelf
     ) {
         this.resourceSession = resourceSession
-        producer = Producer()
-    }
-
-    init {
-        first = true
-        left = true
+        initialized = true
     }
 
     override fun reset(nodeKey: Long) {
         super.reset(nodeKey)
+        if (!initialized) {
+            // Called from the AbstractAxis constructor before our fields are set.
+            return
+        }
         first = true
-        left = true
+        traversalInitialized = false
+        rightSiblingKeyStack.clear()
+        lastPrefetchedPageKey = -1L
     }
 
-    @InternalCoroutinesApi
     override fun nextKey(): Long {
-        var key: Long
+        val cursor = cursor
 
-        if (left) {
-            // Determines if first call to hasNext().
-            if (first) {
-                first = false
-                return nextKeyForFirst()
-            }
-            // Always follow first child if there is one.
-            if (cursor.hasFirstChild()) {
-                return nextKeyForFirstChild()
-            }
-            // Then follow right sibling if there is one.
-            if (cursor.hasRightSibling()) {
-                return nextKeyForRightSibling()
-            }
-
-            // End of left node, any other results are computed in coroutine
-            left = false
+        if (!traversalInitialized) {
+            traversalInitialized = true
+            rightSiblingKeyStack.clear()
+            startNodeRightSiblingKey = cursor.rightSiblingKey
+            // Never prefetch the page the cursor already reads from.
+            lastPrefetchedPageKey = recordPageKey(cursor.nodeKey)
         }
 
-        // Follow right node when coroutine is enabled.
-        if (producer.running) {
-
-            // Then follow right sibling on from coroutine.
-            runBlocking { key = producer.receive() }
-
-            if (!isDone(key)) {
-                val currKey = cursor.nodeKey
-                return hasNextNode(cursor, key, currKey)
+        if (first) {
+            first = false
+            return if (includeSelf() == IncludeSelf.YES) {
+                cursor.nodeKey
+            } else {
+                val firstChildKey = cursor.firstChildKey
+                maybePrefetch(firstChildKey)
+                firstChildKey
             }
+        }
+
+        // Always follow first child if there is one.
+        val firstChildKey = cursor.firstChildKey
+        if (firstChildKey != Fixed.NULL_NODE_KEY.standardProperty) {
+            val rightSiblingKey = cursor.rightSiblingKey
+            if (rightSiblingKey != Fixed.NULL_NODE_KEY.standardProperty) {
+                rightSiblingKeyStack.add(rightSiblingKey)
+                maybePrefetch(rightSiblingKey)
+            }
+            maybePrefetch(firstChildKey)
+            return firstChildKey
+        }
+
+        // Then follow right sibling if there is one.
+        val rightSiblingKey = cursor.rightSiblingKey
+        if (rightSiblingKey != Fixed.NULL_NODE_KEY.standardProperty) {
+            if (rightSiblingKey == startNodeRightSiblingKey) {
+                return done()
+            }
+            maybePrefetch(rightSiblingKey)
+            return rightSiblingKey
+        }
+
+        // Then follow right sibling on the stack.
+        while (!rightSiblingKeyStack.isEmpty) {
+            val key = rightSiblingKeyStack.popLong()
+            if (key == startNodeRightSiblingKey) {
+                return done()
+            }
+            maybePrefetch(key)
+            return key
         }
 
         return done()
     }
 
-    private fun nextKeyForFirst(): Long {
-        return if (includeSelf() == IncludeSelf.YES) {
-            cursor.nodeKey
-        } else {
-            cursor.firstChildKey
-        }
-    }
-
-    @InternalCoroutinesApi
-    private fun nextKeyForFirstChild(): Long {
-        if (cursor.hasRightSibling()) {
-            producer.run(cursor.rightSiblingKey)
-        }
-        return cursor.firstChildKey
-    }
-
-    private fun nextKeyForRightSibling(): Long {
-        val currKey = cursor.nodeKey
-        val key = cursor.rightSiblingKey
-        return hasNextNode(cursor, key, currKey)
+    /**
+     * Compute Sirix' record page key for a given node key in the DOCUMENT index.
+     */
+    private fun recordPageKey(nodeKey: Long): Long {
+        return nodeKey ushr Constants.INP_REFERENCE_COUNT_EXPONENT
     }
 
     /**
-     * Determines if the subtree-traversal is finished.
-     * @param cursor right or left page current cursor
-     * @param key next key
-     * @param currKey current node key
-     * @return `false` if finished, `true` if not
+     * Schedule the record page of the given node for a background read if it has not been
+     * requested yet. Same-page siblings and already prefetched pages are skipped, so the warm
+     * cache path does not pay for the concurrency.
      */
-    private fun hasNextNode(cursor: NodeCursor, key: Long, currKey: Long): Long {
-        cursor.moveTo(key)
-        return if (cursor.leftSiblingKey == startKey) {
-            done()
-        } else {
-            cursor.moveTo(currKey)
-            key
+    private fun maybePrefetch(nodeKey: Long) {
+        if (nodeKey == Fixed.NULL_NODE_KEY.standardProperty) {
+            return
+        }
+
+        val pageKey = recordPageKey(nodeKey)
+        if (pageKey <= lastPrefetchedPageKey) {
+            return
+        }
+
+        // Reserve the page immediately so repeated calls cannot enqueue duplicates.
+        lastPrefetchedPageKey = pageKey
+        ensurePrefetch()
+        val executor = prefetchExecutor ?: return
+        val reader = prefetchReader ?: return
+
+        if (!prefetchBusy.compareAndSet(false, true)) {
+            return
+        }
+
+        val revision = revisionNumber()
+        try {
+            executor.execute {
+                try {
+                    if (!prefetchShutdown) {
+                        reader.getRecordPage(IndexLogKey(IndexType.DOCUMENT, pageKey, 0, revision))
+                    }
+                } catch (t: Throwable) {
+                    // The reader may be closed concurrently with an in-flight prefetch.
+                    // That is harmless because the main cursor still reads the page itself.
+                    if (t is VirtualMachineError) {
+                        throw t
+                    }
+                } finally {
+                    prefetchBusy.set(false)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            prefetchBusy.set(false)
         }
     }
 
-    private fun isDone(key: Long): Boolean {
-        return key == Fixed.NULL_NODE_KEY.standardProperty
+    /**
+     * Lazily create the background reader and its single daemon thread. Any failure disables
+     * prefetching for this axis while keeping the traversal fully functional.
+     */
+    private fun ensurePrefetch() {
+        if (prefetchUnsupported || prefetchReader != null) {
+            return
+        }
+        val session = resourceSession ?: return
+
+        try {
+            val reader = session.createStorageEngineReader(revisionNumber())
+            if (reader == null) {
+                prefetchUnsupported = true
+                return
+            }
+            prefetchShutdown = false
+            prefetchReader = reader
+            prefetchExecutor = Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "CoroutineDescendantAxis-prefetch").apply { isDaemon = true }
+            }
+        } catch (_: Exception) {
+            prefetchUnsupported = true
+            closePrefetch()
+        }
+    }
+
+    private fun revisionNumber(): Int {
+        return (nodeCursor as? NodeReadOnlyTrx)?.revisionNumber
+            ?: resourceSession?.mostRecentRevisionNumber
+            ?: 0
     }
 
     /**
@@ -202,110 +287,33 @@ class CoroutineDescendantAxis<R, W> :
      * @return null node key to indicate that the travesal is done
      */
     override fun done(): Long {
-        // End of results also from right page
-        left = true
-        // Cancel all coroutine tasks
-        producer.close()
+        first = true
+        closePrefetch()
         return Fixed.NULL_NODE_KEY.standardProperty
     }
 
-    private inner class Producer : CoroutineScope {
-        /** Stack for remembering next nodeKey of right siblings.  */
-        private val rightSiblingKeyStack: Deque<Long> = ArrayDeque()
+    override fun close() {
+        closePrefetch()
+    }
 
-        /**
-         * Channel that stores result keys already computed by the producer. End of the result sequence is
-         * marked by the NULL_NODE_KEY.
-         */
-        private var results: Channel<Long> = Channel(capacity)
-
-        /**
-         * Actual coroutine job
-         */
-        private var producingTask: Job? = null
-
-        /** Determines if right node coroutine is running.  */
-        var running = false
-
-        /** Right page cursor  */
-        private val cursor: NodeCursor = resourceSession.beginNodeReadOnlyTrx()
-
-        override val coroutineContext: CoroutineContext
-            get() = CoroutineName("CoroutineDescendantAxis") + Dispatchers.IO
-
-        fun close() {
-            producingTask?.cancel()
-            results.close()
-            running = false
-            results = Channel(capacity)
-            cursor.close()
-        }
-
-        suspend fun receive(): Long {
-            return results.receive()
-        }
-
-        @InternalCoroutinesApi
-        fun run(key: Long) {
-            // wait for last coroutine end
-            runBlocking { producingTask?.join() }
-            producingTask = launch { produce(key) }
-            running = true
-        }
-
-        @InternalCoroutinesApi
-        suspend fun produce(key: Long) {
-            produceAll(key)
-            produceFinishSign()
-        }
-
-        @InternalCoroutinesApi
-        private suspend fun produceAll(startKey: Long) {
-            var key = startKey
-            results.send(key)
-            // Compute all results from given start key
-            while (true) {
-                cursor.moveTo(key)
-
-                // Always follow first child if there is one.
-                if (cursor.hasFirstChild()) {
-                    key = cursor.firstChildKey
-                    if (cursor.hasRightSibling()) {
-                        rightSiblingKeyStack.push(cursor.rightSiblingKey)
-                    }
-                    results.send(key)
-                    continue
-                }
-
-                // Then follow right sibling if there is one.
-                if (cursor.hasRightSibling()) {
-                    val currKey: Long = cursor.node.nodeKey
-                    key = hasNextNode(cursor, cursor.rightSiblingKey, currKey)
-                    results.send(key)
-                    continue
-                }
-
-                // Then follow right sibling on stack.
-                if (rightSiblingKeyStack.size > 0) {
-                    val currKey: Long = cursor.node.nodeKey
-                    key = hasNextNode(cursor, rightSiblingKeyStack.pop(), currKey)
-                    results.send(key)
-                    continue
-                }
-                break
-            }
-        }
-
-        @InternalCoroutinesApi
-        private suspend fun produceFinishSign() {
+    private fun closePrefetch() {
+        prefetchShutdown = true
+        val executor = prefetchExecutor
+        executor?.shutdownNow()
+        prefetchExecutor = null
+        if (executor != null) {
             try {
-                // Mark end of result sequence by the NULL_NODE_KEY only if channel is not already closed
-                withContext(NonCancellable) {
-                    results.send(Fixed.NULL_NODE_KEY.standardProperty)
-                }
-            } catch (e: InterruptedException) {
-                logger.error(e.message, e)
+                executor.awaitTermination(200, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
+        try {
+            prefetchReader?.close()
+        } catch (_: Exception) {
+            // Ignore close errors.
+        }
+        prefetchReader = null
+        prefetchBusy.set(false)
     }
 }
