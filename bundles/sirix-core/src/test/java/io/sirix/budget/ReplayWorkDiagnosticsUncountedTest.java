@@ -20,11 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * {@link ReplayWorkDiagnostics#uncounted} reaches no counter, and every other event always does.
  *
  * <p>
- * Three required proof assertions re-read what the engine itself no longer needs - the stored record
- * before a known one is installed, the stored summary at every handover across a commit, and the
- * previous revision's path for every old path emitted from a before-image. They run with assertions
- * enabled, so without this rule their reads would be charged to the operation they check and every
- * budget around them would bound the check. The converse is what makes the rule dangerous: a wrapper
+ * Two required proof assertions re-read what the engine itself no longer needs: the stored record
+ * before a known one is installed, and the stored summary at every handover across a commit. They
+ * run with assertions enabled. The handover check is the one production use of this rule, because
+ * it re-reads the summary through the cursor that raises a path step per move: without the rule its
+ * reads would be charged to the commit it checks and every budget around that commit would bound
+ * the check instead. The known-record check reads through the page container it already holds,
+ * which raises no event, so it needs no wrapper. The converse is what makes the rule dangerous: a wrapper
  * around engine work takes that work out of every capture, which is a broken budget made green
  * without widening a bound. The budget README beside this class states the rule; these are the
  * behaviours it stands on, each read through the engine's own counters rather than through the

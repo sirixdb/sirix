@@ -37,8 +37,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * was deleted from.
  *
  * <p>
- * The commit that writes the diff no longer reads that older revision's path summary: it works the
- * older paths out from what its own transaction removed and renamed. Whatever that transaction did
+ * The commit that writes the diff takes those paths from that older revision's own path summary,
+ * which it opens from the storage once and shares with every deletion of the same diff; the summary
+ * its transaction carries answers the new revision's paths instead. Whatever that transaction did
  * to the paths before or after the deletion - renamed a field above it, removed the path
  * altogether, added a field of the same name again, moved a subtree - the reported path must be the
  * old one. Two oracles, neither of which is the path summary: the paths written out by hand for
