@@ -551,15 +551,15 @@ tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.ser
 # The boolean and the null value have no test of their fields in a page under their own names.
 [[association]]
 class = "io.sirix.node.json.BooleanNode"
-tests = ["io.sirix.page.ScalarRecordFieldUpdateTest"]
+tests = ["io.sirix.page.ScalarRecordFieldUpdateTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest"]
 
 [[association]]
 class = "io.sirix.node.json.NullNode"
-tests = ["io.sirix.page.ScalarRecordFieldUpdateTest"]
+tests = ["io.sirix.page.ScalarRecordFieldUpdateTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest"]
 
 [[association]]
 class = "io.sirix.node.json.NumberNode"
-tests = ["io.sirix.node.json.NumberNodeTest", "io.sirix.node.json.NumberNodePrimitiveWireTest", "io.sirix.node.json.NumberNodePrimitiveReadTest", "io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.ColumnarPageExtractorTest"]
+tests = ["io.sirix.node.json.NumberNodeTest", "io.sirix.node.json.NumberNodePrimitiveWireTest", "io.sirix.node.json.NumberNodePrimitiveReadTest", "io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.ColumnarPageExtractorTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest"]
 
 [[association]]
 class = "io.sirix.diff.AbstractDiff"
@@ -721,7 +721,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.node.xml.PINode"
-tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.node.xml.PISingletonReaderTest"]
+tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.node.xml.PISingletonReaderTest", "io.sirix.node.LeafHashTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest"]
 
 [[association]]
 class = "io.sirix.node.xml.XmlDocumentRootNode"
@@ -831,3 +831,19 @@ tests = ["io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
 [[association]]
 class = "io.sirix.query.json.ValidTimeIndexes"
 tests = ["io.sirix.query.json.ValidTimeFreshAllocationTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest"]
+
+[[association]]
+class = "io.sirix.node.xml.TextNode"
+tests = ["io.sirix.node.xml.TextNodeTest", "io.sirix.node.LeafHashTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest"]
+
+[[association]]
+class = "io.sirix.node.xml.CommentNode"
+tests = ["io.sirix.node.xml.CommentNodeTest", "io.sirix.node.LeafHashTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest"]
+
+[[association]]
+class = "io.sirix.node.xml.AttributeNode"
+tests = ["io.sirix.node.xml.AttributeNodeTest", "io.sirix.node.LeafHashTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest"]
+
+[[association]]
+class = "io.sirix.node.json.StringNode"
+tests = ["io.sirix.node.json.StringNodeTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest"]

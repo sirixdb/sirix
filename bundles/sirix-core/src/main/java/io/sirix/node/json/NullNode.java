@@ -79,8 +79,6 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   private int previousRevision;
   private int lastModifiedRevision;
 
-  // Mutable hash (computed on demand for value nodes)
-  private long hash;
 
   // Hash function for computing node hashes (mutable for singleton reuse)
   private LongHashFunction hashFunction;
@@ -138,7 +136,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.hashFunction = hashFunction;
     this.deweyIDBytes = deweyID;
     this.lazyFieldsParsed = true;
@@ -155,7 +153,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.hashFunction = hashFunction;
     this.sirixDeweyID = deweyID;
     this.lazyFieldsParsed = true;
@@ -178,7 +176,6 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     this.nodeKey = nodeKey;
     this.slotIndex = slotIndex;
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
-    this.hash = 0;
     this.lazyFieldsParsed = true; // No lazy state when bound
     this.lazySource = null;
   }
@@ -460,18 +457,14 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
 
   @Override
   public long getHash() {
-    if (hash != 0L) {
-      return hash;
-    }
-    if (hashFunction != null) {
-      return computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return 0L;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
   public void setHash(final long hash) {
-    this.hash = hash;
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
@@ -671,7 +664,6 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     this.lazyFieldsParsed = false;
     this.previousRevision = 0;
     this.lastModifiedRevision = 0;
-    this.hash = 0;
   }
 
   private void parseLazyFields() {
@@ -707,15 +699,15 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
           readSignedField(NodeFieldLayout.NULLVAL_PREV_REVISION),
           readSignedField(NodeFieldLayout.NULLVAL_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.NULLVAL_RIGHT_SIB_KEY, nodeKey),
-          readDeltaField(NodeFieldLayout.NULLVAL_LEFT_SIB_KEY, nodeKey), hash, hashFunction, getDeweyIDAsBytes() != null
+          readDeltaField(NodeFieldLayout.NULLVAL_LEFT_SIB_KEY, nodeKey), 0L, hashFunction, getDeweyIDAsBytes() != null
               ? getDeweyIDAsBytes().clone()
               : null);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return new NullNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
-        hash, hashFunction, getDeweyIDAsBytes() != null
+    return new NullNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey, 0L,
+        hashFunction, getDeweyIDAsBytes() != null
             ? getDeweyIDAsBytes().clone()
             : null);
   }

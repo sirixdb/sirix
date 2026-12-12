@@ -88,8 +88,6 @@ public final class NumberNode extends AbstractFlyweightNode
   private int previousRevision;
   private int lastModifiedRevision;
 
-  // Mutable hash (computed on demand for value nodes)
-  private long hash;
 
   // Number value
   private Number value;
@@ -105,7 +103,7 @@ public final class NumberNode extends AbstractFlyweightNode
   // Two-stage lazy parsing: metadata (cheap) vs value (expensive Number allocation)
   private Object lazySource; // Source for lazy parsing (MemorySegment or byte[])
   private long lazyOffset; // Offset where lazy metadata fields start
-  private boolean metadataParsed; // Whether prevRev, lastModRev, hash are parsed
+  private boolean metadataParsed; // Whether prevRev and lastModRev are parsed
   private boolean valueParsed; // Whether Number value is parsed
   private boolean hasHash; // Whether hash is stored (from config)
   private long valueOffset; // Offset where value starts (after metadata)
@@ -155,7 +153,7 @@ public final class NumberNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.deweyIDBytes = deweyID;
@@ -176,7 +174,7 @@ public final class NumberNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.sirixDeweyID = deweyID;
@@ -193,7 +191,6 @@ public final class NumberNode extends AbstractFlyweightNode
     this.nodeKey = nodeKey;
     this.slotIndex = slotIndex;
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
-    this.hash = 0;
     this.metadataParsed = true;
     this.valueParsed = false;
     this.lazySource = null;
@@ -692,18 +689,14 @@ public final class NumberNode extends AbstractFlyweightNode
 
   @Override
   public long getHash() {
-    if (hash != 0L) {
-      return hash;
-    }
-    if (hashFunction != null) {
-      return computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return 0L;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
   public void setHash(final long hash) {
-    this.hash = hash;
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
@@ -993,13 +986,12 @@ public final class NumberNode extends AbstractFlyweightNode
     // Initialize lazy fields to defaults (will be populated on demand)
     this.previousRevision = 0;
     this.lastModifiedRevision = 0;
-    this.hash = 0;
     this.value = null;
   }
 
   /**
    * Parse metadata fields on demand (cheap - just varints and optionally a long). Called by getters
-   * that access prevRev, lastModRev, or hash.
+   * that access prevRev or lastModRev.
    */
   private void parseMetadataFields() {
     if (metadataParsed) {
@@ -1069,7 +1061,7 @@ public final class NumberNode extends AbstractFlyweightNode
           readSignedField(NodeFieldLayout.NUMVAL_PREV_REVISION),
           readSignedField(NodeFieldLayout.NUMVAL_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.NUMVAL_RIGHT_SIB_KEY, nodeKey),
-          readDeltaField(NodeFieldLayout.NUMVAL_LEFT_SIB_KEY, nodeKey), hash, value, hashFunction,
+          readDeltaField(NodeFieldLayout.NUMVAL_LEFT_SIB_KEY, nodeKey), 0L, value, hashFunction,
           getDeweyIDAsBytes() != null
               ? getDeweyIDAsBytes().clone()
               : null);
@@ -1082,7 +1074,7 @@ public final class NumberNode extends AbstractFlyweightNode
       parseValueField();
     }
     return new NumberNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
-        hash, value, hashFunction, getDeweyIDAsBytes() != null
+        0L, value, hashFunction, getDeweyIDAsBytes() != null
             ? getDeweyIDAsBytes().clone()
             : null);
   }

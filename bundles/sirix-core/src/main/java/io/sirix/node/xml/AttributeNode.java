@@ -76,7 +76,6 @@ public final class AttributeNode extends AbstractFlyweightNode
   private int uriKey;
   private int previousRevision;
   private int lastModifiedRevision;
-  private long hash;
 
   // === VALUE ===
   private byte[] value;
@@ -133,7 +132,7 @@ public final class AttributeNode extends AbstractFlyweightNode
     this.prefixKey = prefixKey;
     this.localNameKey = localNameKey;
     this.uriKey = uriKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.deweyIDBytes = deweyID;
@@ -154,7 +153,7 @@ public final class AttributeNode extends AbstractFlyweightNode
     this.prefixKey = prefixKey;
     this.localNameKey = localNameKey;
     this.uriKey = uriKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.sirixDeweyID = deweyID;
@@ -400,19 +399,14 @@ public final class AttributeNode extends AbstractFlyweightNode
 
   @Override
   public long getHash() {
-    // Return stored hash if set by rollingAdd/rollingUpdate, else compute on demand
-    if (hash != 0L) {
-      return hash;
-    }
-    if (hashFunction != null) {
-      hash = computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return hash;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
   public void setHash(final long hash) {
-    this.hash = hash;
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
@@ -437,7 +431,6 @@ public final class AttributeNode extends AbstractFlyweightNode
       this.lazyValueSource = null;
       this.lazyValueOffset = 0L;
       this.lazyValueLength = 0;
-      this.hash = 0L;
       owner.resizeRecord(this, nk, slot);
       return;
     }
@@ -448,7 +441,6 @@ public final class AttributeNode extends AbstractFlyweightNode
     this.lazyValueSource = null;
     this.lazyValueOffset = 0L;
     this.lazyValueLength = 0;
-    this.hash = 0L;
   }
 
   public void setLazyRawValue(Object source, long valueOffset, int valueLength) {
@@ -457,7 +449,6 @@ public final class AttributeNode extends AbstractFlyweightNode
     this.lazyValueLength = valueLength;
     this.value = null;
     this.valueParsed = false;
-    this.hash = 0L;
   }
 
   @Override
@@ -556,7 +547,6 @@ public final class AttributeNode extends AbstractFlyweightNode
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
     this.valueParsed = false;
     this.lazyValueSource = null;
-    this.hash = 0;
   }
 
   @Override
@@ -797,7 +787,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       return new AttributeNode(nodeKey, readDeltaField(NodeFieldLayout.ATTR_PARENT_KEY, nodeKey),
           readSignedField(NodeFieldLayout.ATTR_PREV_REVISION), readSignedField(NodeFieldLayout.ATTR_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.ATTR_PATH_NODE_KEY, nodeKey), readSignedField(NodeFieldLayout.ATTR_PREFIX_KEY),
-          readSignedField(NodeFieldLayout.ATTR_LOCAL_NAME_KEY), readSignedField(NodeFieldLayout.ATTR_URI_KEY), hash,
+          readSignedField(NodeFieldLayout.ATTR_LOCAL_NAME_KEY), readSignedField(NodeFieldLayout.ATTR_URI_KEY), 0L,
           value != null
               ? value.clone()
               : null,
@@ -811,7 +801,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       parseLazyValue();
     }
     return new AttributeNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, pathNodeKey, prefixKey,
-        localNameKey, uriKey, hash, value != null
+        localNameKey, uriKey, 0L, value != null
             ? value.clone()
             : null,
         hashFunction, getDeweyIDAsBytes() != null
@@ -848,8 +838,6 @@ public final class AttributeNode extends AbstractFlyweightNode
     setLazyRawValue(source.getSource(), valueOffset, valueLength);
     source.position(valueOffset + valueLength);
 
-    // Attribute hash is not serialized; keep it invalidated for lazy recompute.
-    this.hash = 0L;
   }
 
   private void parseLazyValue() {

@@ -95,7 +95,6 @@ public final class PINode extends AbstractFlyweightNode
   private int previousRevision;
   private int lastModifiedRevision;
   private long childCount;
-  private long hash;
 
   /**
    * Upper bound on the serialized size of everything except the value payload (kind byte + offset
@@ -169,7 +168,7 @@ public final class PINode extends AbstractFlyweightNode
     this.firstChildKey = firstChildKey;
     this.lastChildKey = lastChildKey;
     this.childCount = childCount;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.pathNodeKey = pathNodeKey;
     this.prefixKey = prefixKey;
     this.localNameKey = localNameKey;
@@ -197,7 +196,7 @@ public final class PINode extends AbstractFlyweightNode
     this.firstChildKey = firstChildKey;
     this.lastChildKey = lastChildKey;
     this.childCount = childCount;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.pathNodeKey = pathNodeKey;
     this.prefixKey = prefixKey;
     this.localNameKey = localNameKey;
@@ -228,7 +227,6 @@ public final class PINode extends AbstractFlyweightNode
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
     this.valueParsed = false; // Payload still needs lazy parsing from page
     this.lazyValueSource = null;
-    this.hash = 0;
   }
 
   /**
@@ -927,19 +925,14 @@ public final class PINode extends AbstractFlyweightNode
 
   @Override
   public long getHash() {
-    // Return stored hash if set by rollingAdd/rollingUpdate, else compute on demand
-    if (hash != 0L) {
-      return hash;
-    }
-    if (hashFunction != null) {
-      hash = computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return hash;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
-  public void setHash(long hash) {
-    this.hash = hash;
+  public void setHash(final long hash) {
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
@@ -970,7 +963,6 @@ public final class PINode extends AbstractFlyweightNode
       this.lazyValueLength = 0;
       this.lazyValueCompressed = false;
       this.isCompressed = false;
-      this.hash = 0L;
       owner.resizeRecord(this, nk, slot);
       return;
     }
@@ -983,7 +975,6 @@ public final class PINode extends AbstractFlyweightNode
     this.lazyValueLength = 0;
     this.lazyValueCompressed = false;
     this.isCompressed = false;
-    this.hash = 0L;
   }
 
   public void setLazyRawValue(Object source, long valueOffset, int valueLength, boolean compressed) {
@@ -994,7 +985,6 @@ public final class PINode extends AbstractFlyweightNode
     this.value = null;
     this.valueParsed = false;
     this.isCompressed = compressed;
-    this.hash = 0L;
   }
 
   @Override
@@ -1119,8 +1109,6 @@ public final class PINode extends AbstractFlyweightNode
     this.childCount = config.storeChildCount()
         ? DeltaVarIntCodec.decodeSigned(source)
         : 0L;
-    // The image of a processing instruction carries neither a hash nor a count (NodeKind, FMT-501).
-    this.hash = 0L;
 
     final boolean compressed = source.readByte() == (byte) 1;
     final int valueLength = DeltaVarIntCodec.decodeSigned(source);
@@ -1193,7 +1181,7 @@ public final class PINode extends AbstractFlyweightNode
           readSignedField(NodeFieldLayout.PI_PREV_REVISION), readSignedField(NodeFieldLayout.PI_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.PI_RIGHT_SIB_KEY, nk), readDeltaField(NodeFieldLayout.PI_LEFT_SIB_KEY, nk),
           readDeltaField(NodeFieldLayout.PI_FIRST_CHILD_KEY, nk), readDeltaField(NodeFieldLayout.PI_LAST_CHILD_KEY, nk),
-          readSignedLongField(NodeFieldLayout.PI_CHILD_COUNT), 0L, hash,
+          readSignedLongField(NodeFieldLayout.PI_CHILD_COUNT), 0L, 0L,
           readDeltaField(NodeFieldLayout.PI_PATH_NODE_KEY, nk), readSignedField(NodeFieldLayout.PI_PREFIX_KEY),
           readSignedField(NodeFieldLayout.PI_LOCAL_NAME_KEY), readSignedField(NodeFieldLayout.PI_URI_KEY), value != null
               ? value.clone()
@@ -1210,15 +1198,15 @@ public final class PINode extends AbstractFlyweightNode
     if (!valueParsed) {
       parseLazyValue();
     }
-    final PINode snapshot = new PINode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey,
-        leftSiblingKey, firstChildKey, lastChildKey, childCount, 0L, hash, pathNodeKey, prefixKey, localNameKey, uriKey,
-        value != null
-            ? value.clone()
-            : null,
-        isCompressed, hashFunction, getDeweyIDAsBytes() != null
-            ? getDeweyIDAsBytes().clone()
-            : null,
-        qNm);
+    final PINode snapshot =
+        new PINode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
+            firstChildKey, lastChildKey, childCount, 0L, 0L, pathNodeKey, prefixKey, localNameKey, uriKey, value != null
+                ? value.clone()
+                : null,
+            isCompressed, hashFunction, getDeweyIDAsBytes() != null
+                ? getDeweyIDAsBytes().clone()
+                : null,
+            qNm);
     if (sirixDeweyID != null) {
       snapshot.sirixDeweyID = sirixDeweyID;
     }

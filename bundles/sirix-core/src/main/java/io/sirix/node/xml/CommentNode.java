@@ -82,7 +82,6 @@ public final class CommentNode extends AbstractFlyweightNode
   // === METADATA FIELDS ===
   private int previousRevision;
   private int lastModifiedRevision;
-  private long hash;
 
   // === VALUE FIELD ===
   private byte[] value;
@@ -138,7 +137,7 @@ public final class CommentNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.isCompressed = isCompressed;
     this.hashFunction = hashFunction;
@@ -157,7 +156,7 @@ public final class CommentNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.isCompressed = isCompressed;
     this.hashFunction = hashFunction;
@@ -175,7 +174,6 @@ public final class CommentNode extends AbstractFlyweightNode
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
     this.valueParsed = false; // Payload still needs lazy parsing from page
     this.lazyValueSource = null;
-    this.hash = 0;
   }
 
   @Override
@@ -576,19 +574,14 @@ public final class CommentNode extends AbstractFlyweightNode
 
   @Override
   public long getHash() {
-    if (hash != 0L) {
-      return hash;
-    }
-    // Hash not stored on page -- compute on demand from node fields
-    if (hashFunction != null) {
-      return computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return 0L;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
   public void setHash(final long hash) {
-    this.hash = hash;
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
@@ -619,7 +612,6 @@ public final class CommentNode extends AbstractFlyweightNode
       this.lazyValueLength = 0;
       this.lazyValueCompressed = false;
       this.isCompressed = false;
-      this.hash = 0L;
       owner.resizeRecord(this, nk, slot);
       return;
     }
@@ -632,7 +624,6 @@ public final class CommentNode extends AbstractFlyweightNode
     this.lazyValueLength = 0;
     this.lazyValueCompressed = false;
     this.isCompressed = false;
-    this.hash = 0L;
   }
 
   public void setLazyRawValue(Object source, long valueOffset, int valueLength, boolean compressed) {
@@ -643,7 +634,6 @@ public final class CommentNode extends AbstractFlyweightNode
     this.value = null;
     this.valueParsed = false;
     this.isCompressed = compressed;
-    this.hash = 0L;
   }
 
   public void setCompressed(boolean compressed) {
@@ -804,8 +794,6 @@ public final class CommentNode extends AbstractFlyweightNode
     setLazyRawValue(source.getSource(), valueOffset, valueLength, compressed);
     source.position(valueOffset + valueLength);
 
-    // Comment hash is not serialized; keep it invalidated for lazy recompute.
-    this.hash = 0L;
   }
 
   private void parseLazyValue() {
@@ -877,7 +865,7 @@ public final class CommentNode extends AbstractFlyweightNode
           readSignedField(NodeFieldLayout.COMMENT_PREV_REVISION),
           readSignedField(NodeFieldLayout.COMMENT_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.COMMENT_RIGHT_SIB_KEY, nodeKey),
-          readDeltaField(NodeFieldLayout.COMMENT_LEFT_SIB_KEY, nodeKey), hash, value != null
+          readDeltaField(NodeFieldLayout.COMMENT_LEFT_SIB_KEY, nodeKey), 0L, value != null
               ? value.clone()
               : null,
           isCompressed, hashFunction, getDeweyIDAsBytes() != null
@@ -889,7 +877,7 @@ public final class CommentNode extends AbstractFlyweightNode
       parseLazyValue();
     }
     return new CommentNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
-        hash, value != null
+        0L, value != null
             ? value.clone()
             : null,
         isCompressed, hashFunction, getDeweyIDAsBytes() != null

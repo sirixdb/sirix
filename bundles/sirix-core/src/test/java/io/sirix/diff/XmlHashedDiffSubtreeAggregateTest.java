@@ -67,6 +67,65 @@ final class XmlHashedDiffSubtreeAggregateTest {
 
   @ParameterizedTest
   @CsvSource({"ATTRIBUTE,8", "ATTRIBUTE,8192", "PROCESSING_INSTRUCTION,8", "PROCESSING_INSTRUCTION,8192"})
+  void renamedValueHashIsCurrentBeforeCommit(final NodeKind kind, final int length) {
+    try (final var database = database("rename-read");
+        final var session = database.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><p><keep/></p></root>"),
+          XmlNodeTrx.Commit.No);
+      assertTrue(moveToElement(writer, "p"));
+      if (kind == NodeKind.ATTRIBUTE) {
+        writer.insertAttribute(new QNm("a"), value(length));
+      } else {
+        writer.insertPIAsFirstChild("a", value(length));
+      }
+      final long key = writer.getNodeKey();
+      final long before = writer.getHash();
+      writer.setName(new QNm("b"));
+      final long uncommitted = writer.getHash();
+      assertNotEquals(before, uncommitted, "TXN-909: a renamed leaf reports its present own hash immediately");
+      writer.commit();
+      try (final var reader = session.beginNodeReadOnlyTrx()) {
+        assertTrue(reader.moveTo(key));
+        assertEquals(reader.getHash(), uncommitted, "committing must not change a leaf's own hash");
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"TEXT,8", "TEXT,8192", "COMMENT,8", "COMMENT,8192", "PROCESSING_INSTRUCTION,8",
+      "PROCESSING_INSTRUCTION,8192"})
+  void relinkedValueHashIsCurrentBeforeCommit(final NodeKind kind, final int length) {
+    try (final var database = database("relink-read");
+        final var session = database.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><p><a/><b/><c/><d/></p></root>"),
+          XmlNodeTrx.Commit.No);
+      assertTrue(moveToElement(writer, "b"));
+      final long moved = writer.getNodeKey();
+      switch (kind) {
+        case TEXT -> writer.insertTextAsRightSibling(value(length));
+        case COMMENT -> writer.insertCommentAsRightSibling(value(length));
+        case PROCESSING_INSTRUCTION -> writer.insertPIAsRightSibling("pi", value(length));
+        default -> throw new AssertionError(kind);
+      }
+      final long key = writer.getNodeKey();
+      final long before = writer.getHash();
+      assertTrue(moveToElement(writer, "c"));
+      writer.moveSubtreeToRightSibling(moved);
+      assertTrue(writer.moveTo(key));
+      final long uncommitted = writer.getHash();
+      assertNotEquals(before, uncommitted, "TXN-909: a relinked leaf reports its present own hash immediately");
+      writer.commit();
+      try (final var reader = session.beginNodeReadOnlyTrx()) {
+        assertTrue(reader.moveTo(key));
+        assertEquals(reader.getHash(), uncommitted, "committing must not change a leaf's own hash");
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"ATTRIBUTE,8", "ATTRIBUTE,8192", "PROCESSING_INSTRUCTION,8", "PROCESSING_INSTRUCTION,8192"})
   void removingARenamedValueRestoresEveryAncestorHash(final NodeKind kind, final int length) {
     try (final var database = database("renamed");
         final var session = database.beginResourceSession(RESOURCE);
