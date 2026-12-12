@@ -10,7 +10,6 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
-import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.ChildAxis;
 import io.sirix.axis.DescendantAxis;
@@ -108,13 +107,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * {@link #pathRecordsWrittenDirectly()}.
    */
   private boolean writtenDirectly;
-
-  /**
-   * The path nodes this epoch removed and the former names of those it renamed: the before-image that
-   * answers the paths of the revision this epoch began on. Kept only where something asks for those
-   * paths, which is the update diff of a JSON resource; {@code null} otherwise.
-   */
-  private final @Nullable PathSummaryEpochChanges epochChanges;
 
   private final ResourceSession<R, ? extends NodeTrx> resourceSession;
 
@@ -221,7 +213,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    */
   public PathSummaryWriter(final StorageEngineWriter storageEngineWriter,
       final ResourceSession<R, ? extends NodeTrx> resMgr, final NodeFactory nodeFactory, final R rtx) {
-    this(storageEngineWriter, resMgr, nodeFactory, rtx, false, null);
+    this(storageEngineWriter, resMgr, nodeFactory, rtx, false);
   }
 
   /**
@@ -247,13 +239,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   public static <R extends NodeCursor & NodeReadOnlyTrx> PathSummaryWriter<R> createSuccessor(
       final @Nullable PathSummaryWriter<R> predecessor, final StorageEngineWriter storageEngineWriter,
       final ResourceSession<R, ? extends NodeTrx> resMgr, final NodeFactory nodeFactory, final R rtx) {
-    // The committed epoch's record of removed and renamed path nodes has been read by now (the update
-    // diff is written before the epochs change), so the next epoch refills the same maps.
-    final PathSummaryEpochChanges emptied = predecessor == null || predecessor.epochChanges == null
-        ? null
-        : predecessor.epochChanges.emptied();
     final PathSummaryWriter<R> successor =
-        new PathSummaryWriter<>(storageEngineWriter, resMgr, nodeFactory, rtx, true, emptied);
+        new PathSummaryWriter<>(storageEngineWriter, resMgr, nodeFactory, rtx, true);
     if (predecessor != null && !predecessor.writtenDirectly) {
       final PathSummaryReader reader = predecessor.pathSummaryReader != null
           ? predecessor.pathSummaryReader
@@ -270,20 +257,13 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
 
   private PathSummaryWriter(final StorageEngineWriter storageEngineWriter,
       final ResourceSession<R, ? extends NodeTrx> resMgr, final NodeFactory nodeFactory, final R rtx,
-      final boolean lazy, final @Nullable PathSummaryEpochChanges emptied) {
+      final boolean lazy) {
     this.storageEngineWriter = requireNonNull(storageEngineWriter);
     resourceSession = requireNonNull(resMgr);
     nodeRtx = requireNonNull(rtx);
     this.nodeFactory = requireNonNull(nodeFactory);
     storeChildCount = resMgr.getResourceConfig().storeChildCount();
     withPathStatistics = resMgr.getResourceConfig().withPathStatistics;
-    if (emptied != null) {
-      epochChanges = emptied;
-    } else {
-      epochChanges = resMgr instanceof JsonResourceSession && resMgr.getResourceConfig().storeDiffs()
-          ? new PathSummaryEpochChanges()
-          : null;
-    }
     // Tiny initial capacity — real JSON schemas see O(10-100) distinct paths.
     pendingStats = withPathStatistics
         ? new Long2ObjectOpenHashMap<>(32)
@@ -372,20 +352,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     return reader != null
         ? reader
         : carriedReader;
-  }
-
-  /**
-   * What this writer's epoch removed from and renamed in the path summary, for
-   * {@link PathSummaryReader#pathAtEpochStart} on the reader of {@link #getPathSummaryIfHeld()}.
-   * Only records written through this writer are recorded here, so an epoch that wrote path records
-   * without it ({@link #pathRecordsWrittenDirectly()}) has nothing to tell and is not asked: it
-   * holds no reader either.
-   *
-   * @return the changes of this epoch, or {@code null} if this resource writes no update diff
-   */
-  public @Nullable PathSummaryEpochChanges getEpochChanges() {
-    assert !writtenDirectly : "an epoch that wrote path records itself does not record its changes";
-    return epochChanges;
   }
 
   @Override
@@ -580,9 +546,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       final int localNameKey) {
     final PathSummaryReader pathSummaryReader = getPathSummary();
     final QNm oldName = pathSummaryReader.getName();
-    if (epochChanges != null) {
-      epochChanges.renamed(pathNode.getNodeKey(), oldName);
-    }
     final long parentKey = pathNode.getParentKey();
     final NodeKind pathKind = pathNode.getPathKind();
     pathSummaryReader.removeChildLookup(parentKey, oldName, pathKind);
@@ -1398,9 +1361,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
         }
         pathSummaryReader.removeMapping(pathSummaryReader.getNodeKey());
         pathSummaryReader.removeQNameMapping(pathNode, pathSummaryReader.getName());
-        if (epochChanges != null && pathNode != null) {
-          epochChanges.removed(pathNode);
-        }
         storageEngineWriter.removeRecord(pathSummaryReader.getNodeKey(), IndexType.PATH_SUMMARY, 0);
       }
     }
@@ -1450,9 +1410,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     // Remove node.
     pathSummaryReader.removeMapping(pathSummaryReader.getNodeKey());
     pathSummaryReader.removeQNameMapping(currentPathNode, pathSummaryReader.getName());
-    if (epochChanges != null && currentPathNode != null) {
-      epochChanges.removed(currentPathNode);
-    }
     storageEngineWriter.removeRecord(pathSummaryReader.getNodeKey(), IndexType.PATH_SUMMARY, 0);
     if (counts != null) {
       counts.add(storageEngineWriter, removedParentKey, -removedSize);

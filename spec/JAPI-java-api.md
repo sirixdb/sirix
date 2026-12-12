@@ -202,7 +202,9 @@ POSTORDER constant before the 1.0 API is frozen.
 - **Since:** 1.0
 - **Code:** `PathSummaryReader`, `PathSummaryWriter`, `JsonDiffSerializer`
 - **Verified by:** `PathSummaryAcrossCommitsTest.statisticsLookupsFollowCommittedReplacements`,
-  `DeepDeletedPathInUpdateDiffTest.deepDeletionKeepsItsOldPath`, and `DeletedPathInUpdateDiffTest`.
+  `DeepDeletedPathInUpdateDiffTest.deepDeletionKeepsItsOldPath`, `DeletedPathInUpdateDiffTest`, and
+  `CarriedPathSummaryWorkBudgetTest.aSecondDeletionInACommitCostsTheSamePathWorkForFewAndManyPaths`
+  for the one open per diff.
 - **Evidence class:** code+test (focused local execution; default-lane evidence pending)
 - **Gap/note:** Clarifies the existing expert path-summary and update-diff contracts; no new default.
 
@@ -213,11 +215,11 @@ readers pinned to older revisions MUST retain their older values. Record replace
 scan unrelated paths or allocate per ancestor during count maintenance.
 
 An update-diff deletion MUST report the path from the older revision, including array positions
-and names changed during the epoch. Reconstructing that path MUST accept every depth accepted by
-public node insertion, with no stack consumption proportional to depth. This applies to held and
-removed path records and to synchronous and frozen asynchronous epochs. Missing epoch information
-MUST preserve the stored-summary fallback. Repeated reconstruction of a cached path MUST allocate
-nothing.
+and names the epoch changed afterwards, read from that revision's own path summary. One diff MUST
+open that summary at most once and reuse it for every tuple that asks for a path. Reporting the
+path MUST accept every depth accepted by public node insertion, with no stack consumption
+proportional to depth, in synchronous and in frozen asynchronous epochs. Repeating the question for
+one path node MUST allocate nothing.
 
 ### JAPI-201 — Hook API guarantees
 

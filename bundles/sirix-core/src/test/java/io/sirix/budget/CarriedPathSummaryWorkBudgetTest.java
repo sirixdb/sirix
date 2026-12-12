@@ -10,6 +10,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,9 +34,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * The update diff a commit writes names the path of everything inserted and of everything deleted.
- * The inserted paths are those of the new revision and the deleted ones those of the revision
- * before; the transaction holds the first and knows what it removed and renamed since the second,
- * so neither needs a summary read from the storage.
+ * The inserted paths are those of the new revision, which the transaction holds, so they need no
+ * summary read from the storage. The deleted ones are those of the revision before, and the
+ * maintainer's decision of 2026-12-11 takes them from that revision's own summary: a commit that
+ * writes a diff about deletions opens it once, so that work is in proportion to the old revision's
+ * paths but paid once per commit rather than once per deleted node. What stays invariant with the
+ * number of paths is therefore every commit without a diff, every diff about insertions, and the
+ * cost each further deletion in one commit adds.
  */
 @Isolated
 final class CarriedPathSummaryWorkBudgetTest {
@@ -67,23 +72,82 @@ final class CarriedPathSummaryWorkBudgetTest {
   }
 
   /**
-   * A commit that deletes a field reports the path the field had in the revision before. With the
-   * update-diff sidecar on, that must not read the summary of the revision before.
+   * A commit that deletes a field reports the path the field had in the revision before. Without the
+   * sidecar no commit asks for that path, so nothing reads a summary from the storage; with it on,
+   * {@link #aSecondDeletionInACommitCostsTheSamePathWorkForFewAndManyPaths} states the bound.
    */
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void aDeletionAndItsCommitCostTheSamePathWorkForFewAndManyPaths(final boolean storeDiffs) throws Exception {
-    assertSamePathWorkForFewAndManyPaths(Change.DELETE_A_FIELD, storeDiffs);
+  @Test
+  void aDeletionAndItsCommitCostTheSamePathWorkForFewAndManyPaths() throws Exception {
+    assertSamePathWorkForFewAndManyPaths(Change.DELETE_A_FIELD, false);
   }
 
   /**
    * The deleted field's old path differs from anything the new revision holds once the field above it
-   * was renamed in the same commit; working the old path out still reads no summary.
+   * was renamed in the same commit; without the sidecar nothing asks for it, and the rename itself
+   * looks at no path beside the renamed one.
    */
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void aRenameWithADeletionBelowItCostTheSamePathWorkForFewAndManyPaths(final boolean storeDiffs) throws Exception {
-    assertSamePathWorkForFewAndManyPaths(Change.RENAME_A_FIELD_AND_DELETE_BELOW_IT, storeDiffs);
+  @Test
+  void aRenameWithADeletionBelowItCostTheSamePathWorkForFewAndManyPaths() throws Exception {
+    assertSamePathWorkForFewAndManyPaths(Change.RENAME_A_FIELD_AND_DELETE_BELOW_IT, false);
+  }
+
+  /**
+   * The summary of the revision a diff starts on is opened once for the whole diff, not once per
+   * deleted node: what a second deletion in the same commit adds is its own old path and nothing in
+   * proportion to the resource's paths. The oracle is that one-open rule together with the fixture,
+   * whose two resources differ only in how many fields they have; a per-deletion open would make the
+   * second deletion of the 64-field resource cost the fields the 4-field one does not have.
+   */
+  @Test
+  void aSecondDeletionInACommitCostsTheSamePathWorkForFewAndManyPaths() throws Exception {
+    final long fewWithOne = pathStepsOfOneCommitDeleting("few-one", FEW_PATHS, 1);
+    final long fewWithTwo = pathStepsOfOneCommitDeleting("few-two", FEW_PATHS, 2);
+    final long manyWithOne = pathStepsOfOneCommitDeleting("many-one", MANY_PATHS, 1);
+    final long manyWithTwo = pathStepsOfOneCommitDeleting("many-two", MANY_PATHS, 2);
+
+    assertTrue(fewWithTwo > fewWithOne, "deleting a second field must cost path-summary work of its own");
+    assertEquals(fewWithTwo - fewWithOne, manyWithTwo - manyWithOne,
+        "the second deletion of a commit grew with the number of paths (" + FEW_PATHS + " fields: " + fewWithOne
+            + " -> " + fewWithTwo + " steps, " + MANY_PATHS + " fields: " + manyWithOne + " -> " + manyWithTwo
+            + " steps), so the diff opened the old revision's summary again for it");
+  }
+
+  /** The path work of one commit that deletes {@code deletions} fields and writes an update diff. */
+  private long pathStepsOfOneCommitDeleting(final String name, final int fields, final int deletions)
+      throws Exception {
+    final Path databasePath = directory.resolve(name);
+    Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder("data")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .buildPathSummary(true)
+                                                   .storeDiffs(true)
+                                                   .build());
+      try (final JsonResourceSession session = database.beginResourceSession("data");
+          final JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(objectWithObjectFields(fields)),
+            JsonNodeTrx.Commit.NO);
+        trx.commit();
+        moveToField(trx, "f0");
+        // One commit outside the measurement: the first commit after the import settles what the
+        // transaction holds.
+        trx.insertObjectRecordAsFirstChild("settle", new NumberValue(-1));
+        trx.commit();
+
+        final long steps = PATH_WORK.run(() -> {
+          for (int deletion = 1; deletion <= deletions; deletion++) {
+            moveToField(trx, "f" + deletion);
+            trx.remove();
+          }
+          trx.commit();
+        }).of(EngineWorkCounters.REPLAY_PATH_STEPS);
+
+        trx.moveToDocumentRoot();
+        assertTrue(trx.moveToFirstChild());
+        assertEquals(fields - deletions, trx.getChildCount(), "every field of the commit must be deleted");
+        return steps;
+      }
+    }
   }
 
   /** What one measured round does to the document before it commits. */

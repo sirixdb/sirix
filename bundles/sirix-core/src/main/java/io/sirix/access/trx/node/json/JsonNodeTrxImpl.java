@@ -64,7 +64,6 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathStatsAccumulator;
-import io.sirix.index.path.summary.PathSummaryEpochChanges;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.index.path.summary.PathSummaryWriter.OPType;
@@ -4598,17 +4597,14 @@ final class JsonNodeTrxImpl extends
     final var diffSerializer = new JsonDiffSerializer(this.databaseName, (JsonResourceSession) resourceSession,
         oldRevisionNumber, revisionNumber, updateOperationsUnordered.values());
     // After the commit this transaction's path summary still is the new revision's: lend it rather
-    // than have the serializer decode every path node of the revision again. What the epoch removed
-    // and renamed tells the old revision's paths too, where the epoch began on that revision.
+    // than have the serializer decode every path node of the revision again. The old revision's
+    // paths come from that revision's own summary, opened once for the whole sidecar.
     final PathSummaryReader heldSummary = pathSummaryWriter == null
         ? null
         : pathSummaryWriter.getPathSummaryIfHeld();
-    final PathSummaryEpochChanges epochChanges = heldSummary == null || oldRevisionNumber != revisionNumber - 1
-        ? null
-        : pathSummaryWriter.getEpochChanges();
     final var jsonDiff = revisionNumber > resourceSession.getMostRecentRevisionNumber()
-        ? diffSerializer.serializeSidecarFromFrozenEpoch(this, ingestArrayPositions, heldSummary, epochChanges)
-        : diffSerializer.serializeSidecarAfterCommit(ingestArrayPositions, heldSummary, epochChanges);
+        ? diffSerializer.serializeSidecarFromFrozenEpoch(this, ingestArrayPositions)
+        : diffSerializer.serializeSidecarAfterCommit(ingestArrayPositions, heldSummary);
     final Path diff = resourceSession.getResourceConfig()
                                      .getResource()
                                      .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())

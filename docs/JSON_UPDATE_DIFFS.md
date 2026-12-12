@@ -44,12 +44,12 @@ shared between revisions or serialization calls, which
 serialization does not read the new revision's summary again where its transaction holds one:
 `PathSummaryReader.lendTo` gives that summary a second cursor over a read-only reader of the
 committed revision, and closing it closes that reader alone, so the path nodes stay the
-transaction's and must not change until the call returns. The old revision's paths come from that
-same summary and from what the committed epoch removed and renamed (`PathSummaryEpochChanges`),
-where the epoch began on the old revision; the old revision's own summary is opened only where the
-epoch cannot tell a path, and a frozen writer's summary is borrowed for the new revision as
-described above. [JAPI-114](../spec/JAPI-java-api.md#japi-114--path-summary-epoch-fidelity) owns
-what every lookup route must then observe and how deep a reconstructed path may be.
+transaction's and must not change until the call returns; a frozen epoch's own writer answers the
+new revision's paths from the summary it holds, without a borrowed cursor. The old revision's paths
+come from that revision's own summary, opened from the storage once for the whole serialization and
+reused by every tuple that asks for one.
+[JAPI-114](../spec/JAPI-java-api.md#japi-114--path-summary-epoch-fidelity) owns what every lookup
+route must then observe and how deep a reported path may be.
 Hints are borrowed read-only for one call and are never retained or modified here; the writing
 transaction owns their lifetime.
 

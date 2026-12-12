@@ -139,8 +139,6 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
 
   private boolean init = true;
 
-  private final LongArrayList epochStartAncestors = new LongArrayList();
-
   /** Imported ancestor renames must not reuse expressions cached on untouched descendant nodes. */
   private boolean importedPathExpressions;
 
@@ -271,131 +269,6 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     return new PathSummaryReader(this, committed);
   }
 
-  /** Answer of {@link #parentKeyAtEpochStart} for a path node this reader cannot tell about. */
-  public static final long UNKNOWN_AT_EPOCH_START = Long.MIN_VALUE;
-
-  /**
-   * The path a path node had when the running or just-committed epoch of this summary's write
-   * transaction began, taken from the nodes held here and from what the epoch removed and renamed.
-   * Nothing is read from the summary of the revision the epoch began on. A repeated question for the
-   * same path node allocates nothing: the path is kept on the node where it is also the node's
-   * present path, and in {@code changes} otherwise.
-   *
-   * <p>
-   * The answer is {@code null} wherever this reader cannot tell: the path node is neither held nor
-   * recorded as removed, or a removed path node's name was never resolved. The caller then reads the
-   * stored summary.
-   *
-   * @param pathNodeKey the path node, by the key it had when the epoch began
-   * @param changes what the epoch removed and renamed
-   * @param epochStart a storage reader of the revision the epoch began on, for the name of a path
-   *        node the epoch did not rename and whose name is not resolved yet
-   * @return the path at the beginning of the epoch, or {@code null} if this reader cannot tell
-   */
-  public @Nullable Path<QNm> pathAtEpochStart(final long pathNodeKey, final PathSummaryEpochChanges changes,
-      final StorageEngineReader epochStart) {
-    assertNotClosed();
-    final PathNode held = heldPathNode(pathNodeKey);
-    if (held != null && !changes.hasRenames()) {
-      // No path node was renamed, so one that is still there has the path it began with.
-      Path<QNm> path = held.getPath();
-      if (path == null) {
-        path = new Path<>();
-        if (!appendStepsAtEpochStart(path, held, changes, epochStart)) {
-          return null;
-        }
-        held.setPath(path);
-      }
-      return path;
-    }
-    final PathNode node = held != null
-        ? held
-        : changes.removedNode(pathNodeKey);
-    if (node == null) {
-      return null;
-    }
-    Path<QNm> path = changes.formerPath(pathNodeKey);
-    if (path == null) {
-      path = new Path<>();
-      if (!appendStepsAtEpochStart(path, node, changes, epochStart)) {
-        return null;
-      }
-      changes.rememberFormerPath(pathNodeKey, path);
-    }
-    return path;
-  }
-
-  /**
-   * The parent of a path node when the epoch began; a path node's parent never changes, so this is
-   * the parent of the node held here or recorded as removed.
-   *
-   * @param pathNodeKey the path node, by the key it had when the epoch began
-   * @param changes what the epoch removed and renamed
-   * @return the parent's key, or {@link #UNKNOWN_AT_EPOCH_START} if this reader cannot tell
-   */
-  public long parentKeyAtEpochStart(final long pathNodeKey, final PathSummaryEpochChanges changes) {
-    assertNotClosed();
-    PathNode node = heldPathNode(pathNodeKey);
-    if (node == null) {
-      node = changes.removedNode(pathNodeKey);
-    }
-    return node == null
-        ? UNKNOWN_AT_EPOCH_START
-        : node.getParentKey();
-  }
-
-  private @Nullable PathNode heldPathNode(final long pathNodeKey) {
-    return pathNodeKey >= 0 && pathNodeKey < pathNodeMapping.length
-        && pathNodeMapping[(int) pathNodeKey] instanceof final PathNode pathNode
-            ? pathNode
-            : null;
-  }
-
-  private boolean appendStepsAtEpochStart(final Path<QNm> path, final PathNode node,
-      final PathSummaryEpochChanges changes, final StorageEngineReader epochStart) {
-    epochStartAncestors.clear();
-    PathNode ancestor = node;
-    while (true) {
-      epochStartAncestors.add(ancestor.getNodeKey());
-      final long parentKey = ancestor.getParentKey();
-      if (parentKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
-        break;
-      }
-      ancestor = heldPathNode(parentKey);
-      if (ancestor == null) {
-        ancestor = changes.removedNode(parentKey);
-      }
-      if (ancestor == null) {
-        return false;
-      }
-    }
-    for (int step = epochStartAncestors.size() - 1; step >= 0; step--) {
-      final long key = epochStartAncestors.getLong(step);
-      PathNode pathNode = heldPathNode(key);
-      final boolean held = pathNode != null;
-      if (!held) {
-        pathNode = changes.removedNode(key);
-      }
-      final NodeKind kind = pathNode.getPathKind();
-      if (kind == NodeKind.ARRAY) {
-        path.childArray();
-        continue;
-      }
-      QNm name = changes.formerName(key);
-      if (name == null) {
-        name = pathNode.getName();
-        if (name == null) {
-          if (!held) {
-            return false;
-          }
-          name = nameOf(pathNode, epochStart);
-        }
-      }
-      appendStep(path, kind, name);
-    }
-    return true;
-  }
-
   /** Appends the step of a named path node; an array step has no name and is not appended here. */
   private static void appendStep(final Path<QNm> path, final NodeKind kind, final QNm name) {
     if (kind == NodeKind.ATTRIBUTE) {
@@ -435,28 +308,23 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    * @return the name, never {@code null}
    */
   private QNm nameOf(final PathNode pathNode) {
-    return nameOf(pathNode, storageEngineReader);
-  }
-
-  /** As {@link #nameOf(PathNode)}, reading an unresolved name through {@code names}. */
-  private static QNm nameOf(final PathNode pathNode, final StorageEngineReader names) {
     final QNm name = pathNode.getName();
     if (name != null) {
       return name;
     }
 
     final int uriKey = pathNode.getURIKey();
-    final String uri = uriKey == -1 || names.getResourceSession() instanceof JsonResourceSession
+    final String uri = uriKey == -1 || storageEngineReader.getResourceSession() instanceof JsonResourceSession
         ? ""
-        : names.getName(uriKey, NodeKind.NAMESPACE);
+        : storageEngineReader.getName(uriKey, NodeKind.NAMESPACE);
     final int prefixKey = pathNode.getPrefixKey();
     final String prefix = prefixKey == -1
         ? ""
-        : names.getName(prefixKey, pathNode.getPathKind());
+        : storageEngineReader.getName(prefixKey, pathNode.getPathKind());
     final int localNameKey = pathNode.getLocalNameKey();
     final String localName = localNameKey == -1
         ? ""
-        : names.getName(localNameKey, pathNode.getPathKind());
+        : storageEngineReader.getName(localNameKey, pathNode.getPathKind());
 
     final QNm qNm = new QNm(uri, prefix, localName);
     pathNode.setName(qNm);

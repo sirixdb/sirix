@@ -26,4 +26,10 @@
   [companion postmortem](carried-summary-statistics.md). No fail-before run was made in this
   review round, which permits verification only after all edits. Mutation and other
   pipeline gates remain with the outer executor.
+- Follow-up: the maintainer removed the epoch reconstruction itself on 2026-12-11, keeping only
+  the summary a transaction carries over its commits. An old path now comes from the older
+  revision's own summary, which one diff opens once, so the reader-owned ancestor storage this fix
+  added is gone with the component it belonged to. `getPath` on that summary has always been
+  iterative, and `DeepDeletedPathInUpdateDiffTest.deepDeletionKeepsItsOldPath` still guards the
+  depth.
 - Lesson: [match traversal limits to public insertion](../LESSONS.md#traverse-publicly-accepted-depths-iteratively).
