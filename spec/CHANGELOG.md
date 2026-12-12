@@ -6,6 +6,11 @@
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
+- Amend [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request): a token records the
+  canonical name of each database and resource - the resource as the engine opened it, the database
+  as its own canonical form - whatever spelling the request used, because a query literal is no path
+  parameter. One target has one pin however a snapshot's requests spell it, and the name rule the
+  previous entry gave decoding now describes what the server writes. No new default.
 - Correct [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision):
   a lookup that answers no document - an empty revision 0, or a resolver that refuses - releases
   nothing. The database hands out one session per resource and owns its lifetime, and a borrower

@@ -46,7 +46,7 @@ class PinnedXmlCollectionTest {
         pinned(snapshot).use { store ->
             store.create("single", DocumentParser("<value>seed</value>"))
             // The first selection of the resource records its most recent revision, 1.
-            snapshot.revisionFor("single", "resource1", store.lookup("single").database.beginResourceSession("resource1"))
+            snapshot.revisionFor("single", store.lookup("single").database.beginResourceSession("resource1"))
             run(store, "insert node <i/> into xn:doc('single','resource1', 1)/value")
 
             val collection = store.lookup("single")
@@ -109,14 +109,16 @@ class PinnedXmlCollectionTest {
         pinned(snapshot).use { store ->
             store.create("gone", DocumentParser("<a/>"))
             store.create("keep", DocumentParser("<b/>"))
-            // Records a resource the database does not hold: the state deleting it leaves behind.
-            snapshot.revisionFor("gone", "deleted", store.lookup("gone").database.beginResourceSession("resource1"))
-            snapshot.revisionFor("keep", "resource1", store.lookup("keep").database.beginResourceSession("resource1"))
+            // Records a resource and deletes it: the state a page after the recording one finds.
+            val gone = store.lookup("gone").database
+            gone.beginResourceSession("resource1").use { snapshot.revisionFor("gone", it) }
+            gone.removeResource("resource1")
+            snapshot.revisionFor("keep", store.lookup("keep").database.beginResourceSession("resource1"))
 
             val session = sessionStore(store, snapshot)
             val failure = assertThrows(HttpException::class.java) { session.lookup("gone") }
             assertEquals(410, failure.statusCode)
-            assertEquals("Snapshot is gone: resource 'gone/deleted' no longer exists", failure.payload)
+            assertEquals("Snapshot is gone: resource 'gone/resource1' no longer exists", failure.payload)
             // A pin whose resources are all there is served, at the recorded revision.
             assertEquals(1, session.lookup("keep")!!.getDocument("resource1")!!.trx.revisionNumber)
         }
@@ -125,7 +127,7 @@ class PinnedXmlCollectionTest {
     private fun pinned(snapshot: QuerySnapshot): BasicXmlDBStore =
         BasicXmlDBStore.newBuilder()
             .location(directory)
-            .implicitRevisions { database, resource, session -> snapshot.revisionFor(database, resource, session) }
+            .implicitRevisions { database, _, session -> snapshot.revisionFor(database, session) }
             .build()
 
     private fun sessionStore(store: BasicXmlDBStore, snapshot: QuerySnapshot): XmlSessionDBStore =

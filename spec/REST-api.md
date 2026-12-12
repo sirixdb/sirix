@@ -1101,6 +1101,13 @@ too. The token records:
   addresses exactly when it names no `revision` and no `revision-timestamp` for it, because only
   then is its context item such an implicit selection.
 
+A recorded database and resource MUST be named canonically
+([CONF-105](CONF-configuration.md#conf-105--input-bounds)): the resource by the name the engine
+opened it under and the database by its own canonical form, whatever spelling the request used - a
+query literal is not a path parameter and reaches the engine as written. One target therefore has
+one pin however the requests of a snapshot spell it, and every token this server issues is one it
+decodes again.
+
 The server MUST NOT keep any state for a snapshot between requests: any server instance serving the
 same storage MUST continue a snapshot from the token alone, and a token never expires. The token
 returned for a request that selects no resource missing from the token it received MUST be

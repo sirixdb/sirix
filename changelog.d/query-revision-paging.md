@@ -43,7 +43,9 @@ A collection lookup that answers no document - an absent document under a pin, o
 refuses - opens no reader for the empty revision and leaves the resource session it asked about to
 the database handle that owns it, so every borrower keeps using it.
 A snapshot token naming a database or resource no request can address is refused as malformed, and a
-request checks each resource its token records for existence once, afresh on every page.
+request checks each resource its token records for existence once, afresh on every page. A token
+names its targets canonically, so a query that spells a source `./res` or `res/` pages on like any
+other.
 
 This is the server stage of the paging work. The Query view's "Load more" row and the keyed,
 revision-pinned expansion of a single huge stored item are a follow-up in the `sirixdb-web-gui`

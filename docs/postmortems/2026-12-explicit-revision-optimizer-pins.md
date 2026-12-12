@@ -104,6 +104,40 @@ from explicit revision/instant operands. Duplicate literal parsing is removed fr
   `Database.beginResourceSession`'s documented ownership, CONF-105's naming rule and REST-402/403.
 - Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
 
+## Review follow-up: the token validator refused the names the server wrote
+
+- Fix / issue: review finding `snapshot-token-records-noncanonical-names`; REST-402, CONF-105.
+- Symptom: a paged query whose source is spelled non-canonically answered a token that the next
+  page refused with 400 "Malformed snapshot token". `jn:doc('db','./res').items[]` records the pin
+  under `./res`, and the name check the previous section added rejects a key whose canonical form
+  differs, so the server refused a token it had issued itself one request earlier. The same holds
+  for `'res/'` and for a database spelled `'./db'`.
+- Trigger: `POST /` with `{"query":"jn:doc('db','./res').items[]","startResultSeqIndex":0,
+  "endResultSeqIndex":3}`, then the same query with the `Sirix-Snapshot` token it answered.
+- Root cause: two spellings of one identity. The engine canonicalizes a name before it opens a
+  resource, but the resolver is handed the query literal, and the pin map keyed on that literal
+  while the validator demanded the canonical form. A query literal never passes the path-parameter
+  validation, so nothing upstream had narrowed it. The same split made
+  `ImplicitRevisionResolver.forItem`, which passes the session's canonical name, able to record a
+  second pin for a resource another selection had already pinned under its raw spelling.
+- Correction: the snapshot keys a pin canonically at the one boundary that records it: the resource
+  by `session.resourceConfig.name`, the name the engine opened it under, and the database by its
+  own canonical form, which the recorded-target checks apply to their argument as well. The
+  `resource` parameter of `revisionFor` had no reader left and is gone. Decoding stays strict, so a
+  name no request can address is still the malformed-token 400 of the previous section.
+- Why tests missed it: every token test used names that are already canonical - `res`, `res..2`,
+  `my.resource-2` - and the only non-canonical names in the suite were the malformed cases, which
+  assert the 400 the fix must keep. No test issued a token and sent it back for a spelling the
+  engine accepts but the validator does not.
+- Regression: `QueryRevisionPagingTest.aWindowOfAnAliasedSourceContinuesItsSnapshot` pages
+  `jn:doc('./db','./res')` over HTTP, commits between the pages and asserts the second window reads
+  the pinned revision under the identical token;
+  `QuerySnapshotTest.anAliasedSpellingRecordsTheCanonicalPin` asserts the recorded token's JSON,
+  that a second spelling finds the same pin instead of adding one, and that the recorded-target
+  checks answer for either spelling. Oracles are REST-402's token content and CONF-105's naming
+  rule.
+- Lesson: [explicit probe identity](../lessons.d/explicit-revision-optimizer-probes.md).
+
 Contract class: **restore**.
 
 | Vision rule | Verdict | Diff evidence |

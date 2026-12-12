@@ -10,6 +10,7 @@ import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 import java.nio.charset.StandardCharsets
+import java.nio.file.InvalidPathException
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
@@ -47,38 +48,48 @@ class QuerySnapshot private constructor(
     private val verifiedResources = TreeMap<String, MutableSet<String>>()
 
     /**
-     * The revision an implicit selection of [resource] in [database] reads (REST-403), recorded for
-     * the response token.
+     * The revision an implicit selection of [session]'s resource in [database] reads (REST-403),
+     * recorded for the response token.
+     *
+     * A pin names its target canonically: the resource by the name the engine opened it under,
+     * [database] by its own canonical form. Every spelling a query accepts therefore records and
+     * resolves one pin, and the token this server issues is one it decodes again.
      *
      * @throws HttpException 410 if the recorded resource was replaced (another incarnation id), 400
      *   if the recorded revision does not exist
      */
     @Synchronized
-    fun revisionFor(database: String, resource: String, session: ResourceSession<*, *>): Int {
+    fun revisionFor(database: String, session: ResourceSession<*, *>): Int {
+        val databaseKey = databaseKey(database)
+        val resource = session.resourceConfig.name
         val mostRecent = session.mostRecentRevisionNumber
         val incarnationId = session.resourceConfig.incarnationId
-        val pin = pins[database]?.get(resource)
+        val pin = pins[databaseKey]?.get(resource)
         if (pin != null) {
             if (pin.incarnationId != incarnationId) {
-                throw HttpException(410, "Snapshot is gone: resource '$database/$resource' was replaced since the snapshot")
+                throw HttpException(
+                    410,
+                    "Snapshot is gone: resource '$databaseKey/$resource' was replaced since the snapshot"
+                )
             }
             if (pin.revision > mostRecent) {
                 throw HttpException(
                     400,
-                    "Snapshot names revision ${pin.revision} of '$database/$resource', which does not exist"
+                    "Snapshot names revision ${pin.revision} of '$databaseKey/$resource', which does not exist"
                 )
             }
             return pin.revision
         }
         val revision = if (continued) session.getRevisionNumber(instant, mostRecent) else mostRecent
-        pins.getOrPut(database) { TreeMap() }[resource] = Pin(revision, incarnationId)
+        pins.getOrPut(databaseKey) { TreeMap() }[resource] = Pin(revision, incarnationId)
         return revision
     }
 
     @Synchronized
     fun requireRecordedDatabaseExists(database: String, exists: Boolean) {
-        if (!exists && pins.containsKey(database)) {
-            throw HttpException(410, "Snapshot is gone: database '$database' no longer exists")
+        val databaseKey = databaseKey(database)
+        if (!exists && pins.containsKey(databaseKey)) {
+            throw HttpException(410, "Snapshot is gone: database '$databaseKey' no longer exists")
         }
     }
 
@@ -94,14 +105,15 @@ class QuerySnapshot private constructor(
      */
     @Synchronized
     fun requireRecordedResourcesExist(database: String, open: Database<*>) {
-        val recorded = pins[database]?.keys ?: return
-        val verified = verifiedResources.getOrPut(database) { HashSet() }
+        val databaseKey = databaseKey(database)
+        val recorded = pins[databaseKey]?.keys ?: return
+        val verified = verifiedResources.getOrPut(databaseKey) { HashSet() }
         for (resource in recorded) {
             if (resource in verified) {
                 continue
             }
             if (!open.existsResource(resource)) {
-                throw HttpException(410, "Snapshot is gone: resource '$database/$resource' no longer exists")
+                throw HttpException(410, "Snapshot is gone: resource '$databaseKey/$resource' no longer exists")
             }
             verified.add(resource)
         }
@@ -195,6 +207,21 @@ class QuerySnapshot private constructor(
                 throw malformed()
             }
         }
+
+        /**
+         * The name a pin of [name]'s database is keyed by: its canonical form (CONF-105), so one
+         * database has one pin however a query spells it. A name with no canonical form addresses
+         * no database of this server's location and is kept as it is, for [requireAddressableName]
+         * to refuse when it comes back as a token.
+         */
+        private fun databaseKey(name: String): String =
+            try {
+                ResourceConfiguration.canonicalResourceName(name)
+            } catch (e: SirixUsageException) {
+                name
+            } catch (e: InvalidPathException) {
+                name
+            }
 
         /**
          * Refuses a database or resource name no request can address (CONF-105): a name this server

@@ -47,7 +47,7 @@ class PinnedJsonCollectionTest {
         pinned(snapshot).use { store ->
             store.create("single", "res", "[1,2]")
             // The first selection of the resource records its most recent revision, 1.
-            snapshot.revisionFor("single", "res", store.lookup("single").database.beginResourceSession("res"))
+            snapshot.revisionFor("single", store.lookup("single").database.beginResourceSession("res"))
             run(store, "append json 3 into jn:doc('single','res')")
 
             val collection = store.lookup("single")
@@ -94,11 +94,13 @@ class PinnedJsonCollectionTest {
     fun aRecordedResourceThatIsGoneAnswers410() {
         val snapshot = QuerySnapshot.begin(Instant.now())
         pinned(snapshot).use { store ->
-            store.create("gone", "res", "[1]")
+            store.create("gone", "deleted", "[1]")
             store.create("keep", "res", "[1]")
-            // Records a resource the database does not hold: the state deleting it leaves behind.
-            snapshot.revisionFor("gone", "deleted", store.lookup("gone").database.beginResourceSession("res"))
-            snapshot.revisionFor("keep", "res", store.lookup("keep").database.beginResourceSession("res"))
+            // Records a resource and deletes it: the state a page after the recording one finds.
+            val gone = store.lookup("gone").database
+            gone.beginResourceSession("deleted").use { snapshot.revisionFor("gone", it) }
+            gone.removeResource("deleted")
+            snapshot.revisionFor("keep", store.lookup("keep").database.beginResourceSession("res"))
 
             val session = sessionStore(store, snapshot)
             val failure = assertThrows(HttpException::class.java) { session.lookup("gone") }
@@ -112,7 +114,7 @@ class PinnedJsonCollectionTest {
     private fun pinned(snapshot: QuerySnapshot): BasicJsonDBStore =
         BasicJsonDBStore.newBuilder()
             .location(directory)
-            .implicitRevisions { database, resource, session -> snapshot.revisionFor(database, resource, session) }
+            .implicitRevisions { database, _, session -> snapshot.revisionFor(database, session) }
             .build()
 
     private fun sessionStore(store: BasicJsonDBStore, snapshot: QuerySnapshot): JsonSessionDBStore =

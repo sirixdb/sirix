@@ -131,6 +131,36 @@ class QueryRevisionPagingTest {
         }
     }
 
+    /**
+     * REST-402: a window of a non-canonically spelled source - a query literal is no path
+     * parameter, so `./res` and `./db` reach the engine as written - answers a token this server
+     * decodes again, and every spelling of that source reads the one pin it recorded.
+     */
+    @Test
+    fun aWindowOfAnAliasedSourceContinuesItsSnapshot() = runBlocking {
+        serve { client, port ->
+            createItems(client, port)
+            val aliased = "jn:doc('./db','./res').items[]"
+            val first = query(client, port, page(aliased, 0, 3))
+            assertEquals(200, first.statusCode(), first.bodyAsString())
+            assertEquals(listOf(0, 1, 2, 3), itemsOf(first))
+            val token = first.getHeader(QuerySnapshot.SNAPSHOT_HEADER)
+            assertNotNull(token)
+
+            update(client, port, "delete json jn:doc('db','res').items[0]")
+
+            val pinned = query(client, port, page(aliased, 4, 7).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(200, pinned.statusCode(), pinned.bodyAsString())
+            assertEquals(listOf(4, 5, 6, 7), itemsOf(pinned))
+            assertEquals(token, pinned.getHeader(QuerySnapshot.SNAPSHOT_HEADER), "one pin, whatever the spelling")
+
+            val canonical = query(client, port, page(items, 8, 11).put(QuerySnapshot.PARAMETER, token))
+            assertEquals(200, canonical.statusCode(), canonical.bodyAsString())
+            assertEquals(listOf(8, 9), itemsOf(canonical))
+            assertEquals(token, canonical.getHeader(QuerySnapshot.SNAPSHOT_HEADER), "and the canonical spelling too")
+        }
+    }
+
     /** The query-string token wins over the body's. */
     @Test
     fun theQueryStringTokenWinsOverTheBodyToken() = runBlocking {
