@@ -54,12 +54,13 @@ every commit. For the current count behavior and the proposed independent choice
 [Descendant counts](#descendant-counts).
 
 **Stored versus derived.** What `HashType.NONE` removes is the *stored* hash. A container
-(`ObjectNode`, `ArrayNode`) then reads back `0`. A primitive leaf, and an XML element, instead
-*derive* a hash from the record's own content when none is stored (`StringNode#getHash`,
-`ElementNode#getHash`), so `getHash()` and `sdb:hash` can still answer non-zero there. That derivation
-is no residue: it is computed on demand from the value the caller already holds, it is not
-persisted with `HashType.NONE`, and it aggregates nothing. The oracle in the section above needs the *container's* stored
-aggregate, which is exactly what is gone.
+(`ObjectNode`, `ArrayNode`, `ElementNode`) then reads back `0`. A leaf — a JSON string, number,
+boolean or null, an XML text, comment, processing instruction or attribute — stores no hash in any
+mode and *derives* it from its present fields on every read (`StringNode#getHash`), so `getHash()`
+and `sdb:hash` can still answer non-zero there. That derivation is no residue: it is computed on
+demand from the value the caller already holds, it is not persisted with `HashType.NONE`, and it
+aggregates nothing. The oracle in the section above needs the *container's* stored aggregate, which
+is exactly what is gone.
 
 ## Capabilities and trade-offs
 
@@ -105,9 +106,11 @@ eraser has to rewrite those ancestor counts as well as the records it removes.
 Without hashes the diff compares nodes. The existing differential fixtures
 (`JsonDiffHashEquivalenceTest`, `XmlDiffHashEquivalenceTest`) require byte-identical diffs
 with and without hashing, and `DiffFactoryHashKindTest` checks that a hashless resource
-refuses the hash shortcut. These fixtures do not establish equivalence for every edit:
-the [open hash-equality audit](../spec/TXN-transactions-durability.md#deferred-implementation-and-verification)
-records why rolling-hash equality cannot establish unchanged child order or placement.
+refuses the hash shortcut. Those fixtures generate no move and no rename, which is how the hashed
+diff came to miss a reorder ([write-up](postmortems/rolling-hash-position-blind-own-hashes.md));
+`HashedDiffEditSequenceTest` and the hashed-diff reorder matrices cover those edits since, and
+[TXN-909](../spec/TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) states what a
+node's hash covers. An equal hash stays 64-bit, non-cryptographic evidence of equal content.
 
 These hashes never were a security control: they are XXH3-64, recomputable by anyone. See the
 [storage integrity limits](DISK_FORMAT.md#3-integrity) and the

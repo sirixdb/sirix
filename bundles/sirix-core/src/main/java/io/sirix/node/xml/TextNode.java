@@ -196,7 +196,7 @@ public final class TextNode extends AbstractFlyweightNode
     this.leftSiblingKey = readDeltaField(NodeFieldLayout.TEXT_LEFT_SIB_KEY, nk);
     this.previousRevision = readSignedField(NodeFieldLayout.TEXT_PREV_REVISION);
     this.lastModifiedRevision = readSignedField(NodeFieldLayout.TEXT_LAST_MOD_REVISION);
-    // Hash is not stored on the slotted page; keep current in-memory value
+    // No hash to read back: a text node has none stored and derives it from its present fields
     // Payload needs to be read from page before unbinding
     if (!valueParsed) {
       readPayloadFromPage();
