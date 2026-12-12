@@ -48,9 +48,9 @@ public final class JsonObjectKeyDBArray extends AbstractJsonDBArray<JsonObjectKe
 
   /**
    * This array represents the NAMES (keys) of an object's fields. Under fusion, the shared
-   * {@link JsonItemFactory#getSequence} method returns the inline VALUE for OBJECT_NAMED_*
-   * records, which is wrong for a name-iteration. Override to always return the field name
-   * regardless of whether the underlying record is fused.
+   * {@link JsonItemFactory#getSequence} method returns the inline VALUE for OBJECT_NAMED_* records,
+   * which is wrong for a name-iteration. Override to always return the field name regardless of
+   * whether the underlying record is fused.
    */
   @Override
   public List<Sequence> values() {
@@ -106,7 +106,8 @@ public final class JsonObjectKeyDBArray extends AbstractJsonDBArray<JsonObjectKe
   @Override
   public Stream<JsonObjectKeyDBArray> getAllTimes() {
     moveRtx();
-    return new TemporalSirixJsonObjectKeyArrayStream(new PrefetchedAllTimeAxis<>(rtx.getResourceSession(), rtx), collection);
+    return new TemporalSirixJsonObjectKeyArrayStream(new PrefetchedAllTimeAxis<>(rtx.getResourceSession(), rtx),
+        collection);
   }
 
   @Override

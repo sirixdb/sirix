@@ -54,14 +54,15 @@ public final class JsonObjectValueDBArray extends AbstractJsonDBArray<JsonObject
     final IncludeSelf include = includeSelf
         ? IncludeSelf.YES
         : IncludeSelf.NO;
-    return new TemporalSirixJsonObjectValueArrayStream(new PrefetchedFutureAxis<>(rtx.getResourceSession(), rtx, include),
-        collection);
+    return new TemporalSirixJsonObjectValueArrayStream(
+        new PrefetchedFutureAxis<>(rtx.getResourceSession(), rtx, include), collection);
   }
 
   @Override
   public Stream<JsonObjectValueDBArray> getAllTimes() {
     moveRtx();
-    return new TemporalSirixJsonObjectValueArrayStream(new PrefetchedAllTimeAxis<>(rtx.getResourceSession(), rtx), collection);
+    return new TemporalSirixJsonObjectValueArrayStream(new PrefetchedAllTimeAxis<>(rtx.getResourceSession(), rtx),
+        collection);
   }
 
   @Override

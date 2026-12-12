@@ -45,8 +45,8 @@ public final class TemporalSirixJsonItemStream implements Stream<JsonItem> {
    * {@link JsonItemFactory} dispatches on the node kind alone, which answers an array node with the
    * whole array. An item that is a view of its array - a positional slice, an object's key or value
    * array - therefore rebuilds its own view, as every temporal navigation of it does. Every other
-   * item is the node itself, which the factory materializes for the revision, a field name as a
-   * name and every other stored item as its value.
+   * item is the node itself, which the factory materializes for the revision, a field name as a name
+   * and every other stored item as its value.
    * </p>
    *
    * @param item the navigated item

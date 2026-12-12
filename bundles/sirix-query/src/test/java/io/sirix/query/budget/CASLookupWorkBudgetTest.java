@@ -61,8 +61,7 @@ final class CASLookupWorkBudgetTest {
   @ParameterizedTest
   @CsvSource({"false, false", "true, false", "false, true", "true, true"})
   @SuppressWarnings("unchecked")
-  void pointLookupsDoBoundedNodeWorkAndMemoizeRepeatedPublicationTimes(final boolean decimalIds,
-      final boolean nested) {
+  void pointLookupsDoBoundedNodeWorkAndMemoizeRepeatedPublicationTimes(final boolean decimalIds, final boolean nested) {
     create(decimalIds);
     try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build()) {
       final var realCollection = store.lookup("budget");
@@ -88,8 +87,10 @@ final class CASLookupWorkBudgetTest {
           var generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(observedStore)) {
         final String epochs = "[{\"ts\":\"2020-01-01T00:00:00Z\"},{\"ts\":\"2021-01-01T00:00:00Z\"}][]";
         final String lookups = "sum(for $repeat in 1 to 25 for $e in " + epochs
-            + " for $c in jn:open('budget','rows',xs:dateTime($e.ts))[] where $c.id eq 999"
-            + (nested ? " and $outer.id ge 0" : "") + " return $c.id)";
+            + " for $c in jn:open('budget','rows',xs:dateTime($e.ts))[] where $c.id eq 999" + (nested
+                ? " and $outer.id ge 0"
+                : "")
+            + " return $c.id)";
         final String text = nested
             ? "sum(for $outer in jn:doc('budget','plain')[] where $outer.id eq 999 return " + lookups + ")"
             : lookups;

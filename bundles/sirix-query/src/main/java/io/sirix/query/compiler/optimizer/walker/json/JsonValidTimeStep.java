@@ -537,7 +537,9 @@ public final class JsonValidTimeStep extends Walker {
     if (databaseName == null || resourceName == null) {
       return null;
     }
-    final AST operand = docFn.getChildCount() > 2 ? docFn.getChild(2) : null;
+    final AST operand = docFn.getChildCount() > 2
+        ? docFn.getChild(2)
+        : null;
     return new RevisionData(databaseName, resourceName, RevisionData.revisionOf(operand), operand,
         OPEN.equals(docFn.getValue()));
   }

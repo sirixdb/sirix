@@ -34,10 +34,14 @@ public final class LastExistingTest {
   }
 
   /** OBJECT inserted in rev2 via insertSubtreeAsFirstChild on the first array. */
-  private static final long REV2_INSERTED_OBJECT_KEY = SetupRevisions.FUSED ? 18L : 26L;
+  private static final long REV2_INSERTED_OBJECT_KEY = SetupRevisions.FUSED
+      ? 18L
+      : 26L;
 
   /** "helloo" record — exists in rev1 and rev2, removed in rev3. */
-  private static final long HELLOO_KEY = SetupRevisions.FUSED ? 8L : 11L;
+  private static final long HELLOO_KEY = SetupRevisions.FUSED
+      ? 8L
+      : 11L;
 
   @Test
   public void test_whenRevisionsAndNodeExists_getRevision() throws IOException {
@@ -69,8 +73,7 @@ public final class LastExistingTest {
       SetupRevisions.setupRevisions(ctx, chain);
 
       final var allTimesQuery =
-          "sdb:revision(jn:last-existing(sdb:select-item(jn:doc('json-path1','mydoc.jn',2), "
-              + HELLOO_KEY + ")))";
+          "sdb:revision(jn:last-existing(sdb:select-item(jn:doc('json-path1','mydoc.jn',2), " + HELLOO_KEY + ")))";
       final var allTimesSeq = new Query(chain, allTimesQuery).execute(ctx);
 
       final var buf = IOUtils.createBuffer();
@@ -83,16 +86,16 @@ public final class LastExistingTest {
   }
 
   /**
-   * QRY-801 reader ownership (spec/QRY-query-execution.md): every reader a run opens it either
-   * yields to its consumer or closes itself. The last revision a removed record changed in no
-   * longer holds it, so the probe opened at that revision is rejected and the answer comes from the
-   * revision before it - a reader of the run's own, which the run must close.
+   * QRY-801 reader ownership (spec/QRY-query-execution.md): every reader a run opens it either yields
+   * to its consumer or closes itself. The last revision a removed record changed in no longer holds
+   * it, so the probe opened at that revision is rejected and the answer comes from the revision
+   * before it - a reader of the run's own, which the run must close.
    *
    * <p>
    * The oracle is that ownership rule: a call retains exactly the one reader it yields, the item it
    * answers with, however often it is called. A call that kept its rejected probe would add two
-   * readers per call to the session and never give them back until the session closes. The answer
-   * is asserted as the premise that the rejected-probe branch is the one that ran.
+   * readers per call to the session and never give them back until the session closes. The answer is
+   * asserted as the premise that the rejected-probe branch is the one that ran.
    * </p>
    */
   @Test
@@ -103,16 +106,15 @@ public final class LastExistingTest {
 
       SetupRevisions.setupRevisions(ctx, chain);
 
-      final Sequence selected = new Query(chain,
-          "sdb:select-item(jn:doc('json-path1','mydoc.jn',2), " + HELLOO_KEY + ")").execute(ctx);
+      final Sequence selected =
+          new Query(chain, "sdb:select-item(jn:doc('json-path1','mydoc.jn',2), " + HELLOO_KEY + ")").execute(ctx);
       ctx.bind(new QNm("item"), selected);
-      final JsonResourceSession session =
-          store.lookup("json-path1").getDatabase().beginResourceSession("mydoc.jn");
+      final JsonResourceSession session = store.lookup("json-path1").getDatabase().beginResourceSession("mydoc.jn");
       final int before = session.activeTrxCount();
 
       for (int call = 1; call <= 3; call++) {
-        final Sequence answer = new Query(chain,
-            "declare variable $item external; sdb:revision(jn:last-existing($item))").execute(ctx);
+        final Sequence answer =
+            new Query(chain, "declare variable $item external; sdb:revision(jn:last-existing($item))").execute(ctx);
 
         final var buf = IOUtils.createBuffer();
         try (final var serializer = new StringSerializer(buf)) {

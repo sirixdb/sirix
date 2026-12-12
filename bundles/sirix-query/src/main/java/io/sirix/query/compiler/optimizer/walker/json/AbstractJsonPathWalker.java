@@ -358,7 +358,9 @@ abstract class AbstractJsonPathWalker extends ScopeWalker {
       databaseName = node.getChild(0).getStringValue();
       resourceName = node.getChild(1).getStringValue();
 
-      revision = RevisionData.revisionOf(node.getChildCount() > 2 ? node.getChild(2) : null);
+      revision = RevisionData.revisionOf(node.getChildCount() > 2
+          ? node.getChild(2)
+          : null);
     } else {
       databaseName = (String) node.getProperty("databaseName");
       resourceName = (String) node.getProperty("resourceName");

@@ -12,7 +12,9 @@ import org.jspecify.annotations.Nullable;
 public record RevisionData(String databaseName, String resourceName, int revision, @Nullable AST operand,
     boolean byInstant) {
   static int revisionOf(final @Nullable AST operand) {
-    return operand != null && operand.getValue() instanceof Int32 integer ? integer.intValue() : -1;
+    return operand != null && operand.getValue() instanceof Int32 integer
+        ? integer.intValue()
+        : -1;
   }
 
   boolean hasUnresolvedRevision() {
@@ -25,9 +27,9 @@ public record RevisionData(String databaseName, String resourceName, int revisio
    * <p>
    * A selection that names no revision reads the store's implicit revision, so the plan is built
    * against that one. An explicit revision or instant that only resolves at runtime is planned
-   * against the resource's physical head: the resolver answers for implicit selections alone and
-   * must neither be consulted nor record a pin here, and a route whose index is absent in the
-   * revision finally selected falls back to the generic pipeline at execution.
+   * against the resource's physical head: the resolver answers for implicit selections alone and must
+   * neither be consulted nor record a pin here, and a route whose index is absent in the revision
+   * finally selected falls back to the generic pipeline at execution.
    * </p>
    */
   int probeRevision(final ImplicitRevisionResolver resolver, final ResourceSession<?, ?> session) {

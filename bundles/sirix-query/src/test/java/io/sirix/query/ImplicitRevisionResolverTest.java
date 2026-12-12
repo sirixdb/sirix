@@ -106,37 +106,36 @@ public final class ImplicitRevisionResolverTest {
    * object/array item, which navigates itself, and on a value item, which is re-read per revision.
    */
   @ParameterizedTest
-  @CsvSource(delimiter = '|', textBlock = """
-      sum(for $r in jn:doc('db','ages')[] return $r.age)                                  | 3     | 6
-      max(for $r in jn:doc('db','ages')[] return $r.age)                                  | 2     | 4
-      count(for $r in jn:doc('db','ages')[] where $r.age gt 1 return $r)                  | 1     | 2
-      sum(jn:doc('db','ages')[].age)                                                      | 3     | 6
-      string-join(for $r in jn:doc('db','ages')[] return string($r.age), ' ')            | 1 2   | 2 4
-      string-join(for $u in jn:doc('db','people').users[] where $u.age gt 1 return $u.name, ' ') | b | b d
-      sdb:revision(jn:doc('db','ages'))                                                   | 2     | 4
-      sdb:most-recent-revision(jn:doc('db','ages'))                                       | 2     | 4
-      sdb:is-deleted(jn:doc('db','ages', 1)[0])                                           | false | true
-      sdb:revision(jn:last-existing(jn:doc('db','ages', 1)[0]))                           | 2     | 3
-      count(jn:first-existing(jn:doc('db','ages', 3)[2]))                                 | 0     | 1
-      count(sdb:item-history(jn:doc('db','ages', 3)[2]))                                  | 0     | 1
-      count(jn:all-times(jn:doc('db','ages')))                                            | 2     | 4
-      sdb:revision(jn:last(jn:doc('db','ages')))                                          | 2     | 4
-      count(jn:next(jn:doc('db','ages', 2)))                                              | 0     | 1
-      count(jn:future(jn:doc('db','ages', 1)))                                            | 1     | 3
-      count(jn:all-times(jn:doc('db','ages', 1)[0].age))                                  | 2     | 3
-      count(jn:last(jn:doc('db','ages', 1)[0].age))                                       | 1     | 0
-      count(jn:previous(jn:doc('db','ages', 2)))                                          | 1     | 1
-      count(jn:past(jn:doc('db','ages', 3)))                                              | 2     | 2
-      string-join(for $k in jn:last(bit:fields(jn:doc('db','people', 1).users[1]))[] return string($k), ' ') | age name | age name
-      string-join(for $v in jn:last(bit:values(jn:doc('db','people', 1).users[1]))[] return string($v), ' ') | 2 b | 2 b
-      """)
+  @CsvSource(delimiter = '|',
+      textBlock = """
+          sum(for $r in jn:doc('db','ages')[] return $r.age)                                  | 3     | 6
+          max(for $r in jn:doc('db','ages')[] return $r.age)                                  | 2     | 4
+          count(for $r in jn:doc('db','ages')[] where $r.age gt 1 return $r)                  | 1     | 2
+          sum(jn:doc('db','ages')[].age)                                                      | 3     | 6
+          string-join(for $r in jn:doc('db','ages')[] return string($r.age), ' ')            | 1 2   | 2 4
+          string-join(for $u in jn:doc('db','people').users[] where $u.age gt 1 return $u.name, ' ') | b | b d
+          sdb:revision(jn:doc('db','ages'))                                                   | 2     | 4
+          sdb:most-recent-revision(jn:doc('db','ages'))                                       | 2     | 4
+          sdb:is-deleted(jn:doc('db','ages', 1)[0])                                           | false | true
+          sdb:revision(jn:last-existing(jn:doc('db','ages', 1)[0]))                           | 2     | 3
+          count(jn:first-existing(jn:doc('db','ages', 3)[2]))                                 | 0     | 1
+          count(sdb:item-history(jn:doc('db','ages', 3)[2]))                                  | 0     | 1
+          count(jn:all-times(jn:doc('db','ages')))                                            | 2     | 4
+          sdb:revision(jn:last(jn:doc('db','ages')))                                          | 2     | 4
+          count(jn:next(jn:doc('db','ages', 2)))                                              | 0     | 1
+          count(jn:future(jn:doc('db','ages', 1)))                                            | 1     | 3
+          count(jn:all-times(jn:doc('db','ages', 1)[0].age))                                  | 2     | 3
+          count(jn:last(jn:doc('db','ages', 1)[0].age))                                       | 1     | 0
+          count(jn:previous(jn:doc('db','ages', 2)))                                          | 1     | 1
+          count(jn:past(jn:doc('db','ages', 3)))                                              | 2     | 2
+          string-join(for $k in jn:last(bit:fields(jn:doc('db','people', 1).users[1]))[] return string($k), ' ') | age name | age name
+          string-join(for $v in jn:last(bit:values(jn:doc('db','people', 1).users[1]))[] return string($v), ' ') | 2 b | 2 b
+          """)
   public void everyImplicitSelectionReadsTheResolvedRevision(final String query, final String pinned, final String head)
       throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> PINNED)
-                                                        .build()) {
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build()) {
       assertEquals(pinned, run(store, query), "under the resolver");
     }
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
@@ -145,44 +144,42 @@ public final class ImplicitRevisionResolverTest {
   }
 
   /**
-   * An item that is a view of its array keeps that view when a forward navigation answers the node
-   * in the resolved revision: a positional slice stays the same window, it does not widen to the
-   * whole array. The key and value arrays of an object are covered by the query table above.
+   * An item that is a view of its array keeps that view when a forward navigation answers the node in
+   * the resolved revision: a positional slice stays the same window, it does not widen to the whole
+   * array. The key and value arrays of an object are covered by the query table above.
    */
   @Test
   public void aForwardNavigationKeepsThePositionalSliceOfItsArray() throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> PINNED)
-                                                        .build();
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final Array array = (Array) new Query(chain, "jn:doc('db','ages', 1)").execute(ctx);
       assertEquals(2, array.len(), "the whole array holds both records in revision 1");
       ctx.bind(new QNm("slice"), array.range(new Int32(0), new Int32(1)));
-      final String window = "declare variable $slice external; "
-          + "string-join(for $r in jn:last($slice)[] return string($r.age), ' ')";
+      final String window =
+          "declare variable $slice external; " + "string-join(for $r in jn:last($slice)[] return string($r.age), ' ')";
       assertEquals("1", run(ctx, chain, window));
     }
   }
 
   /**
    * The resolver is asked with the session of the resource whose revision it resolves: QRY-801's
-   * session names the resource the engine opened and the database directory it lies in, so a
-   * resolver reads both off it.
+   * session names the resource the engine opened and the database directory it lies in, so a resolver
+   * reads both off it.
    */
   @Test
   public void theResolverIsAskedForTheResourceItResolves() throws Exception {
     createHistory();
     final List<String> asked = new ArrayList<>();
-    try (final BasicJsonDBStore store =
-        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> {
-          final Path opened = session.getResourceConfig().getResource();
-          asked.add(opened.getParent().getParent().getFileName() + "/" + opened.getFileName() + "@"
-              + session.getMostRecentRevisionNumber());
-          return PINNED;
-        }).build()) {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> {
+      final Path opened = session.getResourceConfig().getResource();
+      asked.add(opened.getParent().getParent().getFileName() + "/" + opened.getFileName() + "@"
+          + session.getMostRecentRevisionNumber());
+      return PINNED;
+    }).build()) {
       assertEquals("3", run(store, "sum(for $r in jn:doc('db','ages')[] return $r.age)"));
       // The functions ask for the resource of the item they start from.
       assertEquals("2", run(store, "sdb:most-recent-revision(jn:doc('db','ages', 1))"));
@@ -209,10 +206,8 @@ public final class ImplicitRevisionResolverTest {
   public void withoutRecordHistoryTheTemporalFunctionsStopAtTheResolvedRevision(final String query, final int resolved,
       final String expected) throws Exception {
     createHistory(false);
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> resolved)
-                                                        .build()) {
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> resolved).build()) {
       assertEquals(expected, run(store, query));
     }
   }
@@ -226,10 +221,8 @@ public final class ImplicitRevisionResolverTest {
   public void aSessionBoundExecutorServesOnlyTheResolvedRevision() throws Exception {
     createHistory();
     try (
-        final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                       .location(directory)
-                                                       .implicitRevisions(session -> PINNED)
-                                                       .build();
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build();
         final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store, session);
@@ -250,10 +243,8 @@ public final class ImplicitRevisionResolverTest {
     createHistory();
     SirixVectorizedExecutor.resetProjectionAggregateCounters();
     try (
-        final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                       .location(directory)
-                                                       .implicitRevisions(session -> PINNED)
-                                                       .build();
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build();
         final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithNodeAndJsonStore(null, store, session, PINNED);
@@ -282,10 +273,8 @@ public final class ImplicitRevisionResolverTest {
   public void theProjectionRouteServesTheResolvedRevision() throws Exception {
     createHistory();
     SirixVectorizedExecutor.resetProjectionAggregateCounters();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> PINNED)
-                                                        .build()) {
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build()) {
       assertEquals("3", run(store, "sum(for $r in jn:doc('db','ages')[] return $r.age)"));
       assertEquals("2", run(store, "max(for $r in jn:doc('db','ages')[] return $r.age)"));
     }
@@ -305,10 +294,8 @@ public final class ImplicitRevisionResolverTest {
       """)
   public void aRevisionBeforeTheIndexesIsServedWithoutThem(final String query, final String expected) throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> 1)
-                                                        .build()) {
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> 1).build()) {
       assertEquals(expected, run(store, query));
     }
   }
@@ -330,10 +317,8 @@ public final class ImplicitRevisionResolverTest {
       // An XML update names the revision it starts from.
       runXml(store, "insert node <i>2</i> into xn:doc('xdb','res', 1)/items");
     }
-    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
-                                                      .location(directory)
-                                                      .implicitRevisions(session -> 1)
-                                                      .build()) {
+    try (final BasicXmlDBStore store =
+        BasicXmlDBStore.newBuilder().location(directory).implicitRevisions(session -> 1).build()) {
       assertEquals(pinned, runXml(store, query), "under the resolver");
     }
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
@@ -343,26 +328,22 @@ public final class ImplicitRevisionResolverTest {
 
   /**
    * A resolved revision of 0, the empty revision a resource is created with and what a floor at an
-   * instant before its first commit answers, means the resource held no document then: the
-   * collection answers none, in XML as in JSON and as the point-in-time path already did.
+   * instant before its first commit answers, means the resource held no document then: the collection
+   * answers none, in XML as in JSON and as the point-in-time path already did.
    */
   @Test
   public void aResolvedEmptyRevisionAnswersNoDocument() throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> 0)
-                                                        .build()) {
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> 0).build()) {
       assertEquals("0", run(store, "count(jn:doc('db','ages'))"));
       assertEquals("0", run(store, "count(jn:collection('db'))"));
     }
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
       runXml(store, "xn:store('xdb','res',<items><i>1</i></items>)");
     }
-    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
-                                                      .location(directory)
-                                                      .implicitRevisions(session -> 0)
-                                                      .build()) {
+    try (final BasicXmlDBStore store =
+        BasicXmlDBStore.newBuilder().location(directory).implicitRevisions(session -> 0).build()) {
       assertEquals("0", runXml(store, "count(xn:doc('xdb','res'))"));
       assertEquals("0", runXml(store, "count(collection('xdb'))"));
       // fn:doc asks the collection for its single document and refuses when there is none.
@@ -373,18 +354,16 @@ public final class ImplicitRevisionResolverTest {
 
   /**
    * A function that reads "the document" of a resource must refuse a resolved empty revision as a
-   * missing resource, as {@code jn:valid-at} does, instead of dereferencing nothing: under a pin
-   * the document of a resource first committed after the pinned instant is absent.
+   * missing resource, as {@code jn:valid-at} does, instead of dereferencing nothing: under a pin the
+   * document of a resource first committed after the pinned instant is absent.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"jn:diff('db','ages', 1, 2)",
-      "jn:valid-at('db','ages', xs:dateTime('2025-01-01T00:00:00Z'))"})
+  @ValueSource(
+      strings = {"jn:diff('db','ages', 1, 2)", "jn:valid-at('db','ages', xs:dateTime('2025-01-01T00:00:00Z'))"})
   public void aDocumentReadRefusesAResolvedEmptyRevision(final String query) throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> 0)
-                                                        .build()) {
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> 0).build()) {
       final QueryException failure = assertThrows(QueryException.class, () -> run(store, query));
       assertTrue(failure.getMessage().contains("Resource not found"), failure.getMessage());
     }
@@ -397,10 +376,8 @@ public final class ImplicitRevisionResolverTest {
       runXml(store, "xn:store('xdb','res',<items><i>1</i></items>)");
       runXml(store, "insert node <i>2</i> into xn:doc('xdb','res', 1)/items");
     }
-    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder()
-                                                      .location(directory)
-                                                      .implicitRevisions(session -> 0)
-                                                      .build()) {
+    try (final BasicXmlDBStore store =
+        BasicXmlDBStore.newBuilder().location(directory).implicitRevisions(session -> 0).build()) {
       final QueryException failure =
           assertThrows(QueryException.class, () -> runXml(store, "xn:diff('xdb','res', 1, 2)"));
       assertTrue(failure.getMessage().contains("Resource not found"), failure.getMessage());
@@ -423,13 +400,12 @@ public final class ImplicitRevisionResolverTest {
       count(jn:future(bit:fields(jn:doc('db','ages', 1)[0])[0]))      | 1 | 2
       count(jn:all-times(bit:fields(jn:doc('db','ages', 1)[0])[0]))   | 2 | 3
       """)
-  public void aRunTheCeilingCutsRetainsOnlyYieldedReaders(final String query, final String expected,
-      final int readers) throws Exception {
+  public void aRunTheCeilingCutsRetainsOnlyYieldedReaders(final String query, final String expected, final int readers)
+      throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> PINNED)
-                                                        .build();
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
@@ -443,55 +419,62 @@ public final class ImplicitRevisionResolverTest {
   @ValueSource(strings = {"jn:future($view)", "jn:future($view, true())", "jn:all-times($view)"})
   public void aBoundedRunPreservesArrayViews(final String navigation) throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> PINNED)
-                                                        .build();
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final Array array = (Array) new Query(chain, "jn:doc('db','ages', 1)").execute(ctx);
       ctx.bind(new QNm("view"), array.range(new Int32(0), new Int32(1)));
       final String values = "declare variable $view external; string-join(for $a in " + navigation
           + " return string-join(for $r in $a[] return string($r.age), ' '), ';')";
-      final String repeated = navigation.equals("jn:future($view)") ? "1" : "1;1";
+      final String repeated = navigation.equals("jn:future($view)")
+          ? "1"
+          : "1;1";
       assertEquals(repeated, run(ctx, chain, values));
       for (final String projection : List.of("fields", "values")) {
-        final String query = "let $view := bit:" + projection + "(jn:doc('db','people', 1).users[1]) "
-            + "return string-join(for $a in " + navigation
-            + " return string-join(for $v in $a[] return string($v), ' '), ';')";
-        final String one = projection.equals("fields") ? "age name" : "2 b";
-        assertEquals(navigation.equals("jn:future($view)") ? one : one + ";" + one, run(ctx, chain, query));
+        final String query =
+            "let $view := bit:" + projection + "(jn:doc('db','people', 1).users[1]) " + "return string-join(for $a in "
+                + navigation + " return string-join(for $v in $a[] return string($v), ' '), ';')";
+        final String one = projection.equals("fields")
+            ? "age name"
+            : "2 b";
+        assertEquals(navigation.equals("jn:future($view)")
+            ? one
+            : one + ";" + one, run(ctx, chain, query));
       }
     }
   }
 
   @ParameterizedTest
-  @CsvSource(delimiter = '|', textBlock = """
-      jn:doc('db','ages', 1)                          | string-join(for $r in $accepted[] return string($r.age), ' ') | 1 2 | false
-      jn:doc('db','ages', 1)                          | string-join(for $r in $accepted[] return string($r.age), ' ') | 1   | true
-      jn:doc('db','ages', 1)[0]                       | string($accepted.age)                                       | 1   | false
-      jn:doc('db','ages', 1)[0].age                   | string($accepted)                                           | 1   | false
-      bit:fields(jn:doc('db','ages', 1)[0])[0]         | string($accepted) eq 'age'                                  | true | false
-      bit:fields(jn:doc('db','ages', 1)[0])            | string-join(for $v in $accepted[] return string($v), ' ')     | age | false
-      bit:values(jn:doc('db','ages', 1)[0])            | string-join(for $v in $accepted[] return string($v), ' ')     | 1   | false
-      """)
+  @CsvSource(delimiter = '|',
+      textBlock = """
+          jn:doc('db','ages', 1)                          | string-join(for $r in $accepted[] return string($r.age), ' ') | 1 2 | false
+          jn:doc('db','ages', 1)                          | string-join(for $r in $accepted[] return string($r.age), ' ') | 1   | true
+          jn:doc('db','ages', 1)[0]                       | string($accepted.age)                                       | 1   | false
+          jn:doc('db','ages', 1)[0].age                   | string($accepted)                                           | 1   | false
+          bit:fields(jn:doc('db','ages', 1)[0])[0]         | string($accepted) eq 'age'                                  | true | false
+          bit:fields(jn:doc('db','ages', 1)[0])            | string-join(for $v in $accepted[] return string($v), ' ')     | age | false
+          bit:values(jn:doc('db','ages', 1)[0])            | string-join(for $v in $accepted[] return string($v), ' ')     | 1   | false
+          """)
   public void closingABoundedHistoryKeepsOnlyItsYieldedReader(final String selection, final String read,
       final String expected, final boolean slice) throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> 3)
-                                                        .build();
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> 3).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final Sequence loaded = new Query(chain, selection).execute(ctx);
-      final Item source = slice ? (Item) ((Array) loaded).range(new Int32(0), new Int32(1)) : (Item) loaded;
+      final Item source = slice
+          ? (Item) ((Array) loaded).range(new Int32(0), new Int32(1))
+          : (Item) loaded;
       ctx.bind(new QNm("source"), source);
       final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
       for (final String navigation : List.of("jn:future", "jn:all-times")) {
         final int before = session.activeTrxCount();
-        final Sequence history = new Query(chain,
-            "declare variable $source external; " + navigation + "($source)").execute(ctx);
+        final Sequence history =
+            new Query(chain, "declare variable $source external; " + navigation + "($source)").execute(ctx);
         final Item accepted;
         try (final Iter iterator = history.iterate()) {
           accepted = iterator.next();
@@ -506,20 +489,20 @@ public final class ImplicitRevisionResolverTest {
   }
 
   @ParameterizedTest
-  @CsvSource(delimiter = '|', textBlock = """
-      jn:doc('db','ages', 1)[0]                 | sdb:revision($retained.age) | string($v.age)                                           | 1        | false
-      jn:doc('db','ages', 1)                    | $retained[0].age | string-join(for $r in $v[] return string($r.age), ' ')     | 1 2      | false
-      jn:doc('db','ages', 1)                    | $retained[0].age | string-join(for $r in $v[] return string($r.age), ' ')     | 1        | true
-      bit:fields(jn:doc('db','people', 1).users[1]) | $retained[0] | string-join(for $r in $v[] return string($r), ' ')         | age name | false
-      bit:values(jn:doc('db','people', 1).users[1]) | $retained[0] | string-join(for $r in $v[] return string($r), ' ')         | 2 b      | false
-      """)
+  @CsvSource(delimiter = '|',
+      textBlock = """
+          jn:doc('db','ages', 1)[0]                 | sdb:revision($retained.age) | string($v.age)                                           | 1        | false
+          jn:doc('db','ages', 1)                    | $retained[0].age | string-join(for $r in $v[] return string($r.age), ' ')     | 1 2      | false
+          jn:doc('db','ages', 1)                    | $retained[0].age | string-join(for $r in $v[] return string($r.age), ' ')     | 1        | true
+          bit:fields(jn:doc('db','people', 1).users[1]) | $retained[0] | string-join(for $r in $v[] return string($r), ' ')         | age name | false
+          bit:values(jn:doc('db','people', 1).users[1]) | $retained[0] | string-join(for $r in $v[] return string($r), ' ')         | 2 b      | false
+          """)
   public void retainedStructuralItemsNavigateTheirOwnHistoryAfterSiblingAccess(final String selection,
       final String siblingAccess, final String read, final String expected, final boolean slice) throws Exception {
     createHistory();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> PINNED)
-                                                        .build();
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final Sequence loaded = new Query(chain, selection).execute(ctx);
@@ -532,10 +515,12 @@ public final class ImplicitRevisionResolverTest {
           "jn:all-times($retained)", "jn:past($retained, true())")) {
         run(ctx, chain, "declare variable $retained external; " + siblingAccess);
         assertNotEquals(nodeKey, retained.getTrx().getNodeKey(), "the sibling access displaces the shared reader");
-        final String result = run(ctx, chain, "declare variable $retained external; string-join(for $v in "
-            + navigation + " return " + read + ", ';')");
-        final String answer = navigation.equals("jn:future($retained)") || navigation.equals("jn:past($retained, true())")
-            ? expected : expected + ";" + expected;
+        final String result = run(ctx, chain,
+            "declare variable $retained external; string-join(for $v in " + navigation + " return " + read + ", ';')");
+        final String answer =
+            navigation.equals("jn:future($retained)") || navigation.equals("jn:past($retained, true())")
+                ? expected
+                : expected + ";" + expected;
         assertEquals(answer, result, navigation);
       }
     }
@@ -562,18 +547,16 @@ public final class ImplicitRevisionResolverTest {
       }
     }
     final AtomicInteger resolutions = new AtomicInteger();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory)
-        .implicitRevisions(session -> {
-          resolutions.incrementAndGet();
-          return 2;
-        }).build();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> {
+      resolutions.incrementAndGet();
+      return 2;
+    }).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       ctx.bind(new QNm("stamp"), new DateTime(timestamp));
-      final List<String> sources = List.of("jn:doc('db','probe')", "jn:doc('db','probe',-1)",
-          "jn:doc('db','probe',())", "jn:doc('db','probe',1)", "jn:doc('db','probe',2)",
-          "jn:open('db','probe',xs:dateTime('" + timestamp + "'))", "jn:doc('db','probe',$revision)",
-          "jn:open('db','probe',$stamp)", "jn:doc('db','probe',$head)");
+      final List<String> sources = List.of("jn:doc('db','probe')", "jn:doc('db','probe',-1)", "jn:doc('db','probe',())",
+          "jn:doc('db','probe',1)", "jn:doc('db','probe',2)", "jn:open('db','probe',xs:dateTime('" + timestamp + "'))",
+          "jn:doc('db','probe',$revision)", "jn:open('db','probe',$stamp)", "jn:doc('db','probe',$head)");
       resolutions.set(0);
       assertEquals("1", run(ctx, chain, "count(jn:open-bitemporal('db','probe',xs:dateTime('" + timestamp
           + "'),xs:dateTime('2025-01-01T00:00:00Z')))"));
@@ -582,8 +565,7 @@ public final class ImplicitRevisionResolverTest {
       ctx.bind(new QNm("head"), new Int32(-1));
       for (int i = 0; i < sources.size(); i++) {
         final String source = sources.get(i);
-        final List<String> queries = List.of(
-            "count(for $r in " + source + "[] where $r.age eq 1 return $r)",
+        final List<String> queries = List.of("count(for $r in " + source + "[] where $r.age eq 1 return $r)",
             "sum(" + source + "[].nested.score)",
             "count(for $r in " + source + "[] where xs:dateTime($r._validFrom) le "
                 + "xs:dateTime('2025-01-01T00:00:00Z') and xs:dateTime('2025-01-01T00:00:00Z') le "
@@ -592,7 +574,9 @@ public final class ImplicitRevisionResolverTest {
           resolutions.set(0);
           final String query = "declare variable $revision external; declare variable $head external; "
               + "declare variable $stamp external; " + queries.get(shape);
-          assertEquals(shape == 1 ? "7" : "1", run(ctx, chain, query), query);
+          assertEquals(shape == 1
+              ? "7"
+              : "1", run(ctx, chain, query), query);
           if (i < 3 || i == 8) {
             assertTrue(resolutions.get() > 0, query);
           } else {
@@ -620,23 +604,18 @@ public final class ImplicitRevisionResolverTest {
       run(store, "jn:store('db','probe','[{\"age\":1}]')");
     }
     final AtomicReference<RuntimeException> refusal = new AtomicReference<>();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder()
-                                                        .location(directory)
-                                                        .implicitRevisions(session -> {
-                                                          final IllegalStateException thrown =
-                                                              new IllegalStateException("pin is gone");
-                                                          refusal.set(thrown);
-                                                          throw thrown;
-                                                        })
-                                                        .build();
-        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store)) {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> {
+      final IllegalStateException thrown = new IllegalStateException("pin is gone");
+      refusal.set(thrown);
+      throw thrown;
+    }).build(); final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store)) {
       final Database<JsonResourceSession> database = store.lookup("db").getDatabase();
       final JsonResourceSession session = database.beginResourceSession("probe");
       assertEquals(0, session.activeTrxCount(), "the premise: nothing reads through the session yet");
-      final Expr pipeline = new VectorizedPipelineExpr(Map.of("databaseName", "db", "resourceName", "probe",
-          VectorizedRoutingStage.VECTORIZED_PREDICATES,
-          List.of(new VectorizedPredicate("age", ComparisonOperator.EQ, 1L, ColumnType.INT64)),
-          VectorizedRoutingStage.VECTORIZED_ROUTE, "columnar"));
+      final Expr pipeline = new VectorizedPipelineExpr(
+          Map.of("databaseName", "db", "resourceName", "probe", VectorizedRoutingStage.VECTORIZED_PREDICATES,
+              List.of(new VectorizedPredicate("age", ComparisonOperator.EQ, 1L, ColumnType.INT64)),
+              VectorizedRoutingStage.VECTORIZED_ROUTE, "columnar"));
 
       final RuntimeException caught = assertThrows(RuntimeException.class, () -> pipeline.evaluate(ctx, null));
 
@@ -652,8 +631,8 @@ public final class ImplicitRevisionResolverTest {
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   public void anEmptyImplicitHeadHasNoTemporalDocumentEvenAtNodeZero(final boolean history) throws Exception {
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory)
-        .storeNodeHistory(history).build()) {
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).storeNodeHistory(history).build()) {
       run(store, "jn:store('db','late','{\"value\":100,\"items\":[1,2]}')");
     }
     for (final boolean pinned : new boolean[] {true, false}) {
@@ -664,20 +643,30 @@ public final class ImplicitRevisionResolverTest {
       try (final BasicJsonDBStore store = builder.build();
           final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
           final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
-        for (final String source : List.of("sdb:select-item(jn:doc('db','late',1),0)",
-            "jn:doc('db','late',1)", "jn:doc('db','late',1).items", "jn:doc('db','late',1).value",
-            "bit:fields(jn:doc('db','late',1))[0]", "bit:values(jn:doc('db','late',1))")) {
+        for (final String source : List.of("sdb:select-item(jn:doc('db','late',1),0)", "jn:doc('db','late',1)",
+            "jn:doc('db','late',1).items", "jn:doc('db','late',1).value", "bit:fields(jn:doc('db','late',1))[0]",
+            "bit:values(jn:doc('db','late',1))")) {
           assertEquals("1", run(ctx, chain, "count(" + source + ")"), "explicit selection");
-          for (final String function : List.of("jn:last", "jn:first-existing", "jn:last-existing", "sdb:item-history")) {
-            assertEquals(pinned ? "0" : "1", run(ctx, chain, "count(" + function + "(" + source + "))"),
-                function + ": " + source);
+          for (final String function : List.of("jn:last", "jn:first-existing", "jn:last-existing",
+              "sdb:item-history")) {
+            assertEquals(pinned
+                ? "0"
+                : "1", run(ctx, chain, "count(" + function + "(" + source + "))"), function + ": " + source);
           }
-          assertEquals(pinned ? "true" : "false", run(ctx, chain, "sdb:is-deleted(" + source + ")"), source);
+          assertEquals(pinned
+              ? "true"
+              : "false", run(ctx, chain, "sdb:is-deleted(" + source + ")"), source);
         }
         final String root = "sdb:select-item(jn:doc('db','late',1),0)";
-        assertEquals(pinned ? "0" : "1", run(ctx, chain, "sdb:most-recent-revision(" + root + ")"));
-        assertEquals(pinned ? "0" : "1", run(ctx, chain, "count(jn:future(" + root + ",true()))"));
-        assertEquals(pinned ? "0" : "1", run(ctx, chain, "count(jn:all-times(" + root + "))"));
+        assertEquals(pinned
+            ? "0"
+            : "1", run(ctx, chain, "sdb:most-recent-revision(" + root + ")"));
+        assertEquals(pinned
+            ? "0"
+            : "1", run(ctx, chain, "count(jn:future(" + root + ",true()))"));
+        assertEquals(pinned
+            ? "0"
+            : "1", run(ctx, chain, "count(jn:all-times(" + root + "))"));
         assertEquals("0", run(ctx, chain, "count(jn:next(" + root + "))"));
         assertEquals("1", run(ctx, chain, "count(jn:first(" + root + "))"));
       }
@@ -712,8 +701,8 @@ public final class ImplicitRevisionResolverTest {
    * <p>
    * The oracle is QRY-801's rule plus the route the same query shape takes with an implicit
    * selection: whatever the implicit source routes, the explicit one must route too. The route is
-   * read from the compiler's optimized plan, the artifact {@code ?plan=true} serializes - a CAS,
-   * path or name rewrite leaves an {@code IndexExpr} node in it, the valid-time rewrite a
+   * read from the compiler's optimized plan, the artifact {@code ?plan=true} serializes - a CAS, path
+   * or name rewrite leaves an {@code IndexExpr} node in it, the valid-time rewrite a
    * {@code scan-valid-time-index} call. A walker that declines the probe returns the same numbers
    * from a full scan, so the answers alone cannot reject it; the plan can.
    * </p>
@@ -726,21 +715,18 @@ public final class ImplicitRevisionResolverTest {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
       run(store, "jn:store('db','probe','[" + row + "]',{\"useConventionalValidTime\":true,"
           + "\"autoCreateValidTimeIndex\":true})");
-      run(store, "let $d := jn:doc('db','probe') "
-          + "let $c := jn:create-cas-index($d,'xs:integer','/[]/age') "
+      run(store, "let $d := jn:doc('db','probe') " + "let $c := jn:create-cas-index($d,'xs:integer','/[]/age') "
           + "let $p := jn:create-path-index($d,'/[]/nested/score') return sdb:commit($d)");
-      try (final var reader =
-          store.lookup("db").getDatabase().beginResourceSession("probe").beginNodeReadOnlyTrx(2)) {
+      try (final var reader = store.lookup("db").getDatabase().beginResourceSession("probe").beginNodeReadOnlyTrx(2)) {
         timestamp = reader.getRevisionTimestamp().toString();
       }
     }
 
     final AtomicInteger resolutions = new AtomicInteger();
-    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory)
-        .implicitRevisions(session -> {
-          resolutions.incrementAndGet();
-          return session.getMostRecentRevisionNumber();
-        }).build();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> {
+      resolutions.incrementAndGet();
+      return session.getMostRecentRevisionNumber();
+    }).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       ctx.bind(new QNm("stamp"), new DateTime(timestamp));
@@ -750,8 +736,7 @@ public final class ImplicitRevisionResolverTest {
       // read - a timestamp, a variable timestamp, a variable revision, a constructed revision.
       final List<String> explicitSources = List.of("jn:open('db','probe',xs:dateTime('" + timestamp + "'))",
           "jn:open('db','probe',$stamp)", "jn:doc('db','probe',$revision)", "jn:doc('db','probe',xs:int(2))");
-      final List<String> shapes = List.of("count(for $r in %s[] where $r.age eq 1 return $r)",
-          "sum(%s[].nested.score)",
+      final List<String> shapes = List.of("count(for $r in %s[] where $r.age eq 1 return $r)", "sum(%s[].nested.score)",
           "count(for $r in %s[] where xs:dateTime($r._validFrom) le xs:dateTime('2025-01-01T00:00:00Z') "
               + "and xs:dateTime('2025-01-01T00:00:00Z') le xs:dateTime($r._validTo) return $r)");
       final List<String> answers = List.of("1", "7", "1");
@@ -783,8 +768,7 @@ public final class ImplicitRevisionResolverTest {
           declarations + "count(for $r in jn:doc('db','probe',$one)[] where $r.age eq 1 return $r)";
       ctx.bind(new QNm("one"), new Int32(1));
       resolutions.set(0);
-      assertEquals("1", run(ctx, chain, "declare variable $one external; " + beforeTheIndexes),
-          beforeTheIndexes);
+      assertEquals("1", run(ctx, chain, "declare variable $one external; " + beforeTheIndexes), beforeTheIndexes);
       assertEquals(0, resolutions.get(), "a runtime revision resolves nothing at compile time");
     }
   }

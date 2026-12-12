@@ -23,9 +23,8 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
 /**
- * Verifies that {@link PrefetchedFutureAxis} yields the same sequence as the
- * sequential {@link FutureAxis} — pinning correctness across the look-ahead /
- * virtual-thread pipeline.
+ * Verifies that {@link PrefetchedFutureAxis} yields the same sequence as the sequential
+ * {@link FutureAxis} — pinning correctness across the look-ahead / virtual-thread pipeline.
  */
 public final class PrefetchedFutureAxisTest {
 
@@ -54,9 +53,8 @@ public final class PrefetchedFutureAxisTest {
     final XmlNodeReadOnlyTrx secondRtx = holder.getResourceSession().beginNodeReadOnlyTrx(2);
     final XmlNodeReadOnlyTrx thirdRtx = holder.getXmlNodeReadTrx();
 
-    new IteratorTester<>(ITERATIONS, List.of(firstRtx, secondRtx, thirdRtx), () ->
-        new PrefetchedFutureAxis<>(firstRtx.getResourceSession(), firstRtx, IncludeSelf.YES)
-    ).test();
+    new IteratorTester<>(ITERATIONS, List.of(firstRtx, secondRtx, thirdRtx),
+        () -> new PrefetchedFutureAxis<>(firstRtx.getResourceSession(), firstRtx, IncludeSelf.YES)).test();
   }
 
   @Test
@@ -65,9 +63,8 @@ public final class PrefetchedFutureAxisTest {
     final XmlNodeReadOnlyTrx secondRtx = holder.getResourceSession().beginNodeReadOnlyTrx(2);
     final XmlNodeReadOnlyTrx thirdRtx = holder.getXmlNodeReadTrx();
 
-    new IteratorTester<>(ITERATIONS, List.of(secondRtx, thirdRtx), () ->
-        new PrefetchedFutureAxis<>(firstRtx.getResourceSession(), firstRtx)
-    ).test();
+    new IteratorTester<>(ITERATIONS, List.of(secondRtx, thirdRtx),
+        () -> new PrefetchedFutureAxis<>(firstRtx.getResourceSession(), firstRtx)).test();
   }
 
   @Test
@@ -89,9 +86,8 @@ public final class PrefetchedFutureAxisTest {
       thirdReader.moveTo(4);
       fourthReader.moveTo(4);
 
-      new IteratorTester<>(ITERATIONS, List.of(thirdReader, fourthReader), () ->
-          new PrefetchedFutureAxis<>(thirdReader.getResourceSession(), thirdReader, IncludeSelf.YES)
-      ).test();
+      new IteratorTester<>(ITERATIONS, List.of(thirdReader, fourthReader),
+          () -> new PrefetchedFutureAxis<>(thirdReader.getResourceSession(), thirdReader, IncludeSelf.YES)).test();
     }
   }
 
@@ -120,9 +116,13 @@ public final class PrefetchedFutureAxisTest {
             }
           }
           final List<List<Integer>> exclusive = List.of(List.of(), List.of(), List.of(2), List.of(2, 3));
-          final List<Integer> expected = (include == IncludeSelf.YES ? inclusive : exclusive).get(ceiling);
+          final List<Integer> expected = (include == IncludeSelf.YES
+              ? inclusive
+              : exclusive).get(ceiling);
           assertEquals(expected, revisions);
-          assertEquals(expected.isEmpty() ? 0 : ceiling, highestOpened.get());
+          assertEquals(expected.isEmpty()
+              ? 0
+              : ceiling, highestOpened.get());
           assertEquals(baseline + 1, session.activeTrxCount());
         }
       }

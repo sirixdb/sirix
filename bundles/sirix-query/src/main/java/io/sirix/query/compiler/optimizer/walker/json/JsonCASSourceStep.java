@@ -68,7 +68,9 @@ public final class JsonCASSourceStep extends Walker {
     }
     final Str database = (Str) document.getChild(0).getValue();
     final Str resource = (Str) document.getChild(1).getValue();
-    final AST operand = document.getChildCount() == 3 ? document.getChild(2) : null;
+    final AST operand = document.getChildCount() == 3
+        ? document.getChild(2)
+        : null;
     final RevisionData revisionData = new RevisionData(database.stringValue(), resource.stringValue(),
         RevisionData.revisionOf(operand), operand, DocByPointInTime.OPEN.equals(document.getValue()));
     final AST equality = equality(predicate, variable);

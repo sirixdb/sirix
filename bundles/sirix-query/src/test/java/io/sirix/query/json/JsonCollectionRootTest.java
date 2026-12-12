@@ -166,8 +166,8 @@ class JsonCollectionRootTest {
 
   /**
    * An answer of no document transfers no reader and leaves the session it was asked through open:
-   * QRY-801 leaves the shared session to the database handle that owns it, so the borrower holding
-   * it here keeps reading and writing through it afterwards.
+   * QRY-801 leaves the shared session to the database handle that owns it, so the borrower holding it
+   * here keeps reading and writing through it afterwards.
    */
   private static void assertEmptyReaders(final JsonDBCollection collection, final JsonResourceSession session,
       final List<Supplier<JsonDBItem>> readers) {

@@ -221,8 +221,8 @@ class XmlCollectionQueryRegressionTest {
   /**
    * QRY-801: a resolver that refuses (a REST snapshot whose pin is gone) propagates its refusal and
    * leaves the session it was asked about to the database handle that owns it, open and usable for
-   * every borrower - the reader of another selection that holds a transaction on it, and the one
-   * that holds the session itself without yet having begun a transaction.
+   * every borrower - the reader of another selection that holds a transaction on it, and the one that
+   * holds the session itself without yet having begun a transaction.
    */
   @ParameterizedTest
   @CsvSource({"document, false", "document, true", "documents, false", "documents, true"})
@@ -355,8 +355,8 @@ class XmlCollectionQueryRegressionTest {
   }
 
   /**
-   * The session a borrower holds is still the database's session for the resource and still reads
-   * the committed document through a transaction begun after the lookup read nothing through it.
+   * The session a borrower holds is still the database's session for the resource and still reads the
+   * committed document through a transaction begun after the lookup read nothing through it.
    */
   private static void assertBorrowedSessionIsUsable(final Database<XmlResourceSession> database,
       final XmlResourceSession session) {

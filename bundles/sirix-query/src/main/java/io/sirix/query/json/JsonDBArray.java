@@ -46,7 +46,8 @@ public final class JsonDBArray extends AbstractJsonDBArray<JsonDBArray>
     final IncludeSelf include = includeSelf
         ? IncludeSelf.YES
         : IncludeSelf.NO;
-    return new TemporalSirixJsonArrayStream(new PrefetchedPastAxis<>(rtx.getResourceSession(), rtx, include), collection);
+    return new TemporalSirixJsonArrayStream(new PrefetchedPastAxis<>(rtx.getResourceSession(), rtx, include),
+        collection);
   }
 
   @Override
@@ -55,7 +56,8 @@ public final class JsonDBArray extends AbstractJsonDBArray<JsonDBArray>
     final IncludeSelf include = includeSelf
         ? IncludeSelf.YES
         : IncludeSelf.NO;
-    return new TemporalSirixJsonArrayStream(new PrefetchedFutureAxis<>(rtx.getResourceSession(), rtx, include), collection);
+    return new TemporalSirixJsonArrayStream(new PrefetchedFutureAxis<>(rtx.getResourceSession(), rtx, include),
+        collection);
   }
 
   @Override

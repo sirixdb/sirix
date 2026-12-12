@@ -133,11 +133,14 @@ final class IndexRoutedGroupWorkBudgetTest {
       worker.submit(() -> {
         build(false);
         final AtomicInteger implicitReads = new AtomicInteger();
-        try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL)
-            .implicitRevisions(session -> {
-              implicitReads.incrementAndGet();
-              return 0;
-            }).build()) {
+        try (var store = BasicJsonDBStore.newBuilder()
+                                         .location(directory)
+                                         .storageType(StorageType.FILE_CHANNEL)
+                                         .implicitRevisions(session -> {
+                                           implicitReads.incrementAndGet();
+                                           return 0;
+                                         })
+                                         .build()) {
           final JsonDBCollection realCollection = store.lookup(DB);
           final JsonDBCollection collection = mock(JsonDBCollection.class, delegatesTo(realCollection));
           final JsonDBStore observedStore = mock(JsonDBStore.class, delegatesTo(store));
@@ -170,7 +173,8 @@ final class IndexRoutedGroupWorkBudgetTest {
                 WorkCapture.of(QueryWorkCounters.ROUTES)
                            .call(() -> run(referenceChain, ctx, prolog + body.replace("SRC", source)));
             verify(cursor, atLeast(VALID_ROWS)).moveTo(anyLong());
-            generic.work().assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 0, "the reference takes the generic route");
+            generic.work()
+                   .assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 0, "the reference takes the generic route");
             clearInvocations(cursor);
 
             final WorkCapture.Captured<String> routed =
@@ -214,11 +218,14 @@ final class IndexRoutedGroupWorkBudgetTest {
       worker.submit(() -> {
         build(true);
         final AtomicInteger implicitReads = new AtomicInteger();
-        try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL)
-            .implicitRevisions(session -> {
-              implicitReads.incrementAndGet();
-              return 0;
-            }).build()) {
+        try (var store = BasicJsonDBStore.newBuilder()
+                                         .location(directory)
+                                         .storageType(StorageType.FILE_CHANNEL)
+                                         .implicitRevisions(session -> {
+                                           implicitReads.incrementAndGet();
+                                           return 0;
+                                         })
+                                         .build()) {
           final JsonDBCollection realCollection = store.lookup(DB);
           final JsonDBCollection collection = mock(JsonDBCollection.class, delegatesTo(realCollection));
           final JsonDBStore observedStore = mock(JsonDBStore.class, delegatesTo(store));

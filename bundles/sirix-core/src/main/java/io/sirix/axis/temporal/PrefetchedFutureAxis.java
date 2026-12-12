@@ -12,15 +12,16 @@ import static java.util.Objects.requireNonNull;
 
 /**
  * Look-ahead-prefetch variant of {@link FutureAxis}. Walks revisions ascending from
- * (currentRevision + 1) (or currentRevision when {@code includeSelf == YES}) up to
- * the most-recent revision, yielding the rtx in each revision in which
- * {@code moveTo(nodeKey)} succeeds. Terminates on the first failure (deletion).
+ * (currentRevision + 1) (or currentRevision when {@code includeSelf == YES}) up to the most-recent
+ * revision, yielding the rtx in each revision in which {@code moveTo(nodeKey)} succeeds. Terminates
+ * on the first failure (deletion).
  *
- * <p>The look-ahead overlaps the per-revision trx-open cost with consumer-side work
- * via {@link RevisionPrefetcher}.
+ * <p>
+ * The look-ahead overlaps the per-revision trx-open cost with consumer-side work via
+ * {@link RevisionPrefetcher}.
  */
-public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor,
-    W extends NodeTrx & NodeCursor> extends AbstractTemporalAxis<R, W> {
+public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor>
+    extends AbstractTemporalAxis<R, W> {
 
   private final ResourceSession<R, W> resourceSession;
   private final RevisionPrefetcher<R, W> prefetcher;
@@ -30,13 +31,12 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor,
     this(resourceSession, rtx, IncludeSelf.NO);
   }
 
-  public PrefetchedFutureAxis(final ResourceSession<R, W> resourceSession, final R rtx,
-      final IncludeSelf includeSelf) {
+  public PrefetchedFutureAxis(final ResourceSession<R, W> resourceSession, final R rtx, final IncludeSelf includeSelf) {
     this(resourceSession, rtx, includeSelf, resourceSession.getMostRecentRevisionNumber());
   }
 
-  public PrefetchedFutureAxis(final ResourceSession<R, W> resourceSession, final R rtx,
-      final IncludeSelf includeSelf, final int maxRevision) {
+  public PrefetchedFutureAxis(final ResourceSession<R, W> resourceSession, final R rtx, final IncludeSelf includeSelf,
+      final int maxRevision) {
     if (maxRevision < 0) {
       throw new IllegalArgumentException("maxRevision must be nonnegative");
     }

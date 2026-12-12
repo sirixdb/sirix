@@ -197,8 +197,8 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     final int revision = source.bootstrap()
         ? mostRecent
         : source.revision() == LATEST_REVISION
-        ? store.implicitRevisions().revision(session)
-        : source.revision();
+            ? store.implicitRevisions().revision(session)
+            : source.revision();
     if (revision < 0 || revision > mostRecent) {
       return null;
     }
@@ -346,7 +346,8 @@ final class StoreBoundExecutorCache implements AutoCloseable {
           session.getResourceConfig().getResource().getFileName().toString(),
           revision == session.getMostRecentRevisionNumber()
               ? LATEST_REVISION
-              : revision, false);
+              : revision,
+          false);
     } catch (final RuntimeException e) {
       // A closed transaction, a store shutting down: the binding simply does not name a document
       // this cache can reach, and the query compiles the generic pipeline as it always did.
@@ -384,7 +385,9 @@ final class StoreBoundExecutorCache implements AutoCloseable {
       return new DocumentSource(database, resource, LATEST_REVISION, false);
     }
     final Integer revision = literalRevision(call.getChild(2));
-    return revision == null ? null : new DocumentSource(database, resource, revision, false);
+    return revision == null
+        ? null
+        : new DocumentSource(database, resource, revision, false);
   }
 
   /**

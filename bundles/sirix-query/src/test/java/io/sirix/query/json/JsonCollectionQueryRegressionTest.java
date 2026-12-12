@@ -32,11 +32,11 @@ import static org.mockito.Mockito.verify;
  *
  * <p>
  * The oracle is QRY-801's ownership rule, which defers to
- * {@link Database#beginResourceSession(String)}: the database hands out one session per resource and
- * owns its lifetime, so a lookup that reads no document through it releases nothing.
- * The wrong behaviour these tests reject is closing that shared session - a borrower that already
- * holds it, whether it is reading through it or has not begun its transaction yet, loses a session
- * it is entitled to use - plus opening a reader for a revision known to hold no document.
+ * {@link Database#beginResourceSession(String)}: the database hands out one session per resource
+ * and owns its lifetime, so a lookup that reads no document through it releases nothing. The wrong
+ * behaviour these tests reject is closing that shared session - a borrower that already holds it,
+ * whether it is reading through it or has not begun its transaction yet, loses a session it is
+ * entitled to use - plus opening a reader for a revision known to hold no document.
  * </p>
  */
 class JsonCollectionQueryRegressionTest {
@@ -47,21 +47,19 @@ class JsonCollectionQueryRegressionTest {
 
   /**
    * A resolver that refuses - a REST snapshot whose pin is gone - propagates its refusal unchanged
-   * and leaves the session it was asked about open and usable, whether or not another reader holds
-   * a transaction on it.
+   * and leaves the session it was asked about open and usable, whether or not another reader holds a
+   * transaction on it.
    */
   @ParameterizedTest
-  @CsvSource({"document, false", "document, true", "singleDocument, false", "singleDocument, true",
-      "documents, false", "documents, true"})
+  @CsvSource({"document, false", "document, true", "singleDocument, false", "singleDocument, true", "documents, false",
+      "documents, true"})
   void aRefusingResolverKeepsTheBorrowedResourceSessionUsable(final String selection, final boolean inUse) {
     final IllegalStateException refusal = new IllegalStateException("pin is gone");
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
-        final BasicJsonDBStore refusing = BasicJsonDBStore.newBuilder()
-                                                          .location(directory)
-                                                          .implicitRevisions(session -> {
-                                                            throw refusal;
-                                                          })
-                                                          .build()) {
+        final BasicJsonDBStore refusing =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> {
+              throw refusal;
+            }).build()) {
       final Database<JsonResourceSession> database = seed(store);
       final JsonDBCollection collection = new JsonDBCollectionImpl("collection", database, refusing);
       final JsonResourceSession session = database.beginResourceSession("resource1");
@@ -88,14 +86,12 @@ class JsonCollectionQueryRegressionTest {
    * usable, whether or not another reader holds a transaction on it.
    */
   @ParameterizedTest
-  @CsvSource({"document, false", "document, true", "singleDocument, false", "singleDocument, true",
-      "documents, false", "documents, true"})
+  @CsvSource({"document, false", "document, true", "singleDocument, false", "singleDocument, true", "documents, false",
+      "documents, true"})
   void anEmptyRevisionKeepsTheBorrowedResourceSessionUsable(final String selection, final boolean inUse) {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
-        final BasicJsonDBStore empty = BasicJsonDBStore.newBuilder()
-                                                       .location(directory)
-                                                       .implicitRevisions(session -> 0)
-                                                       .build()) {
+        final BasicJsonDBStore empty =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> 0).build()) {
       final Database<JsonResourceSession> database = seed(store);
       final JsonDBCollection collection = new JsonDBCollectionImpl("collection", database, empty);
       final JsonResourceSession session = database.beginResourceSession("resource1");
@@ -121,10 +117,8 @@ class JsonCollectionQueryRegressionTest {
   @Test
   void anEmptyRevisionOpensNoReaderForIt() {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
-        final BasicJsonDBStore empty = BasicJsonDBStore.newBuilder()
-                                                      .location(directory)
-                                                      .implicitRevisions(session -> 0)
-                                                      .build()) {
+        final BasicJsonDBStore empty =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> 0).build()) {
       final Database<JsonResourceSession> database = seed(store);
       final JsonResourceSession session = database.beginResourceSession("resource1");
       final JsonResourceSession watched = mock(JsonResourceSession.class, delegatesTo(session));
@@ -141,8 +135,8 @@ class JsonCollectionQueryRegressionTest {
   }
 
   /**
-   * The session a borrower holds is still the database's session for the resource and still reads
-   * the committed document through a transaction begun after the lookup read nothing through it.
+   * The session a borrower holds is still the database's session for the resource and still reads the
+   * committed document through a transaction begun after the lookup read nothing through it.
    */
   private static void assertBorrowedSessionIsUsable(final Database<JsonResourceSession> database,
       final JsonResourceSession session) {
