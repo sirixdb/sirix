@@ -148,9 +148,9 @@ public final class ClockSweeper implements Runnable {
         break;
       } catch (Throwable t) {
         // sweep() rethrows RETAINED page-retirement failures, and retention keeps Errors too
-        // (HOTLeafPage.releaseMemory deliberately rethrows frame-releaser Errors). This thread
-        // is the only reclamation in the 90-110%-of-budget band and nothing restarts a dead
-        // sweeper, so it must survive anything a sweep can surface — the failure is still loud.
+        // (HOTLeafPage.releaseMemory deliberately rethrows frame-releaser Errors). This thread is the
+        // only reclamation below the cap of the cache it sweeps, and nothing restarts a dead sweeper,
+        // so it must survive anything a sweep can surface — the failure is still loud.
         LOGGER.error("ClockSweeper[{}] error during sweep", shardIndex, t);
       }
     }
@@ -188,8 +188,8 @@ public final class ClockSweeper implements Runnable {
       return;
     }
 
+    Throwable failure = null;
     try {
-      final Throwable[] retirementFailure = new Throwable[1];
       int minActiveRev = epochTracker.minActiveRevision();
       int mapSize = shard.map.size();
 
@@ -257,24 +257,23 @@ public final class ClockSweeper implements Runnable {
             return page; // Keep in cache
           }
 
-          // Evict atomically within compute(). A guard can arrive after the count check above;
-          // retiring transfers the deferred physical close to that holder, but cache ownership and
-          // accounting end now. The cache bumps the page version only if close already completed.
-          retirementFailure[0] =
-              ShardedPageCache.retainCleanupFailure(retirementFailure[0], cache.onEvicted(ref, page));
+          // Detach atomically within compute(); physical retirement follows outside both cache
+          // locks. A racing guard then owns the deferred close. The version bumps only after close.
+          cache.onEvicted(ref, page);
           pagesEvicted.incrementAndGet();
           return null;
         });
 
+        failure = ShardedPageCache.retainCleanupFailure(failure, cache.retireEvictedOutsideLock());
         scanned++;
       }
 
       // Update clockHand for next cycle, wrapping around if needed
       shard.clockHand = (startPosition + scanned) % Math.max(1, shard.map.size());
-      ShardedPageCache.rethrowCleanupFailure(retirementFailure[0]);
     } finally {
       shard.evictionLock.unlock();
     }
+    ShardedPageCache.rethrowCleanupFailure(failure);
   }
 
   /**

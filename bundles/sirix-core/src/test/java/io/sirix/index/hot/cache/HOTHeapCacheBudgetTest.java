@@ -223,6 +223,20 @@ final class HOTHeapCacheBudgetTest {
   void aMemoryMappedResourceKeepsTheOffHeapShareAndLeavesTheCompactHalfEmpty(@TempDir final Path directory) {
     final Path path = directory.resolve("memory-mapped");
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+    // The native half has a share of its own only under a record-page cap (MEM-201); without one it
+    // shares the allocator's frame budget and has no number to keep.
+    final BufferManagerImpl defaults = (BufferManagerImpl) Databases.getGlobalBufferManager();
+    final long defaultRecordBytes = defaults.getRecordPageCacheMaxWeightBytes();
+    final long defaultFragmentBytes = defaults.getRecordPageFragmentCacheMaxWeightBytes();
+    Databases.reinitializeBufferManagerForTesting(64L << 20, 16L << 20);
+    try {
+      aMemoryMappedResourceKeepsTheOffHeapShare(path);
+    } finally {
+      Databases.reinitializeBufferManagerForTesting(defaultRecordBytes, defaultFragmentBytes);
+    }
+  }
+
+  private static void aMemoryMappedResourceKeepsTheOffHeapShare(final Path path) {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource")
                                                               .storageType(StorageType.MEMORY_MAPPED)
@@ -253,6 +267,7 @@ final class HOTHeapCacheBudgetTest {
           manager.getHOTLeafPageCacheMaxWeightBytes() + manager.getNativeHOTLeafFragmentCacheMaxWeightBytes()
               + manager.getHOTMiniPageCacheMaxWeightBytes() + manager.getProjectionBlobCache().getMaxWeightBytes();
       final long preChangeShare = Math.min(hotBudget / 2, Math.max(hotBudget / 4, 32L * HOTLeafPage.DEFAULT_SIZE));
+      assertEquals(4L << 20, preChangeShare, "a quarter of the HOT allowance, itself a quarter of the record-page cap");
       assertEquals(preChangeShare, manager.getNativeHOTLeafFragmentCacheMaxWeightBytes(),
           "a native-only backend must keep exactly the pre-change off-heap fragment share");
       assertEquals(0L, manager.getHeapHOTLeafFragmentCacheCurrentWeightBytes(),

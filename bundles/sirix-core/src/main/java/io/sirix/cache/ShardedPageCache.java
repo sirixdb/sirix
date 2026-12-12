@@ -1,6 +1,7 @@
 package io.sirix.cache;
 
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
 import org.jspecify.annotations.Nullable;
@@ -8,8 +9,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.AbstractMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,8 +32,8 @@ import java.util.function.Function;
  * Uses a single ConcurrentHashMap with clock-based eviction. Simplified from multi-shard design for
  * easier debugging and maintenance.
  * <p>
- * Provides: - Direct control over eviction (revision watermark + guardCount checks) - Clock-based
- * second-chance eviction algorithm - ConcurrentHashMap's built-in lock-free read optimization
+ * Provides: - Direct control over eviction (guardCount checks) - Clock-based second-chance eviction
+ * algorithm - ConcurrentHashMap's built-in lock-free read optimization
  * <p>
  * Inspired by LeanStore/Umbra buffer management architectures.
  * <p>
@@ -46,21 +50,44 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   static final boolean DEBUG_MEMORY_LEAKS = Boolean.getBoolean("sirix.debug.memoryLeaks");
 
+  /** Stripes of the load lock; a power of two. */
+  private static final int LOAD_LOCKS = 4096;
+
   private final ConcurrentHashMap<PageReference, V> map = new ConcurrentHashMap<>();
   private final ConcurrentMap<PageReference, V> readOnlyMap = new ReadOnlyConcurrentMap<>(map);
   private final ReentrantLock evictionLock = new ReentrantLock();
   private final ReentrantReadWriteLock lifecycleLock = new ReentrantReadWriteLock();
+  /**
+   * Locks that make {@link #getOrLoadAndGuard} load a key once, striped by key. A load reads storage
+   * and allocates frames, and a refused allocation is relieved by evicting from the caches, this one
+   * included, on the loading thread. The load therefore runs under one of these locks and never
+   * inside {@code map.compute}: a compute function may not update another mapping of its map, and an
+   * eviction holding {@link #evictionLock} may be waiting for the bin that compute locks. Enough
+   * stripes that loads of different keys rarely wait for each other's read.
+   */
+  private final ReentrantLock[] loadLocks = newLoadLocks();
   private final Shard<V> shard;
   /** Preallocated callback + state guarded by evictionLock for allocation-free exact removal. */
   private final BiFunction<PageReference, V, V> conditionalRemovalFunction;
   private CacheablePage conditionalRemovalExpected;
   private boolean conditionalRemovalSucceeded;
-  private boolean conditionalRemovalRetires;
   private RetirementFailures conditionalRemovalFailures;
   /** Preallocated callback + state guarded by evictionLock for the assertion-only ownership probe. */
   private final BiFunction<PageReference, V, V> forgottenKeyConfirmation;
   private CacheablePage forgottenKeyExpected;
   private boolean forgottenKeyConfirmed;
+  /** Preallocated callback + state guarded by evictionLock for allocation-free clock eviction. */
+  private final BiFunction<PageReference, V, V> clockEvictionFunction;
+  /**
+   * The clock hand of {@link #evictInClockOrder}: where the previous eviction stopped. A weakly
+   * consistent iterator stays valid across concurrent puts, removals and resizes, so the hand needs
+   * no position to skip to. Guarded by evictionLock.
+   */
+  private Iterator<PageReference> clockHand;
+  private final DeferredRetirements clockFailures = new DeferredRetirements();
+  private long clockFreedBytes;
+  private boolean clockProgress;
+  private boolean clockIgnoresHotBits;
   private final long maxWeightBytes;
   private final AtomicLong currentWeightBytes = new AtomicLong(0L);
 
@@ -70,16 +97,19 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * change before publication, so symmetric weightOf-based accounting drifted upward until the cache
    * was permanently pinned in the severe-eviction branch.
    */
-  private final ConcurrentHashMap<PageReference, CacheCharge> insertedWeights = new ConcurrentHashMap<>();
+  private final CacheChargeLedger insertedWeights = new CacheChargeLedger();
 
   /**
    * Identity-stamped charge so a failed admission can never roll back a racing successor's weight.
    */
-  private static final class CacheCharge {
+  static final class CacheCharge {
     final long weight;
+    /** The part of {@link #weight} that is no allocator frame (MEM-202). */
+    final long nonFrameBytes;
 
-    CacheCharge(long weight) {
+    CacheCharge(long weight, long nonFrameBytes) {
       this.weight = weight;
+      this.nonFrameBytes = nonFrameBytes;
     }
   }
 
@@ -229,7 +259,13 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * Slow-miss publication state; the cache-hit path allocates nothing. It also carries the load's
    * retained retirement failures, so one object serves an adoption instead of two.
    */
-  private static final class GuardedLoadState<T extends CacheablePage> extends RetirementFailures {
+  private static final class GuardedLoadState<T extends CacheablePage> extends DeferredRetirements {
+    /** What the loader returned, before the map decides whether a mapping published meanwhile wins. */
+    T loaded;
+    T observed;
+    boolean observedGuarded;
+    boolean retry;
+    boolean loadedOffered;
     T candidate;
     T displaced;
     CacheCharge appliedCharge;
@@ -239,15 +275,75 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     boolean candidateGuarded;
   }
 
-  private static class RetirementFailures {
-    private Throwable first;
+  /**
+   * Pages whose cache ownership has ended, held until their physical close can run outside the
+   * cache's locks (MEM-202).
+   *
+   * <p>
+   * Deferring the close is exactly why the ORPHAN MARK cannot wait for it. Between the detachment and
+   * the close the entry is unmapped, and {@link #removePage(CacheablePage)} answers "no mapping owns
+   * this page" for two states a caller must tell apart: a page this cache just handed over, and a
+   * page this cache is still about to close. A thread taking a page private — the HOT copy-on-write,
+   * moving a leaf into the transaction-intent log — would keep the second kind and lose its frames to
+   * that close. So every page deferred here is marked orphaned while the lock that serialized its
+   * detachment is still held, which is what lets the caller reject it. Marking is a flag write on all
+   * three page types and takes no monitor, so it does not reintroduce the close-side lock cycle; the
+   * deferred {@link CacheablePage#retire()} marks again, idempotently.
+   * </p>
+   */
+  private static class DeferredRetirements extends RetirementFailures {
+    private CacheablePage pendingRetire;
+    private CacheablePage secondPendingRetire;
+    private CacheablePage pendingEvicted;
 
-    private void retain(final Throwable failure) {
+    private void deferRetire(final CacheablePage page) {
+      page.markOrphaned();
+      if (pendingRetire == null) {
+        pendingRetire = page;
+      } else {
+        secondPendingRetire = page;
+      }
+    }
+
+    private void deferEvicted(final CacheablePage page) {
+      page.markOrphaned();
+      pendingEvicted = page;
+    }
+
+    private void retirePending() {
+      final CacheablePage page = pendingRetire;
+      final CacheablePage second = secondPendingRetire;
+      final CacheablePage evicted = pendingEvicted;
+      pendingRetire = null;
+      secondPendingRetire = null;
+      pendingEvicted = null;
+      if (page != null) {
+        retireDetachedPage(page, this);
+      }
+      if (second != null && second != page) {
+        retireDetachedPage(second, this);
+      }
+      first = retireEvictedPage(evicted, first);
+    }
+  }
+
+  /** Failure-only cleanup, including the per-publication ownership transfer, needs no page slots. */
+  private static class RetirementFailures {
+    Throwable first;
+
+    final void retain(final Throwable failure) {
       first = retainCleanupFailure(first, failure);
     }
 
-    private void throwIfPresent() {
+    final void throwIfPresent() {
       rethrowCleanupFailure(first);
+    }
+
+    /** Hand the retained failure over and forget it, so that one collector serves every eviction. */
+    final Throwable take() {
+      final Throwable failure = first;
+      first = null;
+      return failure;
     }
 
     /**
@@ -258,12 +354,20 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
      * ERROR log plus a monotonic counter health checks and tests can watch. Operations that own the
      * failed page (clear, close, remove) keep {@link #throwIfPresent()}.
      */
-    private void logIfPresent(final String operation) {
-      if (first != null) {
-        EVICTION_RETIREMENT_FAILURES.incrementAndGet();
-        LOGGER.error("Page retirement failed during {} — the evicted page's frame may be leaked; "
-            + "eviction continued and the triggering operation is unaffected", operation, first);
-      }
+    final void logIfPresent(final String operation) {
+      logEvictionRetirementFailure(operation, first);
+    }
+  }
+
+  /**
+   * See {@link RetirementFailures#logIfPresent}; {@code failure} is {@code null} when none was
+   * retained.
+   */
+  private static void logEvictionRetirementFailure(final String operation, final Throwable failure) {
+    if (failure != null) {
+      EVICTION_RETIREMENT_FAILURES.incrementAndGet();
+      LOGGER.error("Page retirement failed during {} — the evicted page's frame may be leaked; "
+          + "eviction continued and the triggering operation is unaffected", operation, failure);
     }
   }
 
@@ -276,9 +380,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /** Publish an already-validated weight without re-reading mutable page state. */
-  private void chargeWeight(PageReference key, long weight) {
+  private void chargeWeight(PageReference key, long weight, long nonFrameBytes) {
     final CacheCharge charge = weight > 0
-        ? new CacheCharge(weight)
+        ? new CacheCharge(weight, nonFrameBytes)
         : null;
     final CacheCharge previous = replaceCharge(key, charge);
     final long delta = weight - chargedWeight(previous);
@@ -301,9 +405,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /** Stage an identity-addressable charge so a failed CHM publication can restore its predecessor. */
-  private void chargeGuardedCandidate(PageReference key, long weight, GuardedLoadState<?> state) {
+  private void chargeGuardedCandidate(PageReference key, long weight, long nonFrameBytes, GuardedLoadState<?> state) {
     state.appliedCharge = weight > 0
-        ? new CacheCharge(weight)
+        ? new CacheCharge(weight, nonFrameBytes)
         : null;
     state.previousCharge = insertedWeights.get(key);
     state.chargeAttempted = true;
@@ -342,16 +446,23 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
   }
 
-  /** Subtract exactly the charge recorded at insertion (safe for closed/grown pages). */
-  private void unchargeWeight(PageReference key, RetirementFailures failures) {
+  /**
+   * Subtract exactly the charge recorded at insertion (safe for closed/grown pages).
+   *
+   * @return the frame bytes of the dropped charge, the amount by which
+   *         {@link #getCurrentFrameBytes()} fell
+   */
+  private long unchargeWeight(PageReference key, RetirementFailures failures) {
     try {
       final CacheCharge previous = insertedWeights.remove(key);
       if (previous != null && previous.weight > 0) {
         adjustCurrentWeight(-previous.weight);
+        return Math.max(0L, previous.weight - previous.nonFrameBytes);
       }
     } catch (RuntimeException | Error accountingFailure) {
       failures.retain(accountingFailure);
     }
+    return 0L;
   }
 
   /** Forget only the key whose mapping no longer owns this page. */
@@ -385,12 +496,18 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   /**
    * Retire a page whose cache ownership has ended. A live guard becomes the sole lifecycle owner and
    * performs the deferred physical close on its final release.
+   *
+   * <p>
+   * The retirement is unconditional: {@link CacheablePage#isClosed()} cannot stand in for "already
+   * torn down" once the detachment publishes the orphan mark, because a page whose close IS that mark
+   * — {@code HOTMiniPage}, which holds no frame to free — then reads as closed with its teardown
+   * still owed. {@link CacheablePage#retire()} is idempotent on every page type, so asking twice
+   * costs one call on a cold path and asking once too few drops a teardown.
+   * </p>
    */
   private static void retireDetachedPage(CacheablePage page, RetirementFailures failures) {
     try {
-      if (!page.isClosed()) {
-        page.retire();
-      }
+      page.retire();
     } catch (RuntimeException | Error retirementFailure) {
       failures.retain(retirementFailure);
     }
@@ -398,31 +515,25 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   /**
    * Remove the cache's ownership and recorded charge after an eviction selected {@code page} under
-   * {@code reference}'s map-compute lock.
+   * {@code reference}'s map-compute lock, and count the eviction.
    *
    * <p>
-   * A guard can arrive after the caller's guard-count check. {@link CacheablePage#retire()} then
-   * marks the page orphaned and defers its physical close to that holder; the mapping and charge must
-   * still disappear now. The page-local version is bumped only when no holder deferred the close.
+   * A guard can arrive after the caller's guard-count check. The detach marks the page orphaned here,
+   * under the compute and the eviction lock, so the mapping's absence is never visible without it;
+   * the physical close runs after both are released and a late guard holder defers it to its own last
+   * release. The page-local version is bumped only when no holder deferred the close.
    * </p>
    */
-  private void retireAndUnchargeEvictedPage(PageReference reference, CacheablePage page, RetirementFailures failures) {
+  private long detachAndUnchargeEvictedPage(PageReference reference, CacheablePage page, DeferredRetirements failures) {
+    final long frameBytes;
+    failures.deferEvicted(page);
     try {
-      retireDetachedPage(page, failures);
-      if (page.isClosed()) {
-        try {
-          page.incrementVersion();
-        } catch (RuntimeException | Error versionFailure) {
-          failures.retain(versionFailure);
-        }
-      }
+      clearSwizzleIfSame(reference, page, failures);
     } finally {
-      try {
-        clearSwizzleIfSame(reference, page, failures);
-      } finally {
-        unchargeWeight(reference, failures);
-      }
+      frameBytes = unchargeWeight(reference, failures);
     }
+    CACHE_EVICTIONS.increment();
+    return frameBytes;
   }
 
   /**
@@ -441,7 +552,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   /**
    * Exact conditional removal without a per-call holder or capturing lambda allocation. The callback
-   * and its mutable success state are cache-owned and serialized by evictionLock.
+   * and its mutable success state are cache-owned and serialized by evictionLock. The {@code finally}
+   * below restores that state, so the callback's result starts out false on every call and the entry
+   * needs no second reset of it.
    */
   private boolean removeMappingIfSameWhileLocked(PageReference key, CacheablePage expected) {
     if (!evictionLock.isHeldByCurrentThread()) {
@@ -452,28 +565,15 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
 
     final RetirementFailures failures = new RetirementFailures();
-    final boolean removed = removeMappingIfSameWhileLocked(key, expected, false, failures);
-    failures.throwIfPresent();
-    return removed;
-  }
-
-  /**
-   * Preallocated-callback removal used by both instance transfer and clear. The eviction lock owns
-   * the callback's mutable state; clear additionally owns the lifecycle write lock.
-   */
-  private boolean removeMappingIfSameWhileLocked(PageReference key, CacheablePage expected, boolean retire,
-      RetirementFailures failures) {
     conditionalRemovalExpected = expected;
-    conditionalRemovalSucceeded = false;
-    conditionalRemovalRetires = retire;
     conditionalRemovalFailures = failures;
     try {
       map.compute(key, conditionalRemovalFunction);
+      failures.throwIfPresent();
       return conditionalRemovalSucceeded;
     } finally {
       conditionalRemovalExpected = null;
       conditionalRemovalSucceeded = false;
-      conditionalRemovalRetires = false;
       conditionalRemovalFailures = null;
     }
   }
@@ -482,9 +582,6 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private V removeExpectedMapping(PageReference reference, V current) {
     if (current != conditionalRemovalExpected) {
       return current;
-    }
-    if (conditionalRemovalRetires) {
-      retireDetachedPage(current, conditionalRemovalFailures);
     }
     clearSwizzleIfSame(reference, current, conditionalRemovalFailures);
     unchargeWeight(reference, conditionalRemovalFailures);
@@ -545,6 +642,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     this.shard = new Shard(map, evictionLock);
     this.conditionalRemovalFunction = this::removeExpectedMapping;
     this.forgottenKeyConfirmation = this::confirmMappingWithoutCacheKey;
+    this.clockEvictionFunction = this::evictAtClockHand;
     this.maxWeightBytes = maxWeightBytes;
     LOGGER.info("Created ShardedPageCache (simplified single-map design) with maxWeight={} bytes", maxWeightBytes);
   }
@@ -564,7 +662,19 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     return currentWeightBytes.get();
   }
 
-  /** Maximum weight (bytes) this cache will hold before eviction. */
+  /**
+   * The allocator frames the cached pages hold (MEM-202): the weight without the bytes of its entries
+   * that are no frame. It is what this cache's share of a byte shortfall is computed from. The two
+   * counters are read one after the other, so the value is exact only while the cache is not
+   * changing. Every entry counts the frames it held when it was charged, so a region a cached page
+   * installs afterwards is missing until that entry is replaced or evicted, and a region table two
+   * cached pages retain counts its frames in both their caches (MEM-202's Gap/note).
+   */
+  public long getCurrentFrameBytes() {
+    return Math.max(0L, currentWeightBytes.get() - insertedWeights.nonFrameBytes());
+  }
+
+  /** Weight cap in bytes; a non-positive value means no cap (MEM-201). */
   public long getMaxWeightBytes() {
     return maxWeightBytes;
   }
@@ -572,32 +682,67 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   /**
    * Callback for eviction: adjust the tracked weight and bump the eviction counter.
    */
-  Throwable onEvicted(PageReference ref, CacheablePage page) {
-    final RetirementFailures failures = new RetirementFailures();
-    retireAndUnchargeEvictedPage(ref, page, failures);
-    CACHE_EVICTIONS.increment();
-    return failures.first;
+  void onEvicted(PageReference ref, CacheablePage page) {
+    detachAndUnchargeEvictedPage(ref, page, clockFailures);
+  }
+
+  Throwable retireEvictedOutsideLock() {
+    final CacheablePage page = clockFailures.pendingEvicted;
+    clockFailures.pendingEvicted = null;
+    if (page == null) {
+      return null; // No detach means no retirement failure was recorded for this step.
+    }
+    final Throwable failure = clockFailures.take();
+    evictionLock.unlock();
+    try {
+      return retireEvictedPage(page, failure);
+    } finally {
+      evictionLock.lock();
+    }
+  }
+
+  private static Throwable retireEvictedPage(final CacheablePage page, Throwable failure) {
+    if (page == null) {
+      return failure;
+    }
+    try {
+      // Unconditional, for the reason given on retireDetachedPage: the detachment's orphan mark can
+      // already satisfy isClosed(), and retire() is idempotent.
+      page.retire();
+    } catch (final RuntimeException | Error retirementFailure) {
+      failure = retainCleanupFailure(failure, retirementFailure);
+    }
+    if (page.isClosed()) {
+      try {
+        page.incrementVersion();
+      } catch (final RuntimeException | Error versionFailure) {
+        failure = retainCleanupFailure(failure, versionFailure);
+      }
+    }
+    return failure;
   }
 
   /**
-   * Compute the weight (bytes) of a cached page.
-   *
-   * <p>
-   * HOT leaves add their allocation-free retained-heap estimate to the separately reported native
-   * frame. Re-putting a page samples its current estimate and replaces the recorded charge.
-   * </p>
+   * The heap a cached page retains besides its native memory: a HOT leaf's allocation-free estimate,
+   * otherwise none. A page weighs its native memory plus this; re-putting a page samples both again
+   * and replaces the recorded charge.
    */
-  long weightOf(CacheablePage page) {
-    if (page == null) {
-      return 0L;
-    }
+  private static long heapBeyondMemorySize(CacheablePage page) {
+    return page instanceof HOTLeafPage hotLeafPage
+        ? hotLeafPage.estimatedCanonicalCacheRetainedHeapBytes()
+        : 0L;
+  }
 
-    final long nativeBytes = page.getActualMemorySize();
-    if (!(page instanceof HOTLeafPage hotLeafPage)) {
-      return nativeBytes;
-    }
-
-    return saturatedAdd(nativeBytes, hotLeafPage.estimatedCanonicalCacheRetainedHeapBytes());
+  /**
+   * The part of a cached page's memory size that is no allocator frame (MEM-202): of a record page
+   * the chunks it still holds encoded and the region payloads its table took from an arena of its
+   * own, otherwise none. It is inside {@link CacheablePage#getActualMemorySize()} and so inside the
+   * weight already; only the frame bytes have it subtracted.
+   */
+  private static long nonFrameInsideMemorySize(CacheablePage page) {
+    return page instanceof KeyValueLeafPage recordPage
+        ? recordPage.nonFrameRetainedBytes()
+        : 0L;
   }
 
   private static long saturatedAdd(long left, long right) {
@@ -668,6 +813,15 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     return page;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>
+   * The mapping function runs inside the map's compute. It must not allocate frames: relieving a
+   * refused allocation evicts from this cache, which a compute function may not do. A page that has
+   * to be read goes through {@link #getOrLoadAndGuard}.
+   * </p>
+   */
   @Override
   public V get(PageReference key, BiFunction<? super PageReference, ? super V, ? extends V> mappingFunction) {
     V existing = map.get(key);
@@ -689,7 +843,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
         if (newPage != null && !newPage.isClosed()) {
           // Validate and sample the candidate before mutating the old mapping. If HOT cache-shape
           // validation fails, ConcurrentHashMap keeps the existing value and its exact charge intact.
-          final long newWeight = weightOf(newPage);
+          final long newHeap = heapBeyondMemorySize(newPage);
+          final long newWeight = saturatedAdd(newPage.getActualMemorySize(), newHeap);
+          final long newNonFrame = newHeap + nonFrameInsideMemorySize(newPage);
           newPage.markAccessed();
           newPage.setLastCacheKey(k);
           if (DEBUG_MEMORY_LEAKS && newPage.getPageKey() == 0) {
@@ -699,15 +855,13 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           }
           // Replace the recorded charge before lifecycle mutation. After validation succeeds, the
           // remaining detach operations are fail-closed and cannot make compute retain a dead value.
-          chargeWeight(k, newWeight);
+          chargeWeight(k, newWeight, newNonFrame);
           if (existingValue != null) {
             clearSwizzleIfSame(k, existingValue, failures);
-            retireDetachedPage(existingValue, failures);
           }
           return newPage;
         }
         if (existingValue != null) {
-          retireDetachedPage(existingValue, failures);
           clearSwizzleIfSame(k, existingValue, failures);
           unchargeWeight(k, failures);
         }
@@ -734,42 +888,46 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   @Override
   public V getAndGuard(PageReference key) {
-    V existing = map.get(key);
-    if (existing == null) {
-      // An absent mapping needs no lifecycle fence, retirement bookkeeping or compute: this lookup
-      // is the linearization point of the miss, exactly as it is for the guarded hit below.
-      return null;
-    }
-    if (existing.acquireGuard()) {
-      existing.markAccessed();
-      return existing;
-    }
-
-    final RetirementFailures failures = new RetirementFailures();
-    lifecycleLock.readLock().lock();
-    try {
-      final V guarded = map.compute(key, (k, existingValue) -> {
-        // acquireGuard() can fail even after an isClosed() check: a non-compute closer
-        // (truncate sweep, TIL teardown) may close the page concurrently. NEVER hand out a
-        // page whose guard was not actually acquired — the caller would use it unprotected.
-        if (existingValue != null && !existingValue.isClosed() && existingValue.acquireGuard()) {
-          existingValue.markAccessed();
-          return existingValue;
-        }
-        if (existingValue != null) {
-          retireDetachedPage(existingValue, failures);
-          clearSwizzleIfSame(k, existingValue, failures);
-          unchargeWeight(k, failures);
-        }
+    while (true) {
+      final V existing = map.get(key);
+      if (existing == null) {
         return null;
-      });
+      }
+      if (existing.acquireGuard()) {
+        existing.markAccessed();
+        return existing;
+      }
+      final DeferredRetirements failures = new DeferredRetirements();
+      lifecycleLock.readLock().lock();
+      try {
+        map.compute(key, (k, current) -> {
+          if (current != existing) {
+            return current;
+          }
+          clearSwizzleIfSame(k, current, failures);
+          unchargeWeight(k, failures);
+          failures.deferRetire(current);
+          return null;
+        });
+      } finally {
+        lifecycleLock.readLock().unlock();
+      }
+      failures.retirePending();
       failures.throwIfPresent();
-      return guarded;
-    } finally {
-      lifecycleLock.readLock().unlock();
     }
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>
+   * The loader runs on the calling thread under the key's load lock, so a key is loaded by one thread
+   * at a time and the others take what that thread published. It does not run inside the map: it may
+   * allocate frames, and relieving a refused allocation evicts from this cache on the same thread
+   * (MEM-202). A live mapping published by other means while the loader ran wins, and the loaded page
+   * is retired unless it is that mapping.
+   * </p>
+   */
   @Override
   public V getOrLoadAndGuard(PageReference key, Function<PageReference, V> loader) {
     V existing = map.get(key);
@@ -779,42 +937,57 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       return existing;
     }
 
+    final ReentrantLock loadLock = loadLocks[key.hashCode() & (LOAD_LOCKS - 1)];
+    if (!loadLock.isHeldByCurrentThread()) {
+      // One load per key at a time. Whoever waited here starts over under the lock: the load it
+      // waited for may have published the page.
+      loadLock.lock();
+      try {
+        return getOrLoadAndGuard(key, loader);
+      } finally {
+        loadLock.unlock();
+      }
+    }
+
     final GuardedLoadState<V> loadState = new GuardedLoadState<>();
-    final RetirementFailures failures = loadState;
-    final V page;
+    final DeferredRetirements failures = loadState;
+    V page;
+    loadState.loaded = loader.apply(key);
     lifecycleLock.readLock().lock();
     try {
       try {
-        page = map.compute(key, (k, existingInCompute) -> {
-          // acquireGuard() can fail even after an isClosed() check: a non-compute closer
-          // (truncate sweep, TIL teardown) may close the page concurrently. A failed acquire
-          // means the mapping is dead — replace it with a fresh load instead of handing out a
-          // page the caller would use unguarded.
-          if (existingInCompute != null && !existingInCompute.isClosed() && existingInCompute.acquireGuard()) {
+        final BiFunction<PageReference, V, V> admit = (k, existingInCompute) -> {
+          if (existingInCompute != loadState.observed) {
+            loadState.retry = true;
+            return existingInCompute;
+          }
+          if (loadState.observedGuarded) {
             CACHE_HITS.increment();
             existingInCompute.markAccessed();
             return existingInCompute;
           }
           CACHE_MISSES.increment();
-          V loaded = loader.apply(k);
+          V loaded = loadState.loaded;
+          loadState.loadedOffered = true;
           loadState.candidate = loaded;
           loadState.displaced = existingInCompute;
           long loadedWeight = 0L;
+          long loadedNonFrame = 0L;
           if (loaded != null && !loaded.isClosed()) {
             // Admission must fail before the existing mapping is retired or uncharged.
-            loadedWeight = weightOf(loaded);
+            final long loadedHeap = heapBeyondMemorySize(loaded);
+            loadedWeight = saturatedAdd(loaded.getActualMemorySize(), loadedHeap);
+            loadedNonFrame = loadedHeap + nonFrameInsideMemorySize(loaded);
             loaded.markAccessed();
-            if (!loaded.acquireGuard()) {
-              // Freshly loaded page closed before we could guard it (cannot normally happen —
-              // the instance is still private). Free it and treat as a miss.
-              retireDetachedPage(loaded, failures);
+            if (!loadState.candidateGuarded) {
+              failures.deferRetire(loaded);
               loaded = null;
             }
           }
 
           if (loaded == null || loaded.isClosed()) {
             if (existingInCompute != null) {
-              retireDetachedPage(existingInCompute, failures);
+              failures.deferRetire(existingInCompute);
               clearSwizzleIfSame(k, existingInCompute, failures);
               unchargeWeight(k, failures);
             }
@@ -824,24 +997,57 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           // From this point until compute publishes its return, the candidate is still private and
           // this method owns its one guard. Export just enough identity-stamped state for an outer
           // CHM failure to restore the displaced mapping's charge without touching a racing successor.
-          loadState.candidateGuarded = true;
           loaded.setLastCacheKey(k);
-          chargeGuardedCandidate(k, loadedWeight, loadState);
+          chargeGuardedCandidate(k, loadedWeight, loadedNonFrame, loadState);
           return loaded;
-        });
+        };
+        do {
+          loadState.retry = false;
+          loadState.observed = map.get(key);
+          loadState.observedGuarded = loadState.observed != null && loadState.observed.acquireGuard();
+          if (!loadState.observedGuarded && !loadState.candidateGuarded && loadState.loaded != null) {
+            loadState.candidate = loadState.loaded;
+            loadState.candidateGuarded = loadState.loaded.acquireGuard();
+          }
+          try {
+            page = map.compute(key, admit);
+          } catch (final RuntimeException | Error failure) {
+            if (loadState.observedGuarded) {
+              try {
+                loadState.observed.releaseGuard();
+              } catch (final RuntimeException | Error releaseFailure) {
+                addSuppressedSafely(failure, releaseFailure);
+              }
+            }
+            throw failure;
+          }
+          if (loadState.retry) {
+            if (loadState.observedGuarded) {
+              loadState.observed.releaseGuard();
+            }
+            if (loadState.candidateGuarded) {
+              loadState.candidateGuarded = false;
+              loadState.candidate.releaseGuard();
+            }
+          }
+        } while (loadState.retry);
       } catch (final RuntimeException | Error publicationFailure) {
         cleanupFailedGuardedLoad(key, loadState, publicationFailure);
         throw publicationFailure;
       }
 
+      // A caller may offer the instance that someone else published meanwhile: that one is mapped.
+      if (!loadState.loadedOffered && loadState.loaded != null && loadState.loaded != page) {
+        failures.deferRetire(loadState.loaded);
+      }
+      failures.retirePending();
+
       if (failures.first != null) {
-        if (loadState.candidateGuarded && loadState.candidate == page) {
+        if (page != null) {
           try {
             page.releaseGuard();
           } catch (final RuntimeException | Error guardReleaseFailure) {
             failures.retain(guardReleaseFailure);
-          } finally {
-            loadState.candidateGuarded = false;
           }
         }
         failures.throwIfPresent();
@@ -877,11 +1083,19 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
   }
 
+  private static ReentrantLock[] newLoadLocks() {
+    final ReentrantLock[] locks = new ReentrantLock[LOAD_LOCKS];
+    for (int i = 0; i < locks.length; i++) {
+      locks[i] = new ReentrantLock();
+    }
+    return locks;
+  }
+
   /** Complete deferred old-page ownership transfer only after CHM published the guarded candidate. */
   private void finalizeDisplacedGuardedLoad(PageReference key, GuardedLoadState<V> state) {
     final V displaced = state.displaced;
     if (displaced != null && displaced != state.candidate) {
-      final RetirementFailures failures = new RetirementFailures();
+      final DeferredRetirements failures = new DeferredRetirements();
       clearSwizzleIfSame(key, displaced, failures);
       retireDetachedPage(displaced, failures);
       failures.throwIfPresent();
@@ -938,16 +1152,18 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     }
 
     // Validate before entering compute: a rejected candidate must not retire the existing winner.
-    final long valueWeight = weightOf(value);
+    final long valueHeap = heapBeyondMemorySize(value);
+    final long valueWeight = saturatedAdd(value.getActualMemorySize(), valueHeap);
+    final long valueNonFrame = valueHeap + nonFrameInsideMemorySize(value);
     value.markAccessed();
-    final RetirementFailures failures = new RetirementFailures();
+    final DeferredRetirements failures = new DeferredRetirements();
     lifecycleLock.readLock().lock();
     try {
       map.compute(key, (k, existing) -> {
         // Record ownership under the same per-key lock as detachment. Otherwise a concurrent
         // removal can forget the key after we record it but before this mapping is published.
         value.setLastCacheKey(k);
-        chargeWeight(k, valueWeight);
+        chargeWeight(k, valueWeight, valueNonFrame);
         if (existing != null && existing != value) {
           // Returning value transfers this key's cache ownership from existing to value. Any reader
           // that already guarded existing owns its deferred lifetime; without a guard there is no
@@ -955,10 +1171,11 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           // leaves: a transaction that wants to retain a page must first removePage() and take
           // ownership, rather than leave one instance simultaneously owned by the TIL and cache.
           clearSwizzleIfSame(k, existing, failures);
-          retireDetachedPage(existing, failures);
+          failures.deferRetire(existing);
         }
         return value;
       });
+      failures.retirePending();
       failures.throwIfPresent();
     } finally {
       lifecycleLock.readLock().unlock();
@@ -987,13 +1204,15 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
         // Compute the potentially-throwing HOT admission weight before publishing any mapping or
         // accounting mutation. An existing winner bypasses this because value is never admitted.
-        final long valueWeight = weightOf(value);
+        final long valueHeap = heapBeyondMemorySize(value);
+        final long valueWeight = saturatedAdd(value.getActualMemorySize(), valueHeap);
+        final long valueNonFrame = valueHeap + nonFrameInsideMemorySize(value);
         value.setLastCacheKey(k);
         if (DEBUG_MEMORY_LEAKS && value.getPageKey() == 0) {
           LOGGER.debug("[CACHE-ADD] Page 0 added to cache: {} rev={} instance={} guardCount={}", value.getIndexType(),
               value.getRevision(), System.identityHashCode(value), value.getGuardCount());
         }
-        chargeWeight(k, valueWeight);
+        chargeWeight(k, valueWeight, valueNonFrame);
         return value;
       });
     } finally {
@@ -1005,26 +1224,35 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   @Override
   public void clear() {
     final RetirementFailures failures = new RetirementFailures();
+    final List<CacheablePage> detached;
     lifecycleLock.writeLock().lock();
     evictionLock.lock();
     try {
-      // With admissions quiesced, CHM's weak iterator is stable. Remove one ownership unit at a
-      // time through the preallocated compute callback: no cache-sized snapshot and no interval in
-      // which a mapping can survive without its exact charge (or vice versa).
+      detached = new ArrayList<>(map.size());
+      // The write and eviction locks exclude replacement. Detach the current owner of each key
+      // under its compute lock, preserving the orphan handoff until physical retirement below.
+      final BiFunction<PageReference, V, V> detach = (key, page) -> {
+        page.markOrphaned();
+        clearSwizzleIfSame(key, page, failures);
+        unchargeWeight(key, failures);
+        detached.add(page);
+        return null;
+      };
       for (final PageReference key : map.keySet()) {
-        final V page = map.get(key);
-        if (page != null) {
-          removeMappingIfSameWhileLocked(key, page, true, failures);
-        }
+        map.computeIfPresent(key, detach);
       }
       // A prior accounting failure may have left a charge without a mapping. Clear such diagnostics
       // only after every actual page owner has been retired.
       insertedWeights.clear();
       currentWeightBytes.set(0L);
       shard.clockHand = 0;
+      clockHand = null;
     } finally {
       evictionLock.unlock();
       lifecycleLock.writeLock().unlock();
+    }
+    for (final CacheablePage page : detached) {
+      retireDetachedPage(page, failures);
     }
     failures.throwIfPresent();
   }
@@ -1256,25 +1484,28 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /**
-   * Evict cold, unguarded pages until the cache is within the configured memory budget.
+   * Keep the cache at or below its cap: evict unguarded pages in clock order until the weight above
+   * the cap is gone (MEM-201: a cap is a maximum). A cache without a cap is left alone.
    *
    * <h2>Two modes of pressure</h2>
    *
    * <ul>
-   * <li><b>Normal over-budget (&lt; 110% of limit):</b> non-blocking {@code tryLock}, two-pass
-   * HOT-bit algorithm. Lets concurrent writers through and delegates to the background
-   * {@link ClockSweeper}.</li>
-   * <li><b>Severe over-budget (&ge; 110% of limit):</b> blocking {@code lock}, single-pass eviction —
-   * HOT bit is ignored since at high concurrency the two-pass approach never catches up (bit gets
-   * re-set between sweeps).</li>
+   * <li><b>Over the cap (&lt; 110% of it):</b> non-blocking {@code tryLock}; a recently used page
+   * keeps its second chance. A put that finds another thread evicting leaves the excess to that
+   * thread, which evicts down to the cap; excess that arrives as that thread finishes goes with the
+   * next put or the next pass of the {@link ClockSweeper}.</li>
+   * <li><b>Severe (&ge; 110% of the cap):</b> blocking {@code lock}, and the hot bit is ignored: at
+   * high concurrency the bit gets re-set between visits, and eviction that waits for it never catches
+   * up.</li>
    * </ul>
    *
    * <p>
-   * Why the split: at 20 parallel readers, tryLock succeeds only intermittently and the two-pass HOT
+   * Why the split: at 20 parallel readers, tryLock succeeds only intermittently and second-chance
    * logic leaves every page permanently hot during a scan. That starves the allocator budget and
    * surfaces as {@code OutOfMemoryError} in {@code MemorySegmentAllocator.allocate} 10+ seconds
-   * later. Forcing a blocking one-pass eviction when we're significantly over budget makes eviction
-   * keep up with allocation pressure.
+   * later. Forcing a blocking eviction when we're significantly over the cap makes eviction keep up
+   * with allocation pressure. Eviction continues from the clock hand, so a put pays for the pages it
+   * displaces and not for a walk over the whole map.
    */
   private void evictIfOverBudget() {
     if (maxWeightBytes <= 0) {
@@ -1286,110 +1517,135 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       return;
     }
 
-    // Pressure level: normal = two-pass HOT-bit; severe = blocking one-pass.
     // 10% over-budget threshold matches the retry budget we allow the allocator
     // before it bubbles OOM — eviction must finish before that fires.
     final boolean severe = currentWeight > (maxWeightBytes + maxWeightBytes / 10);
 
-    // Fast path: if we're not severely over budget, skip synchronous eviction
-    // entirely on the put-path and let the background {@link ClockSweeper}
-    // handle the trickle. Walking the full CHM entry set on every put was
-    // ~9% of cold-cache on-CPU time at 100M scale (profiled). The sweeper
-    // runs periodically, so a transient few-percent overshoot is fine —
-    // the allocator only OOMs when >10% over, which is the severe branch.
-    if (!severe) {
-      return;
-    }
-
     if (severe) {
       evictionLock.lock();
     } else if (!evictionLock.tryLock()) {
-      return; // Let the ClockSweeper handle the transient case.
+      return; // The thread holding the lock evicts down to the cap.
     }
 
-    final RetirementFailures failures = new RetirementFailures();
     try {
-      var iterator = map.entrySet().iterator();
-      while (currentWeightBytes.get() > maxWeightBytes && iterator.hasNext()) {
-        var entry = iterator.next();
-        PageReference ref = entry.getKey();
-
-        // Keep eviction atomic with respect to other cache operations
-        map.compute(ref, (k, page) -> {
-          if (page == null) {
-            return null;
-          }
-          // Two-pass HOT-bit only in the non-severe path; in severe mode we
-          // evict cold-or-hot unguarded pages in a single pass.
-          if (!severe && page.isHot()) {
-            page.clearHot();
-            return page;
-          }
-
-          // Skip guarded pages
-          if (page.getGuardCount() > 0) {
-            if (DEBUG_MEMORY_LEAKS && LOGGER.isDebugEnabled()) {
-              LOGGER.debug("Eviction skipped: guarded page key={} type={} rev={} guards={} hot={}", page.getPageKey(),
-                  page.getIndexType(), page.getRevision(), page.getGuardCount(), page.isHot());
-            }
-            return page;
-          }
-
-          retireAndUnchargeEvictedPage(ref, page, failures);
-          return null;
-        });
-      }
+      evictInClockOrder(Long.MAX_VALUE, maxWeightBytes, severe);
 
       // If we still exceed budget and diagnostics enabled, log a small sample of guarded pages.
       if (DEBUG_MEMORY_LEAKS && currentWeightBytes.get() > maxWeightBytes && LOGGER.isWarnEnabled()) {
         logGuardedPagesSample();
       }
     } finally {
+      final Throwable failure = clockFailures.take();
       evictionLock.unlock();
+      logEvictionRetirementFailure("evictIfOverBudget", failure);
     }
-    failures.logIfPresent("evictIfOverBudget");
   }
 
   /**
-   * Force eviction under global allocator pressure. Evicts unguarded pages even if this cache is
-   * within its own budget — the global allocator budget is shared across all caches and the TIL, so
-   * this cache must shed pages when the allocator cannot satisfy an allocation regardless of local
-   * budget state.
+   * Byte relief (MEM-202): evict unguarded pages in clock order until the allocator frames charged
+   * for them cover {@code bytes}, whatever this cache's own cap — the allocator's frame budget is
+   * shared by every frame cache, so a cache far below a cap of its own may still hold the frames a
+   * refused request needs. What a page weighs beyond its frames — the heap a HOT leaf retains, the
+   * chunks a record page still holds encoded — frees no frame and is not counted. Runs only on the
+   * allocator's refusal path.
+   *
+   * @param bytes the bytes to free; the memory freed exceeds it by less than one page
+   * @return the frame bytes charged for the evicted pages, the amount by which
+   *         {@link #getCurrentFrameBytes()} fell; less than {@code bytes} only when the unguarded
+   *         pages do not hold that much. Frames of a region table another cached page still retains
+   *         are counted although this eviction released none of them (MEM-202's Gap/note)
    */
-  public void evictUnderPressure() {
-    if (maxWeightBytes <= 0 || map.isEmpty()) {
-      return;
+  public long evictBytesUnderPressure(final long bytes) {
+    if (map.isEmpty()) {
+      return 0L;
     }
-    // Shed a quarter of what is actually HELD, not a quarter of the budget. Gating on the budget
-    // made this a no-op in the one situation it exists for: a cache far under its own budget whose
-    // pages are nevertheless pinning every frame the allocator owns. The caller only reaches here
-    // because an allocation already failed, so making no progress means the retry loop OOMs.
-    final long target = Math.min(maxWeightBytes, currentWeightBytes.get()) * 3 / 4;
-    final RetirementFailures failures = new RetirementFailures();
+    final long freed;
     evictionLock.lock();
     try {
-      var iterator = map.entrySet().iterator();
-      while (currentWeightBytes.get() > target && iterator.hasNext()) {
-        var entry = iterator.next();
-        final PageReference ref = entry.getKey();
-        map.compute(ref, (k, page) -> {
-          if (page == null || page.getGuardCount() > 0) {
-            return page;
+      freed = evictInClockOrder(bytes, Long.MIN_VALUE, false);
+    } finally {
+      final Throwable failure = clockFailures.take();
+      evictionLock.unlock();
+      logEvictionRetirementFailure("evictBytesUnderPressure", failure);
+    }
+    return freed;
+  }
+
+  /**
+   * Evict unguarded pages from the clock hand on, until the allocator frames charged for them cover
+   * {@code bytes} or the cache weighs no more than {@code weightFloor}. The caller holds the eviction
+   * lock on entry and exit. It checks page guards and hot bits under that lock, then releases it
+   * after each detach to retire the page outside both the lock and the compute function.
+   *
+   * <p>
+   * The hand stays where the previous eviction stopped, so successive evictions walk the whole cache
+   * instead of emptying the same region again. A recently used page loses its hot bit on the hand's
+   * first visit and is evicted on the next. When a whole revolution that honoured the hot bits did
+   * not free enough, the next one ignores them: readers that keep pages hot must not starve the
+   * request this eviction serves (MEM-108). The walk ends after a whole revolution that ignored the
+   * hot bits, or that met nothing but guarded pages: a guarded page is never evicted.
+   * </p>
+   *
+   * @param ignoreHotBits whether recently used pages are evicted from the first visit on
+   * @return the allocator frames charged for the evicted pages
+   */
+  private long evictInClockOrder(final long bytes, final long weightFloor, final boolean ignoreHotBits) {
+    clockIgnoresHotBits = ignoreHotBits;
+    clockProgress = false;
+    // Keys, not entries: an entry iterator allocates a snapshot entry for every step.
+    Iterator<PageReference> hand = clockHand;
+    boolean wholeRevolution = false;
+    long freed = 0L;
+    Throwable failure = null;
+    try {
+      while (freed < bytes && currentWeightBytes.get() > weightFloor) {
+        if (hand == null || !hand.hasNext()) {
+          if (wholeRevolution) {
+            if (clockIgnoresHotBits || !clockProgress) {
+              break;
+            }
+            clockIgnoresHotBits = true;
           }
-          // Second-chance: give a recently-accessed page one reprieve before
-          // eviction, matching ClockSweeper.sweep() and evictIfOverBudget().
-          if (page.isHot()) {
-            page.clearHot();
-            return page;
+          hand = map.keySet().iterator();
+          wholeRevolution = true;
+          clockProgress = false;
+          if (!hand.hasNext()) {
+            break;
           }
-          retireAndUnchargeEvictedPage(ref, page, failures);
-          return null;
-        });
+        }
+        clockFreedBytes = 0L;
+        map.compute(hand.next(), clockEvictionFunction);
+        freed += clockFreedBytes;
+        if (clockFailures.pendingEvicted != null) {
+          final boolean progress = clockProgress;
+          final boolean ignoresHotBits = clockIgnoresHotBits;
+          clockHand = hand;
+          failure = retainCleanupFailure(failure, retireEvictedOutsideLock());
+          hand = clockHand;
+          clockProgress = progress;
+          clockIgnoresHotBits = ignoresHotBits;
+        }
       }
     } finally {
-      evictionLock.unlock();
+      clockHand = hand;
+      clockFailures.retain(failure);
     }
-    failures.logIfPresent("evictUnderPressure");
+    return freed;
+  }
+
+  /** Preallocated {@link ConcurrentHashMap#compute} callback; state is guarded by evictionLock. */
+  private V evictAtClockHand(final PageReference reference, final V page) {
+    if (page == null || page.getGuardCount() > 0) {
+      return page;
+    }
+    clockProgress = true;
+    // Second chance: a recently used page gets one reprieve, as under the ClockSweeper.
+    if (!clockIgnoresHotBits && page.isHot()) {
+      page.clearHot();
+      return page;
+    }
+    clockFreedBytes = detachAndUnchargeEvictedPage(reference, page, clockFailures);
+    return null;
   }
 
   /**
@@ -1398,7 +1654,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * recycled. Pages without a recyclable frame of the requested class are skipped; an eligible page
    * may also release secondary frames of other classes. A first pass may only clear the hot bits of
    * recently used candidates; the second then evicts one of them. Eviction holds the eviction lock
-   * and evicts with one atomic {@code map.compute}, as {@link #evictUnderPressure()} does.
+   * and evicts with one atomic {@code map.compute}, as {@link #evictBytesUnderPressure(long)} does.
    *
    * @return whether a page was evicted
    */
@@ -1421,7 +1677,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   // The first pass clears hot bits, so the second call can evict after the first returns false.
   @SuppressWarnings("IdentityBinaryExpression")
   private boolean evictOneOfClass(final int classIdx, final boolean compactBlock, final String operation) {
-    final RetirementFailures failures = new RetirementFailures();
+    final DeferredRetirements failures = new DeferredRetirements();
     final boolean evicted;
     evictionLock.lock();
     try {
@@ -1430,12 +1686,13 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     } finally {
       evictionLock.unlock();
     }
+    failures.retirePending();
     failures.logIfPresent(operation);
     return evicted;
   }
 
   private boolean evictOneOfClassPass(final int classIdx, final boolean compactBlock,
-      final RetirementFailures failures) {
+      final DeferredRetirements failures) {
     final boolean[] evicted = new boolean[1];
     final var iterator = map.entrySet().iterator();
     while (!evicted[0] && iterator.hasNext()) {
@@ -1449,7 +1706,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
           page.clearHot();
           return page;
         }
-        retireAndUnchargeEvictedPage(key, page, failures);
+        detachAndUnchargeEvictedPage(key, page, failures);
         evicted[0] = true;
         return null;
       });

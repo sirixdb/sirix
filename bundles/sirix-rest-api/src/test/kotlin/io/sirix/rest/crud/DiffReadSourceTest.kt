@@ -30,7 +30,7 @@ internal class DiffReadSourceTest : DiffReadFixture() {
         val response = get(path)
         assertEquals(200, response.statusCode(), "$path: ${response.bodyAsString()}")
         assertEquals(listOf(source), response.headers().getAll("Sirix-Diff-Source"), path)
-        return response.body().bytes
+        return response.body()!!.bytes
     }
 
     private fun threeRevisions(name: String = "res", stored: Boolean = true) {

@@ -33,16 +33,16 @@ import java.util.Map;
  * {@code (long frameBudgetBytes, HeapCacheBudget.PropertyLookup properties, HeapCacheBudget heap)}
  * </td>
  * <td>a buffer manager whose frame-holding caches share the one frame budget
- * {@code frameBudgetBytes} (<em>L_f</em>) and apply {@code sirix.cache.recordPage} and
- * {@code sirix.cache.recordPageFragment}, read from {@code properties}, only as maximum caps; the
- * metadata caches keep their current bounds</td>
+ * {@code frameBudgetBytes} (<em>L_f</em>) without a cap of their own, and which refuses
+ * {@code sirix.cache.recordPage} and {@code sirix.cache.recordPageFragment}, read from
+ * {@code properties}, as removed; the metadata caches keep their current bounds</td>
  * <td>MEM-201, MEM-202</td>
  * </tr>
  * <tr>
  * <td>{@code PressureListener.onPressure(ShortfallKind kind, long amount, int requestingClass)};
  * {@code ShortfallKind.BYTES} or {@code SLOTS}, as bound by {@link MemPoolSeam}</td>
- * <td>the pressure listener the buffer manager registers evicts by priority up to that
- * shortfall</td>
+ * <td>the pressure listener the buffer manager registers takes that shortfall from every frame
+ * cache in proportion to the frame bytes it holds</td>
  * <td>MEM-202</td>
  * </tr>
  * </table>
@@ -69,8 +69,8 @@ final class MemCacheSeam {
   }
 
   /**
-   * A buffer manager with one shared frame budget of {@code frameBudgetBytes}, whose optional caps
-   * come from {@code properties}.
+   * A buffer manager with one shared frame budget of {@code frameBudgetBytes}. {@code properties}
+   * answers for the removed cap properties, which the manager refuses when set.
    *
    * @throws AssertionError naming the missing seam when the constructor does not exist
    */
@@ -85,7 +85,7 @@ final class MemCacheSeam {
     } catch (final NoSuchMethodException e) {
       throw missing(
           "BufferManagerImpl(long frameBudgetBytes, HeapCacheBudget.PropertyLookup properties, HeapCacheBudget heap)",
-          "MEM-201 (one frame budget, optional caps)", 2);
+          "MEM-201 (one frame budget, no per-cache caps)", 2);
     } catch (final InvocationTargetException e) {
       throw rethrowCause(e);
     } catch (final ReflectiveOperationException e) {

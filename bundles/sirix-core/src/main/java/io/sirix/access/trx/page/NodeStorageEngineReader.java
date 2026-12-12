@@ -963,16 +963,17 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    *
    * <p>
    * Eager and whole rather than lazy and per-id, for a structural reason: the place that needs a
-   * table most urgently — the fragment combine — runs <em>inside</em> the record-page cache's
-   * compute, and walking the NAME trie from there re-enters the same cache, which its map forbids
-   * outright ("recursive update"). So tables are fetched out here, where the trie can be walked
-   * freely, and resolution inside the compute becomes a plain map lookup. The dictionary is tiny —
-   * one table per revision that rebuilt, a couple of kilobytes each — and a resource without FSST
-   * pays a single field test.
+   * table most urgently — the fragment combine — runs <em>inside</em> the record-page cache's page
+   * load, under that key's load lock, and walking the NAME trie from there takes a second load lock
+   * of the same cache, the stripe the NAME key's hash falls on. So tables are fetched out here,
+   * before the load begins, and resolution inside the load becomes a plain map lookup: the load never
+   * takes a second load lock in an order the data decides. The dictionary is tiny — one table per
+   * revision that rebuilt, a couple of kilobytes each — and a resource without FSST pays a single
+   * field test.
    *
    * <p>
    * This is the same shape {@code Names} uses for the name dictionary itself: load the whole thing
-   * through {@code getRecord} from outside any cache compute, then answer lookups from memory.
+   * through {@code getRecord} from outside any page load, then answer lookups from memory.
    */
   void ensureFsstSymbolTablesLoaded() {
     if (fsstSymbolTablesById != null || resourceConfig.stringCompressionType != StringCompressionType.FSST) {
@@ -1014,7 +1015,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * A page carries the table itself only when this commit's writer handed it over before
    * serialization; a page fresh off disk carries an id, and this is where the id becomes bytes. It
    * cannot happen at deserialization — no reader in scope — and the trie cannot be walked from here,
-   * because this may run inside the record-page cache's compute (see
+   * because this may run inside the record-page cache's page load, under that key's load lock (see
    * {@link #ensureFsstSymbolTablesLoaded()}).
    *
    * <p>
@@ -1966,9 +1967,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     //
     // * It is BEFORE the first chunk attaches. getRecordPage hands back a page; expansion happens
     // later, in ensureChunkFor/getSlot. Nothing between the two can expand.
-    // * It is OUTSIDE every cache compute. The FSST precedent cannot host this work for exactly
-    // that reason -- resolveFsstSymbolTables runs INSIDE getOrLoadAndGuard's loader, where
-    // walking a trie would be a compute inside a compute, which the underlying map forbids.
+    // * It is OUTSIDE every page load. The FSST precedent cannot host this work for exactly
+    // that reason -- resolveFsstSymbolTables runs INSIDE getOrLoadAndGuard's loader, under the
+    // key's load lock, where walking a trie would take a second load lock of the same cache.
     // FSST escapes by pre-loading every table; an 18M-entry dictionary cannot be pre-loaded.
     // * It is the funnel for every route that GOES THROUGH THE CACHES. It is not literally every
     // route: readRecordPageFromExactReference -> readDetachedRecord surfaces a page and calls
@@ -2022,11 +2023,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final boolean lazyEligible = (indexLogKey.getIndexType() == IndexType.DOCUMENT && documentPagesUseTheTrieLane())
         || (trxIntentLog == null && pointLookup);
 
-    // Symbol tables must be in hand BEFORE the page-cache compute below runs: a document page's
-    // fragments are combined inside that compute, combining decodes FSST strings, and fetching a
-    // table walks the NAME trie through the same cache — a compute inside a compute, which the
-    // underlying map forbids. Only document pages carry string slots, and the NAME-trie reads
-    // this triggers re-enter here with indexType NAME, so the guard cannot recurse.
+    // Symbol tables must be in hand BEFORE the page load below runs: a document page's fragments
+    // are combined inside the loader, under that key's load lock, combining decodes FSST strings,
+    // and fetching a table walks the NAME trie through the same cache — a second load lock of it,
+    // on whichever stripe the NAME key's hash falls, taken while the first is held. Only document
+    // pages carry string slots, and the NAME-trie reads this triggers re-enter here with indexType
+    // NAME, so the guard cannot recurse.
     if (indexLogKey.getIndexType() == IndexType.DOCUMENT) {
       ensureFsstSymbolTablesLoaded();
     }
@@ -2746,10 +2748,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (singleFragmentFastPath) {
       // The only site that loads lazily. One fragment, so no combine will consume this page whole,
       // and a point lookup wants exactly one of its records — see getRecordPage(IndexLogKey,
-      // boolean). The loader runs on this thread inside the cache's compute, so a page another
-      // thread is already loading is never loaded twice with two different policies: whoever wins
-      // the compute decides, and the loser reads whatever that produced. Both answers are correct;
-      // they differ only in when the records get expanded.
+      // boolean). The loader runs on this thread under the cache's load lock for the key, so a
+      // page another thread is already loading is never loaded twice with two different policies:
+      // whoever wins the lock decides, and the loser reads whatever that produced. Both answers are
+      // correct; they differ only in when the records get expanded.
       KeyValueLeafPage page =
           resourceBufferManager.getRecordPageCache()
                                .getOrLoadAndGuard(pageReferenceToRecordPage, pointLookup
@@ -3203,10 +3205,16 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
                                                        key -> (KeyValueLeafPage) pageReader.read(key, config));
 
       if (page != null && !page.isClosed()) {
-        page.refuseUnresolvedGlobalTags("the FULL-versioning fragment load, inside the record-page cache's compute");
-        page.ensureAllChunks();
-        return new PageFragmentsResult(Collections.singletonList(page), Collections.emptyList(),
-            pageReference.getKey());
+        try {
+          page.refuseUnresolvedGlobalTags(
+              "the FULL-versioning fragment load, which may run under the record-page cache's load lock");
+          page.ensureAllChunks();
+          return new PageFragmentsResult(Collections.singletonList(page), Collections.emptyList(),
+              pageReference.getKey());
+        } catch (final RuntimeException | Error failure) {
+          releaseFragmentGuardAfterFailure(page, failure);
+          throw failure;
+        }
       }
       return new PageFragmentsResult(Collections.emptyList(), Collections.emptyList(), pageReference.getKey());
     }
@@ -3241,27 +3249,34 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     assert page != null && !page.isClosed();
     pages.add(page);
 
-    if (originalPageFragments.isEmpty() || page.size() == Constants.NDP_NODE_COUNT) {
-      page.refuseUnresolvedGlobalTags("the single-fragment load, inside the record-page cache's compute");
-      page.ensureAllChunks();
-      return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
-    }
-
-    // Load additional fragments for versioning reconstruction: one batch for every miss.
     try {
+      if (originalPageFragments.isEmpty() || page.size() == Constants.NDP_NODE_COUNT) {
+        page.refuseUnresolvedGlobalTags(
+            "the single-fragment load, which may run under the record-page cache's load lock");
+        page.ensureAllChunks();
+        return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
+      }
+
+      // Load additional fragments for versioning reconstruction: one batch for every miss.
       pages.addAll(getPreviousPageFragments(originalPageFragments));
+      materializeFragments(pages);
+      return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
     } catch (final RuntimeException | Error failure) {
-      // The first fragment's guard is this method's to release when its caller never sees the list.
-      try {
-        page.releaseGuard();
-      } catch (final Throwable releaseFailure) {
-        addSuppressedSafely(failure, releaseFailure);
+      // A refused materialization hands out no list: release every guard it would have transferred.
+      for (int i = 0, size = pages.size(); i < size; i++) {
+        releaseFragmentGuardAfterFailure((KeyValueLeafPage) pages.get(i), failure);
       }
       throw failure;
     }
+  }
 
-    materializeFragments(pages);
-    return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
+  /** Release an undelivered fragment guard while preserving the original failure. */
+  private static void releaseFragmentGuardAfterFailure(final KeyValueLeafPage page, final Throwable failure) {
+    try {
+      page.releaseGuard();
+    } catch (final Throwable releaseFailure) {
+      addSuppressedSafely(failure, releaseFailure);
+    }
   }
 
   /**
@@ -3284,16 +3299,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private static void materializeFragments(final List<KeyValuePage<DataRecord>> pages) {
     for (int i = 0, size = pages.size(); i < size; i++) {
       if (pages.get(i) instanceof KeyValueLeafPage kvlPage) {
-        // KNOWN CONSTRAINT, refused loudly rather than discovered as garbage. This runs inside the
-        // record-page cache's compute, and resolving a trie-lane tag means walking the dictionary
-        // through that same cache -- a compute inside a compute, which the map forbids outright. So
-        // a fragment carrying global tags cannot be resolved here by any means, and the honest
+        // KNOWN CONSTRAINT, refused loudly rather than discovered as garbage. This may run inside
+        // the record-page cache's page load, under that key's load lock, and resolving a trie-lane
+        // tag means walking the dictionary through that same cache -- a second load lock of it, on
+        // whichever stripe that key's hash falls, taken while the first is held, where every other
+        // path takes the cache's locks in one order: load lock, then eviction lock, then bin lock.
+        // So a fragment carrying global tags cannot be resolved here by any means, and the honest
         // answer is to say so. In practice a page only reaches this path once it HAS fragment
         // history, which a freshly built resource has for no page at all; the write side is where
         // that has to be decided, not here.
         kvlPage.refuseUnresolvedGlobalTags(
-            "the versioning combine, inside the record-page cache's compute (a dictionary walk from there would "
-                + "re-enter the same cache)");
+            "the versioning combine, which may run under the record-page cache's load lock (a dictionary walk "
+                + "from there would take a second load lock of the same cache)");
         kvlPage.ensureAllChunks();
       }
     }
@@ -3388,8 +3405,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         assert missKeys[adopted].revision() == fragment.getRevision()
             : "Revision mismatch: key=" + missKeys[adopted].revision() + ", page=" + fragment.getRevision();
         // Atomic cache-or-store with guard (handles the race with other threads). If another thread
-        // won, its instance is cached and guarded for us; ours was never adopted — close it to free
-        // its off-heap segments (production builds have no Cleaner fallback).
+        // won, its instance is cached and guarded for us. When the cache answered from its up-front
+        // probe the loader never ran, so the cache never saw ours and the close below is the only
+        // release of its frame (production builds have no Cleaner fallback). Only when the loader ran
+        // has the cache retired ours already — in the "published meanwhile wins" block of
+        // ShardedPageCache.getOrLoadAndGuard when a mapping was published before the insert, or on
+        // the miss path when the loaded page could not be guarded, which answers null here — and the
+        // close is then a second, idempotent teardown.
         final KeyValueLeafPage cached = fragmentCache.getOrLoadAndGuard(misses[adopted], _ -> fragment);
         if (cached != fragment) {
           try {
@@ -3405,6 +3427,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
             throw loserCloseFailure;
           }
         }
+        // Never null: a non-null loader is answered with null only when the cache cannot guard the
+        // page it loaded, and this one was just read and is private to this call, so no other holder
+        // can have closed or orphaned it before the cache guards it. The sibling adoptions do check,
+        // because their page arrives from a caller and may already be closed (adoptCanonicalHOTLeaf),
+        // or because a cache without guard support leaves their answer null (adoptChainFragment).
         result.add(cached);
       }
     } catch (final RuntimeException | Error failure) {
@@ -4092,6 +4119,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
 
     if (canonical == null) {
+      // The cache did not admit this instance: it was closed already, or the cache retired it when
+      // its guard could not be acquired. The teardown below is a second, idempotent one kept as a
+      // safeguard.
       detachAndRetireHOTLeaf(cache, incoming, null);
       return null;
     }
@@ -4099,6 +4129,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     boolean handedOff = false;
     try {
       if (canonical != incoming) {
+        // Another instance won the key. When the cache answered from its up-front probe the loader
+        // never ran, so the cache never saw ours and this retire is the only release of its frame.
+        // Only when the loader ran and a mapping was published before the insert has the cache
+        // retired ours already, in the "published meanwhile wins" block of
+        // ShardedPageCache.getOrLoadAndGuard, and this retire is then a second, idempotent
+        // teardown.
         incoming.retire();
       }
       handoffReference.setPage(canonical);
@@ -4416,9 +4452,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return adopted; // adopted by the cache AND guarded for us
     }
     if (adopted != null) {
-      // Another thread's instance won the race; ours was never adopted, so free it. The winner is
-      // already guarded for the caller. If loser teardown fails, release that guard before
-      // propagating or the cache entry would remain permanently pinned with no caller to release it.
+      // Another thread's instance won the race. When the cache answered from its up-front probe the
+      // loader never ran, so the cache never saw ours and the retire below is the only release of its
+      // frame; only when the loader ran and a mapping was published before the insert has the cache
+      // retired ours already, in the "published meanwhile wins" block of
+      // ShardedPageCache.getOrLoadAndGuard, and the retire is then a second, idempotent teardown.
+      // The winner is already guarded for the caller. If loser teardown fails, release that guard
+      // before propagating or the cache entry would remain permanently pinned with no caller to
+      // release it.
       try {
         fragment.retire();
       } catch (final Throwable loserRetirementFailure) {

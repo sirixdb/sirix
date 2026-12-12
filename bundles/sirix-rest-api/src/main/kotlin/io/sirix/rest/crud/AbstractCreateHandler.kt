@@ -210,7 +210,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      */
     suspend fun handleUploads(ctx: RoutingContext): Route {
         // The route binds `:database`, so the parameter is always present.
-        val databaseName = ctx.pathParam("database")
+        val databaseName = ctx.pathParam("database")!!
         PathValidation.validatePathParam(databaseName, "database")
 
         val uploads = ctx.fileUploads()

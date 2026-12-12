@@ -582,10 +582,4 @@ public final class HOTMiniPageCache {
         ? 0
         : pages.getMaxWeightBytes();
   }
-
-  public void evictUnderPressure() {
-    if (pages != null) {
-      pages.evictUnderPressure();
-    }
-  }
 }

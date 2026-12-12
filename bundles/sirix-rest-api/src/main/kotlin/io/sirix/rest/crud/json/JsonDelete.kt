@@ -18,7 +18,7 @@ class JsonDelete(location: Path, private val authz: AuthorizationProvider) : Abs
 
     override fun createStore(ctx: RoutingContext): StructuredItemStore {
         return JsonSessionDBStore(
-            ctx, BasicJsonDBStore.newBuilder().build(), ctx.get("user") as User, authz, resultWindow = false
+            ctx, BasicJsonDBStore.newBuilder().build(), ctx.get<User>("user")!!, authz, resultWindow = false
         )
     }
 

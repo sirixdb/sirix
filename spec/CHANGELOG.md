@@ -7,6 +7,30 @@
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
 
+- Add [FMT-222](FMT-disk-format.md#fmt-222--reserved-store-feature-bit-for-access-group-encryption)
+  and [FMT-223](FMT-disk-format.md#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids),
+  reservations for a later access-group encryption feature (keys for single subtrees, a key
+  generation per revision, group keys wrapped for each member). `incompat` store feature bit 0 is
+  reserved to mark a store that holds group-encrypted content, and the shared required
+  page-extension tags `0x81`, `0x82` and `0x83` are reserved for a page's key generation, its
+  access group and a marker that it carries key IDs per record. A 1.0 writer emits none of them and
+  the extension-block writer refuses the tags; a 1.0 reader refuses each, naming the reservation.
+  All four were refused as unknown before, so no stored byte and no accepted image changes, and
+  1.0 gains no key hierarchy, file or setting. Amend FMT-203 and FMT-204 with one sentence each
+  that points to the reservation. Requested by the maintainer on 2026-12-11.
+
+- Add [FMT-220](FMT-disk-format.md#fmt-220--reserved-zstandard-codec-id) and
+  [FMT-221](FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag), the two
+  reservations made before the format freeze. Codec ID 5 is reserved for Zstandard in every
+  page-local codec ID field (the monolith, inline and chunked record-page bodies, region payloads
+  and overflow payloads), and flag `0x01` of an indirect page (kind 4) is reserved to announce a
+  reference form other than the 1.0 form. A 1.0 writer emits neither; a 1.0 reader refuses each,
+  naming the reservation. Both values were refused as unknown before, so no stored byte and no
+  accepted image changes, and 1.0 gains no codec, setting or feature bit. Decided by the maintainer
+  on 2026-11-15 (footprint plan items S5 and S6): a later 1.x release can then add Zstandard as an
+  opt-in setting for cold data and a denser indirect-page reference form without a second format
+  generation.
+
 - Amend the Dashboard paragraph of
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
   element of it, and a listed change of a metric its group does not draw links to the card of its
@@ -74,6 +98,102 @@
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
 
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  detached page be marked orphaned before the lock serializing the cache's detachments is released,
+  and that marking take no monitor. Deferring the physical close past that lock, as the entry below
+  requires, left the page unmapped and not yet dead for the length of the close, where a thread
+  taking a cached page private cannot tell a transfer of ownership from a page the cache is about to
+  close — the HOT copy-on-write kept a retired leaf and handed it to the transaction-intent log
+  ([write-up](../docs/postmortems/detached-page-orphan-handoff.md)). The orphan mark is part of the
+  detachment, not of the close. No new default.
+
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
+  a cache, under its eviction lock and inside its map-compute functions, do no more than detach an
+  entry and leave the physical close of the detached page — which takes that page's monitor — to
+  after both are released, a relief call retiring each detached page before it returns; and that a thread asking
+  the allocator while holding a page's monitor hold a guard on that page, so the page is no eviction
+  candidate for that window. Close the page-monitor and last-owner region-table-monitor cycle,
+  including guarded admission: guards are acquired outside compute, with publication retried when
+  the mapping changes. Cover real refusals for every derived column and HOT slot growth, last-owner
+  teardown, slot relief, replacement and colliding guarded admissions.
+
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
+  relief never waits for a lock a thread requesting a frame can hold, and that relief and admission
+  complete while another owner of a cached page's region table holds that table's monitor. State in
+  the same requirement that the bytes a relief call reports as freed are the frame bytes charged for
+  the entries it evicted — the figure recorded at admission, which is the amount by which the
+  cache's frame bytes drop.
+
+- Record in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  cache charges an entry's frames when it admits it, so the frames a cached record page takes
+  afterwards — a region a query builds on first use — are missing from that cache's share until the
+  entry is replaced or evicted. Relief then asks it for too little, the allocator refuses again and
+  relief runs again, which makes the effect a further relief call and never a wrong result. Charging
+  such a region to the owning cache is an open point.
+
+- Record in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  region table two cached pages retain counts its allocator frames in both caches, so relief can
+  report up to that many bytes more than it freed while the table is shared; the allocator asks
+  again while the pool has no room, which makes the effect a later relief and never a wrong result.
+  Single ownership of a shared table's frames is an open point.
+
+- Define in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) the
+  frame bytes of a cache as the allocator frames its entries hold, and state the two parts that do
+  not count: the Java heap an entry retains (a HOT leaf's estimate; a record page's unexpanded
+  chunks and deferred region payloads) and native memory that is no allocator frame (a region
+  table's own-arena payloads). A region table's and a sidecar's allocator frames do count. The
+  earlier text said "the native memory its entries retain" and named only HOT-leaf heap as excluded,
+  which counted a record page's heap as frames.
+
+- Note in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that the
+  per-round truncation of a cache's credit to whole bytes drifts past the stated two entries over a
+  sequence long enough to evict the whole frame budget, and that carrying the fraction would change
+  the rule. Requirement text and behaviour unchanged.
+
+- Record in [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) what bounds the
+  heap a cached complete HOT leaf retains beside its frame: only the frame budget, through the
+  leaves it admits, and relief neither counts nor frees it except by evicting the leaf. No behaviour
+  changes; the Gap/note carries it as an open point of 2026-12-09.
+
+- Amend [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): a cache's
+  evicted frame bytes stay within **two** entries of its proportional share, not one, and within one
+  entry only where two caches hold frames. The proportional rule itself is unchanged; the one-entry
+  bound did not hold for one dominant cache beside several small comparable ones, because the cache
+  furthest behind gives and a small cache's whole entry credits the dominant one almost all of it on
+  top of a positive balance.
+
+- Change [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-401](MEM-memory-pool.md#mem-401--configuration-surface): the frame caches have no cap at all.
+  `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, optional caps in the first step-2
+  text, are removed and refused when set; only proportional relief (MEM-202) decides which cache
+  gives frames back. The limits that remain are named in MEM-201: heap-only caches, the verification
+  buffer manager and test seams. A cache without a cap also gets no background clock sweeper, which
+  has nothing to defend there; `sirix.clockSweeper.highWaterPercent` reaches only the caches that
+  keep a cap, and of those only the ones of the manager whose sweepers `Databases` starts. The
+  verification manager and the explicit-weight constructor run without a sweeper and hold their caps
+  where the cache enforces them, on every put and load. The requirement's title changes with the
+  rule.
+- Amend [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback) (maintainer decision
+  of 2026-12-09): step 2 may also land with every `regression` verdict explained by a recorded cause
+  and accepted by the maintainer in the requirement's note, which records an accepted verdict with
+  its cause, its evidence and the change that removes the cause. The second comparison has one such
+  verdict, the JVM load's median commit time, accepted that day as explained by a sync collision
+  with the derived-index maintainer and removed by a change of its own. Status moves from proposed
+  to partial. CONV-302's outcome rule is unchanged.
+- Correct the test mapping of [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall)
+  and the [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) inventory row of
+  `PressureReliefAllocationBudgetTest`: what it measures is that relief allocates nothing per evicted
+  entry inside a clock revolution that has already started, every measured window's revolution being
+  started by the relief that ends its preparation. The start of a revolution allocates one key
+  iterator over the cache. No requirement text changes.
+- Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
+  relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
+  then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
+  remainder per cache and its own clock inside; what a guarded cache cannot give, the others give.
+  Caches equally far behind their share give in a stated order, fragments first.
+  The MEM-203 comparison found the strict order emptying a small cache in use before a large cold
+  one gave an entry. Slot relief keeps its order. The requirement's title changes with the rule.
 - Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
   on a hosted runner the machine-independent metrics, allocation per operation and the engine's work
@@ -143,6 +263,23 @@
   down; a refused lease evicts one compact image of its class, then decodes into an uncached scratch
   lease. Their *Verified by* entries name the spec-derived tests, which exist and pass, plus the
   pool's and the engine's own tests. A note records that slabs keep their size class in 1.0.
+- Change [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-401](MEM-memory-pool.md#mem-401--configuration-surface): the frame caches have no cap at all.
+  `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, optional caps in the first step-2
+  text, are removed and refused when set; only proportional relief (MEM-202) decides which cache
+  gives frames back. The limits that remain are named in MEM-201: heap-only caches, the verification
+  buffer manager and test seams. The requirement's title changes with the rule.
+- Record [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback): the second
+  comparison has one `regression` verdict, the JVM load's median commit time, which the maintainer
+  accepted on 2026-12-09 as explained by a sync collision with the derived-index maintainer. Status
+  moves from proposed to partial. No requirement text changes.
+- Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
+  relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
+  then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
+  remainder per cache and its own clock inside; what a guarded cache cannot give, the others give.
+  Caches equally far behind their share give in a stated order, fragments first.
+  The MEM-203 comparison found the strict order emptying a small cache in use before a large cold
+  one gave an entry. Slot relief keeps its order. The requirement's title changes with the rule.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
@@ -226,6 +363,17 @@
     carries `data` is refused and the computed diff served.
   - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
     SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
+- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-optional-caps) and
+- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) of step 2 as
+  implemented, moving them from `proposed` to `partial` without changing requirement text: the
+  frame-holding caches have no default cap and share the frame budget, `sirix.cache.recordPage` and
+  `sirix.cache.recordPageFragment` are maximum caps when set, and a byte shortfall evicts by priority
+  up to the shortfall rounded up to one batch. Their *Verified by* entries name the spec-derived
+  tests, which are enabled and pass, and the tests added with the implementation; their gap notes
+  record what the implementation settled. [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback)
+  stays `proposed` until its timed comparison is recorded. CONV-306's inventory gains
+  `PressureReliefAllocationBudgetTest`.
 - Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
   allocation budget in the repository. That requirement owns the shared instrument's measurement
   contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and

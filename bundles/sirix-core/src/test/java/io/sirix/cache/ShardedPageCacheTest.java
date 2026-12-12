@@ -1,5 +1,6 @@
 package io.sirix.cache;
 
+import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
@@ -30,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,8 +41,8 @@ import static org.mockito.ArgumentMatchers.any;
  * <ul>
  * <li>{@link ShardedPageCache#removePage} — instance-granular removal without close, used by the
  * transaction-intent log to shield a dirty, transaction-private page from eviction.</li>
- * <li>The HOT-bit second chance added to {@link ShardedPageCache#evictUnderPressure()} so it
- * matches {@code ClockSweeper.sweep()} / {@code evictIfOverBudget()}.</li>
+ * <li>The HOT-bit second chance of {@link ShardedPageCache#evictBytesUnderPressure(long)}, as under
+ * {@code ClockSweeper.sweep()}.</li>
  * </ul>
  */
 @DisplayName("ShardedPageCache eviction-protection Tests")
@@ -189,6 +191,163 @@ class ShardedPageCacheTest {
     }
   }
 
+  /** MEM-202: a failed pin detaches ownership, and an in-flight replacement wins by identity. */
+  @Test
+  void rejectedGuardRetiresTheDetachedPageAndKeepsItsSuccessor() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(90);
+    final FakePage old = spy(new FakePage(90));
+    final FakePage replacement = new FakePage(91);
+    cache.put(key, old);
+    old.rejectGuards = true;
+    assertNull(cache.getAndGuard(key));
+    assertTrue(old.isClosed(), "a detached page with no guard has no remaining owner");
+    assertEquals(0, cache.getCurrentWeightBytes());
+
+    final FakePage racing = spy(new FakePage(92));
+    cache.put(key, racing);
+    doAnswer(_ -> {
+      cache.put(key, replacement);
+      replacement.clearHot();
+      return false;
+    }).when(racing).acquireGuard();
+    assertSame(replacement, cache.getAndGuard(key));
+    assertEquals(1, replacement.getGuardCount());
+    assertTrue(replacement.isHot(), "a guarded hit earns a clock second chance");
+    replacement.releaseGuard();
+    cache.clear();
+  }
+
+  @Test
+  void aLoadThatCannotPinEitherPageRetiresBothDetachedOwners() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(100);
+    final FakePage old = new FakePage(100);
+    final FakePage candidate = new FakePage(101);
+    old.rejectGuards = true;
+    candidate.rejectGuards = true;
+    cache.put(key, old);
+    assertNull(cache.getOrLoadAndGuard(key, _ -> candidate));
+    assertTrue(old.isClosed());
+    assertTrue(candidate.isClosed());
+    assertEquals(0, cache.size());
+    assertEquals(0, cache.getCurrentWeightBytes());
+  }
+
+  @Test
+  void aSweeperKeepsAHotOrPinnedPageWithoutDetachingIt() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(1);
+    final FakePage page = new FakePage(103);
+    final PageReference key = keyFor(103);
+    assertTrue(page.acquireGuard());
+    cache.put(key, page);
+    final ClockSweeper sweeper =
+        new ClockSweeper(cache.getShard(key), cache, new RevisionEpochTracker(64), 100, 0, 0, 0);
+    try {
+      sweeper.sweep(); // hot second chance
+      sweeper.sweep(); // cold but still pinned
+      assertSame(page, cache.get(key));
+      assertEquals(1, page.getGuardCount());
+      assertEquals(0, sweeper.getPagesEvicted());
+      assertEquals(PAGE_BYTES, cache.getCurrentWeightBytes());
+    } finally {
+      page.releaseGuard();
+      cache.clear();
+    }
+  }
+
+  @Test
+  void aSweeperSurfacesRetirementFailureAfterDetachingOwnership() {
+    final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1);
+    final AssertionError failure = new AssertionError("retirement failure");
+    try (Arena arena = Arena.ofConfined()) {
+      final HOTLeafPage leaf = new HOTLeafPage(102, 1, IndexType.PATH, arena.allocate(HOTLeafPage.DEFAULT_SIZE), () -> {
+        throw failure;
+      }, new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
+      assertTrue(leaf.acquireGuard());
+      final PageReference key = keyFor(102);
+      cache.put(key, leaf);
+      leaf.releaseGuard();
+      leaf.clearHot();
+      final ClockSweeper sweeper =
+          new ClockSweeper(cache.getShard(key), cache, new RevisionEpochTracker(64), 100, 0, 0, 0);
+      assertSame(failure, assertThrows(AssertionError.class, sweeper::sweep));
+      assertEquals(0, cache.size());
+      assertEquals(0, cache.getCurrentWeightBytes());
+      assertTrue(leaf.isClosed());
+    }
+  }
+
+  @Test
+  void retryingAGuardedLoadReleasesEverySupersededPin() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(93);
+    final FakePage observed = spy(new FakePage(93));
+    final FakePage successor = new FakePage(94);
+    final FakePage loaded = new FakePage(95);
+    final AtomicInteger pins = new AtomicInteger();
+    doAnswer(invocation -> {
+      final boolean acquired = (boolean) invocation.callRealMethod();
+      if (pins.incrementAndGet() == 1) {
+        cache.put(key, successor);
+      }
+      return acquired;
+    }).when(observed).acquireGuard();
+    assertSame(successor, cache.getOrLoadAndGuard(key, k -> {
+      cache.put(k, observed);
+      return loaded;
+    }));
+    assertEquals(0, observed.getGuardCount(), "the superseded observation must release its pin");
+    assertTrue(observed.isClosed());
+    assertTrue(loaded.isClosed(), "the unused candidate has no owner");
+    assertEquals(1, successor.getGuardCount());
+    successor.releaseGuard();
+    cache.clear();
+  }
+
+  @Test
+  void retryingACandidateLoadReleasesItsPrivatePin() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(96);
+    final FakePage candidate = spy(new FakePage(96));
+    final FakePage successor = new FakePage(97);
+    doAnswer(invocation -> {
+      final boolean acquired = (boolean) invocation.callRealMethod();
+      cache.put(key, successor);
+      return acquired;
+    }).when(candidate).acquireGuard();
+    assertSame(successor, cache.getOrLoadAndGuard(key, _ -> candidate));
+    assertEquals(0, candidate.getGuardCount());
+    assertTrue(candidate.isClosed());
+    assertEquals(1, successor.getGuardCount());
+    successor.releaseGuard();
+    cache.clear();
+  }
+
+  @Test
+  void guardedHitFailureReleasesThePinAndPreservesBothFailures() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0);
+    final PageReference key = keyFor(98);
+    final FakePage winner = spy(new FakePage(98));
+    final FakePage unused = new FakePage(99);
+    final AssertionError accessFailure = new AssertionError("access failure");
+    final AssertionError releaseFailure = new AssertionError("release failure");
+    assertSame(accessFailure, assertThrows(AssertionError.class, () -> cache.getOrLoadAndGuard(key, k -> {
+      cache.put(k, winner);
+      doAnswer(_ -> {
+        throw accessFailure;
+      }).when(winner).markAccessed();
+      doAnswer(invocation -> {
+        invocation.callRealMethod();
+        throw releaseFailure;
+      }).when(winner).releaseGuard();
+      return unused;
+    })));
+    assertEquals(0, winner.getGuardCount());
+    assertSame(releaseFailure, accessFailure.getSuppressed()[0]);
+    cache.clear();
+  }
+
   @Test
   @DisplayName("removePage: a never-cached HOT leaf returns without touching other mappings; a stale remembered key and a non-recording page still scan")
   void removePageSkipsTheScanOnlyForNeverCachedRecordingPages() {
@@ -319,8 +478,7 @@ class ShardedPageCacheTest {
       final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1024L * 1024L);
       final HOTLeafPage page = hotLeaf(arena, 50, 0);
       cache.put(keyFor(50), page);
-      cache.evictUnderPressure(); // consume the HOT-bit second chance
-      cache.evictUnderPressure();
+      cache.evictBytesUnderPressure(Long.MAX_VALUE);
       assertNull(cache.asMap().get(keyFor(50)), "the unguarded page must be evicted");
       assertNull(page.lastCacheKey(), "eviction must forget the key");
       assertTrue(page.isClosed());
@@ -599,18 +757,55 @@ class ShardedPageCacheTest {
       cache.put(key, page);
       key.setPage(page);
 
-      cache.evictUnderPressure(); // consume HOT second chance
       // Budget evictions run on behalf of operations on UNRELATED pages that already succeeded:
       // the retirement failure stays LOUD (monotonic counter + ERROR log) without failing that
       // caller. Owner paths (clear/remove/put) keep their throw — see the clear test below.
       final long failuresBefore = ShardedPageCache.evictionRetirementFailureCount();
-      cache.evictUnderPressure();
+      cache.evictBytesUnderPressure(Long.MAX_VALUE);
       assertTrue(ShardedPageCache.evictionRetirementFailureCount() >= failuresBefore + 1,
           "the retirement failure must surface through the eviction-failure counter, not vanish");
       assertTrue(page.isClosed());
       assertEquals(0L, cache.size());
       assertEquals(0L, cache.getCurrentWeightBytes());
       assertNull(key.getPage(), "fail-closed eviction must clear the exact stale swizzle");
+    }
+  }
+
+  @Test
+  void clearPublishesEveryDetachmentBeforeClosingTheFirstFrame() {
+    try (Arena arena = Arena.ofConfined()) {
+      final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(0L);
+      final PageReference guardedKey = keyFor(310);
+      final HOTLeafPage guarded = hotLeaf(arena, 310, 0);
+      final HOTLeafPage[] unguarded = new HOTLeafPage[2];
+      final Runnable onFrameRelease = () -> {
+        assertEquals(0L, cache.size());
+        assertEquals(0L, cache.getCurrentFrameBytes());
+        assertNull(guardedKey.getPage());
+        assertTrue(guarded.isOrphaned());
+        assertFalse(guarded.isClosed());
+        for (final HOTLeafPage leaf : unguarded) {
+          assertTrue(leaf.isOrphaned(), "even the last page to retire must already be detached");
+        }
+      };
+      cache.put(guardedKey, guarded);
+      guardedKey.setPage(guarded);
+      for (int i = 0; i < unguarded.length; i++) {
+        final long key = 311L + i;
+        unguarded[i] = new HOTLeafPage(key, 1, IndexType.PROJECTION, arena.allocate(HOTLeafPage.DEFAULT_SIZE),
+            onFrameRelease, new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
+        cache.put(keyFor(key), unguarded[i]);
+      }
+      assertTrue(guarded.acquireGuard());
+      try {
+        cache.clear();
+        for (final HOTLeafPage leaf : unguarded) {
+          assertTrue(leaf.isClosed());
+        }
+      } finally {
+        guarded.releaseGuard();
+      }
+      assertTrue(guarded.isClosed());
     }
   }
 
@@ -755,9 +950,9 @@ class ShardedPageCacheTest {
     final FakePage page = new FakePage(403);
     cache.put(key, page);
 
-    cache.evictUnderPressure(); // consume the page's HOT-bit second chance
+    page.clearHot(); // the page's HOT-bit second chance is spent
     page.acquireGuardAfterNextZeroObservation();
-    cache.evictUnderPressure();
+    cache.evictBytesUnderPressure(PAGE_BYTES);
 
     assertEquals(0L, cache.size(), "the cache must relinquish the orphaned mapping immediately");
     assertEquals(0L, cache.getCurrentWeightBytes(), "the detached page must no longer consume cache budget");
@@ -879,6 +1074,22 @@ class ShardedPageCacheTest {
   }
 
   @Test
+  void removePageReportsAFailedKeyForgetAfterReleasingTheCharge() {
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0L);
+    final FakePage page = new FakePage(340);
+    final PageReference key = keyFor(340);
+    cache.put(key, page);
+    final AssertionError failure = new AssertionError("cannot forget cache key");
+    page.lastCacheKeyFailure = failure;
+
+    assertSame(failure, assertThrows(AssertionError.class, () -> cache.removePage(page)));
+    assertNull(cache.asMap().get(key));
+    assertEquals(0L, cache.getCurrentFrameBytes());
+    assertFalse(page.isOrphanedForTest());
+    assertFalse(page.isClosed());
+  }
+
+  @Test
   @DisplayName("removePage takes a page out of the cache by instance without closing it")
   void removePageEvictsByInstanceWithoutClosing() {
     final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(1024L * 1024L);
@@ -909,39 +1120,29 @@ class ShardedPageCacheTest {
   }
 
   @Test
-  @DisplayName("evictUnderPressure gives every HOT page a one-pass second chance")
-  void evictUnderPressureHonoursHotBit() {
-    // Budget 8 KiB; 7 pages of 1 KiB = 7 KiB. 7 KiB <= 1.1*budget so put() does not pre-evict,
-    // and 7 KiB > 0.75*budget (= 6 KiB) so evictUnderPressure is active.
-    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(8192L);
-    final FakePage[] pages = new FakePage[7];
+  @DisplayName("byte relief gives a HOT page a second chance while cold pages cover the request")
+  void byteReliefHonoursHotBit() {
+    // No cap: put() never evicts, so only the relief under test does.
+    final ShardedPageCache<FakePage> cache = new ShardedPageCache<>(0L);
+    final FakePage[] pages = new FakePage[8];
     for (int i = 0; i < pages.length; i++) {
       pages[i] = new FakePage(i);
-      pages[i].markAccessed(); // sets the HOT bit
-      cache.put(keyFor(i), pages[i]);
+      cache.put(keyFor(i), pages[i]); // put() sets the HOT bit
     }
-    for (final FakePage p : pages) {
-      assertTrue(p.isHot() && !p.isClosed(), "precondition: all pages hot and live");
-    }
-
-    // First pass: every page is HOT → all survive, all HOT bits cleared (second chance consumed).
-    cache.evictUnderPressure();
-    for (final FakePage p : pages) {
-      assertTrue(cache.containsPage(p), "a HOT page must survive the first evictUnderPressure pass");
-      assertFalse(p.isHot(), "the HOT bit must be cleared (second chance consumed)");
+    for (int i = 0; i < pages.length; i += 2) {
+      pages[i].clearHot(); // every other page is cold
     }
 
-    // Second pass: bits are cold now → eviction proceeds down to the 3/4-budget target.
-    cache.evictUnderPressure();
-    int closed = 0;
-    for (final FakePage p : pages) {
-      if (p.isClosed()) {
-        closed++;
-      }
+    // The four cold pages cover the request: whatever the clock order, no HOT page has to go.
+    assertEquals(4 * PAGE_BYTES, cache.evictBytesUnderPressure(4 * PAGE_BYTES));
+    for (int i = 0; i < pages.length; i++) {
+      assertEquals(i % 2 == 0, pages[i].isClosed(), "cold pages go, HOT pages get their second chance: page " + i);
     }
-    assertTrue(closed >= 1, "with no HOT reprieve, evictUnderPressure must now evict a page");
-    assertTrue(cache.getCurrentWeightBytes() <= 8192L * 3 / 4,
-        "evictUnderPressure must bring the cache down to its 3/4 target");
+    assertEquals(4 * PAGE_BYTES, cache.getCurrentWeightBytes());
+
+    // Nothing cold is left: the request is served from the pages whose second chance is spent.
+    assertEquals(PAGE_BYTES, cache.evictBytesUnderPressure(PAGE_BYTES));
+    assertEquals(3 * PAGE_BYTES, cache.getCurrentWeightBytes());
   }
 
   /** Minimal {@link CacheablePage} test double — fixed 1 KiB weight, software HOT bit + guards. */

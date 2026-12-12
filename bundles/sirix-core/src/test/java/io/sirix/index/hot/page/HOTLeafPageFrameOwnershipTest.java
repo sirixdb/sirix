@@ -17,16 +17,23 @@ import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.node.Bytes;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
+import org.mockito.MockedStatic;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.doAnswer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -35,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Native-frame acquisition/publication ownership regressions for {@link HOTLeafPage}. */
+@Isolated
 final class HOTLeafPageFrameOwnershipTest {
 
   private static final int UNDERSIZED = 4 * 1024;
@@ -71,6 +79,82 @@ final class HOTLeafPageFrameOwnershipTest {
     assertEquals(FrameSlotAllocator.NO_SLOT_COORDINATES, allocator.slotCoordinates(injectedAllocator.allocated));
     assertEquals(1, thrown.getSuppressed().length);
     assertSame(cleanupFailure, thrown.getSuppressed()[0]);
+  }
+
+  /** Failure writing a destination must return its unpublished frame (MEM-202 ownership). */
+  @Test
+  void failedPromotionReturnsItsPrivateFrame() {
+    final int frameClass = FrameSlotAllocator.indexForSize(HOTLeafPage.DEFAULT_SIZE);
+    final int liveBefore = allocator.liveSlotCount(frameClass);
+    try (HOTLeafPage source = new HOTLeafPage(100, 1, IndexType.PATH)) {
+      assertTrue(source.put(new byte[] {1}, new byte[] {2, 3}));
+      final MemorySegment shortMemory = allocator.allocate(UNDERSIZED);
+      MemorySegment.copy(source.slots(), 0, shortMemory, 0, source.getUsedSlotsSize());
+      final char[] offsets = new char[HOTLeafPage.MAX_ENTRIES];
+      offsets[0] = (char) source.getSlotOffset(0);
+      final byte[] prefix = source.getCommonPrefix().clone();
+      try (HOTLeafPage leaf = new HOTLeafPage(101, 1, IndexType.PATH, shortMemory, () -> allocator.release(shortMemory),
+          offsets, 1, source.getUsedSlotsSize(), prefix, prefix.length, false)) {
+        final FrameSlotAllocator destinationAllocator = spy(allocator);
+        final MemorySegment[] destination = new MemorySegment[1];
+        doAnswer(invocation -> {
+          destination[0] = (MemorySegment) invocation.callRealMethod();
+          return destination[0].asReadOnly();
+        }).when(destinationAllocator).allocate(HOTLeafPage.DEFAULT_SIZE);
+        final int liveBeforePromotion = allocator.liveSlotCount(frameClass);
+        final long allocationsBefore = allocator.allocateCount(frameClass);
+        try (MockedStatic<Allocators> allocators = mockStatic(Allocators.class, CALLS_REAL_METHODS)) {
+          allocators.when(Allocators::getInstance).thenReturn(destinationAllocator);
+          assertThrows(IllegalArgumentException.class, () -> leaf.put(new byte[] {1, 4}, new byte[] {5, 6}));
+          assertEquals(allocationsBefore + 1, allocator.allocateCount(frameClass),
+              "the failure must occur after acquiring the private destination frame");
+          assertEquals(liveBeforePromotion, allocator.liveSlotCount(frameClass),
+              "a failed copy must return the new frame it cannot publish");
+          assertEquals(0, leaf.getGuardCount());
+          assertArrayEquals(new byte[] {2, 3}, leaf.getValue(leaf.findEntry(new byte[] {1})),
+              "failed promotion must preserve the old page's contents");
+        } finally {
+          if (destination[0] != null
+              && allocator.slotCoordinates(destination[0]) != FrameSlotAllocator.NO_SLOT_COORDINATES) {
+            allocator.release(destination[0]);
+          }
+        }
+      }
+    }
+    assertEquals(liveBefore, allocator.liveSlotCount(frameClass));
+  }
+
+  /** MEM-202: promoting a short zero-copy slot image preserves every resident key/value. */
+  @Test
+  void promotionCopiesExistingEntriesBeforePublishingTheNewFrame() {
+    final int frameClass = FrameSlotAllocator.indexForSize(HOTLeafPage.DEFAULT_SIZE);
+    final int liveBefore = allocator.liveSlotCount(frameClass);
+    try (HOTLeafPage source = new HOTLeafPage(100, 1, IndexType.PATH)) {
+      assertTrue(source.put(new byte[] {1}, new byte[] {2, 3}));
+      final MemorySegment shortMemory = allocator.allocate(UNDERSIZED);
+      MemorySegment.copy(source.slots(), 0, shortMemory, 0, source.getUsedSlotsSize());
+      final char[] offsets = new char[HOTLeafPage.MAX_ENTRIES];
+      offsets[0] = (char) source.getSlotOffset(0);
+      final byte[] prefix = source.getCommonPrefix().clone();
+      try (HOTLeafPage leaf = new HOTLeafPage(101, 1, IndexType.PATH, shortMemory, () -> allocator.release(shortMemory),
+          offsets, 1, source.getUsedSlotsSize(), prefix, prefix.length, false)) {
+        // Old pool contents can accidentally equal this fixture's source. Poison the real
+        // destination at the allocator boundary so only an actual copy preserves the first value.
+        final FrameSlotAllocator destinationAllocator = spy(allocator);
+        doAnswer(invocation -> {
+          final MemorySegment segment = (MemorySegment) invocation.callRealMethod();
+          segment.asSlice(0, source.getUsedSlotsSize()).fill((byte) 0xA5);
+          return segment;
+        }).when(destinationAllocator).allocate(HOTLeafPage.DEFAULT_SIZE);
+        try (MockedStatic<Allocators> allocators = mockStatic(Allocators.class, CALLS_REAL_METHODS)) {
+          allocators.when(Allocators::getInstance).thenReturn(destinationAllocator);
+          assertTrue(leaf.put(new byte[] {1, 4}, new byte[] {5, 6}));
+        }
+        assertArrayEquals(new byte[] {2, 3}, leaf.getValue(leaf.findEntry(new byte[] {1})));
+        assertArrayEquals(new byte[] {5, 6}, leaf.getValue(leaf.findEntry(new byte[] {1, 4})));
+      }
+    }
+    assertEquals(liveBefore, allocator.liveSlotCount(frameClass));
   }
 
   @Test

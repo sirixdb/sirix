@@ -45,7 +45,7 @@ class AuthBodyHandlerTest {
             val scope = CoroutineScope(vertx.dispatcher())
             router.post("/").handler(BodyHandler.create()).coroutineHandler(scope) { ctx ->
                 Auth(keycloak, authz, AuthRole.VIEW).handle(ctx)
-                if (!ctx.failed()) ctx.response().end(ctx.body().asJsonObject().getString("query"))
+                if (!ctx.failed()) ctx.response().end(ctx.body().asJsonObject()!!.getString("query"))
             }
             router.route().failureHandler(routerFailureHandler())
             val server = vertx.createHttpServer().requestHandler(router).listen(0, "127.0.0.1").coAwait()

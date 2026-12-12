@@ -90,7 +90,7 @@ class GetHandler(
         }
 
         val body = get.xquery(
-            null, null, null, null, query, ctx, context, ctx.get("user") as User, jsonBody
+            null, null, null, null, query, ctx, context, ctx.get<User>("user")!!, jsonBody
         )
 
         if (body != null) {
