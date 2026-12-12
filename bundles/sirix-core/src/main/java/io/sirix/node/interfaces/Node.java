@@ -52,11 +52,6 @@ public interface Node extends ImmutableNode {
    * Set the actual hash of the structure. The hash of one node should have the entire integrity of
    * the related subtree.
    *
-   * <p>
-   * A record that cannot have children stores no hash and derives it from its present fields (TXN-909
-   * clause 3), so those implementations ignore the argument.
-   * </p>
-   *
    * @param hash hash for this node
    */
   void setHash(long hash);
@@ -95,19 +90,15 @@ public interface Node extends ImmutableNode {
   void setNodeKey(long nodeKey);
 
   /**
-   * Set the raw DeweyID bytes without parsing. The full {@link SirixDeweyID} is reconstructed lazily
-   * on the first {@link io.sirix.node.interfaces.immutable.ImmutableNode#getDeweyID()} call.
+   * Set the raw DeweyID bytes without parsing. The full {@link SirixDeweyID} is reconstructed
+   * lazily on the first {@link io.sirix.node.interfaces.immutable.ImmutableNode#getDeweyID()} call.
    *
-   * <p>
-   * Unlike {@link #setDeweyID(SirixDeweyID)}, this method does NOT trigger resize on bound flyweight
-   * nodes — it's used during binding when the bytes are already in the page trailer.
-   * </p>
+   * <p>Unlike {@link #setDeweyID(SirixDeweyID)}, this method does NOT trigger resize on bound
+   * flyweight nodes — it's used during binding when the bytes are already in the page trailer.</p>
    *
    * @param deweyIdBytes the raw DeweyID bytes, or null to clear
    */
   default void setDeweyIDBytes(final byte[] deweyIdBytes) {
-    setDeweyID(deweyIdBytes != null
-        ? new SirixDeweyID(deweyIdBytes)
-        : null);
+    setDeweyID(deweyIdBytes != null ? new SirixDeweyID(deweyIdBytes) : null);
   }
 }
