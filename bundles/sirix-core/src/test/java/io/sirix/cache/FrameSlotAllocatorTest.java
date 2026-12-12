@@ -71,7 +71,10 @@ class FrameSlotAllocatorTest {
       final OutOfMemoryError failure = new OutOfMemoryError("injected arena close failure");
       doThrow(failure).doNothing().when(failing).close();
       try (MockedStatic<Arena> arenas = mockStatic(Arena.class)) {
-        arenas.when(Arena::ofConfined).thenReturn(failing);
+        // Mockito intercepts this method reference; no real Arena is opened.
+        @SuppressWarnings("MustBeClosedChecker")
+        final MockedStatic.Verification ofConfined = Arena::ofConfined;
+        arenas.when(ofConfined).thenReturn(failing);
         final MemorySegment allocation = allocator.allocate(bytes);
         assertSame(memory, allocation);
         assertSame(failure, assertThrows(OutOfMemoryError.class, () -> allocator.release(allocation)));
