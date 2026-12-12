@@ -92,6 +92,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.exception.UnsupportedStoreFeatureException` | stable | [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java) | `72e71d48acd6eb597490cee052fb1ee5097cb57e8b186cc1bc7791315ddb1ccb` |
 | `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `00781b3879734a6ec48eccbba7703803343534b7f91a55b03a5ae7ed047d6c1c` |
 | `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `28d22cfc64ca5f00e9d51e743960034bfdc28629ff739e0ea81e038ccaf887bf` |
+| `io.sirix.query.ImplicitRevisionResolver` | internal | [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java) | `d57c4f2eb923bb8e69ae86f84c009774372868e90a487cc0b84748bfcab87d3b` |
 | `io.sirix.query.json.JsonDBStore` | stable | [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) | `ecc4ecc8c8962467f476e1138ab703a3dd2bbbf167174adee4d0d48b8fa2e876` |
 | `io.sirix.query.node.XmlDBStore` | stable | [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java) | `e790314355737032a341ebb907486641fdf53a64a00dcbc1480a97bdb347e95d` |
 | `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | `db75837a00dddd0df110599fde9973ab45b478ac7df6558c337519f61f42d7c1` |
@@ -1087,6 +1088,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [internal] public final ValidTimeConfig validTimeConfig;
 [internal] public final UUID resourceUuid;
 [stable] public static Builder newBuilder(final String resource);
+[internal] public static String canonicalResourceName(final String name);
 [internal] public long getIncarnationId();
 [internal] public static String formatIncarnationId(final long incarnationId);
 [internal] public void publishFreshIncarnationId();
@@ -1431,6 +1433,21 @@ Source: [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/q
 [stable] @Override public void close();
 ```
 
+### io.sirix.query.ImplicitRevisionResolver
+
+Source: [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java).
+
+The support type of the `implicitRevisions()` declarations below. It is inventoried so that its
+exclusion from the stable core is reviewable: the internal tier applies to it and to every
+member here, so no classified type promotes it through a signature (JAPI-109).
+
+```text
+[internal] @FunctionalInterface public interface ImplicitRevisionResolver
+[internal] ImplicitRevisionResolver MOST_RECENT = ResourceSession::getMostRecentRevisionNumber;
+[internal] int revision(ResourceSession<?, ?> session);
+[internal] static int forItem(final QueryContext context, final Item item);
+```
+
 ### io.sirix.query.json.JsonDBStore
 
 Source: [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java).
@@ -1438,6 +1455,7 @@ Source: [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/j
 ```text
 [stable] public interface JsonDBStore extends JsonStore, AutoCloseable
 [internal] default Path databaseDirectory(final String name);
+[internal] default ImplicitRevisionResolver implicitRevisions();
 [internal] JsonDBStore addDatabase(JsonDBCollection jsonDBCollection, Database<JsonResourceSession> database);
 [internal] JsonDBStore removeDatabase(Database<JsonResourceSession> database);
 [internal] void registerWriteSession(JsonResourceSession session);
@@ -1472,6 +1490,7 @@ Source: [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/no
 
 ```text
 [stable] public interface XmlDBStore extends NodeStore, AutoCloseable
+[internal] default ImplicitRevisionResolver implicitRevisions();
 [internal] default Path databaseDirectory(final String name);
 [stable] @Override XmlDBCollection lookup(String name);
 [stable] @Override XmlDBCollection create(String name);
@@ -1492,6 +1511,7 @@ Source: [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/qu
 ```text
 [stable] public final class BasicJsonDBStore implements JsonDBStore
 [stable] public static Builder newBuilder();
+[internal] @Override public ImplicitRevisionResolver implicitRevisions();
 [internal] public Path getLocation();
 [internal] public boolean hasOnlyStockCollections();
 [internal] @SuppressWarnings("NullAway") public long getCollectionClassificationCount();
@@ -1549,6 +1569,7 @@ Source: [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/qu
 [stable] public Builder versioningType(final VersioningType versioningType);
 [stable] public Builder numberOfNodesBeforeAutoCommit(final int numberOfNodesBeforeAutoCommit);
 [internal] public Builder useAsyncFlushForImports(final boolean useAsyncFlushForImports);
+[internal] public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions);
 [stable] public BasicJsonDBStore build();
 ```
 
@@ -1559,6 +1580,7 @@ Source: [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/que
 ```text
 [stable] public final class BasicXmlDBStore implements XmlDBStore
 [stable] public static Builder newBuilder();
+[internal] @Override public ImplicitRevisionResolver implicitRevisions();
 [internal] public Path getLocation();
 [stable] @Override public XmlDBCollection lookup(final String name);
 [stable] @Override public XmlDBCollection create(final String name);
@@ -1588,6 +1610,7 @@ Source: [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/que
 [stable] public Builder buildPathStatistics(final boolean buildPathStatistics);
 [stable] public Builder versioningType(final VersioningType versioningType);
 [stable] public Builder location(final Path location);
+[internal] public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions);
 [stable] public BasicXmlDBStore build();
 ```
 
