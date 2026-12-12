@@ -118,7 +118,8 @@ public final class FormatReservations {
     if (purpose.isEmpty()) {
       return unknownTagMessage;
     }
-    // The page readers' own text already ends in "page written by a newer version"; do not repeat it.
+    // Both PageExtensions readers end their own text in "page written by a newer version", so the
+    // suffix must not repeat it; the uber reader's text has no such clause and ends with this one.
     return unknownTagMessage + " — page extension 0x" + Integer.toHexString(tag) + " is reserved for " + purpose
         + " and is not supported in this version";
   }
