@@ -67,7 +67,7 @@
   `XmlHashedDiffSubtreeAggregateTest` and `HashedDiffEditSequenceTest` in
   `bundles/sirix-core/src/test/java/io/sirix/diff/`
   (`./gradlew :sirix-core:test --tests 'io.sirix.diff.*HashedDiff*'`). Before the fix, as the
-  recorded fail-before arm has it, 9 of the 22 tests of the subtree-aggregate class, 9 of the 95 and
+  recorded fail-before arm has it, 15 of the 32 tests of the subtree-aggregate class, 9 of the 95 and
   23 of the 104 of the two matrix classes and 41 of the 84 of the sequence class fail. The sequence
   class comprises 80 random histories and 4 FMSE imports; after the fix all pass. They assert
   the invariant, not an output: the hashed diff reports exactly the differences of the full
@@ -86,13 +86,14 @@
   removed value contribution at every ancestor; it does not assume the known XML metadata gap
   is zero.
   The [value-cache fail-before proof](../../.github/evidence/rolling-hash-value-cache.json) runs
-  these 16 cases against the previous head: all pass with the fix, while the 8 overflow cases
+  these 16 cases against commit `2ea7c8621`: all pass with the fix, while the 8 overflow cases
   fail without it and the 8 short-value twins pass.
   `renamedValueHashIsCurrentBeforeCommit` and `relinkedValueHashIsCurrentBeforeCommit` compare the
   public write-transaction hash immediately after an edit with the same leaf's hash in a fresh
   committed reader, including a hash read before the edit that would prime a stale cache.
   `LeafHashTest` additionally checks all eight kinds through field changes, ignored hash writes,
   page binding, snapshots, wire decoding and ROLLING singleton reuse, including a missing hash function.
+  Its 16 cases all pass at head and all fail at the merge base in the recorded fail-before proof.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see
