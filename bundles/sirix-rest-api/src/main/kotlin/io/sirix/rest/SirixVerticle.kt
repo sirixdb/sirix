@@ -361,8 +361,10 @@ class SirixVerticle : CoroutineVerticle() {
                 val dataToAuthenticate: JsonObject =
                     when (rc.request().getHeader(HttpHeaders.CONTENT_TYPE)) {
                         "application/json" -> rc.body().asJsonObject()
+                            ?: throw IllegalArgumentException("A JSON object body is required")
                         "application/x-www-form-urlencoded" -> formToJson(rc)
                         else -> rc.body().asJsonObject()
+                            ?: throw IllegalArgumentException("A JSON object body is required")
                     }
 
                 when {

@@ -18,7 +18,7 @@ class XmlDelete(location: Path, private val authz: AuthorizationProvider) : Abst
 
     override fun createStore(ctx: RoutingContext): StructuredItemStore {
         return XmlSessionDBStore(
-            ctx, BasicXmlDBStore.newBuilder().build(), ctx.get("user") as User, authz, resultWindow = false
+            ctx, BasicXmlDBStore.newBuilder().build(), ctx.get<User>("user")!!, authz, resultWindow = false
         )
     }
 

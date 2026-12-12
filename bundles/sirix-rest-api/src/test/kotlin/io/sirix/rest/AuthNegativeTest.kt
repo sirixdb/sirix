@@ -95,7 +95,7 @@ class AuthNegativeTest {
         check(response.statusCode() == 200) {
             "Failed to obtain token for $username: ${response.statusCode()} ${response.bodyAsString()}"
         }
-        return response.bodyAsJsonObject().getString("access_token")
+        return response.bodyAsJsonObject()!!.getString("access_token")
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -454,7 +454,7 @@ class AuthNegativeTest {
                     val viewer = obtainAccessToken("viewer", "viewer")
                     val result = client.getAbs(uri).putHeader(auth, "Bearer $viewer").send().coAwait()
                     assertEquals(200, result.statusCode())
-                    assertEquals(2, result.bodyAsJsonObject().getJsonObject("diff").getInteger("new-revision"))
+                    assertEquals(2, result.bodyAsJsonObject()!!.getJsonObject("diff").getInteger("new-revision"))
                     testContext.completeNow()
                 }
             }
@@ -638,8 +638,8 @@ class AuthNegativeTest {
                     testContext.verify {
                         assertEquals(401, httpResponse.statusCode())
                         val body = httpResponse.bodyAsJsonObject()
-                        assertEquals(401, body.getInteger("statusCode"))
-                        assertTrue(body.getString("message").isNotEmpty())
+                        assertEquals(401, body!!.getInteger("statusCode"))
+                        assertTrue(body!!.getString("message").isNotEmpty())
                         testContext.completeNow()
                     }
                 }
@@ -667,7 +667,7 @@ class AuthNegativeTest {
                     testContext.verify {
                         assertEquals(200, httpResponse.statusCode())
                         val body = httpResponse.bodyAsJsonObject()
-                        assertEquals("UP", body.getString("status"))
+                        assertEquals("UP", body!!.getString("status"))
                         testContext.completeNow()
                     }
                 }
@@ -692,7 +692,7 @@ class AuthNegativeTest {
                     testContext.verify {
                         assertEquals(200, httpResponse.statusCode())
                         val body = httpResponse.bodyAsJsonObject()
-                        assertTrue(body.containsKey("access_token"))
+                        assertTrue(body!!.containsKey("access_token"))
                         testContext.completeNow()
                     }
                 }
