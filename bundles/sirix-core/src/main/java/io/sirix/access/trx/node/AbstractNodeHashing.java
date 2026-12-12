@@ -198,6 +198,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * this object, so no capture outlives its change.
    *
    * @return {@code true} if hashes are maintained for this change and the refresh is open
+   * @throws IllegalStateException if own-hash captures of an earlier change remain
    */
   public boolean beginOwnHashRefresh() {
     if (hashType != HashType.ROLLING || !maintainsPerOperation()) {
@@ -206,6 +207,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (ownHashBaselines == null) {
       ownHashBaselines = new Long2LongOpenHashMap();
       ownHashBaselineKeys = new LongArrayList();
+    }
+    if (!ownHashBaselineKeys.isEmpty() || !ownHashBaselines.isEmpty()) {
+      throw new IllegalStateException("Leftover own-hash captures of an earlier change");
     }
     ownHashRefreshActive = true;
     return true;
