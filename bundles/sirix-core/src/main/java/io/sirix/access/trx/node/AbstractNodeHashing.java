@@ -448,7 +448,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     long hashToAdd = 0;
     long newHash;
     // go the path to the root — track position via local key to avoid moveTo allocations. A moved
-    // node keeps its hash, which holds its children's part, so its walk starts at the parent.
+    // node keeps its hash, which holds its children's part, and a value record stores no hash at
+    // all, so both cases start the walk at the parent.
     long currentKey = keepStartHash || startNodeIsValue
         ? startParentKey
         : startNodeKey;
@@ -588,6 +589,16 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     nodeReadOnlyTrx.moveTo(startNodeKey);
   }
 
+  /**
+   * Whether a record of this kind cannot have children and therefore stores no hash: its hash is its
+   * own hash, derived from its present fields on every read (TXN-909 clause 3). The fused JSON object
+   * members holding a scalar are such records as well. A hash walk therefore reads the present
+   * contribution of such a record and then starts at its parent: a hash written to the record itself
+   * would be ignored.
+   *
+   * @param kind the record kind
+   * @return {@code true} if a record of this kind derives its hash from its fields
+   */
   public static boolean isValueNode(final NodeKind kind) {
     return kind == NodeKind.STRING_VALUE || kind == NodeKind.BOOLEAN_VALUE || kind == NodeKind.NUMBER_VALUE
         || kind == NodeKind.NULL_VALUE || kind == NodeKind.ATTRIBUTE || kind == NodeKind.TEXT

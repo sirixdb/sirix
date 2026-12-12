@@ -28,7 +28,11 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** TXN-910: a changed boundary and its parent's own hash share the same ancestor refresh. */
+/**
+ * TXN-910: a changed boundary and its parent's own hash share the same ancestor refresh. TXN-909
+ * clause 3: a value record is read once for its contribution and never persisted for a hash it does
+ * not store, for short and overflow values alike.
+ */
 @Isolated
 final class XmlHashRefreshWorkBudgetTest {
   @TempDir

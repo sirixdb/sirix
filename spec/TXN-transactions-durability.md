@@ -1431,7 +1431,7 @@ every reader that compares two hashes, treats equal hashes of the same node key 
    one, an XML element, the document root) MUST cover its child count, its descendant count, its
    first child key and, where the record stores one, its last child key; the own hash of a named
    record MUST cover its name keys; and the own hash of a record with a value MUST cover the value.
-   A comment's value is hashed as raw bytes without a length prefix, changing its own hash in this release.
+   A value is covered by its bytes, a number by its typed encoding, and no length prefix is included.
 3. A record that cannot have children (a JSON string, number, boolean or null, as an array element
    or as an object member; an XML text, comment, processing instruction or attribute) stores no
    hash: its hash is its own hash, computed from its present fields. An XML namespace record stores
@@ -1534,7 +1534,7 @@ ordinary edits: the own hash of a JSON array scalar and of an XML text, comment 
 instruction covered no sibling key, so moving one among its siblings changed no hash, and an XML
 move or rename dropped the children's part of the element's hash. TXN-909 and TXN-910 close those
 two; every other reorder, and a move to another parent, always changed the hashes, because the own
-hash of the moved record covers its parent key and, for the other kinds, its sibling keys. The stamp
+hash of the moved record covered its parent key and, for the other kinds, its sibling keys. The stamp
 predicate needs no hash: a reorder or a move rewrites links and therefore stamps the records it
 touches (VER-206).
 
