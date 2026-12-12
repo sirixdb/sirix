@@ -81,8 +81,6 @@ public final class BooleanNode extends AbstractFlyweightNode
   private int previousRevision;
   private int lastModifiedRevision;
 
-  // Mutable hash
-  private long hash;
 
   // Boolean value
   private boolean value;
@@ -143,7 +141,7 @@ public final class BooleanNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.deweyIDBytes = deweyID;
@@ -161,7 +159,7 @@ public final class BooleanNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.sirixDeweyID = deweyID;
@@ -185,7 +183,6 @@ public final class BooleanNode extends AbstractFlyweightNode
     this.nodeKey = nodeKey;
     this.slotIndex = slotIndex;
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
-    this.hash = 0;
     this.lazyFieldsParsed = true; // No lazy state when bound
     this.lazySource = null;
   }
@@ -477,18 +474,14 @@ public final class BooleanNode extends AbstractFlyweightNode
 
   @Override
   public long getHash() {
-    if (hash != 0L) {
-      return hash;
-    }
-    if (hashFunction != null) {
-      return computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return 0L;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
   public void setHash(final long hash) {
-    this.hash = hash;
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
@@ -703,7 +696,6 @@ public final class BooleanNode extends AbstractFlyweightNode
     this.previousRevision = 0;
     this.lastModifiedRevision = 0;
     this.value = false;
-    this.hash = 0;
   }
 
   private void parseLazyFields() {
@@ -740,7 +732,7 @@ public final class BooleanNode extends AbstractFlyweightNode
           readSignedField(NodeFieldLayout.BOOLVAL_PREV_REVISION),
           readSignedField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.BOOLVAL_RIGHT_SIB_KEY, nodeKey),
-          readDeltaField(NodeFieldLayout.BOOLVAL_LEFT_SIB_KEY, nodeKey), hash,
+          readDeltaField(NodeFieldLayout.BOOLVAL_LEFT_SIB_KEY, nodeKey), 0L,
           readByteField(NodeFieldLayout.BOOLVAL_VALUE) != 0, hashFunction, getDeweyIDAsBytes() != null
               ? getDeweyIDAsBytes().clone()
               : null);
@@ -749,7 +741,7 @@ public final class BooleanNode extends AbstractFlyweightNode
       parseLazyFields();
     }
     return new BooleanNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
-        hash, value, hashFunction, getDeweyIDAsBytes() != null
+        0L, value, hashFunction, getDeweyIDAsBytes() != null
             ? getDeweyIDAsBytes().clone()
             : null);
   }

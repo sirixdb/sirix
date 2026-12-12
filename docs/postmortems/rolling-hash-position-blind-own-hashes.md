@@ -45,9 +45,12 @@
   Value records had the opposite cache problem: an overflow attribute or processing instruction
   retained its pre-rename cached hash, and an overflow text, comment or processing instruction
   retained its pre-move cached hash when a sibling moved. A later removal or move-from trusted
-  that stale value, leaving the ancestors with the wrong contribution. Removal now computes a
-  value record's own hash from its current fields, preserving the existing refresh baseline for
-  a merged-away text. Updates already receive a computed old hash and compute the new one.
+  that stale value, leaving the ancestors with the wrong contribution. The eight XML and JSON
+  leaf kinds now derive every hash read from their present fields and retain no hash cache;
+  `setHash` is a no-op, as it already was for object-named JSON leaves. This makes the removal
+  workaround redundant and also corrects public reads in the same write transaction. The refresh
+  still retains the former contribution of a merged-away text. Updates already receive a
+  computed old hash and compute the new one.
 - Why tests missed it: the hash equivalence tests (`JsonDiffHashEquivalenceTest`,
   `XmlDiffHashEquivalenceTest`) generate inserts, updates and removals, never a move or a rename.
   `JsonStructuralHashInvariantTest` checks that stored hashes equal a recomputation from
@@ -85,6 +88,11 @@
   The [value-cache fail-before proof](../../.github/evidence/rolling-hash-value-cache.json) runs
   these 16 cases against the previous head: all pass with the fix, while the 8 overflow cases
   fail without it and the 8 short-value twins pass.
+  `renamedValueHashIsCurrentBeforeCommit` and `relinkedValueHashIsCurrentBeforeCommit` compare the
+  public write-transaction hash immediately after an edit with the same leaf's hash in a fresh
+  committed reader, including a hash read before the edit that would prime a stale cache.
+  `LeafHashTest` additionally checks all eight kinds through field changes, ignored hash writes,
+  page binding, snapshots, wire decoding and lazy singleton reuse, including a missing hash function.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see
