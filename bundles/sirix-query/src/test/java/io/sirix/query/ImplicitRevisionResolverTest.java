@@ -301,6 +301,34 @@ public final class ImplicitRevisionResolverTest {
   }
 
   /**
+   * QRY-801: the optimizer plans an implicit selection against the revision the resolver answers,
+   * never against the resource's head.
+   *
+   * <p>
+   * The answers cannot tell the two plans apart: a route whose index is absent in the revision
+   * finally selected falls back to the generic pipeline at execution and returns the same values, so
+   * {@link #aRevisionBeforeTheIndexesIsServedWithoutThem} would pass either way. The oracle is the
+   * route the compiler chose, read from the optimized plan the way
+   * {@link #unresolvedExplicitOperandsKeepTheirIndexRoute} reads it. The head's route is asserted
+   * first as the premise: without it the pinned expectation would hold vacuously.
+   * </p>
+   */
+  @Test
+  public void anImplicitSelectionIsPlannedAgainstTheResolvedRevision() throws Exception {
+    createHistory();
+    final String query = "count(for $u in jn:doc('db','people').users[] where $u.age eq 1 return $u)";
+    try (final BasicJsonDBStore head = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      assertTrue(isIndexRouted(head, query), "the premise: planned against the head, the CAS index routes this shape");
+    }
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> 1).build()) {
+      assertEquals("1", run(store, query), "revision 1 still holds the record the head deleted");
+      assertFalse(isIndexRouted(store, query),
+          "revision 1 predates the CAS index, so the plan built against it routes through none");
+    }
+  }
+
+  /**
    * The XML store resolves the same way: {@code xn:doc} without a revision, the collection's
    * documents and {@code sdb:most-recent-revision} of an XML node.
    */
@@ -412,6 +440,33 @@ public final class ImplicitRevisionResolverTest {
       final int before = session.activeTrxCount();
       assertEquals(expected, run(ctx, chain, query));
       assertEquals(readers, session.activeTrxCount() - before, query);
+    }
+  }
+
+  /**
+   * QRY-801: {@code jn:last} answers the item's node in the resolved revision, so it answers nothing
+   * for a node that does not exist there - and the reader it opened to look releases, because a
+   * bounded navigation retains only the readers it yields (the rule
+   * {@link #aRunTheCeilingCutsRetainsOnlyYieldedReaders} states for a run).
+   *
+   * <p>
+   * The item is the record revision 3 appends, selected explicitly; the resolver pins revision 2,
+   * where its node key is absent. The one reader the run may retain is the explicit
+   * {@code jn:doc('db','ages', 3)} the selection itself opened.
+   * </p>
+   */
+  @Test
+  public void aCeilingWithoutTheNodeAnswersNothingAndRetainsNoReader() throws Exception {
+    createHistory();
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> PINNED).build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("ages");
+      final int before = session.activeTrxCount();
+      assertEquals("0", run(ctx, chain, "count(jn:last(jn:doc('db','ages', 3)[2]))"));
+      assertEquals(1, session.activeTrxCount() - before, "only the explicit selection's reader stays open");
     }
   }
 
@@ -625,6 +680,54 @@ public final class ImplicitRevisionResolverTest {
       try (final var reader = session.beginNodeReadOnlyTrx(1)) {
         assertTrue(reader.moveToFirstChild(), "the borrowed session still reads the document");
       }
+    }
+  }
+
+  /**
+   * QRY-801: the vectorized pipeline asks the resolver for a source that names no revision, and only
+   * for such a source. Its properties carry the revision the routing stage read off the
+   * {@code jn:doc} literal, which is absent when the call named none and {@code -1} when it named the
+   * most recent one; both spell an implicit selection, and any other value is explicit and is opened
+   * as named.
+   *
+   * <p>
+   * The expression is built here as {@code SirixTranslator} builds it, for the reason
+   * {@link #aRefusedVectorizedSourceKeepsTheBorrowedResourceSessionUsable} gives: no query shape
+   * reaches it, so only its own interface can state its contract. Revision 1 holds one matching
+   * record and revision 2 holds two, so the row count names the revision that was read.
+   * </p>
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      1  | 1 | false
+      -1 | 2 | true
+      """)
+  public void theVectorizedPipelineReadsTheRevisionItsSourceNames(final int revision, final int rows,
+      final boolean resolved) throws Exception {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      run(store, "jn:store('db','probe','[{\"age\":1}]')");
+      run(store, "append json {\"age\":1} into jn:doc('db','probe')");
+    }
+    final AtomicInteger resolutions = new AtomicInteger();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).implicitRevisions(session -> {
+      resolutions.incrementAndGet();
+      return session.getMostRecentRevisionNumber();
+    }).build(); final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store)) {
+      final Expr pipeline = new VectorizedPipelineExpr(Map.of("databaseName", "db", "resourceName", "probe", "revision",
+          revision, VectorizedRoutingStage.VECTORIZED_PREDICATES,
+          List.of(new VectorizedPredicate("age", ComparisonOperator.EQ, 1L, ColumnType.INT64)),
+          VectorizedRoutingStage.VECTORIZED_ROUTE, "columnar"));
+
+      final Sequence result = pipeline.evaluate(ctx, null);
+
+      int answered = 0;
+      try (final Iter iterator = result.iterate()) {
+        while (iterator.next() != null) {
+          answered++;
+        }
+      }
+      assertEquals(rows, answered, "the revision the source names decides the rows");
+      assertEquals(resolved, resolutions.get() > 0, "only a source naming no revision resolves one");
     }
   }
 

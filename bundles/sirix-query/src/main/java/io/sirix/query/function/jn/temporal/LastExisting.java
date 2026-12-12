@@ -82,7 +82,9 @@ public final class LastExisting extends AbstractFunction {
       }
     }
 
-    for (int revisionNumber = mostRecent; revisionNumber > 0; revisionNumber--) {
+    // Revision 1 is the first revision a resource can hold a record in; revision 0 is the empty
+    // bootstrap revision, which the guard above already answers for.
+    for (int revisionNumber = mostRecent; revisionNumber >= 1; revisionNumber--) {
       final var rtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
       if (rtx.moveTo(item.getNodeKey())) {
         return new JsonItemFactory().getSequence(rtx, item.getCollection());

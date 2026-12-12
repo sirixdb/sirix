@@ -120,8 +120,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         queryCtx: SirixQueryContext,
         endResultSeqIndex: Long?,
         manager: XmlResourceSession?,
-        revisionNumber: IntArray?,
-        snapshot: QuerySnapshot?
+        revisionNumber: IntArray?
     ): Buffer {
         val byteArrayOutputStream = (out as OutputWrapper.ByteArrayOutputStreamWrapper).baos
         // UTF-8 explicitly: the bytes go on the wire as-is now, and a bare PrintStream encodes

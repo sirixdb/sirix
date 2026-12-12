@@ -485,6 +485,9 @@ public final class BasicXmlDBStore implements XmlDBStore {
       databases.add(database);
       final XmlDBCollection collection =
           new XmlDBCollectionImpl(collName, database, resourceOptions, implicitRevisions);
+      // Register before importing, as the sibling creation sites do: `collections` and `databases`
+      // must agree on what this store holds open, or a lookup mid-import wraps the database twice.
+      collections.put(database, collection);
       final var imports = new ArrayList<Future<?>>();
       int i = database.listResources().size() + 1;
       // Resources close in reverse order: workers must finish before their source stream closes.
@@ -517,7 +520,6 @@ public final class BasicXmlDBStore implements XmlDBStore {
           throw new DocumentException(e);
         }
       }
-      collections.put(database, collection);
       return collection;
     } catch (final ExecutionException e) {
       throw new DocumentException(e.getCause());

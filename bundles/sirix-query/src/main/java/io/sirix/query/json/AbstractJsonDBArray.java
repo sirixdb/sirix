@@ -423,13 +423,17 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   /**
    * This item's view - whole array, positional slice, object key array or object value array - on
-   * {@code rtx}, a cursor positioned on the same node in another revision.
+   * {@code rtx}, a cursor positioned on the same node in another revision. The view keeps this item's
+   * own collection, so a temporal navigation of it answers the same view per revision.
    *
    * @param rtx a cursor positioned on this item's node
-   * @param collection the collection the node belongs to
    * @return the same view, read through {@code rtx}
    */
-  public abstract T createInstance(JsonNodeReadOnlyTrx rtx, JsonDBCollection collection);
+  public final T viewOn(final JsonNodeReadOnlyTrx rtx) {
+    return createInstance(rtx, collection);
+  }
+
+  protected abstract T createInstance(JsonNodeReadOnlyTrx rtx, JsonDBCollection collection);
 
   @Override
   public T getPrevious() {

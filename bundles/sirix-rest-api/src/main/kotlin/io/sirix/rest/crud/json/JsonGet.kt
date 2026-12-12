@@ -43,8 +43,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         queryCtx: SirixQueryContext,
         endResultSeqIndex: Long?,
         manager: JsonResourceSession?,
-        revisionNumber: IntArray?,
-        snapshot: QuerySnapshot?
+        revisionNumber: IntArray?
     ): Buffer {
         val stringBuilder = (out as OutputWrapper.StringBuilderWrapper).sb
 
@@ -59,7 +58,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
         var permissionCheckingQuery: PermissionCheckingQuery? = null
 
-        createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore, snapshot)
+        createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
             .use { sirixCompileChain ->
             if (startResultSeqIndex == null) {
                 val serializer = JsonDBSerializer(stringBuilder, false)
@@ -152,8 +151,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         manager: JsonResourceSession?,
         revisionNumber: IntArray?,
         xmlDBStore: XmlSessionDBStore,
-        jsonDBStore: JsonSessionDBStore,
-        snapshot: QuerySnapshot?
+        jsonDBStore: JsonSessionDBStore
     ): SirixCompileChain {
         if (manager != null && revisionNumber != null && revisionNumber.isNotEmpty()) {
             try {
@@ -168,24 +166,16 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                 val resourceName = routingContext.pathParam("resource")
                 if (databaseName != null && resourceName != null) {
                     val revision = revisionNumber[0]
-                    // The context-item-only proof needs no document revision, so it is tried
-                    // first: such a query names no jn:doc, selects nothing implicitly and must
-                    // not resolve - and thereby record - a pin for the resource (REST-403).
-                    // It is the stricter proof, so whatever it accepts the plain one accepts too.
-                    // Only when it refuses does the query name jn:doc('database','resource')
-                    // without a revision: an implicit selection, which opens the MOST RECENT
-                    // revision or the one a snapshot pins. The executor is bound to the context
-                    // revision, so it may serve that query only from the same revision.
-                    val served = revision >= 1 && (
-                        VectorizedServingGate.targetsOnlyResource(
+                    // Only a context-item-only query needs this chain: it names no jn:doc, so no
+                    // other executor can serve it, and proving that resolves no revision - and so
+                    // records no pin for a resource the query never selects (REST-403).
+                    // A query that does name jn:doc('database','resource') without a revision makes
+                    // an implicit selection, which the store's own executor serves at the revision
+                    // it resolves - the most recent one, or the one a snapshot pins (QRY-801).
+                    if (revision >= 1 && VectorizedServingGate.targetsOnlyResource(
                             query, databaseName, resourceName, requireContextItemOnly = true
-                        ) || (
-                            VectorizedServingGate.targetsOnlyResource(query, databaseName, resourceName) &&
-                                revision == (snapshot?.revisionFor(manager)
-                                    ?: manager.mostRecentRevisionNumber)
-                            )
                         )
-                    if (served) {
+                    ) {
                         return SirixCompileChain.createWithNodeAndJsonStore(
                             xmlDBStore, jsonDBStore, manager, revision
                         )

@@ -221,8 +221,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                                 queryCtx,
                                 endResultSeqIndex,
                                 manager,
-                                contextRevision,
-                                snapshot
+                                contextRevision
                             )
                         }
                         if (nodeHash != null) {
@@ -241,8 +240,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                             queryCtx,
                             endResultSeqIndex,
                             null,
-                            null,
-                            snapshot
+                            null
                         )
                     }
                 }
@@ -350,8 +348,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
      * Executes [query] and serializes the result. When the request is resource-scoped, [manager]
      * is the open resource session and [revisionNumber] the resolved revision(s) — format-specific
      * handlers may use them to wire analytical fast paths (see JsonGet); both are `null` for
-     * queries without a resource context. [snapshot] is the request's snapshot (REST-402), `null`
-     * when it is neither paged nor carries one.
+     * queries without a resource context.
      */
     protected abstract fun executeQueryAndSerialize(
         routingContext: RoutingContext,
@@ -363,8 +360,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         queryCtx: SirixQueryContext,
         endResultSeqIndex: Long?,
         manager: T?,
-        revisionNumber: IntArray?,
-        snapshot: QuerySnapshot?
+        revisionNumber: IntArray?
     ): Buffer
 
     /** Serializes the resource (or a subtree of it) into a wire-ready response body. */

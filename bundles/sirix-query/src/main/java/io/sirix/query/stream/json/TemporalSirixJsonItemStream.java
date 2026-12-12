@@ -55,7 +55,7 @@ public final class TemporalSirixJsonItemStream implements Stream<JsonItem> {
    */
   public static JsonItem materialize(final JsonDBItem item, final JsonNodeReadOnlyTrx rtx) {
     return item instanceof AbstractJsonDBArray<?> array
-        ? array.createInstance(rtx, array.getCollection())
+        ? array.viewOn(rtx)
         : JsonItemFactory.INSTANCE.getSequence(rtx, item.getCollection(), item instanceof FieldNameJsonDBItem);
   }
 
