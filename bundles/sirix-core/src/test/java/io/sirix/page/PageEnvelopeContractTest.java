@@ -133,14 +133,16 @@ public final class PageEnvelopeContractTest {
     extended[6] = 42;
     System.arraycopy(oldBytes, 3, extended, 7, oldBytes.length - 3);
     final byte[] required = extended.clone();
-    required[4] = (byte) 0x81;
+    // 0x84 is a required tag no version assigns; 0x81 to 0x83 are reserved (FMT-223) and have their own
+    // tests.
+    required[4] = (byte) 0x84;
     final BytesIn<?> requiredSource = Bytes.wrapForRead(required);
     final Class<? extends RuntimeException> unsupportedType = page instanceof UberPage
         ? UnsupportedStoreFeatureException.class
         : IllegalStateException.class;
     final String requiredMessage = page instanceof UberPage
-        ? "required uber extension 0x81"
-        : "required page extension 129";
+        ? "required uber extension 0x84"
+        : "required page extension 132";
     assertTrue(assertThrows(unsupportedType,
         () -> persister.deserializePage(CONFIG, requiredSource, SerializationType.DATA)).getMessage()
                                                                                         .contains(requiredMessage));
@@ -207,7 +209,7 @@ public final class PageEnvelopeContractTest {
           persister.deserializeRegionsOnlyPage(CONFIG, Bytes.wrapForRead(extended), 0, 0)) {
         assertEquals(41, regions.getPageKey());
       }
-      extended[4] = (byte) 0x81;
+      extended[4] = (byte) 0x84;
       final BytesIn<?> requiredSource = Bytes.wrapForRead(extended);
       final long[] scratch = new long[5];
       assertThrows(IllegalStateException.class, () -> persister.probeRegionTableOffset(requiredSource, scratch, null));

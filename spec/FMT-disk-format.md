@@ -806,8 +806,9 @@ not supported by this version. No release may give flag `0x01` of kind 4 another
 `0x02` through `0x40` of kind 4 stay unassigned and MUST be refused at the FMT-201 envelope.
 
 The reservation is not support (FMT-204), and it changes no other page kind: kind 13 (HOT
-indirect pages) assigns its flags separately. The release that first sets the flag MUST decide
-the store-level negotiation of FMT-204 for stores that hold such pages.
+indirect pages) assigns no envelope flag and refuses each of bits 0 to 6 as unknown, so its bit 0
+stays unassigned and unreserved. The release that first sets the flag MUST decide the store-level
+negotiation of FMT-204 for stores that hold such pages.
 
 **Acceptance criteria.** Write an indirect page in each of the three reference layouts and
 require the flags byte `0x00`. Set the flags byte of each image to

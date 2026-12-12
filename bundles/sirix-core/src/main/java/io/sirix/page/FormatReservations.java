@@ -118,8 +118,9 @@ public final class FormatReservations {
     if (purpose.isEmpty()) {
       return unknownTagMessage;
     }
+    // The page readers' own text already ends in "page written by a newer version"; do not repeat it.
     return unknownTagMessage + " — page extension 0x" + Integer.toHexString(tag) + " is reserved for " + purpose
-        + " and is not supported in this version; the page was written by a newer version";
+        + " and is not supported in this version";
   }
 
   /**
