@@ -13,7 +13,9 @@ section: Fixed
   ([TXN-909, TXN-910](spec/TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers)).
   **Breaking for existing ROLLING resources:** stored hash values change and there is no
   migration; a resource written before this change holds old values until its nodes are rewritten,
-  so re-import it. For a JSON record and for an XML text, comment or processing instruction, the
+  so re-import it. Comment own hashes now use raw value bytes without a length prefix, changing
+  their hash values while avoiding String allocation and re-encoding. For a JSON record and for an
+  XML text, comment or processing instruction, the
   hash that `sdb:hash` returns no longer changes when a record is inserted or appended directly
   behind the node, and changes when one is inserted directly before it. An XML element's stored
   hash changes on neither, because an XML insertion does not replace the own hash of the record it

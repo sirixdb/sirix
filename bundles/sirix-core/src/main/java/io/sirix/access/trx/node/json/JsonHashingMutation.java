@@ -12,6 +12,8 @@ import io.sirix.node.interfaces.StructNode;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
+import static io.sirix.access.trx.node.AbstractNodeHashing.isValueNode;
+
 /**
  * Writer-local hash/count maintenance for a structural mutation. Capture only changed boundary
  * records and their ancestors before changing links, then propagate their final contributions.
@@ -69,8 +71,8 @@ final class JsonHashingMutation {
       final StructNode node = writer.getRecord(key, IndexType.DOCUMENT, -1);
       final long parent = node.getParentKey();
       final long hash = node.getHash();
-      final long ownHash = key == 0 && node.getFirstChildKey() == -1 && hash == 0
-          ? 0
+      final long ownHash = isValueNode(node.getKind()) || key == 0 && node.getFirstChildKey() == -1 && hash == 0
+          ? hash
           : node.computeHash(bytes);
       final int offset = states.size();
       offsets.put(key, offset);
@@ -174,21 +176,26 @@ final class JsonHashingMutation {
       completed++;
       final long key = states.getLong(offset + KEY);
       final var record = writer.getRecord(key, IndexType.DOCUMENT, -1);
-      if (!(record instanceof StructNode)) {
+      if (!(record instanceof StructNode original)) {
         continue;
       }
-      final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
       final long descendants = states.getLong(offset + OLD_COUNT) + states.getLong(offset + COUNT_DELTA);
       if (descendants < 0) {
         throw hashing.negativeCount(key, states.getLong(offset + OLD_COUNT), states.getLong(offset + COUNT_DELTA));
       }
-      node.setDescendantCount(descendants);
-      node.setHash(states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)
-          + states.getLong(offset + HASH_DELTA) * PRIME + node.computeHash(bytes));
-      writer.persistRecord(node, IndexType.DOCUMENT, -1);
-      final StructNode finished = writer.getRecord(key, IndexType.DOCUMENT, -1);
+      final long hash;
+      if (isValueNode(original.getKind())) {
+        hash = original.computeHash(bytes);
+      } else {
+        final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+        node.setDescendantCount(descendants);
+        hash = states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)
+            + states.getLong(offset + HASH_DELTA) * PRIME + node.computeHash(bytes);
+        node.setHash(hash);
+        writer.persistRecord(node, IndexType.DOCUMENT, -1);
+      }
       final long parent = states.getLong(offset + NEW_PARENT);
-      contribute(parent, finished.getHash(), descendants + 1);
+      contribute(parent, hash, descendants + 1);
       final int parentOffset = offsets.get(parent);
       if (parentOffset >= 0) {
         final long pending = states.getLong(parentOffset + PENDING) - 1;
@@ -206,6 +213,9 @@ final class JsonHashingMutation {
   /** Rebuild one new node after its children. */
   private void recompute(final long key) {
     final StructNode original = writer.getRecord(key, IndexType.DOCUMENT, -1);
+    if (isValueNode(original.getKind())) {
+      return;
+    }
     long child = original.getFirstChildKey();
     long descendants = 0;
     long aggregate = 0;

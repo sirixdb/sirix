@@ -51,6 +51,11 @@
   workaround redundant and also corrects public reads in the same write transaction. The refresh
   still retains the former contribution of a merged-away text. Updates already receive a
   computed old hash and compute the new one.
+  Removing the leaf cache also left hash-maintenance callers preparing and persisting records
+  whose hash setters do nothing, then recomputing the same contribution on the next read. JSON
+  recomputation and refresh now skip those writes, and XML update/removal walks start at the
+  parent after reading a value contribution. Comment hashing writes raw value bytes instead of
+  allocating a String and re-encoding it with a length prefix.
 - Why tests missed it: the hash equivalence tests (`JsonDiffHashEquivalenceTest`,
   `XmlDiffHashEquivalenceTest`) generate inserts, updates and removals, never a move or a rename.
   `JsonStructuralHashInvariantTest` checks that stored hashes equal a recomputation from
@@ -94,6 +99,10 @@
   `LeafHashTest` additionally checks all eight kinds through field changes, ignored hash writes,
   page binding, snapshots, wire decoding and ROLLING singleton reuse, including a missing hash function.
   Its 16 cases all pass at head and all fail at the merge base in the recorded fail-before proof.
+  Hash equality alone cannot detect redundant work: `JsonHashingWorkBudgetTest` also requires
+  zero inserted-leaf writes and zero captured-leaf preparations, with canonical recomputation
+  checking every root's contribution. `XmlHashRefreshWorkBudgetTest` covers short and overflow
+  value updates and removals, requiring one contribution read and no leaf hash persist.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see

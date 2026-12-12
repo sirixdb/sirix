@@ -1431,6 +1431,7 @@ every reader that compares two hashes, treats equal hashes of the same node key 
    one, an XML element, the document root) MUST cover its child count, its descendant count, its
    first child key and, where the record stores one, its last child key; the own hash of a named
    record MUST cover its name keys; and the own hash of a record with a value MUST cover the value.
+   A comment's value is hashed as raw bytes without a length prefix, changing its own hash in this release.
 3. A record that cannot have children (a JSON string, number, boolean or null, as an array element
    or as an object member; an XML text, comment, processing instruction or attribute) stores no
    hash: its hash is its own hash, computed from its present fields. An XML namespace record stores

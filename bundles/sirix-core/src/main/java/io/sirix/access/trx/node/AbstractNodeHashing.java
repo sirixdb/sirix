@@ -395,6 +395,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     final Node newNode = storageEngineWriter.prepareRecordForModification(currentKey, IndexType.DOCUMENT, -1);
     final long newNodeKey = newNode.getNodeKey();
     final long newHash = newNode.computeHash(bytes);
+    if (isValueNode(newNode.getKind())) {
+      currentKey = newNode.getParentKey();
+    }
     long childOldHash = oldHash;
     long childNewHash = newHash;
     long resultNew;
@@ -428,15 +431,16 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     // Capture all needed values from startNode before any subsequent prepareRecordForModification
     // calls, which may return the same write-path singleton and overwrite startNode's fields.
     final long startParentKey = startNode.getParentKey();
+    final boolean startNodeIsValue = isValueNode(startNode.getKind());
     final boolean startNodeIsStruct = startNode instanceof StructNode;
     final long startDescendantCount = startNodeIsStruct
         ? ((StructNode) startNode).getDescendantCount()
         : 0;
-    long hashToRemove = startNode.getHash() == 0L
-        ? startNode.computeHash(bytes)
-        : startNode.getHash();
-    if (!keepStartHash && ownHashRefreshActive && isValueNode(startNode.getKind())
-        && ownHashBaselines.containsKey(startNodeKey)) {
+    long hashToRemove = startNode.getHash();
+    if (hashToRemove == 0L && !startNodeIsValue) {
+      hashToRemove = startNode.computeHash(bytes);
+    }
+    if (!keepStartHash && ownHashRefreshActive && startNodeIsValue && ownHashBaselines.containsKey(startNodeKey)) {
       // A leaf's hash follows its fields. The open refresh already relinked this one (a text merged
       // away by a move); its ancestors still hold the hash it had when the refresh opened.
       hashToRemove = ownHashBaselines.remove(startNodeKey);
@@ -445,7 +449,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     long newHash;
     // go the path to the root — track position via local key to avoid moveTo allocations. A moved
     // node keeps its hash, which holds its children's part, so its walk starts at the parent.
-    long currentKey = keepStartHash
+    long currentKey = keepStartHash || startNodeIsValue
         ? startParentKey
         : startNodeKey;
     do {
@@ -584,10 +588,12 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     nodeReadOnlyTrx.moveTo(startNodeKey);
   }
 
-  private static boolean isValueNode(final NodeKind kind) {
+  public static boolean isValueNode(final NodeKind kind) {
     return kind == NodeKind.STRING_VALUE || kind == NodeKind.BOOLEAN_VALUE || kind == NodeKind.NUMBER_VALUE
         || kind == NodeKind.NULL_VALUE || kind == NodeKind.ATTRIBUTE || kind == NodeKind.TEXT
-        || kind == NodeKind.COMMENT || kind == NodeKind.PROCESSING_INSTRUCTION;
+        || kind == NodeKind.COMMENT || kind == NodeKind.PROCESSING_INSTRUCTION || kind == NodeKind.OBJECT_NAMED_STRING
+        || kind == NodeKind.OBJECT_NAMED_NUMBER || kind == NodeKind.OBJECT_NAMED_BOOLEAN
+        || kind == NodeKind.OBJECT_NAMED_NULL;
   }
 
   /**

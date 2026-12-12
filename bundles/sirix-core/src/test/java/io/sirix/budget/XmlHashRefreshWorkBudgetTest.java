@@ -1,5 +1,6 @@
 package io.sirix.budget;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -10,10 +11,13 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.service.xml.shredder.XmlShredder;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
@@ -86,11 +90,69 @@ final class XmlHashRefreshWorkBudgetTest {
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({"TEXT,8", "TEXT,8192", "COMMENT,8", "COMMENT,8192", "PROCESSING_INSTRUCTION,8",
+      "PROCESSING_INSTRUCTION,8192", "ATTRIBUTE,8", "ATTRIBUTE,8192"})
+  void valueUpdatesAndRemovalsDoNotPersistLeafHashes(final NodeKind kind, final int length) throws Exception {
+    final Path path = directory.resolve("leaf");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashKind(HashType.ROLLING)
+                                                   .useTextCompression(false)
+                                                   .build());
+      try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
+        writer.insertElementAsFirstChild(new QNm("root"));
+        final long parent = writer.getNodeKey();
+        final long parentHash = writer.getHash();
+        writer.moveToDocumentRoot();
+        final long documentHash = writer.getHash();
+        assertTrue(writer.moveTo(parent));
+        final String value = "x".repeat(length);
+        switch (kind) {
+          case TEXT -> writer.insertTextAsFirstChild(value);
+          case COMMENT -> writer.insertCommentAsFirstChild(value);
+          case PROCESSING_INSTRUCTION -> writer.insertPIAsFirstChild("target", value);
+          case ATTRIBUTE -> writer.insertAttribute(new QNm("attribute"), value);
+          default -> throw new AssertionError(kind);
+        }
+        final long leaf = writer.getNodeKey();
+        try (final HashWrites writes = new HashWrites(writer, leaf)) {
+          final var preparations = WorkCounter.alwaysOn("leafHashPreparations",
+              "one leaf prepared for hash maintenance", writes::parentPreparations);
+          final var persists =
+              WorkCounter.alwaysOn("leafHashWrites", "one leaf persisted for hash maintenance", writes::persists);
+          WorkCapture.of(preparations, persists)
+                     .run(() -> writer.setValue("y".repeat(length)))
+                     .assertExactly(preparations, 1, "updating a leaf reads its new contribution once")
+                     .assertExactly(persists, 0, "a leaf has no stored hash to update");
+        }
+        try (final HashWrites writes = new HashWrites(writer, leaf)) {
+          final var preparations = WorkCounter.alwaysOn("leafHashPreparations",
+              "one leaf prepared for hash maintenance", writes::parentPreparations);
+          final var persists =
+              WorkCounter.alwaysOn("leafHashWrites", "one leaf persisted for hash maintenance", writes::persists);
+          WorkCapture.of(preparations, persists)
+                     .run(writer::remove)
+                     .assertExactly(preparations, 1, "removing a leaf reads its contribution once")
+                     .assertExactly(persists, 0, "a leaf has no stored hash to clear");
+        }
+        assertTrue(writer.moveTo(parent));
+        assertEquals(parentHash, writer.getHash(), "removal restores the parent's pre-insert contribution");
+        writer.moveToDocumentRoot();
+        assertEquals(documentHash, writer.getHash(), "removal restores every ancestor contribution");
+        writer.commit();
+      }
+    }
+  }
+
   private static final class HashWrites implements AutoCloseable {
     private final Object hashing;
     private final Field writerField;
     private final StorageEngineWriter original;
     private long parentPreparations;
+    private long persists;
 
     private HashWrites(final XmlNodeTrx transaction, final long parent) throws ReflectiveOperationException {
       final Field hashingField = AbstractNodeTrxImpl.class.getDeclaredField("nodeHashing");
@@ -104,6 +166,9 @@ final class XmlHashRefreshWorkBudgetTest {
             if (method.getName().equals("prepareRecordForModification") && arguments[1] == IndexType.DOCUMENT
                 && (long) arguments[0] == parent) {
               parentPreparations++;
+            } else if (method.getName().equals("persistRecord") && arguments[1] == IndexType.DOCUMENT
+                && ((DataRecord) arguments[0]).getNodeKey() == parent) {
+              persists++;
             }
             try {
               return method.invoke(original, arguments);
@@ -116,6 +181,10 @@ final class XmlHashRefreshWorkBudgetTest {
 
     private long parentPreparations() {
       return parentPreparations;
+    }
+
+    private long persists() {
+      return persists;
     }
 
     @Override
