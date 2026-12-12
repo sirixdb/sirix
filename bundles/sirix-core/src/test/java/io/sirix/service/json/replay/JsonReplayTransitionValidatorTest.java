@@ -25,7 +25,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import java.nio.file.Path;
 import java.util.function.BiConsumer;
 
-import static io.sirix.access.trx.node.AbstractNodeHashing.isValueNode;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -108,15 +107,12 @@ final class JsonReplayTransitionValidatorTest {
   private static void replace(final Long2ObjectMap<JsonReplayRecord> records, final JsonNodeReadOnlyTrx source,
       final long key, final long parent, final long left, final long right, final long first, final long last) {
     final var old = records.get(key);
-    long hash = old.hash();
-    if (isValueNode(old.kind())) {
-      final FlyweightNode original = source.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
-      final StructNode rewritten = (StructNode) original.toSnapshot();
-      rewritten.setParentKey(parent);
-      rewritten.setLeftSiblingKey(left);
-      rewritten.setRightSiblingKey(right);
-      hash = rewritten.getHash();
-    }
+    final FlyweightNode original = source.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+    final StructNode rewritten = (StructNode) original.toSnapshot();
+    rewritten.setParentKey(parent);
+    rewritten.setLeftSiblingKey(left);
+    rewritten.setRightSiblingKey(right);
+    final long hash = rewritten.getHash();
     records.put(key,
         new JsonReplayRecord(key, old.kind(), parent, left, right, first, last, old.childCount(), old.descendantCount(),
             old.pathKey(), old.nameKey(), old.previousRevision(), old.lastModifiedRevision(), hash, old.deweyID(),

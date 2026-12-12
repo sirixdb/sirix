@@ -21,9 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Appending a forest must repair all new roots without rehashing the unchanged array prefix.
- * Prefixes 16/4096 require at most 40 reads, no old child and no inserted leaf writes. Canonical
- * hash recomputation requires every inserted root's contribution; rescanning siblings instead reads
- * 81/12321 records (16/4096 old children), exceeding the work budget.
+ * Observed for prefixes 16/4096: 12 reads (bound 40), no old child and no inserted leaf writes.
+ * Canonical hash recomputation requires every inserted root's contribution; rescanning siblings
+ * instead reads 81/12321 records (16/4096 old children), exceeding the work budget.
  */
 @Isolated
 final class JsonHashingWorkBudgetTest {

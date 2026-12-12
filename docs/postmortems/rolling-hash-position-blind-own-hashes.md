@@ -58,9 +58,12 @@
   allocating a String and re-encoding it with a length prefix.
   Replay corruption fixtures also retained a leaf's former hash after changing its links, so
   payload validation rejected them before reachability could be tested. The fixtures now derive
-  the rewritten hash from a detached production record; replay keeps the uniform hash comparison.
-  The edit-history generator stops when only the JSON root remains, before choosing a non-root
-  index from an empty range.
+  the rewritten hash from a detached production record without depending on a kind classifier
+  introduced by this change; replay keeps the uniform hash comparison, and the fixture can compile
+  against the earlier main sources used by fail-before proofs. Value updates walk ancestors only:
+  the updated record stores no hash, so a branch that writes its hash is unreachable.
+  The edit-history generator stops when only the JSON root remains, and its shared XML picker
+  refuses an empty candidate range before drawing a random index.
 - Why tests missed it: the hash equivalence tests (`JsonDiffHashEquivalenceTest`,
   `XmlDiffHashEquivalenceTest`) generate inserts, updates and removals, never a move or a rename.
   `JsonStructuralHashInvariantTest` checks that stored hashes equal a recomputation from

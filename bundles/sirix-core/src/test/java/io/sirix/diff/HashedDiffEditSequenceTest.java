@@ -551,6 +551,9 @@ final class HashedDiffEditSequenceTest {
 
   /** The index of a random node of one of {@code kinds} at or after {@code from}, or -1. */
   private static int pick(final Random random, final Nodes nodes, final int from, final NodeKind... kinds) {
+    if (nodes.size() <= from) {
+      return -1;
+    }
     final int start = from + random.nextInt(nodes.size() - from);
     for (int offset = 0; offset < nodes.size() - from; offset++) {
       final int index = from + (start - from + offset) % (nodes.size() - from);

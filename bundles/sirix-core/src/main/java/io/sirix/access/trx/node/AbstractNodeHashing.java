@@ -373,7 +373,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * @throws SirixIOException if anything weird happened
    */
   /**
-   * Adapt the rolling hash of all ancestors after an in-place value UPDATE.
+   * Adapt the rolling hash of all ancestors after an in-place value UPDATE. The updated record must
+   * store no hash; its own hash is derived from its current fields.
    *
    * <p>
    * CHAINS PER LEVEL, exactly like rollingAdd/rollingRemove: each ancestor's delta is its own CHILD's
@@ -386,33 +387,24 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * updated to the corrected values.)
    */
   private void rollingUpdate(final long oldHash) {
-    long currentKey = nodeReadOnlyTrx.getNodeKey();
-    if (ownHashRefreshActive && ownHashBaselines.containsKey(currentKey)) {
+    final long newNodeKey = nodeReadOnlyTrx.getNodeKey();
+    if (ownHashRefreshActive && ownHashBaselines.containsKey(newNodeKey)) {
       // The open refresh replaces this record's own hash, value included, when it finishes; the
       // record may be detached from its ancestors right now (a text merged while it is moved).
       return;
     }
-    final Node newNode = storageEngineWriter.prepareRecordForModification(currentKey, IndexType.DOCUMENT, -1);
-    final long newNodeKey = newNode.getNodeKey();
-    final long newHash = newNode.computeHash(bytes);
-    if (isValueNode(newNode.getKind())) {
-      currentKey = newNode.getParentKey();
-    }
+    final Node newNode = storageEngineWriter.prepareRecordForModification(newNodeKey, IndexType.DOCUMENT, -1);
+    long currentKey = newNode.getParentKey();
     long childOldHash = oldHash;
-    long childNewHash = newHash;
-    long resultNew;
+    long childNewHash = newNode.computeHash(bytes);
 
     // go the path to the root — track position via local key to avoid moveTo allocations
     do {
       final Node node = storageEngineWriter.prepareRecordForModification(currentKey, IndexType.DOCUMENT, -1);
-      if (node.getNodeKey() == newNodeKey) {
-        resultNew = newHash;
-      } else {
-        final long ancestorOldHash = node.getHash();
-        resultNew = ancestorOldHash - childOldHash * PRIME + childNewHash * PRIME;
-        childOldHash = ancestorOldHash;
-        childNewHash = resultNew;
-      }
+      final long ancestorOldHash = node.getHash();
+      final long resultNew = ancestorOldHash - childOldHash * PRIME + childNewHash * PRIME;
+      childOldHash = ancestorOldHash;
+      childNewHash = resultNew;
       node.setHash(resultNew);
       persistNode(node);
       currentKey = node.getParentKey();
