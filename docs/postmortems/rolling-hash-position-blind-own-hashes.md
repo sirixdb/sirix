@@ -92,8 +92,25 @@
   public write-transaction hash immediately after an edit with the same leaf's hash in a fresh
   committed reader, including a hash read before the edit that would prime a stale cache.
   `LeafHashTest` additionally checks all eight kinds through field changes, ignored hash writes,
-  page binding, snapshots, wire decoding and lazy singleton reuse, including a missing hash function.
+  page binding, snapshots, wire decoding and ROLLING singleton reuse, including a missing hash function.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
   shortcut that trusts it ("equal hash, skip the subtree") needs a differential test against the
   slow path for every operation kind the write API has, moves and renames included; see
   [LESSONS.md](../LESSONS.md) (see the [fragment convention](../../changelog.d/README.md)).
+
+## String singleton metadata
+
+The ROLLING string singleton reader skipped eight bytes after the two revision fields, although
+the string wire image contains no hash there. The compression flag and value length were therefore
+read from inside the payload, yielding corrupted values or an out-of-bounds read. History shows
+the mismatch since `00b3cc621` (2026-02-27), when leaf hash fields were removed from the wire but
+the singleton reader retained the old skip; it was already present at base `6dba5f21a`.
+
+The real ROLLING configuration in `LeafHashTest` exposed the defect: the 14-byte string record
+tried to read another byte at offset 14. The temporary NONE configuration had hidden the mismatch.
+The reader now consumes exactly the two revision varints before the compression flag, in agreement
+with `NodeKind.STRING_VALUE` and `FsstAwareSlotCopier`; serializers and pinned bytes are unchanged.
+`rollingArrayStringSurvivesInlineRawAndOverflowStorage` additionally exercises public insertion,
+commit and cold reads at the inline/raw/overflow boundary, checking the raw-record sentinel for
+the middle case. `XmlHashRefreshWorkBudgetTest` separately bounds the source parent's hash writes
+for all three move positions after boundary captures were moved ahead of ancestor paths.
