@@ -540,10 +540,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     long currentKey;
     if (isValueNode(startNodeKind)) {
       hashToAdd = startNode.computeHash(bytes);
-      // Set hash on value node so it can be serialized with metadata
-      final Node valueNode = storageEngineWriter.prepareRecordForModification(startNodeKey, IndexType.DOCUMENT, -1);
-      valueNode.setHash(hashToAdd);
-      persistNode(valueNode);
       currentKey = startParentKey;
     } else {
       if (startNode.getHash() == 0L) {
