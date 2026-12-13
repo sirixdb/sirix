@@ -81,13 +81,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   private LongArrayList ownHashSecondPathKeys;
 
   /**
-   * The lowest common ancestor of those two paths, or the null node key outside such a capture. The
-   * finish drains it after both paths, so that every record below it has handed up its carry and the
-   * shared path above it is walked once.
-   */
-  private long ownHashPathAncestorKey = Fixed.NULL_NODE_KEY.getStandardProperty();
-
-  /**
    * What the finish still has to add to a record's hash for its changed children, by node key: the
    * sum of the children's hash changes, not yet multiplied. Scratch storage of the finish.
    */
@@ -244,8 +237,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       ownHashCarryKeys = new LongArrayList();
     }
     if (!ownHashBaselineKeys.isEmpty() || !ownHashBaselines.isEmpty() || !ownHashFirstPathKeys.isEmpty()
-        || !ownHashSecondPathKeys.isEmpty() || !ownHashCarryKeys.isEmpty()
-        || ownHashPathAncestorKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+        || !ownHashSecondPathKeys.isEmpty() || !ownHashCarryKeys.isEmpty()) {
       throw new IllegalStateException("Leftover own-hash captures of an earlier change");
     }
     ownHashRefreshActive = true;
@@ -312,10 +304,10 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * those records, because recognizing them as the overshoot before the walk ends would need a second
    * read of every path record below the ancestor, but it drops their captures once the ancestor is
    * known. The finish therefore computes no own hash above the ancestor and reads none of those
-   * records, and it drains each path from its start upwards before the ancestor itself, so that the
-   * shared path from the ancestor to the document root is prepared and written by one carry walk. The
-   * work is bounded by twice the longer path below the common ancestor, whatever the depth of the
-   * document.
+   * records, and it drains each path from its start upwards while the ancestor waits for the carry of
+   * both paths, so that the shared path from the ancestor to the document root is prepared and
+   * written by one carry walk. The work is bounded by twice the longer path below the common
+   * ancestor, whatever the depth of the document.
    *
    * @param firstKey the record that starts the first path
    * @param secondKey the record that starts the second path
@@ -349,13 +341,17 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
 
   /**
    * Takes the common ancestor and the overshoot the walk captured above it off the path that reached
-   * it, and hands the ancestor to the finish, which drains it after both paths.
+   * it. The ancestor keeps its captured own hash but no longer belongs to a path, so the finish
+   * reaches it through the carry its children below hand up, which is after both paths: it is then
+   * prepared once, with both carries and its own replacement. That carry always arrives, because the
+   * ancestor's own hash changes only where it is one of the two parents, and a captured child of it
+   * changes with it: the record the move relinks when both parents are the ancestor, the top of the
+   * other path otherwise.
    *
    * @param path the captured keys of the path that reached the ancestor, from its start upwards
    * @param ancestor the lowest common ancestor of the two paths, a record of {@code path}
    */
   private void keepPathBelowAncestor(final LongArrayList path, final long ancestor) {
-    ownHashPathAncestorKey = ancestor;
     for (int i = path.size() - 1; i >= 0; i--) {
       final long key = path.removeLong(i);
       if (key == ancestor) {
@@ -390,8 +386,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * A record's change is handed to its parent as a carry and applied when the parent's turn comes, so
    * a record whose children were captured before it is read and written once, however many of them
    * changed. The captures of a move are queued that way: the records beside the paths first, then
-   * each path from its start upwards to just below their common ancestor, then that ancestor. What is
-   * left above the captured records is one walk to the document root.
+   * each path from its start upwards to just below their common ancestor. That ancestor holds a
+   * capture but no queue place, so the carry of both paths reaches it in the carry walk, which is
+   * one walk from there to the document root.
    */
   public void finishOwnHashRefresh() {
     ownHashRefreshActive = false;
@@ -407,12 +404,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       replaceOwnHash(ownHashSecondPathKeys.getLong(i));
     }
     ownHashSecondPathKeys.clear();
-    if (ownHashPathAncestorKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
-      // Both paths have handed up their carry, so the ancestor and the shared path above it are
-      // prepared and written once.
-      replaceOwnHash(ownHashPathAncestorKey);
-      ownHashPathAncestorKey = Fixed.NULL_NODE_KEY.getStandardProperty();
-    }
     // The list grows while a carry climbs: each record hands its change to its parent.
     for (int i = 0; i < ownHashCarryKeys.size(); i++) {
       replaceOwnHash(ownHashCarryKeys.getLong(i));

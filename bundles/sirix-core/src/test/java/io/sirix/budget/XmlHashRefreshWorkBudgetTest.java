@@ -11,6 +11,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
+import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -114,10 +115,18 @@ final class XmlHashRefreshWorkBudgetTest {
    * the difference of the two lengths and reads those records once; the refresh then drops them,
    * drains each path below the ancestor before the ancestor itself, and leaves the ancestor and every
    * record above it to exactly one carry walk.
+   *
+   * <p>
+   * The own hashes it computes follow from that: the capture takes one per record it reads, which is
+   * both paths including the overshoot (6, and 7 with the deeper target) plus the moved record and
+   * the two that get a new left sibling, and the finish one per capture it still holds, which is
+   * those three, both paths below the ancestor and the ancestor itself (8). A record above the
+   * ancestor must receive none, since the overshoot's captures are dropped before the finish.
    */
   @ParameterizedTest
-  @CsvSource({"deepSource,1", "deepTarget,2"})
-  void unequalPathsPrepareTheSharedPathOnce(final String direction, final int overshootReads) throws Exception {
+  @CsvSource({"deepSource,1,17", "deepTarget,2,18"})
+  void unequalPathsPrepareTheSharedPathOnce(final String direction, final int overshootReads,
+      final int ownHashComputations) throws Exception {
     final Path path = directory.resolve("unequal");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openXmlDatabase(path)) {
@@ -177,7 +186,10 @@ final class XmlHashRefreshWorkBudgetTest {
           final var aboveReads =
               WorkCounter.alwaysOn("aboveAncestorRecordReads", "one document record read above the common ancestor",
                   () -> writes.readsOf(aboveAncestor, root, documentRoot));
-          WorkCapture.of(ancestorPreparations, abovePreparations, aboveMostPreparations, pathPreparations, aboveReads)
+          final var ownHashes = WorkCounter.alwaysOn("ownHashComputations",
+              "one own hash computed for the move's hash maintenance", writes::ownHashComputations);
+          WorkCapture.of(ancestorPreparations, abovePreparations, aboveMostPreparations, pathPreparations, aboveReads,
+                         ownHashes)
                      .run(() -> writer.moveSubtreeToFirstChild(movedKey))
                      .assertExactly(ancestorPreparations, 3,
                          "the common ancestor takes the detach walk, the attach walk and one carry walk")
@@ -188,13 +200,101 @@ final class XmlHashRefreshWorkBudgetTest {
                      .assertExactly(pathPreparations, 8,
                          "each of the four path records takes the detach or attach walk and one refresh turn")
                      .assertExactly(aboveReads, overshootReads,
-                         "only the capture's overshoot reads above the common ancestor; the refresh reads none");
+                         "only the capture's overshoot reads above the common ancestor; the refresh reads none")
+                     .assertExactly(ownHashes, ownHashComputations,
+                         "the capture computes one own hash per record it reads and the finish one per capture it"
+                             + " still holds, so no record above the common ancestor is computed a second time");
         }
 
         assertTrue(writer.moveTo(anchorKey));
         assertEquals(3, writer.getChildCount());
         assertTrue(writer.moveToFirstChild());
         assertEquals(movedKey, writer.getNodeKey());
+        writer.commit();
+      }
+    }
+  }
+
+  /**
+   * One parent lies on the other's path, so their lowest common ancestor is that parent itself: the
+   * move leaves one path below the ancestor empty and starts the other at the ancestor. The ancestor
+   * must still wait for the carry of the path below it, so that it and every record above it are
+   * prepared by one carry walk rather than twice.
+   */
+  @ParameterizedTest
+  @CsvSource({"newParentBelow,2", "formerParentBelow,1"})
+  void aParentThatIsTheCommonAncestorIsPreparedOnce(final String direction, final int overshootReads)
+      throws Exception {
+    final Path path = directory.resolve("nested");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashKind(HashType.ROLLING)
+                                                   .build());
+      try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(
+            XmlShredder.createStringReader("<root><u><p><a>moved</a><s><t><!--target--></t></s></p></u></root>"),
+            XmlNodeTrx.Commit.No);
+        writer.moveToDocumentRoot();
+        final long documentRoot = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long root = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long aboveAncestor = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long commonAncestor = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long topChild = writer.getNodeKey();
+        assertTrue(writer.moveToRightSibling());
+        assertTrue(writer.moveToFirstChild());
+        final long deepestParent = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long deepestChild = writer.getNodeKey();
+
+        // The new parent below the ancestor moves the top child down; the former parent below it
+        // moves the deepest child up to the ancestor.
+        final boolean newParentBelow = direction.equals("newParentBelow");
+        final long movedKey = newParentBelow
+            ? topChild
+            : deepestChild;
+        final long anchorKey = newParentBelow
+            ? deepestParent
+            : commonAncestor;
+        assertTrue(writer.moveTo(anchorKey));
+
+        try (final HashWrites writes = new HashWrites(writer, commonAncestor)) {
+          final var ancestorPreparations = WorkCounter.alwaysOn("commonAncestorHashPreparations",
+              "one preparation of the common ancestor for hash maintenance",
+              () -> writes.preparationsOf(commonAncestor));
+          final var aboveMostPreparations = WorkCounter.alwaysOn("aboveAncestorMostHashPreparations",
+              "the most preparations one record above the common ancestor took",
+              () -> writes.mostPreparationsOf(aboveAncestor, root, documentRoot));
+          final var aboveReads =
+              WorkCounter.alwaysOn("aboveAncestorRecordReads", "one document record read above the common ancestor",
+                  () -> writes.readsOf(aboveAncestor, root, documentRoot));
+          WorkCapture.of(ancestorPreparations, aboveMostPreparations, aboveReads)
+                     .run(() -> writer.moveSubtreeToFirstChild(movedKey))
+                     .assertExactly(ancestorPreparations, 3,
+                         "the common ancestor takes the detach walk, the attach walk and one carry walk, also when"
+                             + " it is one of the two parents")
+                     .assertExactly(aboveMostPreparations, 3,
+                         "no record above the common ancestor is prepared by a second carry walk")
+                     .assertExactly(aboveReads, overshootReads,
+                         "only the capture's overshoot reads above the common ancestor; the refresh reads none");
+        }
+
+        assertTrue(writer.moveTo(anchorKey));
+        assertTrue(writer.moveToFirstChild());
+        assertEquals(movedKey, writer.getNodeKey());
+        assertTrue(writer.moveTo(commonAncestor));
+        assertEquals(newParentBelow
+            ? 1
+            : 3, writer.getChildCount());
+        assertTrue(writer.moveTo(deepestParent));
+        assertEquals(newParentBelow
+            ? 2
+            : 0, writer.getChildCount());
         writer.commit();
       }
     }
@@ -261,20 +361,25 @@ final class XmlHashRefreshWorkBudgetTest {
    * Counts the document-record work of hash maintenance. Reads are counted through the hashing's
    * writer and the transaction's own, which reads records for the capture itself; preparations and
    * persists are counted through the hashing's writer alone, so they stay the hash maintenance's own
-   * work rather than the pointer surgery's.
+   * work rather than the pointer surgery's. Own hashes are counted through the buffer the hashing
+   * computes them into: every {@code computeHash} of a record ends in one {@code hashDirect} call on
+   * it.
    */
   private static final class HashWrites implements AutoCloseable {
     private final Object hashing;
     private final XmlNodeTrx transaction;
     private final Field hashingWriterField;
     private final Field transactionWriterField;
+    private final Field hashingBytesField;
     private final StorageEngineWriter original;
+    private final BytesOut<?> originalBytes;
     private final Long2LongOpenHashMap preparationsByKey = new Long2LongOpenHashMap();
     private final Long2LongOpenHashMap readsByKey = new Long2LongOpenHashMap();
     private final long watched;
     private long parentPreparations;
     private long persists;
     private long reads;
+    private long ownHashComputations;
 
     private HashWrites(final XmlNodeTrx transaction, final long watched) throws ReflectiveOperationException {
       this.transaction = transaction;
@@ -287,8 +392,26 @@ final class XmlHashRefreshWorkBudgetTest {
       original = (StorageEngineWriter) hashingWriterField.get(hashing);
       transactionWriterField = AbstractNodeTrxImpl.class.getDeclaredField("storageEngineWriter");
       transactionWriterField.setAccessible(true);
+      hashingBytesField = AbstractNodeHashing.class.getDeclaredField("bytes");
+      hashingBytesField.setAccessible(true);
+      originalBytes = (BytesOut<?>) hashingBytesField.get(hashing);
       hashingWriterField.set(hashing, counting(true));
       transactionWriterField.set(transaction, counting(false));
+      hashingBytesField.set(hashing, countingBytes(originalBytes));
+    }
+
+    private BytesOut<?> countingBytes(final BytesOut<?> delegate) {
+      return (BytesOut<?>) Proxy.newProxyInstance(BytesOut.class.getClassLoader(),
+          new Class<?>[] {BytesOut.class}, (proxy, method, arguments) -> {
+            if (method.getName().equals("hashDirect")) {
+              ownHashComputations++;
+            }
+            try {
+              return method.invoke(delegate, arguments);
+            } catch (final InvocationTargetException failure) {
+              throw failure.getCause();
+            }
+          });
     }
 
     private StorageEngineWriter counting(final boolean hashMaintenance) {
@@ -327,6 +450,10 @@ final class XmlHashRefreshWorkBudgetTest {
       return reads;
     }
 
+    private long ownHashComputations() {
+      return ownHashComputations;
+    }
+
     private long preparationsOf(final long... keys) {
       long total = 0;
       for (final long key : keys) {
@@ -355,6 +482,7 @@ final class XmlHashRefreshWorkBudgetTest {
     public void close() throws IllegalAccessException {
       hashingWriterField.set(hashing, original);
       transactionWriterField.set(transaction, original);
+      hashingBytesField.set(hashing, originalBytes);
     }
   }
 }

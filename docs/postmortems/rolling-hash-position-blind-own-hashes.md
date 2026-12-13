@@ -134,7 +134,13 @@
   and one carry walk — in both directions. Draining the two paths interleaved prepared the ancestor
   and the shared path above it a second time and recomputed an own hash above the ancestor; the
   capture still reads the shorter path's overshoot (1 and 2 records here), because recognizing it
-  before the walk ends would need a second read of every path record below the ancestor.
+  before the walk ends would need a second read of every path record below the ancestor. Dropping
+  that overshoot changes no read, preparation or stored hash, only the own hashes the finish
+  computes, so the move's own-hash count is bounded too (17 and 18 here: one per record the capture
+  reads, one per capture the finish still holds).
+  `aParentThatIsTheCommonAncestorIsPreparedOnce` covers the move whose new or former parent is that
+  ancestor, which leaves one path below it empty; the ancestor still waits for the other path's
+  carry, so it takes the same three preparations instead of a fourth.
   `JsonReplayTransitionValidatorTest` preserves its sibling-cycle, parent-cycle and Dewey-boundary
   diagnostics while requiring failed imports to leave the destination able to accept a valid retry.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
