@@ -315,7 +315,11 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   /**
    * Adapting the structure with a hash for all ancestors only with update.
    *
-   * @param oldHash pOldHash to be removed
+   * <p>
+   * The record at the cursor must store no hash (TXN-909 clause 3): its own hash is derived from its
+   * present fields, so the walk starts at its parent and writes no hash on the record itself.
+   *
+   * @param oldHash the updated record's own hash before the change
    * @throws SirixIOException if an I/O error occurs
    */
   public void adaptHashedWithUpdate(final long oldHash) {
@@ -372,12 +376,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   /**
-   * Adapting the structure with a rolling hash for all ancestors only with update.
-   *
-   * @param oldHash pOldHash to be removed
-   * @throws SirixIOException if anything weird happened
-   */
-  /**
    * Adapt the rolling hash of all ancestors after an in-place value UPDATE. The updated record must
    * store no hash; its own hash is derived from its current fields.
    *
@@ -390,6 +388,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * subtree" invariant the hashed diff relies on. (Pre-release, V0: stored hashes are recomputed by
    * this same convention on the next write of each node; the test corpus's expected hashes were
    * updated to the corrected values.)
+   *
+   * @param oldHash the updated record's own hash before the change
+   * @throws SirixIOException if an I/O error occurs
    */
   private void rollingUpdate(final long oldHash) {
     final long newNodeKey = nodeReadOnlyTrx.getNodeKey();
