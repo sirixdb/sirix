@@ -508,11 +508,20 @@ final class XmlNodeTrxImpl extends
 
   /**
    * Opens the own-hash refresh of a move (TXN-910) and captures, before any link changes, every
-   * record whose hashed fields the move can alter: the moved node and the anchor with their ancestors
-   * (parent key, left sibling key, first and last child key, child and descendant count), and the
-   * records that get a new left sibling. A text merge removes the right one of two texts, so the
-   * record to the right of each new neighbour is captured as well. Called after the move armed the
-   * rollback-only latch: a failed move is rolled back, which discards the captures.
+   * record whose hashed fields the move can alter. Called after the move armed the rollback-only
+   * latch: a failed move is rolled back, which discards the captures.
+   *
+   * <p>
+   * A move that removes no record alters the moved node (parent key, left sibling key), the two
+   * records that get a new left sibling, and the former and the new parent with their ancestors up to
+   * their lowest common ancestor (first and last child key, child and descendant count). Above that
+   * ancestor every count is the same after the move as before it, so nothing is captured there.
+   *
+   * <p>
+   * A move that merges two adjacent texts removes one of them: the descendant count then changes up
+   * to the document root, so the moved node and the anchor are captured with all their ancestors, and
+   * the record to the right of each new neighbour as well, since the merge removes the right one of
+   * the two texts.
    *
    * @param toMove the root of the subtree to move
    * @param anchor the node the subtree is moved to
@@ -523,18 +532,45 @@ final class XmlNodeTrxImpl extends
     if (!nodeHashing.beginOwnHashRefresh()) {
       return false;
     }
-    // Read every key first: capturing reads other records.
+    // Read every field first: capturing reads other records.
     final long movedKey = toMove.getNodeKey();
+    final long formerParentKey = toMove.getParentKey();
+    final long formerLeftKey = toMove.getLeftSiblingKey();
     final long formerRightKey = toMove.getRightSiblingKey();
+    final boolean movesText = toMove.getKind() == NodeKind.TEXT;
     final long anchorKey = anchor.getNodeKey();
-    final long newRightKey = insertPos == InsertPos.ASFIRSTCHILD
+    final boolean asFirstChild = insertPos == InsertPos.ASFIRSTCHILD;
+    final long newParentKey = asFirstChild
+        ? anchorKey
+        : anchor.getParentKey();
+    final long newRightKey = asFirstChild
         ? anchor.getFirstChildKey()
         : anchor.getRightSiblingKey();
-    captureOwnHashWithRightSibling(formerRightKey);
-    captureOwnHashWithRightSibling(newRightKey);
-    nodeHashing.captureOwnHashPath(movedKey);
-    nodeHashing.captureOwnHashPath(anchorKey);
+    final boolean anchorIsTextNeighbour = !asFirstChild && anchor.getKind() == NodeKind.TEXT;
+    if (movesText && (anchorIsTextNeighbour || isText(newRightKey))
+        || isText(formerRightKey) && isText(formerLeftKey)) {
+      captureOwnHashWithRightSibling(formerRightKey);
+      captureOwnHashWithRightSibling(newRightKey);
+      nodeHashing.captureOwnHashPath(movedKey);
+      nodeHashing.captureOwnHashPath(anchorKey);
+    } else {
+      nodeHashing.captureOwnHashPathsToCommonAncestor(formerParentKey, newParentKey);
+      nodeHashing.captureOwnHash(movedKey);
+      nodeHashing.captureOwnHash(formerRightKey);
+      nodeHashing.captureOwnHash(newRightKey);
+    }
     return true;
+  }
+
+  /**
+   * Whether a record is a text, which a move merges with an adjacent text.
+   *
+   * @param nodeKey the record, or the null node key for none
+   * @return {@code true} if the record exists and is a text
+   */
+  private boolean isText(final long nodeKey) {
+    return nodeKey != Fixed.NULL_NODE_KEY.getStandardProperty()
+        && storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1).getKind() == NodeKind.TEXT;
   }
 
   private void captureOwnHashWithRightSibling(final long nodeKey) {

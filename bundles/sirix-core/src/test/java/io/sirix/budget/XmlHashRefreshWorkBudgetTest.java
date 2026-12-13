@@ -18,7 +18,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -29,9 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-910: a changed boundary and its parent's own hash share the same ancestor refresh. TXN-909
- * clause 3: a value record is read once for its contribution and never persisted for a hash it does
- * not store, for short and overflow values alike.
+ * TXN-910: a changed boundary and its parent's own hash share the same ancestor refresh, and a move
+ * reads no record above the lowest common ancestor of the old and the new parent. TXN-909 clause 3:
+ * a value record is read once for its contribution and never persisted for a hash it does not
+ * store, for short and overflow values alike.
  */
 @Isolated
 final class XmlHashRefreshWorkBudgetTest {
@@ -39,8 +39,8 @@ final class XmlHashRefreshWorkBudgetTest {
   Path directory;
 
   @ParameterizedTest
-  @ValueSource(strings = {"first", "right", "left"})
-  void boundaryAndParentChangesShareOneRefresh(final String position) throws Exception {
+  @CsvSource({"first,0", "right,0", "left,0", "first,6", "right,6", "left,6"})
+  void boundaryAndParentChangesShareOneRefresh(final String position, final int containersAbove) throws Exception {
     final Path path = directory.resolve("xml");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openXmlDatabase(path)) {
@@ -49,11 +49,15 @@ final class XmlHashRefreshWorkBudgetTest {
                                                    .hashKind(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(
-            XmlShredder.createStringReader("<root><p><a>moved</a><!--boundary--></p><q><!--target--></q></root>"),
+        // The containers lie above the common ancestor of the two parents: the move must not read them.
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root>" + "<d>".repeat(containersAbove)
+            + "<p><a>moved</a><!--boundary--></p><q><!--target--></q>" + "</d>".repeat(containersAbove) + "</root>"),
             XmlNodeTrx.Commit.No);
         writer.moveToDocumentRoot();
         assertTrue(writer.moveToFirstChild());
+        for (int i = 0; i < containersAbove; i++) {
+          assertTrue(writer.moveToFirstChild());
+        }
         assertTrue(writer.moveToFirstChild());
         final long parent = writer.getNodeKey();
         assertTrue(writer.moveToFirstChild());
@@ -79,7 +83,11 @@ final class XmlHashRefreshWorkBudgetTest {
           })
                      .assertBetween(work, 1, 2,
                          "the source parent needs one detach write and at most one combined boundary/own-hash refresh")
-                     .assertExactly(reads, 11, "the refresh must not read an ancestor it is about to prepare");
+                     .assertExactly(reads, position.equals("right")
+                         ? 8
+                         : 10,
+                         "the refresh must read neither an ancestor it is about to prepare nor a record above the"
+                             + " common ancestor of the two parents");
         }
         assertTrue(writer.moveTo(parent));
         assertEquals(1, writer.getChildCount());

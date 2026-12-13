@@ -114,8 +114,10 @@
   zero inserted-leaf writes and zero captured-leaf preparations, with canonical recomputation
   checking every root's contribution. `XmlHashRefreshWorkBudgetTest` covers short and overflow
   value updates and removals, requiring one contribution read and no leaf hash persist.
-  Its move cases require exactly 11 document-record reads in each direction; reading ancestors
-  before preparing them took 20, 17 and 20 for first-child, right-sibling and left-sibling moves.
+  Its move cases require exactly 10 document-record reads (8 behind a last child), also with six
+  containers above the common ancestor of the two parents; reading ancestors before preparing
+  them took 20, 17 and 20 for first-child, right-sibling and left-sibling moves, and hashing both
+  paths up to the document root took 11, and 17 below the six containers.
   `JsonReplayTransitionValidatorTest` preserves its sibling-cycle, parent-cycle and Dewey-boundary
   diagnostics while requiring failed imports to leave the destination able to accept a valid retry.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a
