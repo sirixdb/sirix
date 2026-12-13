@@ -201,10 +201,6 @@ public final class JsonSerializerTest {
         new JsonSerializer.Builder(manager, output, 1).startNodeKey(nodeKey).serializeTimestamp(true)
             .withQueryResultNodeIdentity(database.getName()).build().call();
 
-        final var result = new JSONObject(output.toString());
-        assertEquals(database.getName(), result.getString("database"));
-        assertEquals(JsonTestHelper.RESOURCE, result.getString("resource"));
-        assertEquals(nodeKey, result.getLong("nodeKey"));
         final String identity = "\"database\":" + JSONObject.quote(database.getName()) + ",\"resource\":"
             + JSONObject.quote(JsonTestHelper.RESOURCE) + ",\"nodeKey\":" + nodeKey + ",";
         assertEquals(baseline.toString().replace("\"revision\":", identity + "\"revision\":"), output.toString());
