@@ -42,6 +42,9 @@
   only the difference to ancestors. Draining captured keys from the front also shifted the
   remaining array for every ancestor, making draining quadratic in depth; capture-order indexed
   iteration and one final clear preserve the walks with linear draining.
+  The finish walk also read each ancestor through an allocating record shell before preparing
+  that same record for its hash write. A carrying hop now reads through its single prepared
+  record; walk starts keep their read so an unchanged or removed record needs no preparation.
   Value records had the opposite cache problem: an overflow attribute or processing instruction
   retained its pre-rename cached hash, and an overflow text, comment or processing instruction
   retained its pre-move cached hash when a sibling moved. A later removal or move-from trusted
@@ -111,6 +114,8 @@
   zero inserted-leaf writes and zero captured-leaf preparations, with canonical recomputation
   checking every root's contribution. `XmlHashRefreshWorkBudgetTest` covers short and overflow
   value updates and removals, requiring one contribution read and no leaf hash persist.
+  Its move cases require exactly 11 document-record reads in each direction; reading ancestors
+  before preparing them took 20, 17 and 20 for first-child, right-sibling and left-sibling moves.
   `JsonReplayTransitionValidatorTest` preserves its sibling-cycle, parent-cycle and Dewey-boundary
   diagnostics while requiring failed imports to leave the destination able to accept a valid retry.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a

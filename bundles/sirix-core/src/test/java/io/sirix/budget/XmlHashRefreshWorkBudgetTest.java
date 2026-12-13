@@ -67,7 +67,9 @@ final class XmlHashRefreshWorkBudgetTest {
         try (final HashWrites writes = new HashWrites(writer, parent)) {
           final var work = WorkCounter.alwaysOn("sourceParentHashWrites",
               "one preparation of the source parent's hash record", writes::parentPreparations);
-          WorkCapture.of(work).run(() -> {
+          final var reads = WorkCounter.alwaysOn("hashRecordReads",
+              "one document record read during move hash maintenance", writes::reads);
+          WorkCapture.of(work, reads).run(() -> {
             switch (position) {
               case "first" -> writer.moveSubtreeToFirstChild(moved);
               case "right" -> writer.moveSubtreeToRightSibling(moved);
@@ -76,7 +78,8 @@ final class XmlHashRefreshWorkBudgetTest {
             }
           })
                      .assertBetween(work, 1, 2,
-                         "the source parent needs one detach write and at most one combined boundary/own-hash refresh");
+                         "the source parent needs one detach write and at most one combined boundary/own-hash refresh")
+                     .assertExactly(reads, 11, "the refresh must not read an ancestor it is about to prepare");
         }
         assertTrue(writer.moveTo(parent));
         assertEquals(1, writer.getChildCount());
@@ -157,6 +160,7 @@ final class XmlHashRefreshWorkBudgetTest {
     private final StorageEngineWriter original;
     private long parentPreparations;
     private long persists;
+    private long reads;
 
     private HashWrites(final XmlNodeTrx transaction, final long parent) throws ReflectiveOperationException {
       final Field hashingField = AbstractNodeTrxImpl.class.getDeclaredField("nodeHashing");
@@ -167,7 +171,9 @@ final class XmlHashRefreshWorkBudgetTest {
       original = (StorageEngineWriter) writerField.get(hashing);
       final var counted = Proxy.newProxyInstance(StorageEngineWriter.class.getClassLoader(),
           new Class<?>[] {StorageEngineWriter.class}, (proxy, method, arguments) -> {
-            if (method.getName().equals("prepareRecordForModification") && arguments[1] == IndexType.DOCUMENT
+            if (method.getName().equals("getRecord") && arguments[1] == IndexType.DOCUMENT) {
+              reads++;
+            } else if (method.getName().equals("prepareRecordForModification") && arguments[1] == IndexType.DOCUMENT
                 && (long) arguments[0] == parent) {
               parentPreparations++;
             } else if (method.getName().equals("persistRecord") && arguments[1] == IndexType.DOCUMENT
@@ -189,6 +195,10 @@ final class XmlHashRefreshWorkBudgetTest {
 
     private long persists() {
       return persists;
+    }
+
+    private long reads() {
+      return reads;
     }
 
     @Override

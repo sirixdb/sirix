@@ -277,15 +277,18 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       // propagate through already visited ancestors.
       long carried = 0L;
       while (key >= 0 && (carried != 0L || ownHashBaselines.containsKey(key))) {
-        final DataRecord record = storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
+        final DataRecord record = carried != 0L
+            ? storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1)
+            : storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
         if (!(record instanceof Node current) || record.getKind() == NodeKind.DELETE) {
           // Removed by the change (a merged text); its removal took its hash off the ancestors.
           ownHashBaselines.remove(key);
           break;
         }
         final long parentKey = current.getParentKey();
+        final NodeKind kind = current.getKind();
         // A leaf's hash is not stored: it is its own hash, so only its ancestors have to follow.
-        final boolean storesHash = !isValueNode(current.getKind());
+        final boolean storesHash = !isValueNode(kind);
         long delta = carried * PRIME;
         if (ownHashBaselines.containsKey(key)) {
           delta += current.computeHash(bytes) - ownHashBaselines.remove(key);
@@ -295,8 +298,10 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         }
         if (storesHash) {
           // The prepared record is the transaction's own copy; setting the hash on it is the write.
-          final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-          node.setHash(node.getKind() == NodeKind.NAMESPACE
+          final Node node = carried != 0L
+              ? current
+              : storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+          node.setHash(kind == NodeKind.NAMESPACE
               ? node.computeHash(bytes)
               : node.getHash() + delta);
         }
