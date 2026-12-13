@@ -114,10 +114,21 @@
   zero inserted-leaf writes and zero captured-leaf preparations, with canonical recomputation
   checking every root's contribution. `XmlHashRefreshWorkBudgetTest` covers short and overflow
   value updates and removals, requiring one contribution read and no leaf hash persist.
-  Its move cases require exactly 10 document-record reads (8 behind a last child), also with six
-  containers above the common ancestor of the two parents; reading ancestors before preparing
-  them took 20, 17 and 20 for first-child, right-sibling and left-sibling moves, and hashing both
-  paths up to the document root took 11, and 17 below the six containers.
+  Its move cases require exactly 15 document-record reads (13 behind a last child), also with six
+  containers above the common ancestor of the two parents. The counter observes the hashing's
+  writer and the transaction's own, through which the capture reads as well; the earlier figures
+  of 10 and 8 came from the hashing's writer alone and missed those 5 reads (the entry's two reads
+  of the moved record, `isText` on the former right neighbour, and one parent lookup per index
+  notification of the moved text). Through the hashing's writer alone, reading ancestors before
+  preparing them took 20, 17 and 20 for first-child, right-sibling and left-sibling moves, and
+  hashing both paths up to the document root took 11, and 17 below the six containers; those
+  earlier figures are not comparable with the 15 and 13 the widened counter now observes.
+  Where the two parents lie at different depths below their common ancestor, that ancestor and each
+  of the three records above it take exactly three preparations — the detach walk, the attach walk
+  and one carry walk — in both directions. Draining the two paths interleaved prepared the ancestor
+  and the shared path above it a second time and recomputed an own hash above the ancestor; the
+  capture still reads the shorter path's overshoot (1 and 2 records here), because recognizing it
+  before the walk ends would need a second read of every path record below the ancestor.
   `JsonReplayTransitionValidatorTest` preserves its sibling-cycle, parent-cycle and Dewey-boundary
   diagnostics while requiring failed imports to leave the destination able to accept a valid retry.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a

@@ -69,10 +69,23 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   private LongArrayList ownHashBaselineKeys;
 
   /**
-   * The node keys {@link #captureOwnHashPathsToCommonAncestor} captured, each path from its start
-   * upwards. The finish takes them after the other captures, which are children of path records.
+   * The node keys of the first path {@link #captureOwnHashPathsToCommonAncestor} kept, from its start
+   * upwards to just below the common ancestor. The finish takes them after the other captures, which
+   * are children of path records.
    */
-  private LongArrayList ownHashPathKeys;
+  private LongArrayList ownHashFirstPathKeys;
+
+  /**
+   * The node keys of the second path of {@link #captureOwnHashPathsToCommonAncestor}, the same way.
+   */
+  private LongArrayList ownHashSecondPathKeys;
+
+  /**
+   * The lowest common ancestor of those two paths, or the null node key outside such a capture. The
+   * finish drains it after both paths, so that every record below it has handed up its carry and the
+   * shared path above it is walked once.
+   */
+  private long ownHashPathAncestorKey = Fixed.NULL_NODE_KEY.getStandardProperty();
 
   /**
    * What the finish still has to add to a record's hash for its changed children, by node key: the
@@ -225,12 +238,14 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (ownHashBaselines == null) {
       ownHashBaselines = new Long2LongOpenHashMap();
       ownHashBaselineKeys = new LongArrayList();
-      ownHashPathKeys = new LongArrayList();
+      ownHashFirstPathKeys = new LongArrayList();
+      ownHashSecondPathKeys = new LongArrayList();
       ownHashCarries = new Long2LongOpenHashMap();
       ownHashCarryKeys = new LongArrayList();
     }
-    if (!ownHashBaselineKeys.isEmpty() || !ownHashBaselines.isEmpty() || !ownHashPathKeys.isEmpty()
-        || !ownHashCarryKeys.isEmpty()) {
+    if (!ownHashBaselineKeys.isEmpty() || !ownHashBaselines.isEmpty() || !ownHashFirstPathKeys.isEmpty()
+        || !ownHashSecondPathKeys.isEmpty() || !ownHashCarryKeys.isEmpty()
+        || ownHashPathAncestorKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
       throw new IllegalStateException("Leftover own-hash captures of an earlier change");
     }
     ownHashRefreshActive = true;
@@ -291,11 +306,16 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * first capture of a refresh, so that a captured record on a path was captured by the other path.
    *
    * <p>
-   * The two paths are walked in turn, one record each, until one of them meets a record of the other.
-   * The path that is the shorter one below the common ancestor therefore runs past it, by at most the
-   * difference of the two lengths; those records are captured without need and found unchanged by the
-   * finish. The work is bounded by twice the longer path below the common ancestor, whatever the
-   * depth of the document.
+   * The two paths are walked in turn, one record each, until one of them meets a record of the other:
+   * that record is their lowest common ancestor. The path that is the shorter one below the ancestor
+   * runs past it by at most the difference of the two lengths; the walk computes the own hash of
+   * those records, because recognizing them as the overshoot before the walk ends would need a second
+   * read of every path record below the ancestor, but it drops their captures once the ancestor is
+   * known. The finish therefore computes no own hash above the ancestor and reads none of those
+   * records, and it drains each path from its start upwards before the ancestor itself, so that the
+   * shared path from the ancestor to the document root is prepared and written by one carry walk. The
+   * work is bounded by twice the longer path below the common ancestor, whatever the depth of the
+   * document.
    *
    * @param firstKey the record that starts the first path
    * @param secondKey the record that starts the second path
@@ -311,16 +331,37 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     while (first != none || second != none) {
       if (first != none) {
         if (ownHashBaselines.containsKey(first)) {
-          break;
+          // Captured by the second path, so it lies on both: the lowest common ancestor.
+          keepPathBelowAncestor(ownHashSecondPathKeys, first);
+          return;
         }
-        first = captureOwnHashAndReturnParent(first);
+        first = captureOwnHashAndReturnParent(first, ownHashFirstPathKeys);
       }
       if (second != none) {
         if (ownHashBaselines.containsKey(second)) {
-          break;
+          keepPathBelowAncestor(ownHashFirstPathKeys, second);
+          return;
         }
-        second = captureOwnHashAndReturnParent(second);
+        second = captureOwnHashAndReturnParent(second, ownHashSecondPathKeys);
       }
+    }
+  }
+
+  /**
+   * Takes the common ancestor and the overshoot the walk captured above it off the path that reached
+   * it, and hands the ancestor to the finish, which drains it after both paths.
+   *
+   * @param path the captured keys of the path that reached the ancestor, from its start upwards
+   * @param ancestor the lowest common ancestor of the two paths, a record of {@code path}
+   */
+  private void keepPathBelowAncestor(final LongArrayList path, final long ancestor) {
+    ownHashPathAncestorKey = ancestor;
+    for (int i = path.size() - 1; i >= 0; i--) {
+      final long key = path.removeLong(i);
+      if (key == ancestor) {
+        return;
+      }
+      ownHashBaselines.remove(key);
     }
   }
 
@@ -328,14 +369,15 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * Captures the own hash of one record of a path to the common ancestor.
    *
    * @param key the record, an existing one that is not captured yet
+   * @param path the captured keys of that path, which this record joins
    * @return its parent key
    */
-  private long captureOwnHashAndReturnParent(final long key) {
+  private long captureOwnHashAndReturnParent(final long key, final LongArrayList path) {
     final Node node = storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
     // Read the parent first: computing the hash may rebind a shared record view.
     final long parentKey = node.getParentKey();
     ownHashBaselines.put(key, node.computeHash(bytes));
-    ownHashPathKeys.add(key);
+    path.add(key);
     return parentKey;
   }
 
@@ -348,8 +390,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * A record's change is handed to its parent as a carry and applied when the parent's turn comes, so
    * a record whose children were captured before it is read and written once, however many of them
    * changed. The captures of a move are queued that way: the records beside the paths first, then
-   * each path from its start upwards. What is left above the captured records is one walk to the
-   * document root.
+   * each path from its start upwards to just below their common ancestor, then that ancestor. What is
+   * left above the captured records is one walk to the document root.
    */
   public void finishOwnHashRefresh() {
     ownHashRefreshActive = false;
@@ -357,10 +399,20 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       replaceOwnHash(ownHashBaselineKeys.getLong(i));
     }
     ownHashBaselineKeys.clear();
-    for (int i = 0; i < ownHashPathKeys.size(); i++) {
-      replaceOwnHash(ownHashPathKeys.getLong(i));
+    for (int i = 0; i < ownHashFirstPathKeys.size(); i++) {
+      replaceOwnHash(ownHashFirstPathKeys.getLong(i));
     }
-    ownHashPathKeys.clear();
+    ownHashFirstPathKeys.clear();
+    for (int i = 0; i < ownHashSecondPathKeys.size(); i++) {
+      replaceOwnHash(ownHashSecondPathKeys.getLong(i));
+    }
+    ownHashSecondPathKeys.clear();
+    if (ownHashPathAncestorKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      // Both paths have handed up their carry, so the ancestor and the shared path above it are
+      // prepared and written once.
+      replaceOwnHash(ownHashPathAncestorKey);
+      ownHashPathAncestorKey = Fixed.NULL_NODE_KEY.getStandardProperty();
+    }
     // The list grows while a carry climbs: each record hands its change to its parent.
     for (int i = 0; i < ownHashCarryKeys.size(); i++) {
       replaceOwnHash(ownHashCarryKeys.getLong(i));
