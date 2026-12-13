@@ -28,6 +28,14 @@ The schema covers:
   the start bound; a query that changes data or commits refuses a window with 400
   ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query));
   the JSON result wrapper `{"rest": […]}`.
+* Paged query continuation: a windowed response carries `Sirix-Result-More` and
+  the opaque `Sirix-Snapshot` token, which the next window sends back as
+  `snapshot` (query string, or JSON body on the `POST` routes) so that every
+  revision the query does not name reads what the first window read; a token
+  whose resource or revision is gone answers 410, and `snapshot` without
+  `startResultSeqIndex` 400. A read without `query` ignores the parameter — see
+  [REST-401 to REST-404](../spec/REST-api.md#rest-401--query-result-window-and-continuation-signal),
+  which own the contract.
 * Revision selection (`revision`, `revision-timestamp`,
   `start-/end-revision`, `start-/end-revision-timestamp`) and the JSON
   serialization parameters (`nodeId`, `maxLevel`, `maxChildren`,

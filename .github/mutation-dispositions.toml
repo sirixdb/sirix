@@ -1570,3 +1570,27 @@ description = "Replaced long addition with subtraction"
 kind = "equivalent"
 checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
 justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA counter that the compare-and-set only compares for equality. Stepping it down by 2^32 instead of up changes it on every push and pop just the same and wraps after the same 2^32 operations, while the low word naming the top block is unchanged. Results, errors and allocation are identical; concurrentLeasesAreExclusive exercises the stack under contention."""
+
+# QRY-801: jn:last-existing reads the record's revision list at the resolved revision.
+[[mutant]]
+class = "io.sirix.query.function.jn.temporal.LastExisting"
+method = "execute"
+descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [126]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "94dafb946322d8c5d97fd2c46f0c9c23fa2abff0"
+justification = """Boundary exception of CONV-201. The revision list is read through a
+storage reader opened at the resolved revision, so its last entry is never above it: the
+mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
+single boundary input revision == mostRecent with the record present. There the original
+branch moves its open read transaction (at revision == mostRecent) to the item's node key
+and returns JsonItemFactory.getSequence(that transaction, item.getCollection()); the mutant
+closes it and getJsonItem opens a read transaction at mostRecent, moves to the same node key
+and returns getSequence of it with the same collection. Both answer the same node of the
+same revision with the same collection; no error or persisted state differs. The only
+difference is one extra read-only transaction close and open at that one boundary input,
+which reads the revision root and costs the same at any data size: one extra constant-time
+step."""
+

@@ -55,7 +55,7 @@ public final class Past extends AbstractFunction {
           @Override
           public Item next() {
             if (stream == null) {
-              stream = TemporalNavigation.range(TemporalNavigation.Range.PAST, item, includeSelf);
+              stream = TemporalNavigation.range(TemporalNavigation.Range.PAST, item, includeSelf, ctx);
             }
             return stream.next();
           }

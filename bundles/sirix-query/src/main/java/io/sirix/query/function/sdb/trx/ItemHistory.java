@@ -8,6 +8,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.sequence.ItemSequence;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -60,7 +61,13 @@ public final class ItemHistory extends AbstractFunction {
     final NodeReadOnlyTrx rtx = item.getTrx();
 
     final var resourceSession = rtx.getResourceSession();
-    final NodeReadOnlyTrx rtxInMostRecentRevision = resourceSession.beginNodeReadOnlyTrx();
+    // QRY-801: the store's implicit revision is the most recent one this query sees; the record's
+    // revision list read there holds no later revision.
+    final int mostRecent = ImplicitRevisionResolver.forItem(ctx, item);
+    if (mostRecent == 0) {
+      return null;
+    }
+    final NodeReadOnlyTrx rtxInMostRecentRevision = resourceSession.beginNodeReadOnlyTrx(mostRecent);
 
     // RecordRevisionsLookup owns the storeNodeHistory/stale-record guards for the
     // RECORD_TO_REVISIONS index — null means "no usable index entry", fall back to the scan.
@@ -73,8 +80,7 @@ public final class ItemHistory extends AbstractFunction {
 
     if (indexedRevisions == null) {
       final Deque<Item> sequences = new ArrayDeque<>();
-      final var itemResourceSession = item.getTrx().getResourceSession();
-      int revision = itemResourceSession.getMostRecentRevisionNumber();
+      int revision = mostRecent;
       while (revision > 0) {
         final NodeReadOnlyTrx rtxInRevision = resourceSession.beginNodeReadOnlyTrx(revision);
         if (rtxInRevision.moveTo(item.getNodeKey())) {

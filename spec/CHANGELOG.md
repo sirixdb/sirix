@@ -2,10 +2,79 @@
 
 ## 1.0.0 (unreleased)
 
+- Scope [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) to query requests: `snapshot` is
+  a parameter of a query, so a read without `query` ignores it, is served at the revision it selects
+  normally and answers no `Sirix-Snapshot` header, and the window-pair refusal is a query request's.
+  This is what the server does and what the served OpenAPI documents; only the prose was unscoped.
+  `revision` and `revision-timestamp` remain the way to pin a read without a query. No new default.
+- Amend [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision):
+  the implicit-revision resolver is asked with the resource's session alone. The session names the
+  resource the engine opened and the database directory it lies in, which is the identity a REST
+  pin records, so the database and resource names it used to be passed told it nothing its one
+  argument does not. Resolution is a per-row path, and it now reads that identity once per open
+  resource. No new default.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the interceptor, the
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a
   second feature parameter, so reporter and interceptor share one path. No new default.
+- Amend [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request): a token records each
+  database and resource as the engine opened it - the resource by its own name, its database by the
+  directory the resource lies in - whatever spelling the request used, because a query literal is no
+  path parameter. One physical target has one pin however a snapshot's requests spell it, and the
+  name rule the previous entry gave decoding now describes what the server writes. Only a lookup
+  that finds no database resolves the name it was given, and a name with no canonical form names no
+  pin. No new default.
+- Correct [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision):
+  a lookup that answers no document - an empty revision 0, or a resolver that refuses - releases
+  nothing. The database hands out one session per resource and owns its lifetime, and a borrower
+  holds that session before it begins its first transaction, so the transaction-count release rule
+  of the entry below is withdrawn; the session stays cached and usable until the database closes.
+  Opening no reader for revision 0 and the unchanged refusal stay, and the vectorized pipeline
+  resolves outside the scope that closes a session when a reader fails to open. No new default.
+- Amend [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): decoding a token checks every
+  recorded database and resource name against
+  [CONF-105](CONF-configuration.md#conf-105--input-bounds)'s canonical naming rule and answers the
+  existing malformed-token 400 for any other name, and the recorded-existence check belongs to the
+  request - each recorded resource is checked once per request, a resource recorded while the
+  request evaluates by the next lookup that covers it, and every continued request checks afresh.
+  No new default.
+- Extend [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) to
+  every collection route that resolves a revision the selection does not name: a refused resolution
+  reaches the caller unchanged and releases only a session no reader holds a transaction on, and a
+  collection reaches its "no document" answer for the empty revision without opening a reader for
+  that revision, in the JSON collection as in the XML one. No new default.
+- Correct [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision): an
+  unresolved explicit revision or instant is probed at the resource's physical head rather than
+  declining the metadata probe, so it keeps the index route it takes without a snapshot while still
+  invoking no resolver and recording no pin; a collection answering no document at an implicitly
+  resolved empty revision releases the session it opened unless another reader holds it. Clarify
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): a pruned revision answers 410
+  whether the snapshot pinned it or the request named it, and the message must not attribute an
+  explicitly named one to the snapshot.
+
+- Clarify [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): a resource-scoped query records
+  a pin for the resource it addresses only when it names no `revision` and no `revision-timestamp`,
+  and deciding whether an analytical executor may serve the request records none either, so
+  replacing that resource between windows leaves an explicit read served, not refused with 410.
+
+- Clarify QRY-801 / REST-403: explicit timestamp sources retain projection-serving providers without
+  bootstrap pins; an implicit empty revision contributes no temporal head/history item, including
+  node key 0, and is absent for deletion checks.
+
+- Clarify QRY-801 / REST-403: metadata probes distinguish unresolved explicit revision/time operands
+  from implicit head defaults, and must not add snapshot pins for solely explicit selections.
+
+- Clarify QRY-801's retained-item identity across displaced shared readers and REST-403's absence
+  of a resource context at an implicitly resolved empty revision, including `nodeId=0`; explicit
+  revision/timestamp selection and node-key validation retain their existing behavior.
+
+- Clarify [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) reader ownership
+  and the prohibition on opening or prefetching beyond a temporal ceiling; clarify
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) that deleted recorded targets return
+  410 before resource-context opening, for JSON and XML routes alike. Restores the snapshot contract.
 
 - Add [FMT-222](FMT-disk-format.md#fmt-222--reserved-store-feature-bit-for-access-group-encryption)
   and [FMT-223](FMT-disk-format.md#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids),
@@ -97,6 +166,32 @@
   `POST /{database}`, which builds no such index, are each a 400 before anything is
   touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
   ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Add [REST-401](REST-api.md#rest-401--query-result-window-and-continuation-signal) to
+  [REST-404](REST-api.md#rest-404--no-snapshot-on-a-mutating-query): revision-pinned paging of
+  query results. A paged query answers `Sirix-Result-More` and a `Sirix-Snapshot` token; sent back
+  as `snapshot`, the token pins every implicit revision selection to the revision an earlier page
+  read, or for a resource no earlier page read to the revision valid at the snapshot instant, with
+  no server-held state. A replaced, removed or pruned pin answers 410, and a resource that held no
+  document at the snapshot instant contributes none, in JSON and in XML alike. The token pins the
+  window it continues and is accepted only together with `startResultSeqIndex`; on its own it is
+  refused with 400. REST-404 therefore follows from REST-219's refusal of mutating paged queries,
+  and both headers join REST-220's exposed list. No window cap is set; that is a new default and
+  waits for the maintainer.
+- Add [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)
+  (maintainer decision of 2026-12-09): a query's store carries an implicit-revision resolver, by
+  default the most recent revision, and every read path that selects a revision the query does not
+  name consults it, the vectorized pipeline, index routes, executors and the functions that start
+  from the most recent revision included. REST-403 passes its snapshot as that resolver, so under a
+  token `sdb:most-recent-revision` answers the pinned revision, `jn:last-existing` and
+  `sdb:item-history` stop at it, and `jn:next`, `jn:last`, `jn:future` and `jn:all-times` reach no
+  revision past it, answering the pinned revision in the item's own view. A resolver answers the
+  bound without first reading the most recent revision, so no commit in between escapes it, and a
+  resolved revision 0, the empty revision, means the resource held no document then: its collection
+  answers no document and a function that reads its document fails as for a resource that is not
+  there. The XQuery temporal axes
+  on XML nodes read the most recent revision, the head, and not the pinned revision: brackit steps
+  them through the node with no query context to carry the resolver. QRY-801's note records that
+  gap and its deferred follow-up.
 
 - Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
   detached page be marked orphaned before the lock serializing the cache's detachments is released,

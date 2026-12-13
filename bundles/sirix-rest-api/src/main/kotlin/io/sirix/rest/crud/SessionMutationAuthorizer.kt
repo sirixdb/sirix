@@ -14,7 +14,8 @@ import io.vertx.ext.web.handler.HttpException
  *
  * [resultWindow] marks a request that is served as a window of the result sequence. The server
  * evaluates the query again for every window, so such a request must not mutate at all: once the
- * caller is authorized, the mutation is refused with 400 (REST-219). The query-level
+ * caller is authorized, the mutation is refused with 400 (REST-219). A request under a query
+ * snapshot is marked the same way: it reads the database as of an earlier instant (REST-404). The query-level
  * updating-expression check in [PermissionCheckingQuery] covers only queries the compiler
  * classifies as updating; mutating function calls (`jn:store`, `jn:load`, `jn:replace-resource`,
  * `sdb:commit`, `sdb:rollback`, index DDL) reach this boundary instead. It has no default: every

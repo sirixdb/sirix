@@ -70,6 +70,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
@@ -493,7 +494,17 @@ public final class ResourceConfiguration {
     return new Builder(resource);
   }
 
-  static String canonicalResourceName(final String name) {
+  /**
+   * The canonical name of a resource (CONF-105): a single relative name that cannot escape or alias
+   * its database's resource directory.
+   *
+   * @param name the name to check
+   * @return the canonical form of {@code name}
+   * @throws NullPointerException if {@code name} is {@code null}
+   * @throws InvalidPathException if {@code name} is no path of this file system
+   * @throws SirixUsageException if {@code name} is not a canonical single relative name
+   */
+  public static String canonicalResourceName(final String name) {
     final Path path = Path.of(requireNonNull(name)).normalize();
     final String canonicalName = path.toString();
     if (path.getRoot() != null || path.getNameCount() != 1 || canonicalName.isEmpty() || canonicalName.equals("..")) {
