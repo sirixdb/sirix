@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.xmlhasheddiffsubtreeaggregatetest",
       "kind": "fail-before",
-      "commit": "8c3168f5674ba37fbb846c5895d972bd67f32828",
+      "commit": "93af8f694a3c8c5566571740d18c0c2dc61c4fc6",
       "base": "6ffd4206843e6d588c25db53039f6c9367be8345",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.jsonhasheddiffreordertest",
       "kind": "fail-before",
-      "commit": "8c3168f5674ba37fbb846c5895d972bd67f32828",
+      "commit": "93af8f694a3c8c5566571740d18c0c2dc61c4fc6",
       "base": "6ffd4206843e6d588c25db53039f6c9367be8345",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.JsonHashedDiffReorderTest",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.xmlhasheddiffreordertest",
       "kind": "fail-before",
-      "commit": "8c3168f5674ba37fbb846c5895d972bd67f32828",
+      "commit": "93af8f694a3c8c5566571740d18c0c2dc61c4fc6",
       "base": "6ffd4206843e6d588c25db53039f6c9367be8345",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.XmlHashedDiffReorderTest",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.hasheddiffeditsequencetest",
       "kind": "fail-before",
-      "commit": "8c3168f5674ba37fbb846c5895d972bd67f32828",
+      "commit": "93af8f694a3c8c5566571740d18c0c2dc61c4fc6",
       "base": "6ffd4206843e6d588c25db53039f6c9367be8345",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.HashedDiffEditSequenceTest",
@@ -68,7 +68,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.node.leafhashtest",
       "kind": "fail-before",
-      "commit": "8c3168f5674ba37fbb846c5895d972bd67f32828",
+      "commit": "93af8f694a3c8c5566571740d18c0c2dc61c4fc6",
       "base": "6ffd4206843e6d588c25db53039f6c9367be8345",
       "task": ":sirix-core:test",
       "filter": "io.sirix.node.LeafHashTest",

@@ -189,7 +189,7 @@ final class XmlHashRefreshWorkBudgetTest {
           final var ownHashes = WorkCounter.alwaysOn("ownHashComputations",
               "one own hash computed for the move's hash maintenance", writes::ownHashComputations);
           WorkCapture.of(ancestorPreparations, abovePreparations, aboveMostPreparations, pathPreparations, aboveReads,
-                         ownHashes)
+              ownHashes)
                      .run(() -> writer.moveSubtreeToFirstChild(movedKey))
                      .assertExactly(ancestorPreparations, 3,
                          "the common ancestor takes the detach walk, the attach walk and one carry walk")
@@ -223,8 +223,7 @@ final class XmlHashRefreshWorkBudgetTest {
    */
   @ParameterizedTest
   @CsvSource({"newParentBelow,2", "formerParentBelow,1"})
-  void aParentThatIsTheCommonAncestorIsPreparedOnce(final String direction, final int overshootReads)
-      throws Exception {
+  void aParentThatIsTheCommonAncestorIsPreparedOnce(final String direction, final int overshootReads) throws Exception {
     final Path path = directory.resolve("nested");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openXmlDatabase(path)) {
@@ -401,8 +400,8 @@ final class XmlHashRefreshWorkBudgetTest {
     }
 
     private BytesOut<?> countingBytes(final BytesOut<?> delegate) {
-      return (BytesOut<?>) Proxy.newProxyInstance(BytesOut.class.getClassLoader(),
-          new Class<?>[] {BytesOut.class}, (proxy, method, arguments) -> {
+      return (BytesOut<?>) Proxy.newProxyInstance(BytesOut.class.getClassLoader(), new Class<?>[] {BytesOut.class},
+          (proxy, method, arguments) -> {
             if (method.getName().equals("hashDirect")) {
               ownHashComputations++;
             }

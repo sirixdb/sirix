@@ -387,8 +387,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * a record whose children were captured before it is read and written once, however many of them
    * changed. The captures of a move are queued that way: the records beside the paths first, then
    * each path from its start upwards to just below their common ancestor. That ancestor holds a
-   * capture but no queue place, so the carry of both paths reaches it in the carry walk, which is
-   * one walk from there to the document root.
+   * capture but no queue place, so the carry of both paths reaches it in the carry walk, which is one
+   * walk from there to the document root.
    */
   public void finishOwnHashRefresh() {
     ownHashRefreshActive = false;
