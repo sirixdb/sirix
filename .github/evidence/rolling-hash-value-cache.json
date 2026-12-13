@@ -4,8 +4,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.xmlhasheddiffsubtreeaggregatetest.removing",
       "kind": "fail-before",
-      "commit": "d617e478a6ed54f818f0cffe1118d5692c6aafad",
-      "base": "a1409ef980f36ac14d1c311b188174ad345f9e12",
+      "commit": "4561c1ba9ad4d745fae350ba41af883ea53b547d",
+      "base": "a79c8879b34f089006517878ae35d08db099b753",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest.removing*",
       "verdict": "proven",

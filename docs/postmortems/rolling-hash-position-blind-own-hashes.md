@@ -102,7 +102,7 @@
   removed value contribution at every ancestor; it does not assume the known XML metadata gap
   is zero.
   The [value-cache fail-before proof](../../.github/evidence/rolling-hash-value-cache.json) runs
-  these 16 cases against commit `a1409ef98`: all pass with the fix, while the 8 overflow cases
+  these 16 cases against commit `a79c8879b`: all pass with the fix, while the 8 overflow cases
   fail without it and the 8 short-value twins pass.
   `renamedValueHashIsCurrentBeforeCommit` and `relinkedValueHashIsCurrentBeforeCommit` compare the
   public write-transaction hash immediately after an edit with the same leaf's hash in a fresh
@@ -134,7 +134,7 @@ The ROLLING string singleton reader skipped eight bytes after the two revision f
 the string wire image contains no hash there. The compression flag and value length were therefore
 read from inside the payload, yielding corrupted values or an out-of-bounds read. History shows
 the mismatch since `00b3cc621` (2026-02-27), when leaf hash fields were removed from the wire but
-the singleton reader retained the old skip; it was already present at base `43b190642`.
+the singleton reader retained the old skip; it was already present at base `8dcbbd533`.
 
 The real ROLLING configuration in `LeafHashTest` exposed the defect: the 14-byte string record
 tried to read another byte at offset 14. The temporary NONE configuration had hidden the mismatch.
