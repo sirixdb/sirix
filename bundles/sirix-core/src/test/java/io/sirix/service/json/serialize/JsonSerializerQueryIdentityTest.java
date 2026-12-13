@@ -31,16 +31,16 @@ public final class JsonSerializerQueryIdentityTest {
       for (final long nodeKey : new long[] {0, 9, 10, 100, 101}) {
         final var baseline = new StringBuilder();
         new JsonSerializer.Builder(manager, baseline, 1).startNodeKey(nodeKey)
-                                                       .serializeTimestamp(true)
-                                                       .isXQueryResultSequence()
-                                                       .build()
-                                                       .call();
+                                                        .serializeTimestamp(true)
+                                                        .isXQueryResultSequence()
+                                                        .build()
+                                                        .call();
         final var output = new StringBuilder();
         new JsonSerializer.Builder(manager, output, 1).startNodeKey(nodeKey)
-                                                     .serializeTimestamp(true)
-                                                     .withQueryResultNodeIdentity(database.getName())
-                                                     .build()
-                                                     .call();
+                                                      .serializeTimestamp(true)
+                                                      .withQueryResultNodeIdentity(database.getName())
+                                                      .build()
+                                                      .call();
 
         final String identity = "\"database\":" + JSONObject.quote(database.getName()) + ",\"resource\":"
             + JSONObject.quote(JsonTestHelper.RESOURCE) + ",\"nodeKey\":" + nodeKey + ",";
