@@ -101,9 +101,15 @@
   for rename histories, unchanged stored-minus-recomputed differences for moves, and the exact
   removed value contribution at every ancestor; it does not assume the known XML metadata gap
   is zero.
-  The [value-cache fail-before proof](../../.github/evidence/rolling-hash-value-cache.json) runs
-  these 16 cases against commit `a79c8879b`: all pass with the fix, while the 8 overflow cases
-  fail without it and the 8 short-value twins pass.
+  A fail-before proof for these 16 cases was recorded against the in-branch commit `a79c8879b`,
+  before the target branch was merged: all pass with the fix, while the 8 overflow cases fail
+  without it and the 8 short-value twins pass. It cannot be recorded again on the merged history,
+  because the head's test sources no longer compile against that commit's main sources
+  (`RecordRevisionsLookupTest` calls the `StorageEngineReader` overload of
+  `RecordRevisionsLookup.revisionsFor`, which only `6ffd42068` added), and no manifest carries it
+  any more. The `removing*` cases are a subset of the 32 of `XmlHashedDiffSubtreeAggregateTest`
+  and stay covered by that class's whole-class entry recorded above; what the in-branch base added
+  was isolating the value-cache defect alone, which only ever existed inside this branch.
   `renamedValueHashIsCurrentBeforeCommit` and `relinkedValueHashIsCurrentBeforeCommit` compare the
   public write-transaction hash immediately after an edit with the same leaf's hash in a fresh
   committed reader, including a hash read before the edit that would prime a stale cache.
@@ -147,7 +153,9 @@ The ROLLING string singleton reader skipped eight bytes after the two revision f
 the string wire image contains no hash there. The compression flag and value length were therefore
 read from inside the payload, yielding corrupted values or an out-of-bounds read. History shows
 the mismatch since `00b3cc621` (2026-02-27), when leaf hash fields were removed from the wire but
-the singleton reader retained the old skip; it was already present at base `8dcbbd533`.
+the singleton reader retained the old skip; it was already present at base `6ffd42068`, whose
+`StringNode.parseMetadataFields` still reads the two revision varints and then skips a long
+whenever the hash kind is not NONE.
 
 The real ROLLING configuration in `LeafHashTest` exposed the defect: the 14-byte string record
 tried to read another byte at offset 14. The temporary NONE configuration had hidden the mismatch.
