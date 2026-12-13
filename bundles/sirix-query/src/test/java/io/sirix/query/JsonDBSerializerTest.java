@@ -122,8 +122,8 @@ final class JsonDBSerializerTest {
       try (final JsonDBSerializer serializer = new JsonDBSerializer(output, false)) {
         serializer.serialize(new Query(chain, "jn:doc('json','records')").execute(context));
       }
-      final var wrapper = JsonParser.parseString(output.toString())
-          .getAsJsonObject().getAsJsonArray("rest").get(0).getAsJsonObject();
+      final var wrapper =
+          JsonParser.parseString(output.toString()).getAsJsonObject().getAsJsonArray("rest").get(0).getAsJsonObject();
       assertFalse(wrapper.has("nodeKey"));
       assertEquals(1, wrapper.getAsJsonArray("revision").get(0).getAsJsonObject().get("g").getAsInt());
     }
@@ -141,8 +141,8 @@ final class JsonDBSerializerTest {
       try (final var serializer = new JsonDBSerializer(output, false, true)) {
         serializer.serialize(array);
       }
-      final var wrapper = JsonParser.parseString(output.toString())
-          .getAsJsonObject().getAsJsonArray("rest").get(0).getAsJsonObject();
+      final var wrapper =
+          JsonParser.parseString(output.toString()).getAsJsonObject().getAsJsonArray("rest").get(0).getAsJsonObject();
       assertEquals("json", wrapper.get("database").getAsString());
       assertEquals("records", wrapper.get("resource").getAsString());
       assertEquals(array.getNodeKey(), wrapper.get("nodeKey").getAsLong());

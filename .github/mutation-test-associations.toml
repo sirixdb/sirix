@@ -97,7 +97,7 @@ tests = ["io.sirix.io.ram.RAMStorageContractTest"]
 # VER-201 ISO timestamp precision is asserted through the public output boundaries.
 [[association]]
 class = "io.sirix.service.json.serialize.JsonSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.CoreDiffReadBoundaryTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest"]
+tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.CoreDiffReadBoundaryTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest", "io.sirix.service.json.serialize.JsonSerializerQueryIdentityTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonLimitedSerializer"
@@ -122,10 +122,6 @@ tests = ["io.sirix.mcp.CommitTimestampOutputTest"]
 [[association]]
 class = "io.sirix.rest.crud.HistoryHandler"
 tests = ["io.sirix.rest.CommitTimestampOutputTest"]
-
-[[association]]
-class = "io.sirix.rest.crud.json.JsonGet"
-tests = ["io.sirix.rest.crud.QueryNodeIdentityTest"]
 
 # FMT-218 spans compact/enriched cache reads and publication across truncate/reissue.
 [[association]]
@@ -486,7 +482,7 @@ tests = ["io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadHi
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonGet"
-tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
+tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryNodeIdentityTest"]
 
 # REST-219: a result window never mutates, on every query route and format.
 [[association]]
