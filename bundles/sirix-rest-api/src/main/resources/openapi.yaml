@@ -132,6 +132,7 @@ paths:
       operationId: listDatabasesOrQuery
       parameters:
         - $ref: '#/components/parameters/query'
+        - $ref: '#/components/parameters/nodeIdentity'
         - name: withResources
           in: query
           description: Include each database's resource names in the listing (ignored when `query` is given).
@@ -194,6 +195,8 @@ paths:
         Quirk (as implemented): a missing or empty `query` falls back to the
         database listing, exactly like `GET /`.
       operationId: executeQuery
+      parameters:
+        - $ref: '#/components/parameters/nodeIdentity'
       requestBody:
         required: true
         content:
@@ -615,6 +618,7 @@ paths:
           description: Maximal unchanged sibling sequences longer than this value are represented as one run. Requires diffAgainst.
           schema: { type: integer, minimum: 0, default: 8 }
         - $ref: '#/components/parameters/query'
+        - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/revision'
         - $ref: '#/components/parameters/revisionTimestamp'
         - $ref: '#/components/parameters/startRevision'
@@ -812,6 +816,7 @@ paths:
         changed the resource in the meantime."`.
       operationId: updateOrQueryResource
       parameters:
+        - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
@@ -1123,6 +1128,14 @@ components:
       in: query
       description: JSONiq / XQuery expression to evaluate.
       schema: { type: string }
+    nodeIdentity:
+      name: nodeIdentity
+      in: query
+      description: |
+        Include database, resource and nodeKey in each stored node's JSON query result wrapper,
+        including in paged results. The first URL value takes precedence over the JSON body member.
+        Only true enables it (case-insensitive in the URL). XML ignores this option.
+      schema: { type: boolean, default: false }
     revision:
       name: revision
       in: query
@@ -1386,6 +1399,10 @@ components:
         query:
           type: string
           description: The JSONiq / XQuery expression.
+        nodeIdentity:
+          type: boolean
+          default: false
+          description: Include database, resource and nodeKey for stored JSON result nodes. The URL parameter takes precedence. Only a JSON boolean true enables it in the body.
         startResultSeqIndex:
           type: integer
           format: int64
@@ -1419,7 +1436,12 @@ components:
         JSON query results: the result-sequence items in serialization order.
         JSON document nodes are serialized from storage (annotated with
         `revisionNumber`/`revisionTimestamp` when they stem from a versioned
-        resource). Atomics are serialized as JSON scalars. Empty result
+        resource). With `nodeIdentity=true`, these wrappers also include the
+        node's `database` and `resource` as strings and its `nodeKey` as an
+        integer, in that order between `revisionTimestamp` and `revision`.
+        The key is the value of `sdb:nodekey` for that item. Computed results
+        and array slices keep their existing shape. Atomics are serialized as
+        JSON scalars. Empty result
         sequences, including a window that excludes every item of a query that
         changes nothing, and an updating query with no result, produce
         `{"rest":[]}`.
@@ -1437,6 +1459,13 @@ components:
         - rest:
             - revisionNumber: 1
               revisionTimestamp: '2024-01-09T15:30:00Z'
+              revision: { foo: bar }
+        - rest:
+            - revisionNumber: 1
+              revisionTimestamp: '2024-01-09T15:30:00Z'
+              database: mydb
+              resource: myresource
+              nodeKey: 3
               revision: { foo: bar }
 
     QueryResultWithPlan:

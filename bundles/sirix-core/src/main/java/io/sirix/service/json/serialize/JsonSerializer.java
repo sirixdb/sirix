@@ -41,6 +41,7 @@ import io.sirix.utils.LogWrapper;
 import io.sirix.utils.SirixFiles;
 import io.brackit.query.util.serialize.Serializer;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
 import java.io.FileWriter;
@@ -94,6 +95,8 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
   private final boolean withInitialIndent;
 
   private final boolean emitXQueryResultSequence;
+
+  private final @Nullable String queryResultDatabaseName;
 
   private final boolean serializeTimestamp;
 
@@ -163,6 +166,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     indentSpaces = builder.indentSpaces;
     withInitialIndent = builder.initialIndent;
     emitXQueryResultSequence = builder.emitXQueryResultSequence;
+    queryResultDatabaseName = builder.queryResultDatabaseName;
     serializeTimestamp = builder.serializeTimestamp;
     withMetaData = builder.withMetaData;
     withNodeKeyMetaData = builder.withNodeKey;
@@ -855,6 +859,16 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
               ZoneOffset.UTC).format(rtx.getRevisionTimestamp()))).appendSeparator();
         }
 
+        if (queryResultDatabaseName != null) {
+          appendObjectKey("\"database\"");
+          appendQuotedObjectValue(StringValue.escape(queryResultDatabaseName));
+          appendSeparator().appendObjectKey("\"resource\"");
+          appendQuotedObjectValue(StringValue.escape(resourceSession.getResourceConfig().getName()));
+          appendSeparator().appendObjectKey(JsonLiterals.QUOTED_NODE_KEY);
+          appendResultNodeKey();
+          appendSeparator();
+        }
+
         appendObjectKey(JsonLiterals.QUOTED_REVISION);
 
         // A query result that IS a single fused named member (e.g. `.products[1].id`, an
@@ -1043,6 +1057,20 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     out.ascii('"');
   }
 
+  private void appendResultNodeKey() throws IOException {
+    // Write the nonnegative key directly into the buffered sink, without a temporary string.
+    long divisor = 1;
+    while (startNodeKey / divisor >= 10) {
+      divisor *= 10;
+    }
+    long remaining = startNodeKey;
+    do {
+      out.ascii((char) ('0' + remaining / divisor));
+      remaining %= divisor;
+      divisor /= 10;
+    } while (divisor > 0);
+  }
+
   private void appendObjectValue(String value) throws IOException {
     out.text(value);
   }
@@ -1189,6 +1217,8 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
      * Determines if it's an XQuery result sequence.
      */
     private boolean emitXQueryResultSequence;
+
+    private @Nullable String queryResultDatabaseName;
 
     /**
      * Determines if a timestamp should be serialized or not.
@@ -1379,6 +1409,12 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     public Builder isXQueryResultSequence() {
       emitXQueryResultSequence = true;
       return this;
+    }
+
+    /** Includes the selected node's database, resource and node key in its query result wrapper. */
+    public Builder withQueryResultNodeIdentity(final String databaseName) {
+      queryResultDatabaseName = requireNonNull(databaseName);
+      return isXQueryResultSequence();
     }
 
     /**

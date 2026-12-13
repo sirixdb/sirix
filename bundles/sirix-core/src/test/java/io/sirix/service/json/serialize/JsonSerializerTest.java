@@ -8,6 +8,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.utils.JsonDocumentCreator;
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -180,6 +181,34 @@ public final class JsonSerializerTest {
       final var serializer = new JsonSerializer.Builder(manager, writer).build();
       serializer.call();
       Assert.assertEquals(JsonDocumentCreator.JSON, writer.toString());
+    }
+  }
+
+  @Test
+  public void queryResultIdentityUsesTheSelectedNodeKey() {
+    final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile());
+    try (final var manager = database.beginResourceSession(JsonTestHelper.RESOURCE)) {
+      try (final var trx = manager.beginNodeTrx()) {
+        new JsonShredder.Builder(trx, JsonShredder.createStringReader("[" + "0,".repeat(99) + "0]"),
+            InsertPosition.AS_FIRST_CHILD).commitAfterwards().build().call();
+      }
+
+      for (final long nodeKey : new long[] {0, 9, 10, 100, 101}) {
+        final var baseline = new StringBuilder();
+        new JsonSerializer.Builder(manager, baseline, 1).startNodeKey(nodeKey).serializeTimestamp(true)
+            .isXQueryResultSequence().build().call();
+        final var output = new StringBuilder();
+        new JsonSerializer.Builder(manager, output, 1).startNodeKey(nodeKey).serializeTimestamp(true)
+            .withQueryResultNodeIdentity(database.getName()).build().call();
+
+        final var result = new JSONObject(output.toString());
+        assertEquals(database.getName(), result.getString("database"));
+        assertEquals(JsonTestHelper.RESOURCE, result.getString("resource"));
+        assertEquals(nodeKey, result.getLong("nodeKey"));
+        final String identity = "\"database\":" + JSONObject.quote(database.getName()) + ",\"resource\":"
+            + JSONObject.quote(JsonTestHelper.RESOURCE) + ",\"nodeKey\":" + nodeKey + ",";
+        assertEquals(baseline.toString().replace("\"revision\":", identity + "\"revision\":"), output.toString());
+      }
     }
   }
 

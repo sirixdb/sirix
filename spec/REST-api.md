@@ -1225,6 +1225,28 @@ message names `startResultSeqIndex` and `snapshot` and says that the query chang
 after the role check the mutation passes first (REST-201) and before any effect, without applying
 any update, committing any revision or changing any database, resource or revision.
 
+### REST-405 — JSON query result node identity
+
+- **Level:** MUST
+- **Status:** implemented
+- **Since:** 1.0
+- **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`
+- **Verified by:** [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt)
+- **Evidence class:** code+test
+
+Global and resource-scoped JSON query routes MUST accept `nodeIdentity` in the URL or as a JSON
+body member. The first URL value takes precedence when present. A URL value of `true`
+(case-insensitive) or, in its absence, a JSON boolean `true` enables the option. All other values
+disable it and the response body MUST match the response with the option omitted.
+
+For a stored JSON node returned as a result item, the existing revision wrapper MUST include
+`database`, `resource` and `nodeKey`, in that order between `revisionTimestamp` and `revision`.
+Names are JSON strings from that node's resource, including for queries over multiple resources or
+revisions. `nodeKey` is the integer returned by `sdb:nodekey` for the item. These members apply to
+stored objects, arrays, named members and scalars. Computed values, including constructed objects
+and arrays, and slices retain their existing serialization. The option applies to both result
+windows and unpaged responses, including results inside a query-plan envelope. XML ignores it.
+
 ## Diff-annotated read example (informative)
 
 Revision 1 holds `{"a": 1, "b": [10, 20, 30], "c": "x"}` and revision 2
@@ -1404,3 +1426,4 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-402 | [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
 | REST-403 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt) | partial |
 | REST-404 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
+| REST-405 | [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt) | implemented |
