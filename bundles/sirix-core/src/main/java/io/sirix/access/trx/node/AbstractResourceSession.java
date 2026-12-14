@@ -1263,7 +1263,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    */
   private RevisionInfo loadRevisionInfo(final RevisionInfoKey key) {
     final int revision = key.revision();
-    try (final StorageEngineReader reader = createStorageEngineReader(revision)) {
+    try (final StorageEngineReader reader = beginStorageEngineReader(revision)) {
       final CommitCredentials commitCredentials = reader.getCommitCredentials();
       return new RevisionInfo(commitCredentials.getUser(), revision,
           CommitTimestamps.toInstant(reader.getActualRevisionRootPage().getRevisionTimestampMicros()),
@@ -1289,7 +1289,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
     // RECORD_TO_REVISIONS is itself versioned; reading it at the most recent revision yields the
     // complete set of revisions in which the record was ever created or modified.
-    try (final StorageEngineReader reader = createStorageEngineReader(newest)) {
+    try (final StorageEngineReader reader = beginStorageEngineReader(newest)) {
       final DataRecord record = reader.getRecord(nodeKey, IndexType.RECORD_TO_REVISIONS, 0);
       if (record instanceof RevisionReferencesNode revisionReferences) {
         final int[] revisions = revisionReferences.getRevisions();
@@ -1329,7 +1329,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    * the callback so the record remains valid.
    */
   private void visitRecord(final long nodeKey, final int revision, final RecordHistoryVisitor visitor) {
-    try (final StorageEngineReader reader = createStorageEngineReader(revision)) {
+    try (final StorageEngineReader reader = beginStorageEngineReader(revision)) {
       final DataRecord record = reader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
       if (record != null) {
         visitor.visit(revision, record);
@@ -1374,7 +1374,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    */
   private void visitRun(final long nodeKey, final int fromRevision, final int toRevision,
       final RecordRunVisitor visitor) {
-    try (final StorageEngineReader reader = createStorageEngineReader(fromRevision)) {
+    try (final StorageEngineReader reader = beginStorageEngineReader(fromRevision)) {
       final DataRecord record = reader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
       if (record != null) {
         visitor.visit(fromRevision, toRevision, record);
@@ -1409,7 +1409,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   private R beginNodeReadOnlyTrx(final int revision, final boolean sessionOwned) {
     assertAccess(revision);
 
-    final StorageEngineReader storageEngineReader = createStorageEngineReader(revision);
+    final StorageEngineReader storageEngineReader = beginStorageEngineReader(revision);
 
     // Every failure after the reader exists must close it: it holds an epoch ticket, a page
     // reader and an entry in storageEngineReaderMap, none of which anything else would reclaim
@@ -2085,19 +2085,19 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
       if (borrowed.isClosed() || borrowed.getRevisionNumber() != revision) {
         currentPool.returnObject(borrowed);
-        storageEngineReader = createStorageEngineReader(revision);
+        storageEngineReader = beginStorageEngineReader(revision);
       } else {
         storageEngineReader = borrowed;
       }
     } else {
-      storageEngineReader = createStorageEngineReader(revision);
+      storageEngineReader = beginStorageEngineReader(revision);
     }
 
     return PathSummaryReader.getInstance(storageEngineReader, this);
   }
 
   @Override
-  public StorageEngineReader createStorageEngineReader(final int revision) {
+  public StorageEngineReader beginStorageEngineReader(final int revision) {
     assertAccess(revision);
 
     final int currentStorageEngineID = trxIDCounter.incrementAndGet();
@@ -2113,13 +2113,13 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
-  public StorageEngineWriter createStorageEngineWriter() {
+  public StorageEngineWriter beginStorageEngineWriter() {
     assertNotInCommitCallback();
-    return createStorageEngineWriter(getMostRecentRevisionNumber());
+    return beginStorageEngineWriter(getMostRecentRevisionNumber());
   }
 
   @Override
-  public StorageEngineWriter createStorageEngineWriter(final int revision) {
+  public StorageEngineWriter beginStorageEngineWriter(final int revision) {
     assertNotInCommitCallback();
     synchronized (this) {
       ResourceAccessScope.checkWrite(this);
@@ -2137,7 +2137,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       throw new SirixThreadedException(e);
     }
 
-    LOGGER.debug("Lock: lock acquired (createStorageEngineWriter)");
+    LOGGER.debug("Lock: lock acquired (beginStorageEngineWriter)");
 
     boolean success = false;
     try {
@@ -2160,7 +2160,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     } finally {
       if (!success) {
         writeLock.release();
-        LOGGER.debug("Lock: lock released (createStorageEngineWriter failed)");
+        LOGGER.debug("Lock: lock released (beginStorageEngineWriter failed)");
       }
     }
   }

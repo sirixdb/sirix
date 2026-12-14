@@ -54,7 +54,7 @@ public final class GoldenCompositePageTest {
     XmlTestHelper.deleteEverything();
     XmlTestHelper.createTestDocument();
     holder = Holder.generateDeweyIDResourceSession();
-    storageEngineReader = holder.getResourceSession().createStorageEngineReader();
+    storageEngineReader = holder.getResourceSession().beginStorageEngineReader();
     arena = Arena.ofConfined();
   }
 

@@ -152,7 +152,7 @@ public final class PageRangeScanProbeMain {
         // One reader AND one transaction per worker, both outside the per-page loop: the array
         // slice work found per-chunk transaction open to be the dominant fixed cost, and this is
         // the same mistake one level down.
-        try (final var reader = session.createStorageEngineReader(revision);
+        try (final var reader = session.beginStorageEngineReader(revision);
             final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
           for (long pageKey = lo; pageKey < hi; pageKey++) {
             final var res = reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, pageKey, 0, revision));

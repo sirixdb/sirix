@@ -1203,7 +1203,7 @@ final class FormatRepairBoundaryTest {
       Databases.clearGlobalCaches();
       try (final var opened = Databases.openJsonDatabase(database);
           final var session = opened.beginResourceSession("fixture");
-          final var writer = session.createStorageEngineWriter()) {
+          final var writer = session.beginStorageEngineWriter()) {
         assertEquals(20, session.getMostRecentRevisionNumber());
         final RuntimeException failure = assertThrows(RuntimeException.class, () -> writer.truncateTo(target));
         assertTrue(messageChain(failure).contains("unsupported format version 1"), messageChain(failure));

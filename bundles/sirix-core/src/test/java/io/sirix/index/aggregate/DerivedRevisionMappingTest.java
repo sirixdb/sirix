@@ -41,7 +41,7 @@ final class DerivedRevisionMappingTest {
         mapping(Integer.MAX_VALUE).write(writer.getStorageEngineWriter());
         writer.commit();
 
-        try (StorageEngineReader reader = session.createStorageEngineReader()) {
+        try (StorageEngineReader reader = session.beginStorageEngineReader()) {
           final List<DerivedRevisionMapping> first = DerivedRevisionMapping.readWindow(reader, 1);
           assertEquals(64, first.size());
           for (int offset = 0; offset < first.size(); offset++) {
@@ -84,7 +84,7 @@ final class DerivedRevisionMappingTest {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("index").storageType(StorageType.FILE_CHANNEL).build());
       try (JsonResourceSession session = database.beginResourceSession("index")) {
-        try (StorageEngineReader empty = session.createStorageEngineReader()) {
+        try (StorageEngineReader empty = session.beginStorageEngineReader()) {
           DerivedIndexMaintainer.validateBackupSnapshot(empty, 0);
           assertThrows(IllegalArgumentException.class, () -> DerivedIndexMaintainer.validateBackupSnapshot(empty, -1));
         }
@@ -93,7 +93,7 @@ final class DerivedRevisionMappingTest {
           mapping(1).write(writer.getStorageEngineWriter());
           writer.commit();
         }
-        try (StorageEngineReader reader = session.createStorageEngineReader()) {
+        try (StorageEngineReader reader = session.beginStorageEngineReader()) {
           assertEquals(1, DerivedRevisionMapping.frontier(reader));
           DerivedIndexMaintainer.validateBackupSnapshot(reader, 2);
           assertThrows(IllegalStateException.class, () -> DerivedIndexMaintainer.validateBackupSnapshot(reader, 1),
@@ -121,7 +121,7 @@ final class DerivedRevisionMappingTest {
           }
           writer.commit();
         }
-        try (StorageEngineReader reader = session.createStorageEngineReader()) {
+        try (StorageEngineReader reader = session.beginStorageEngineReader()) {
           assertThrows(IllegalStateException.class, () -> DerivedIndexMaintainer.validateBackupSnapshot(reader, 2),
               "TXN-612/613: bounds alone cannot make a frontier with a missing mapping restartable");
         }

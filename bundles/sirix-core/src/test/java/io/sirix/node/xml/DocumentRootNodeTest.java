@@ -62,7 +62,7 @@ public class DocumentRootNodeTest {
     XmlTestHelper.closeEverything();
     XmlTestHelper.deleteEverything();
     mHolder = Holder.generateDeweyIDResourceSession();
-    storageEngineReader = mHolder.getResourceSession().createStorageEngineReader();
+    storageEngineReader = mHolder.getResourceSession().beginStorageEngineReader();
   }
 
   @After

@@ -154,7 +154,7 @@ final class ChunkedRegionReadTest {
       // table satisfies the requested kinds, and that page carries its bitmap for reasons that have
       // nothing to do with the disk decoder this test is about.
       Databases.getGlobalBufferManager().getRecordPageCache().clear();
-      final var reader = session.createStorageEngineReader(revision);
+      final var reader = session.beginStorageEngineReader(revision);
       try {
         final long chunkHitsBefore = AbstractReader.regionChunkHits();
         RegionsOnlyPage seen = null;
@@ -191,7 +191,7 @@ final class ChunkedRegionReadTest {
     try (final var session = openWithSecondRevision()) {
       final int revision = session.getMostRecentRevisionNumber();
       Databases.getGlobalBufferManager().getRecordPageCache().clear();
-      final var reader = session.createStorageEngineReader(revision);
+      final var reader = session.beginStorageEngineReader(revision);
       try {
         final long chunkHitsBefore = AbstractReader.regionChunkHits();
         RegionsOnlyPage[] fragments = null;

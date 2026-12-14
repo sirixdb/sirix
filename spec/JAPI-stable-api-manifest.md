@@ -367,11 +367,11 @@ Source: [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/
 [expert] void scanValueRuns(long nodeKey, RecordRunVisitor visitor);
 [stable] Optional<W> getNodeTrx();
 [internal] int activeTrxCount();
-[internal] default StorageEngineReader createStorageEngineReader();
-[internal] StorageEngineReader createStorageEngineReader(int revision);
-[internal] default StorageEngineWriter createStorageEngineWriter();
+[internal] default StorageEngineReader beginStorageEngineReader();
+[internal] StorageEngineReader beginStorageEngineReader(int revision);
+[internal] default StorageEngineWriter beginStorageEngineWriter();
 [stable] default R beginNodeReadOnlyTrx();
-[internal] StorageEngineWriter createStorageEngineWriter(int revision);
+[internal] StorageEngineWriter beginStorageEngineWriter(int revision);
 [stable] R beginNodeReadOnlyTrx(int revision);
 [stable] R beginNodeReadOnlyTrx(Instant pointInTime);
 [stable] W beginNodeTrx(AfterCommitState afterCommitState);

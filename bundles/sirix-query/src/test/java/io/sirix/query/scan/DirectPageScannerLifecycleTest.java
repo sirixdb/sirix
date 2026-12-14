@@ -33,7 +33,7 @@ final class DirectPageScannerLifecycleTest {
     when(session.beginNodeReadOnlyTrx(1)).thenReturn(node);
     when(node.getMaxNodeKey()).thenReturn(0L);
     final AtomicBoolean daemon = new AtomicBoolean();
-    when(session.createStorageEngineReader(1)).thenAnswer(invocation -> {
+    when(session.beginStorageEngineReader(1)).thenAnswer(invocation -> {
       daemon.set(Thread.currentThread().isDaemon());
       return reader;
     });

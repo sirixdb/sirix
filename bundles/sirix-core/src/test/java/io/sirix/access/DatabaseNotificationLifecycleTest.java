@@ -621,7 +621,7 @@ final class DatabaseNotificationLifecycleTest {
           writer.commit();
           if (entry.equals("unbound")) {
             writer.close();
-            page.set(fixture.second.createStorageEngineWriter());
+            page.set(fixture.second.beginStorageEngineWriter());
           } else {
             page.set(writer.getStorageEngineWriter());
           }

@@ -123,7 +123,7 @@ final class DerivedMaintainerWorkBudgetTest {
         assertEquals(5, TemporalAggregateStorage.slotsWritten() - slots,
             "One part, one head, header, revision mapping, frontier mapping");
         assertEquals(0, resource.documentPagesWritten() - documents, "Derived commits write no document pages");
-        try (StorageEngineReader source = session.createStorageEngineReader(2);
+        try (StorageEngineReader source = session.beginStorageEngineReader(2);
             StorageEngineReader derived = session.openDerivedIndexReader(source)) {
           assertFalse(Files.exists(Objects.requireNonNull(derived)
                                           .getResourceSession()

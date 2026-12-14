@@ -278,7 +278,7 @@ public final class ResourceSessionTest {
                                                    .build());
       try (final JsonResourceSession session = database.beginResourceSession(resource)) {
         final var internals = (AbstractResourceSession<?, ?>) session;
-        final StorageEngineReader standalone = session.createStorageEngineReader();
+        final StorageEngineReader standalone = session.beginStorageEngineReader();
         try {
           assertEquals(1, internals.activeStorageEngineReaderCount(), "the standalone reader must be tracked");
 

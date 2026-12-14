@@ -75,7 +75,7 @@ final class ValidTimeDisabledLookupCacheTest {
           final var reader = HOTIndexReader.create(storage, ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, 0);
           discardedRoot = Objects.requireNonNull(reader.getRootReference());
         }
-        try (var writer = session.createStorageEngineWriter()) {
+        try (var writer = session.beginStorageEngineWriter()) {
           writer.truncateTo(survivingRevision);
         }
         assertEquals(survivingRevision, session.getMostRecentRevisionNumber());

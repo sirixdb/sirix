@@ -597,7 +597,7 @@ final class AsyncFlushFailurePathTest {
             : null;
         final NodeStorageEngineWriter failedWriter = (NodeStorageEngineWriter) (bound
             ? owner.getStorageEngineWriter()
-            : session.createStorageEngineWriter());
+            : session.beginStorageEngineWriter());
         final PageReference reference =
             new PageReference().setDatabaseId(failedWriter.getDatabaseId()).setResourceId(failedWriter.getResourceId());
         final IndirectPage page = new IndirectPage();
@@ -671,7 +671,7 @@ final class AsyncFlushFailurePathTest {
         assertFalse(session.hasRunningNodeWriteTrx());
         assertTrue(Files.isRegularFile(((InternalResourceSession<?, ?>) session).getCommitFile()));
         assertSame(stale, cache.get(cachedOffset));
-        try (StorageEngineWriter successor = session.createStorageEngineWriter()) {
+        try (StorageEngineWriter successor = session.beginStorageEngineWriter()) {
           assertFalse(successor.isClosed());
           assertNull(cache.get(cachedOffset));
           assertSame(sibling, cache.get(siblingOffset));

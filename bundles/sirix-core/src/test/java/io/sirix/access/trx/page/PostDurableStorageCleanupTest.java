@@ -75,7 +75,7 @@ final class PostDurableStorageCleanupTest {
           seed.insertArrayAsFirstChild();
           seed.commit();
         }
-        try (final NodeStorageEngineWriter storage = (NodeStorageEngineWriter) session.createStorageEngineWriter()) {
+        try (final NodeStorageEngineWriter storage = (NodeStorageEngineWriter) session.beginStorageEngineWriter()) {
           storage.prepareRecordForModification(1, IndexType.DOCUMENT, -1);
           storage.captureRecordForDeferredRead(1);
           assertEquals(1, storage.retainedRecordCaptureCount());

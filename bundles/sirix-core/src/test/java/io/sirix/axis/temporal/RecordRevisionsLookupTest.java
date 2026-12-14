@@ -118,7 +118,7 @@ final class RecordRevisionsLookupTest {
         writer.insertSubtreeAsFirstChild(input, JsonNodeTrx.Commit.NO);
         writer.commit();
       }
-      try (final var reader = session.createStorageEngineReader(1)) {
+      try (final var reader = session.beginStorageEngineReader(1)) {
         assertNull(RecordRevisionsLookup.revisionsFor(reader, 0), "the internal root has no history entry");
         assertNull(RecordRevisionsLookup.revisionsFor(reader, 999_999), "an absent key has no history entry");
         if (history) {

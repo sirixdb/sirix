@@ -221,7 +221,7 @@ final class DerivedIndexMaintainerTest {
           clock.when(Instant::now).thenReturn(backwards);
           assertTrue(resource.foldNextSummaryBatch());
           try (StorageEngineReader derived = resource.openSummaryReader();
-              StorageEngineReader source = session.createStorageEngineReader()) {
+              StorageEngineReader source = session.beginStorageEngineReader()) {
             assertEquals(published + 1, derived.getRevisionNumber());
             assertEquals(previous.plusNanos(1_000),
                 CommitTimestamps.toInstant(derived.getActualRevisionRootPage().getRevisionTimestampMicros()));
@@ -248,7 +248,7 @@ final class DerivedIndexMaintainerTest {
 
   private static void assertClockMapping(final JsonResourceSession session, final int revision,
       final Instant expectedTimestamp) {
-    try (StorageEngineReader source = session.createStorageEngineReader(revision)) {
+    try (StorageEngineReader source = session.beginStorageEngineReader(revision)) {
       assertEquals(expectedTimestamp,
           CommitTimestamps.toInstant(source.getActualRevisionRootPage().getRevisionTimestampMicros()));
       final StorageEngineReader derived = source.getDerivedIndexReader();
