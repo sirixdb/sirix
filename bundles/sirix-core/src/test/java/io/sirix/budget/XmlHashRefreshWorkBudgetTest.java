@@ -43,8 +43,11 @@ final class XmlHashRefreshWorkBudgetTest {
   Path directory;
 
   @ParameterizedTest
-  @CsvSource({"first,0", "right,0", "left,0", "first,6", "right,6", "left,6"})
-  void boundaryAndParentChangesShareOneRefresh(final String position, final int containersAbove) throws Exception {
+  @CsvSource({"first,0,<a>moved</a>,15", "right,0,<a>moved</a>,13", "left,0,<a>moved</a>,15", "first,6,<a>moved</a>,15",
+      "right,6,<a>moved</a>,13", "left,6,<a>moved</a>,15", "first,0,<!--moved-->,14", "right,0,<!--moved-->,13",
+      "left,0,<!--moved-->,14"})
+  void boundaryAndParentChangesShareOneRefresh(final String position, final int containersAbove, final String movedXml,
+      final int recordReads) throws Exception {
     final Path path = directory.resolve("xml");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openXmlDatabase(path)) {
@@ -54,8 +57,9 @@ final class XmlHashRefreshWorkBudgetTest {
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         // The containers lie above the common ancestor of the two parents: the move must not read them.
-        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root>" + "<d>".repeat(containersAbove)
-            + "<p><a>moved</a><!--boundary--></p><q><!--target--></q>" + "</d>".repeat(containersAbove) + "</root>"),
+        writer.insertSubtreeAsFirstChild(
+            XmlShredder.createStringReader("<root>" + "<d>".repeat(containersAbove) + "<p>" + movedXml
+                + "<!--boundary--></p><q><!--target--></q>" + "</d>".repeat(containersAbove) + "</root>"),
             XmlNodeTrx.Commit.No);
         writer.moveToDocumentRoot();
         assertTrue(writer.moveToFirstChild());
@@ -72,6 +76,8 @@ final class XmlHashRefreshWorkBudgetTest {
         if (!position.equals("first")) {
           assertTrue(writer.moveToFirstChild());
         }
+        // A moved leaf stores no hash: the move adds its present own hash to its new ancestors, so the
+        // finish has nothing to replace for it and must not read it again.
         try (final HashWrites writes = new HashWrites(writer, parent)) {
           final var work = WorkCounter.alwaysOn("sourceParentHashWrites",
               "one preparation of the source parent's hash record", writes::parentPreparations);
@@ -87,11 +93,9 @@ final class XmlHashRefreshWorkBudgetTest {
           })
                      .assertBetween(work, 1, 2,
                          "the source parent needs one detach write and at most one combined boundary/own-hash refresh")
-                     .assertExactly(reads, position.equals("right")
-                         ? 13
-                         : 15,
+                     .assertExactly(reads, recordReads,
                          "the refresh must read neither an ancestor it is about to prepare nor a record above the"
-                             + " common ancestor of the two parents");
+                             + " common ancestor of the two parents nor a moved leaf again");
         }
         assertTrue(writer.moveTo(parent));
         assertEquals(1, writer.getChildCount());

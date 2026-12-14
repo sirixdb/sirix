@@ -76,20 +76,18 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   private LongArrayList ownHashFirstPathKeys;
 
   /**
-   * The node keys of the second path of {@link #captureOwnHashPathsToCommonAncestor}, the same way.
+   * The node keys of the second path of {@link #captureOwnHashPathsToCommonAncestor}, the same way,
+   * and after them the common ancestor: the finish takes this list last, so the ancestor's turn comes
+   * after both paths.
    */
   private LongArrayList ownHashSecondPathKeys;
 
   /**
-   * What the finish still has to add to a record's hash for its changed children, by node key: the
-   * sum of the children's hash changes, not yet multiplied. Scratch storage of the finish.
+   * What the finish still has to add to the hash of a record that waits for its turn, for its changed
+   * children, by node key: the sum of the children's hash changes, not yet multiplied. Scratch
+   * storage of the finish.
    */
   private Long2LongOpenHashMap ownHashCarries;
-
-  /**
-   * The keys that received a carry, in the order of their first one; drained by the finish.
-   */
-  private LongArrayList ownHashCarryKeys;
 
   /** {@code true} between {@link #beginOwnHashRefresh()} and {@link #finishOwnHashRefresh()}. */
   private boolean ownHashRefreshActive;
@@ -234,10 +232,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       ownHashFirstPathKeys = new LongArrayList();
       ownHashSecondPathKeys = new LongArrayList();
       ownHashCarries = new Long2LongOpenHashMap();
-      ownHashCarryKeys = new LongArrayList();
     }
     if (!ownHashBaselineKeys.isEmpty() || !ownHashBaselines.isEmpty() || !ownHashFirstPathKeys.isEmpty()
-        || !ownHashSecondPathKeys.isEmpty() || !ownHashCarryKeys.isEmpty()) {
+        || !ownHashSecondPathKeys.isEmpty()) {
       throw new IllegalStateException("Leftover own-hash captures of an earlier change");
     }
     ownHashRefreshActive = true;
@@ -304,10 +301,10 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * those records, because recognizing them as the overshoot before the walk ends would need a second
    * read of every path record below the ancestor, but it drops their captures once the ancestor is
    * known. The finish therefore computes no own hash above the ancestor and reads none of those
-   * records, and it drains each path from its start upwards while the ancestor waits for the carry of
-   * both paths, so that the shared path from the ancestor to the document root is prepared and
-   * written by one carry walk. The work is bounded by twice the longer path below the common
-   * ancestor, whatever the depth of the document.
+   * records, and it drains each path from its start upwards before the ancestor's turn, so that the
+   * shared path from the ancestor to the document root is prepared and written by one walk. The work
+   * is bounded by twice the longer path below the common ancestor, whatever the depth of the
+   * document.
    *
    * @param firstKey the record that starts the first path
    * @param secondKey the record that starts the second path
@@ -341,12 +338,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
 
   /**
    * Takes the common ancestor and the overshoot the walk captured above it off the path that reached
-   * it. The ancestor keeps its captured own hash but no longer belongs to a path, so the finish
-   * reaches it through the carry its children below hand up, which is after both paths: it is then
-   * prepared once, with both carries and its own replacement. That carry always arrives, because the
-   * ancestor's own hash changes only where it is one of the two parents, and a captured child of it
-   * changes with it: the record the move relinks when both parents are the ancestor, the top of the
-   * other path otherwise.
+   * it, and queues the ancestor behind the second path. The ancestor keeps its captured own hash, and
+   * the finish takes it after both paths: it is then prepared once, with the carry of both and its
+   * own replacement.
    *
    * @param path the captured keys of the path that reached the ancestor, from its start upwards
    * @param ancestor the lowest common ancestor of the two paths, a record of {@code path}
@@ -355,6 +349,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     for (int i = path.size() - 1; i >= 0; i--) {
       final long key = path.removeLong(i);
       if (key == ancestor) {
+        ownHashSecondPathKeys.add(ancestor);
         return;
       }
       ownHashBaselines.remove(key);
@@ -383,12 +378,13 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * (TXN-910). What a record's children contribute stays as it is. Does not move the cursor.
    *
    * <p>
-   * A record's change is handed to its parent as a carry and applied when the parent's turn comes, so
-   * a record whose children were captured before it is read and written once, however many of them
-   * changed. The captures of a move are queued that way: the records beside the paths first, then
-   * each path from its start upwards to just below their common ancestor. That ancestor holds a
-   * capture but no queue place, so the carry of both paths reaches it in the carry walk, which is one
-   * walk from there to the document root.
+   * A record's change goes to its parent. A parent that is still captured has a later turn of its
+   * own: it receives the change as a carry and applies it then, so a record whose children were
+   * captured before it is read and written once, however many of them changed. The captures of a move
+   * are queued that way: the records beside the paths first, then each path from its start upwards,
+   * then their common ancestor. A parent that is not captured has no turn, so the change climbs
+   * through it at once, as far as the document root or the next captured record: a rename climbs from
+   * the renamed record, a move from the common ancestor, in one walk.
    */
   public void finishOwnHashRefresh() {
     ownHashRefreshActive = false;
@@ -404,62 +400,63 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       replaceOwnHash(ownHashSecondPathKeys.getLong(i));
     }
     ownHashSecondPathKeys.clear();
-    // The list grows while a carry climbs: each record hands its change to its parent.
-    for (int i = 0; i < ownHashCarryKeys.size(); i++) {
-      replaceOwnHash(ownHashCarryKeys.getLong(i));
-    }
-    ownHashCarryKeys.clear();
   }
 
   /**
-   * Applies what is pending for one record: the carry of its changed children and, if it is still
-   * captured, the replacement of its own hash. Hands the sum to its parent.
+   * Takes the turn of one queued record: applies the carry of its changed children and, if it is
+   * still captured, the replacement of its own hash, and sends the sum upwards until a captured
+   * record takes it as a carry or the document root is done.
    *
-   * @param key the record
+   * @param queuedKey the queued record
    */
-  private void replaceOwnHash(final long key) {
-    final long carried = ownHashCarries.remove(key);
-    final boolean captured = ownHashBaselines.containsKey(key);
+  private void replaceOwnHash(final long queuedKey) {
+    long key = queuedKey;
+    long carried = ownHashCarries.remove(key);
+    boolean captured = ownHashBaselines.containsKey(key);
     if (carried == 0L && !captured) {
       // Done on an earlier turn, or a moved leaf whose present hash joined its new ancestors already.
       return;
     }
-    // With a carry the stored hash changes for certain: prepare the record instead of reading it twice.
-    final DataRecord record = carried != 0L
-        ? storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1)
-        : storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
-    if (!(record instanceof Node current) || record.getKind() == NodeKind.DELETE) {
-      // Removed by the change (a merged text); its removal took its hash off the ancestors.
-      ownHashBaselines.remove(key);
-      return;
-    }
-    final long parentKey = current.getParentKey();
-    final NodeKind kind = current.getKind();
-    long delta = carried * PRIME;
-    if (captured) {
-      delta += current.computeHash(bytes) - ownHashBaselines.remove(key);
-    }
-    if (delta == 0L) {
-      return;
-    }
-    // A leaf's hash is not stored: it is its own hash, so only its ancestors have to follow.
-    if (!isValueNode(kind)) {
-      // The prepared record is the transaction's own copy; setting the hash on it is the write.
-      final Node node = carried != 0L
-          ? current
-          : storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-      node.setHash(kind == NodeKind.NAMESPACE
-          ? node.computeHash(bytes)
-          : node.getHash() + delta);
-    }
-    if (parentKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-      return;
-    }
-    if (ownHashCarries.containsKey(parentKey)) {
-      ownHashCarries.addTo(parentKey, delta);
-    } else {
-      ownHashCarries.put(parentKey, delta);
-      ownHashCarryKeys.add(parentKey);
+    while (true) {
+      // With a carry the stored hash changes for certain: prepare the record instead of reading it twice.
+      final DataRecord record = carried != 0L
+          ? storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1)
+          : storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
+      if (!(record instanceof Node current) || record.getKind() == NodeKind.DELETE) {
+        // Removed by the change (a merged text); its removal took its hash off the ancestors.
+        ownHashBaselines.remove(key);
+        return;
+      }
+      final long parentKey = current.getParentKey();
+      final NodeKind kind = current.getKind();
+      long delta = carried * PRIME;
+      if (captured) {
+        delta += current.computeHash(bytes) - ownHashBaselines.remove(key);
+      }
+      if (delta == 0L) {
+        return;
+      }
+      // A leaf's hash is not stored: it is its own hash, so only its ancestors have to follow.
+      if (!isValueNode(kind)) {
+        // The prepared record is the transaction's own copy; setting the hash on it is the write.
+        final Node node = carried != 0L
+            ? current
+            : storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+        node.setHash(kind == NodeKind.NAMESPACE
+            ? node.computeHash(bytes)
+            : node.getHash() + delta);
+      }
+      if (parentKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
+        return;
+      }
+      if (ownHashBaselines.containsKey(parentKey)) {
+        // The parent's own turn comes later and takes every child's change together.
+        ownHashCarries.addTo(parentKey, delta);
+        return;
+      }
+      key = parentKey;
+      carried = delta;
+      captured = false;
     }
   }
 
