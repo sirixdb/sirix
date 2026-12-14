@@ -16,6 +16,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.service.xml.shredder.XmlShredder;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,15 +28,18 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-910: a changed boundary and its parent's own hash share the same ancestor refresh, a move
- * reads no record above the lowest common ancestor of the old and the new parent beyond the
- * capture's overshoot, and the shared path from that ancestor to the document root is prepared by
- * one carry walk even when the two paths differ in length. TXN-909 clause 3: a value record is read
- * once for its contribution and never persisted for a hash it does not store, for short and
- * overflow values alike.
+ * TXN-910: the hash maintenance of a move that removes no record reads every record through the
+ * write path, which creates no record view, prepares each record of the two paths below the lowest
+ * common ancestor of the old and the new parent once for the capture and once for the finish,
+ * touches no record above that ancestor beyond the capture's overshoot and one carry walk, and
+ * computes an own hash only for a record whose hashed fields the move changes. A rename writes each
+ * ancestor of the renamed record once. TXN-909 clause 3: a value record is read once for its
+ * contribution and never persisted for a hash it does not store, for short and overflow values
+ * alike.
  */
 @Isolated
 final class XmlHashRefreshWorkBudgetTest {
@@ -43,11 +47,11 @@ final class XmlHashRefreshWorkBudgetTest {
   Path directory;
 
   @ParameterizedTest
-  @CsvSource({"first,0,<a>moved</a>,15", "right,0,<a>moved</a>,13", "left,0,<a>moved</a>,15", "first,6,<a>moved</a>,15",
-      "right,6,<a>moved</a>,13", "left,6,<a>moved</a>,15", "first,0,<!--moved-->,14", "right,0,<!--moved-->,13",
-      "left,0,<!--moved-->,14"})
-  void boundaryAndParentChangesShareOneRefresh(final String position, final int containersAbove, final String movedXml,
-      final int recordReads) throws Exception {
+  @CsvSource({"first,0,<a>moved</a>", "right,0,<a>moved</a>", "left,0,<a>moved</a>", "first,6,<a>moved</a>",
+      "right,6,<a>moved</a>", "left,6,<a>moved</a>", "first,0,<!--moved-->", "right,0,<!--moved-->",
+      "left,0,<!--moved-->"})
+  void boundaryAndParentChangesShareOneRefresh(final String position, final int containersAbove, final String movedXml)
+      throws Exception {
     final Path path = directory.resolve("xml");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openXmlDatabase(path)) {
@@ -76,8 +80,9 @@ final class XmlHashRefreshWorkBudgetTest {
         if (!position.equals("first")) {
           assertTrue(writer.moveToFirstChild());
         }
-        // A moved leaf stores no hash: the move adds its present own hash to its new ancestors, so the
-        // finish has nothing to replace for it and must not read it again.
+        // The move itself reads the moved record twice and, for each of its two index notifications, the
+        // parent of the value in the moved subtree. The hash maintenance reads through the write path,
+        // which binds the engine's reusable record: a read of its own would create a record view.
         try (final HashWrites writes = new HashWrites(writer, parent)) {
           final var work = WorkCounter.alwaysOn("sourceParentHashWrites",
               "one preparation of the source parent's hash record", writes::parentPreparations);
@@ -91,11 +96,12 @@ final class XmlHashRefreshWorkBudgetTest {
               default -> throw new AssertionError(position);
             }
           })
-                     .assertBetween(work, 1, 2,
-                         "the source parent needs one detach write and at most one combined boundary/own-hash refresh")
-                     .assertExactly(reads, recordReads,
-                         "the refresh must read neither an ancestor it is about to prepare nor a record above the"
-                             + " common ancestor of the two parents nor a moved leaf again");
+                     .assertExactly(work, 2,
+                         "the source parent is prepared once to capture its own hash and once to replace it together"
+                             + " with what the moved subtree and the changed boundary contributed")
+                     .assertExactly(reads, 4,
+                         "the hash maintenance must add no record read to the move's own four, whatever the position,"
+                             + " the moved kind or the depth of the two parents");
         }
         assertTrue(writer.moveTo(parent));
         assertEquals(1, writer.getChildCount());
@@ -116,21 +122,20 @@ final class XmlHashRefreshWorkBudgetTest {
   /**
    * The former and the new parent lie at different depths below their common ancestor, in both
    * directions. The capture walks both paths in turn, so the shorter one runs past the ancestor by
-   * the difference of the two lengths and reads those records once; the refresh then drops them,
-   * drains each path below the ancestor before the ancestor itself, and leaves the ancestor and every
-   * record above it to exactly one carry walk.
+   * the difference of the two lengths and prepares those records once, for their parent keys alone;
+   * the finish walks each path below the ancestor once and leaves the ancestor and every record above
+   * it to exactly one carry walk.
    *
    * <p>
-   * The own hashes it computes follow from that: the capture takes one per record it reads, which is
-   * both paths including the overshoot (6, and 7 with the deeper target) plus the moved record and
-   * the two that get a new left sibling, and the finish one per capture it still holds, which is
-   * those three, both paths below the ancestor and the ancestor itself (8). A record above the
-   * ancestor must receive none, since the overshoot's captures are dropped before the finish.
+   * The own hashes it computes follow from the fields the move changes: the capture takes one for the
+   * moved record, the two parents and the two records that get a new left sibling (5); the finish one
+   * for each of those again (5) and two for each of the two records between a parent and the
+   * ancestor, whose descendant count it changes itself (4). The ancestor and the records above it
+   * keep every hashed field, so they receive none, in either direction.
    */
   @ParameterizedTest
-  @CsvSource({"deepSource,1,17", "deepTarget,2,18"})
-  void unequalPathsPrepareTheSharedPathOnce(final String direction, final int overshootReads,
-      final int ownHashComputations) throws Exception {
+  @CsvSource({"deepSource,1", "deepTarget,2"})
+  void unequalPathsPrepareTheSharedPathOnce(final String direction, final int overshoot) throws Exception {
     final Path path = directory.resolve("unequal");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openXmlDatabase(path)) {
@@ -195,19 +200,19 @@ final class XmlHashRefreshWorkBudgetTest {
           WorkCapture.of(ancestorPreparations, abovePreparations, aboveMostPreparations, pathPreparations, aboveReads,
               ownHashes)
                      .run(() -> writer.moveSubtreeToFirstChild(movedKey))
-                     .assertExactly(ancestorPreparations, 3,
-                         "the common ancestor takes the detach walk, the attach walk and one carry walk")
-                     .assertExactly(abovePreparations, 9,
-                         "each of the three records above the common ancestor takes those same three walks")
-                     .assertExactly(aboveMostPreparations, 3,
+                     .assertExactly(ancestorPreparations, 2,
+                         "the common ancestor is prepared once by the capture's path walk and once by the finish")
+                     .assertExactly(abovePreparations, 3 + overshoot,
+                         "each of the three records above the common ancestor takes one carry walk, and the"
+                             + " capture's overshoot one preparation more")
+                     .assertExactly(aboveMostPreparations, 2,
                          "no record above the common ancestor is prepared by a second carry walk")
                      .assertExactly(pathPreparations, 8,
-                         "each of the four path records takes the detach or attach walk and one refresh turn")
-                     .assertExactly(aboveReads, overshootReads,
-                         "only the capture's overshoot reads above the common ancestor; the refresh reads none")
-                     .assertExactly(ownHashes, ownHashComputations,
-                         "the capture computes one own hash per record it reads and the finish one per capture it"
-                             + " still holds, so no record above the common ancestor is computed a second time");
+                         "each of the four path records is prepared once by the capture and once by its path's walk")
+                     .assertExactly(aboveReads, 0, "the hash maintenance reads through the write path alone")
+                     .assertExactly(ownHashes, 14,
+                         "an own hash is computed only for a record whose hashed fields the move changes: none for"
+                             + " the common ancestor, the overshoot or any record above");
         }
 
         assertTrue(writer.moveTo(anchorKey));
@@ -227,7 +232,7 @@ final class XmlHashRefreshWorkBudgetTest {
    */
   @ParameterizedTest
   @CsvSource({"newParentBelow,2", "formerParentBelow,1"})
-  void aParentThatIsTheCommonAncestorIsPreparedOnce(final String direction, final int overshootReads) throws Exception {
+  void aParentThatIsTheCommonAncestorIsPreparedOnce(final String direction, final int overshoot) throws Exception {
     final Path path = directory.resolve("nested");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openXmlDatabase(path)) {
@@ -270,21 +275,26 @@ final class XmlHashRefreshWorkBudgetTest {
           final var ancestorPreparations = WorkCounter.alwaysOn("commonAncestorHashPreparations",
               "one preparation of the common ancestor for hash maintenance",
               () -> writes.preparationsOf(commonAncestor));
+          final var abovePreparations = WorkCounter.alwaysOn("aboveAncestorHashPreparations",
+              "one preparation of a record above the common ancestor for hash maintenance",
+              () -> writes.preparationsOf(aboveAncestor, root, documentRoot));
           final var aboveMostPreparations = WorkCounter.alwaysOn("aboveAncestorMostHashPreparations",
               "the most preparations one record above the common ancestor took",
               () -> writes.mostPreparationsOf(aboveAncestor, root, documentRoot));
           final var aboveReads =
               WorkCounter.alwaysOn("aboveAncestorRecordReads", "one document record read above the common ancestor",
                   () -> writes.readsOf(aboveAncestor, root, documentRoot));
-          WorkCapture.of(ancestorPreparations, aboveMostPreparations, aboveReads)
+          WorkCapture.of(ancestorPreparations, abovePreparations, aboveMostPreparations, aboveReads)
                      .run(() -> writer.moveSubtreeToFirstChild(movedKey))
-                     .assertExactly(ancestorPreparations, 3,
-                         "the common ancestor takes the detach walk, the attach walk and one carry walk, also when"
-                             + " it is one of the two parents")
-                     .assertExactly(aboveMostPreparations, 3,
+                     .assertExactly(ancestorPreparations, 2,
+                         "the common ancestor is prepared once by the capture and once by the finish, also when it"
+                             + " is one of the two parents")
+                     .assertExactly(abovePreparations, 3 + overshoot,
+                         "each of the three records above the common ancestor takes one carry walk, and the"
+                             + " capture's overshoot one preparation more")
+                     .assertExactly(aboveMostPreparations, 2,
                          "no record above the common ancestor is prepared by a second carry walk")
-                     .assertExactly(aboveReads, overshootReads,
-                         "only the capture's overshoot reads above the common ancestor; the refresh reads none");
+                     .assertExactly(aboveReads, 0, "the hash maintenance reads through the write path alone");
         }
 
         assertTrue(writer.moveTo(anchorKey));
@@ -355,6 +365,66 @@ final class XmlHashRefreshWorkBudgetTest {
         assertEquals(parentHash, writer.getHash(), "removal restores the parent's pre-insert contribution");
         writer.moveToDocumentRoot();
         assertEquals(documentHash, writer.getHash(), "removal restores every ancestor contribution");
+        writer.commit();
+      }
+    }
+  }
+
+  /**
+   * TXN-910 clause 7: a rename changes the own hash of the renamed record alone, so each of its
+   * ancestors takes the replacement in one write, no ancestor's own hash is computed and none is read
+   * a second way. A second preparation or a read per ancestor is what the timed comparison showed as
+   * a slower hashed rename.
+   */
+  @Test
+  void aRenameWritesEachAncestorOnce() throws Exception {
+    final Path path = directory.resolve("rename");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashKind(HashType.ROLLING)
+                                                   .build());
+      try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(
+            XmlShredder.createStringReader("<root><u><p><renamed><child>text</child></renamed><s/></p></u></root>"),
+            XmlNodeTrx.Commit.No);
+        writer.moveToDocumentRoot();
+        final long documentRoot = writer.getNodeKey();
+        final long documentHash = writer.getHash();
+        assertTrue(writer.moveToFirstChild());
+        final long root = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long grandparent = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long parent = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long renamed = writer.getNodeKey();
+
+        try (final HashWrites writes = new HashWrites(writer, parent)) {
+          final var ancestorPreparations = WorkCounter.alwaysOn("renameAncestorHashPreparations",
+              "one preparation of an ancestor of the renamed record for hash maintenance",
+              () -> writes.preparationsOf(parent, grandparent, root, documentRoot));
+          final var mostPreparations = WorkCounter.alwaysOn("renameAncestorMostHashPreparations",
+              "the most preparations one ancestor of the renamed record took",
+              () -> writes.mostPreparationsOf(parent, grandparent, root, documentRoot));
+          final var ancestorReads = WorkCounter.alwaysOn("renameAncestorRecordReads",
+              "one document record read of an ancestor", () -> writes.readsOf(parent, grandparent, root, documentRoot));
+          final var ownHashes = WorkCounter.alwaysOn("renameOwnHashComputations",
+              "one own-hash computation of the hash maintenance", writes::ownHashComputations);
+          WorkCapture.of(ancestorPreparations, mostPreparations, ancestorReads, ownHashes)
+                     .run(() -> writer.setName(new QNm("other")))
+                     .assertExactly(ancestorPreparations, 4, "each of the four ancestors is written once")
+                     .assertExactly(mostPreparations, 1, "no ancestor is prepared a second time")
+                     .assertExactly(ancestorReads, 0, "an ancestor is written, not read as well")
+                     .assertExactly(ownHashes, 1,
+                         "the maintenance computes the renamed record's present own hash and no ancestor's");
+        }
+
+        assertEquals(renamed, writer.getNodeKey());
+        assertEquals(new QNm("other"), writer.getName());
+        writer.moveToDocumentRoot();
+        assertNotEquals(documentHash, writer.getHash(), "the rename reaches the document root's hash");
         writer.commit();
       }
     }

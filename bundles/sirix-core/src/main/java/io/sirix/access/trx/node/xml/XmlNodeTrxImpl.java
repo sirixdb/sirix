@@ -103,6 +103,15 @@ final class XmlNodeTrxImpl extends
     AbstractNodeTrxImpl<XmlNodeReadOnlyTrx, XmlNodeTrx, XmlNodeFactory, ImmutableXmlNode, InternalXmlNodeReadOnlyTrx>
     implements InternalXmlNodeTrx, ForwardingXmlNodeReadOnlyTrx {
 
+  /** A move without an own-hash refresh: the subtree is detached from its ancestors and attached. */
+  private static final int MOVE_HASHES_BY_DETACH_AND_ATTACH = 0;
+
+  /** A move that merges texts: detached and attached inside an own-hash refresh up to the root. */
+  private static final int MOVE_HASHES_WITH_OWN_HASH_REFRESH = 1;
+
+  /** A move that removes no record: one walk per path below the common ancestor of the parents. */
+  private static final int MOVE_HASHES_BELOW_COMMON_ANCESTOR = 2;
+
   private final BytesOut<?> bytes = Bytes.elasticOffHeapByteBuffer();
 
   /**
@@ -215,12 +224,11 @@ final class XmlNodeTrxImpl extends
             adaptSubtreeForMove(toMove, IndexController.ChangeType.DELETE);
 
             // Adapt hashes.
-            final boolean refreshOwnHashes = beginMoveHashRefresh(toMove, nodeAnchor, InsertPos.ASFIRSTCHILD);
-            adaptHashesForMove(toMove);
+            final int hashMaintenance = beginMoveHashes(toMove, nodeAnchor, InsertPos.ASFIRSTCHILD);
 
             // Adapt pointers and merge sibling text nodes.
             adaptForMove(toMove, nodeAnchor, InsertPos.ASFIRSTCHILD);
-            finishMoveHashes(movedNodeKey, refreshOwnHashes);
+            finishMoveHashes(movedNodeKey, hashMaintenance);
 
             // Adapt path summary.
             if (buildPathSummary && originalParentKey != nodeAnchor.getNodeKey() && toMove instanceof NameNode moved) {
@@ -440,12 +448,11 @@ final class XmlNodeTrxImpl extends
             adaptSubtreeForMove(toMove, IndexController.ChangeType.DELETE);
 
             // Adapt hashes.
-            final boolean refreshOwnHashes = beginMoveHashRefresh(toMove, nodeAnchor, InsertPos.ASRIGHTSIBLING);
-            adaptHashesForMove(toMove);
+            final int hashMaintenance = beginMoveHashes(toMove, nodeAnchor, InsertPos.ASRIGHTSIBLING);
 
             // Adapt pointers and merge sibling text nodes.
             adaptForMove(toMove, nodeAnchor, InsertPos.ASRIGHTSIBLING);
-            finishMoveHashes(movedNodeKey, refreshOwnHashes);
+            finishMoveHashes(movedNodeKey, hashMaintenance);
 
             // Adapt path summary.
             if (buildPathSummary && toMove instanceof NameNode moved) {
@@ -507,30 +514,33 @@ final class XmlNodeTrxImpl extends
   }
 
   /**
-   * Opens the own-hash refresh of a move (TXN-910) and captures, before any link changes, every
-   * record whose hashed fields the move can alter. Called after the move armed the rollback-only
-   * latch: a failed move is rolled back, which discards the captures.
+   * Opens the hash maintenance of a move, before any link changes. Called after the move armed the
+   * rollback-only latch: a failed move is rolled back, which discards what was captured here.
    *
    * <p>
    * A move that removes no record alters the moved node (parent key, left sibling key), the two
-   * records that get a new left sibling, and the former and the new parent with their ancestors up to
-   * their lowest common ancestor (first and last child key, child and descendant count). Above that
-   * ancestor every count is the same after the move as before it, so nothing is captured there.
+   * records that get a new left sibling, and the former and the new parent with their ancestors below
+   * their lowest common ancestor (first and last child key, child and descendant count). Above the
+   * two parents every count and link is the same after the move as before it. The hashing captures
+   * exactly those records and nothing is detached here: the finish walks each path once (TXN-910
+   * clause 6).
    *
    * <p>
    * A move that merges two adjacent texts removes one of them: the descendant count then changes up
-   * to the document root, so the moved node and the anchor are captured with all their ancestors, and
-   * the record to the right of each new neighbour as well, since the merge removes the right one of
-   * the two texts.
+   * to the document root, so the moved subtree is detached from its ancestors here and attached again
+   * by the finish, inside an own-hash refresh that captured the moved node and the anchor with all
+   * their ancestors, and the record to the right of each new neighbour as well, since the merge
+   * removes the right one of the two texts.
    *
    * @param toMove the root of the subtree to move
    * @param anchor the node the subtree is moved to
    * @param insertPos first child or right sibling of the anchor
-   * @return {@code true} if the refresh is open and has to be finished
+   * @return how {@link #finishMoveHashes} has to close the maintenance
    */
-  private boolean beginMoveHashRefresh(final StructNode toMove, final StructNode anchor, final InsertPos insertPos) {
+  private int beginMoveHashes(final StructNode toMove, final StructNode anchor, final InsertPos insertPos) {
     if (!nodeHashing.beginOwnHashRefresh()) {
-      return false;
+      adaptHashesForMove(toMove);
+      return MOVE_HASHES_BY_DETACH_AND_ATTACH;
     }
     // Read every field first: capturing reads other records.
     final long movedKey = toMove.getNodeKey();
@@ -547,30 +557,31 @@ final class XmlNodeTrxImpl extends
         ? anchor.getFirstChildKey()
         : anchor.getRightSiblingKey();
     final boolean anchorIsTextNeighbour = !asFirstChild && anchor.getKind() == NodeKind.TEXT;
-    if (movesText && (anchorIsTextNeighbour || isText(newRightKey))
-        || isText(formerRightKey) && isText(formerLeftKey)) {
+    if (movesText && (anchorIsTextNeighbour || isRelinkedText(newRightKey))
+        || isRelinkedText(formerRightKey) && isRelinkedText(formerLeftKey)) {
       captureOwnHashWithRightSibling(formerRightKey);
       captureOwnHashWithRightSibling(newRightKey);
       nodeHashing.captureOwnHashPath(movedKey);
       nodeHashing.captureOwnHashPath(anchorKey);
-    } else {
-      nodeHashing.captureOwnHashPathsToCommonAncestor(formerParentKey, newParentKey);
-      nodeHashing.captureOwnHash(movedKey);
-      nodeHashing.captureOwnHash(formerRightKey);
-      nodeHashing.captureOwnHash(newRightKey);
+      adaptHashesForMove(toMove);
+      return MOVE_HASHES_WITH_OWN_HASH_REFRESH;
     }
-    return true;
+    nodeHashing.beginMoveBelowCommonAncestor(toMove, formerParentKey, newParentKey, formerRightKey, newRightKey);
+    return MOVE_HASHES_BELOW_COMMON_ANCESTOR;
   }
 
   /**
-   * Whether a record is a text, which a move merges with an adjacent text.
+   * Whether a neighbour of the moved record's old or new position is a text, which a move merges with
+   * an adjacent text. The move relinks every such neighbour, so it is read through the write path:
+   * that binds the engine's reusable record instead of creating a view per read and prepares no page
+   * the move would leave clean.
    *
-   * @param nodeKey the record, or the null node key for none
+   * @param nodeKey the neighbour, or the null node key for none
    * @return {@code true} if the record exists and is a text
    */
-  private boolean isText(final long nodeKey) {
+  private boolean isRelinkedText(final long nodeKey) {
     return nodeKey != Fixed.NULL_NODE_KEY.getStandardProperty()
-        && storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1).getKind() == NodeKind.TEXT;
+        && storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1).getKind() == NodeKind.TEXT;
   }
 
   private void captureOwnHashWithRightSibling(final long nodeKey) {
@@ -584,16 +595,24 @@ final class XmlNodeTrxImpl extends
   }
 
   /**
-   * Adapt hashes for move operation ("insert" phase): the moved subtree joins its new ancestors with
-   * the hash it left with, then the own-hash refresh replaces the own part of every relinked record.
+   * Closes the hash maintenance of a move after its links changed and leaves the cursor on the moved
+   * record.
    *
    * @param movedNodeKey the root of the moved subtree
-   * @param refreshOwnHashes what {@link #beginMoveHashRefresh} returned
+   * @param hashMaintenance what {@link #beginMoveHashes} returned
    */
-  private void finishMoveHashes(final long movedNodeKey, final boolean refreshOwnHashes) {
+  private void finishMoveHashes(final long movedNodeKey, final int hashMaintenance) {
+    if (hashMaintenance == MOVE_HASHES_BELOW_COMMON_ANCESTOR) {
+      nodeHashing.finishMoveBelowCommonAncestor(movedNodeKey);
+      // Bind the cursor to the moved record, whose links and stored hash changed.
+      nodeReadOnlyTrx.moveTo(movedNodeKey);
+      return;
+    }
+    // The moved subtree joins its new ancestors with the hash it left with.
     nodeReadOnlyTrx.moveTo(movedNodeKey);
     nodeHashing.adaptHashesWithMoveTo(movedNodeKey);
-    if (refreshOwnHashes) {
+    if (hashMaintenance == MOVE_HASHES_WITH_OWN_HASH_REFRESH) {
+      // The own-hash refresh then replaces the own part of every relinked record.
       nodeHashing.finishOwnHashRefresh();
       // Rebind the cursor: the refresh changed the stored hash of the record it stands on.
       nodeReadOnlyTrx.moveTo(movedNodeKey);

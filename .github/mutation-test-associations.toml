@@ -843,6 +843,15 @@ tests = ["io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.c
 class = "io.sirix.page.StoreFeatures"
 tests = ["io.sirix.page.ReservedEncryptionIdsConformanceTest"]
 
+# The stored value's own-hash path and the hash buffer's backing array have no test under their names.
+[[association]]
+class = "io.sirix.node.xml.StoredValuePayload"
+tests = ["io.sirix.node.LeafHashTest"]
+
+[[association]]
+class = "io.sirix.node.GrowingMemorySegment"
+tests = ["io.sirix.node.LeafHashTest", "io.sirix.node.MemorySegmentBytesOutDestinationTest", "io.sirix.node.MemorySegmentBytesOutScratchTest", "io.sirix.node.PooledGrowingSegmentTest"]
+
 # REST-401..404: revision-pinned query paging is observable only through the query routes.
 [[association]]
 class = "io.sirix.rest.crud.QuerySnapshot"

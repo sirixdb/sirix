@@ -113,7 +113,9 @@
   siblings now changes the hashes, and an append no longer changes the hash of the record before
   it. TXN-910 states how a move and a rename maintain stored hashes: own hashes are replaced, the
   children's part stays, and an XML move that removes no record computes own hashes only up to the
-  lowest common ancestor of the former and the new parent. Stored hash values of ROLLING resources
+  lowest common ancestor of the former and the new parent, reads the records it rewrites through
+  the write path alone and writes each path record in one walk; an XML rename writes each ancestor
+  once. Stored hash values of ROLLING resources
   change, without a compatibility path; hashing stays off by default. Decided by the maintainer on
   2026-12-11 (left sibling key only, before the 1.0 format freeze). Remove the unused JSON record
   base classes `AbstractStringNode`, `AbstractBooleanNode` and `AbstractNullNode`.

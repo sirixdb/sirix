@@ -120,27 +120,35 @@
   zero inserted-leaf writes and zero captured-leaf preparations, with canonical recomputation
   checking every root's contribution. `XmlHashRefreshWorkBudgetTest` covers short and overflow
   value updates and removals, requiring one contribution read and no leaf hash persist.
-  Its move cases require exactly 15 document-record reads (13 behind a last child), also with six
-  containers above the common ancestor of the two parents. The counter observes the hashing's
-  writer and the transaction's own, through which the capture reads as well; the earlier figures
-  of 10 and 8 came from the hashing's writer alone and missed those 5 reads (the entry's two reads
-  of the moved record, `isText` on the former right neighbour, and one parent lookup per index
-  notification of the moved text). Through the hashing's writer alone, reading ancestors before
-  preparing them took 20, 17 and 20 for first-child, right-sibling and left-sibling moves, and
-  hashing both paths up to the document root took 11, and 17 below the six containers; those
-  earlier figures are not comparable with the 15 and 13 the widened counter now observes.
-  Where the two parents lie at different depths below their common ancestor, that ancestor and each
-  of the three records above it take exactly three preparations — the detach walk, the attach walk
-  and one carry walk — in both directions. Draining the two paths interleaved prepared the ancestor
-  and the shared path above it a second time and recomputed an own hash above the ancestor; the
-  capture still reads the shorter path's overshoot (1 and 2 records here), because recognizing it
-  before the walk ends would need a second read of every path record below the ancestor. Dropping
-  that overshoot changes no read, preparation or stored hash, only the own hashes the finish
-  computes, so the move's own-hash count is bounded too (17 and 18 here: one per record the capture
-  reads, one per capture the finish still holds).
+  Its move cases require that the hash maintenance of a move adds no document-record read to the
+  move's own four (the entry's two reads of the moved record and one parent lookup per index
+  notification of the value in the moved subtree), also with six containers above the common
+  ancestor of the two parents. Every record the maintenance needs is rewritten by the move, so it
+  reads them through the write path, which binds the engine's reusable record where a read creates
+  a record view. Earlier versions of this change read them, 15 times per move (13 behind a last
+  child), detached the moved subtree from every ancestor up to the document root, attached it
+  again and then carried the own-hash replacements up a third time; against the code before the
+  fix that cost a hashed XML move 1,405 to 2,248 bytes and 35 to 55 per cent of its time in the
+  timed comparison, which is what the budget now forbids.
+  Where the two parents lie at different depths below their common ancestor, that ancestor takes
+  exactly two preparations (the capture's path walk and the finish) and each of the three records
+  above it one carry walk, in both directions. The capture still visits the shorter path's
+  overshoot (1 and 2 records here) for its parent key, because recognizing it before the walk ends
+  would need a second visit of every path record below the ancestor. An own hash is computed only
+  for a record whose hashed fields the move changes (14 here: before and after the move for the
+  moved record, the two parents and the two records that get a new left sibling, and for each
+  record between a parent and the ancestor, whose descendant count the finish changes itself); the
+  ancestor, the overshoot and every record above keep their fields and receive none.
   `aParentThatIsTheCommonAncestorIsPreparedOnce` covers the move whose new or former parent is that
   ancestor, which leaves one path below it empty; the ancestor still waits for the other path's
-  carry, so it takes the same three preparations instead of a fourth.
+  carry, so it takes the same two preparations instead of a third.
+  `aRenameWritesEachAncestorOnce` holds the rename to one preparation per ancestor, no read of an
+  ancestor and one own hash: the hashed rename had become slower in the timed comparison when the
+  finish it shares with the moves gained a pending-change map, and no budget had counted its work.
+  `OwnHashAllocationBudgetTest` requires that computing the own hash of a bound element, text,
+  comment or processing instruction allocates nothing. The hash buffer asked its segment for the
+  backing array, which allocated an `Optional` per hash, and a leaf copied its stored value to the
+  heap before hashing it; with either back in place the budget fails for the kinds it concerns.
   `JsonReplayTransitionValidatorTest` preserves its sibling-cycle, parent-cycle and Dewey-boundary
   diagnostics while requiring failed imports to leave the destination able to accept a valid retry.
 - Lesson: an order-insensitive aggregate is only as position-aware as the fields under it, and a

@@ -819,7 +819,12 @@ public final class TextNode extends AbstractFlyweightNode
     bytes.clear();
     bytes.writeLong(nodeKey).writeLong(getParentKey()).writeByte(NodeKind.TEXT.getId()).writeLong(getLeftSiblingKey());
 
-    bytes.write(getRawValue());
+    // A bound record hashes the value its page stores, without copying it to the heap first.
+    if (page == null || !StoredValuePayload.appendUncompressed(page,
+        dataRegionStart + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.TEXT_PAYLOAD) & 0xFF),
+        bytes)) {
+      bytes.write(getRawValue());
+    }
 
     return bytes.hashDirect(hashFunction);
   }

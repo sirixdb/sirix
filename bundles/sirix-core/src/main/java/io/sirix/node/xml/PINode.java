@@ -1159,9 +1159,14 @@ public final class PINode extends AbstractFlyweightNode
     bytes.clear();
     bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
     bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
-    final byte[] rawValue = getRawValue();
-    if (rawValue != null) {
-      bytes.write(rawValue);
+    // A bound record hashes the value its page stores, without copying it to the heap first.
+    if (page == null || !StoredValuePayload.appendUncompressed(page,
+        dataRegionStart + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.PI_PAYLOAD) & 0xFF),
+        bytes)) {
+      final byte[] rawValue = getRawValue();
+      if (rawValue != null) {
+        bytes.write(rawValue);
+      }
     }
     return bytes.hashDirect(hashFunction);
   }

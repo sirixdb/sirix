@@ -16,6 +16,7 @@ import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends NodeCursor & NodeReadOnlyTrx> {
 
@@ -62,25 +63,61 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    */
   private Long2LongOpenHashMap ownHashBaselines;
 
-  /**
-   * The captured node keys in insertion order, except those of the two paths to a common ancestor;
-   * drained by the finish.
-   */
+  /** The captured node keys in insertion order; drained by the finish. */
   private LongArrayList ownHashBaselineKeys;
 
   /**
-   * The node keys of the first path {@link #captureOwnHashPathsToCommonAncestor} kept, from its start
-   * upwards to just below the common ancestor. The finish takes them after the other captures, which
-   * are children of path records.
+   * The move in progress (TXN-910 clause 6): the node keys of the path from the former parent upwards
+   * to just below the lowest common ancestor of the former and the new parent. Scratch storage,
+   * reused between moves.
    */
-  private LongArrayList ownHashFirstPathKeys;
+  private LongArrayList moveFormerPathKeys;
+
+  /** The same for the path from the new parent upwards. */
+  private LongArrayList moveNewPathKeys;
+
+  /** The records the two path walks of the capture have visited; empty outside the capture. */
+  private LongOpenHashSet movePathRecords;
+
+  /** The lowest common ancestor of the former and the new parent of the move in progress. */
+  private long moveAncestorKey;
 
   /**
-   * The node keys of the second path of {@link #captureOwnHashPathsToCommonAncestor}, the same way,
-   * and after them the common ancestor: the finish takes this list last, so the ancestor's turn comes
-   * after both paths.
+   * The records beside the moved one whose links the move changes, which are the two parents and the
+   * two records that get a new left sibling, and the own hash each had before the move. Every other
+   * record of the two paths changes its descendant count only, which the finish does itself.
    */
-  private LongArrayList ownHashSecondPathKeys;
+  private long[] moveCapturedKeys;
+
+  private long[] moveCapturedOwnHashes;
+
+  private int moveCapturedCount;
+
+  /** The hash the former ancestors of the moved record hold for it. */
+  private long movedContribution;
+
+  /** The own hash of the moved record before the move, if it stores a hash. */
+  private long movedOwnHash;
+
+  /** The descendant count of the moved record. */
+  private long movedDescendantCount;
+
+  /** Whether the moved record is a leaf, whose hash is its own hash and is not stored. */
+  private boolean movedIsValue;
+
+  /** The record that followed the moved one, or the null node key. */
+  private long moveFormerRightKey;
+
+  /**
+   * Whether that record lies on the path from the new parent, whose walk then replaces its own hash.
+   */
+  private boolean moveFormerRightOnPath;
+
+  /** The record the moved one is placed before, or the null node key. */
+  private long moveNewRightKey;
+
+  /** Whether that record lies on the path from the former parent. */
+  private boolean moveNewRightOnPath;
 
   /**
    * What the finish still has to add to the hash of a record that waits for its turn, for its changed
@@ -88,6 +125,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * storage of the finish.
    */
   private Long2LongOpenHashMap ownHashCarries;
+
+  /** The most records a move captures besides the moved one: two parents and two neighbours. */
+  private static final int MOVE_CAPTURES = 4;
 
   /** {@code true} between {@link #beginOwnHashRefresh()} and {@link #finishOwnHashRefresh()}. */
   private boolean ownHashRefreshActive;
@@ -229,12 +269,15 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (ownHashBaselines == null) {
       ownHashBaselines = new Long2LongOpenHashMap();
       ownHashBaselineKeys = new LongArrayList();
-      ownHashFirstPathKeys = new LongArrayList();
-      ownHashSecondPathKeys = new LongArrayList();
+      moveFormerPathKeys = new LongArrayList();
+      moveNewPathKeys = new LongArrayList();
+      movePathRecords = new LongOpenHashSet();
+      moveCapturedKeys = new long[MOVE_CAPTURES];
+      moveCapturedOwnHashes = new long[MOVE_CAPTURES];
       ownHashCarries = new Long2LongOpenHashMap();
     }
-    if (!ownHashBaselineKeys.isEmpty() || !ownHashBaselines.isEmpty() || !ownHashFirstPathKeys.isEmpty()
-        || !ownHashSecondPathKeys.isEmpty()) {
+    if (!ownHashBaselineKeys.isEmpty() || !ownHashBaselines.isEmpty() || !moveFormerPathKeys.isEmpty()
+        || !moveNewPathKeys.isEmpty() || moveCapturedCount != 0) {
       throw new IllegalStateException("Leftover own-hash captures of an earlier change");
     }
     ownHashRefreshActive = true;
@@ -289,87 +332,256 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   /**
-   * Captures the own hashes of two records and of their ancestors up to their lowest common ancestor,
-   * for a change that alters hashed fields on the two paths below that ancestor only: a move that
-   * removes no record leaves the counts and links of every record above it as they were. Must be the
-   * first capture of a refresh, so that a captured record on a path was captured by the other path.
+   * Opens the hash maintenance of a move that removes no record (TXN-910 clause 6), in place of
+   * {@link #adaptHashesWithMoveFrom()}, {@link #adaptHashesWithMoveTo(long)} and the own-hash
+   * captures; the caller relinks the records and then calls
+   * {@link #finishMoveBelowCommonAncestor(long)}. Must follow {@link #beginOwnHashRefresh()}.
+   *
+   * <p>
+   * Such a move changes links of the moved record, of the two records that get a new left sibling and
+   * of the former and the new parent, and the descendant count of the ancestors of the two parents
+   * below their lowest common ancestor. Above the two parents every count and link is the same
+   * afterwards, so only stored hashes change there. This captures the own hash of the records whose
+   * links change, before the caller relinks them, and finds the two paths.
+   *
+   * <p>
+   * Every record it reads is rewritten by the move: its links by the caller, its stored hash by the
+   * finish. They are therefore read through the write path, which binds the engine's reusable record
+   * instead of creating a view per read and dirties no page that would stay clean.
+   *
+   * @param moved the root of the subtree to move, as read before the move
+   * @param formerParentKey its parent
+   * @param newParentKey the parent it moves below
+   * @param formerRightKey its right sibling, or the null node key
+   * @param newRightKey its right sibling after the move, or the null node key
+   */
+  public void beginMoveBelowCommonAncestor(final StructNode moved, final long formerParentKey, final long newParentKey,
+      final long formerRightKey, final long newRightKey) {
+    movedIsValue = isValueNode(moved.getKind());
+    movedDescendantCount = moved.getDescendantCount();
+    movedContribution = moved.getHash();
+    if (!movedIsValue) {
+      movedOwnHash = moved.computeHash(bytes);
+    }
+    captureMovePaths(formerParentKey, newParentKey);
+    // A neighbour on a path (the subtree moves below its former right sibling, or before an ancestor
+    // of its former parent) has its own hash replaced by the walk of that path.
+    moveFormerRightKey = formerRightKey;
+    moveFormerRightOnPath = movePathRecords.contains(formerRightKey);
+    moveNewRightKey = newRightKey;
+    moveNewRightOnPath = movePathRecords.contains(newRightKey);
+    movePathRecords.clear();
+    if (formerRightKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      captureLinkedRecord(formerRightKey);
+    }
+    if (newRightKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      captureLinkedRecord(newRightKey);
+    }
+  }
+
+  /**
+   * Finds the two paths from the former and the new parent up to their lowest common ancestor and
+   * captures the own hashes of the two parents.
    *
    * <p>
    * The two paths are walked in turn, one record each, until one of them meets a record of the other:
    * that record is their lowest common ancestor. The path that is the shorter one below the ancestor
-   * runs past it by at most the difference of the two lengths; the walk computes the own hash of
-   * those records, because recognizing them as the overshoot before the walk ends would need a second
-   * read of every path record below the ancestor, but it drops their captures once the ancestor is
-   * known. The finish therefore computes no own hash above the ancestor and reads none of those
-   * records, and it drains each path from its start upwards before the ancestor's turn, so that the
-   * shared path from the ancestor to the document root is prepared and written by one walk. The work
-   * is bounded by twice the longer path below the common ancestor, whatever the depth of the
-   * document.
+   * runs past it by at most the difference of the two lengths; the walk reads the parent key of those
+   * records and nothing else. The work is bounded by twice the longer path below the common ancestor,
+   * whatever the depth of the document.
    *
-   * @param firstKey the record that starts the first path
-   * @param secondKey the record that starts the second path
-   * @throws IllegalStateException if the refresh already holds a capture
+   * @param formerParentKey the record that starts the first path
+   * @param newParentKey the record that starts the second path
    */
-  public void captureOwnHashPathsToCommonAncestor(final long firstKey, final long secondKey) {
-    if (!ownHashBaselines.isEmpty()) {
-      throw new IllegalStateException("The paths to the common ancestor must be the first capture of a refresh");
-    }
+  private void captureMovePaths(final long formerParentKey, final long newParentKey) {
     final long none = Fixed.NULL_NODE_KEY.getStandardProperty();
-    long first = firstKey;
-    long second = secondKey;
-    while (first != none || second != none) {
-      if (first != none) {
-        if (ownHashBaselines.containsKey(first)) {
-          // Captured by the second path, so it lies on both: the lowest common ancestor.
-          keepPathBelowAncestor(ownHashSecondPathKeys, first);
+    movePathRecords.add(formerParentKey);
+    moveFormerPathKeys.add(formerParentKey);
+    long former = captureLinkedRecord(formerParentKey);
+    long next = newParentKey;
+    while (former != none || next != none) {
+      if (next != none) {
+        if (!movePathRecords.add(next)) {
+          // Visited by the other path, so it lies on both: the lowest common ancestor.
+          keepPathBelowAncestor(moveFormerPathKeys, next);
           return;
         }
-        first = captureOwnHashAndReturnParent(first, ownHashFirstPathKeys);
+        moveNewPathKeys.add(next);
+        next = next == newParentKey
+            ? captureLinkedRecord(next)
+            : parentKeyThroughWritePath(next);
       }
-      if (second != none) {
-        if (ownHashBaselines.containsKey(second)) {
-          keepPathBelowAncestor(ownHashFirstPathKeys, second);
+      if (former != none) {
+        if (!movePathRecords.add(former)) {
+          keepPathBelowAncestor(moveNewPathKeys, former);
           return;
         }
-        second = captureOwnHashAndReturnParent(second, ownHashSecondPathKeys);
+        moveFormerPathKeys.add(former);
+        former = parentKeyThroughWritePath(former);
       }
     }
+    throw new IllegalStateException("The former and the new parent of a move share no ancestor");
   }
 
   /**
-   * Takes the common ancestor and the overshoot the walk captured above it off the path that reached
-   * it, and queues the ancestor behind the second path. The ancestor keeps its captured own hash, and
-   * the finish takes it after both paths: it is then prepared once, with the carry of both and its
-   * own replacement.
+   * Takes the common ancestor and the records the walk visited above it off the path that reached it.
    *
-   * @param path the captured keys of the path that reached the ancestor, from its start upwards
+   * @param path the keys of the path that reached the ancestor, from its start upwards
    * @param ancestor the lowest common ancestor of the two paths, a record of {@code path}
    */
   private void keepPathBelowAncestor(final LongArrayList path, final long ancestor) {
-    for (int i = path.size() - 1; i >= 0; i--) {
-      final long key = path.removeLong(i);
-      if (key == ancestor) {
-        ownHashSecondPathKeys.add(ancestor);
-        return;
-      }
-      ownHashBaselines.remove(key);
-    }
+    moveAncestorKey = ancestor;
+    long key;
+    do {
+      // The ancestor itself, after the records the walk visited above it.
+      key = path.removeLong(path.size() - 1);
+    } while (key != ancestor);
   }
 
   /**
-   * Captures the own hash of one record of a path to the common ancestor.
+   * Captures the own hash of a record whose links the move in progress changes. A neighbour that is
+   * also one of the two parents is captured as both, with the same own hash; the four captures hold
+   * them, because the neighbour and the parent then share one record.
    *
-   * @param key the record, an existing one that is not captured yet
-   * @param path the captured keys of that path, which this record joins
+   * @param key the record, an existing one
    * @return its parent key
    */
-  private long captureOwnHashAndReturnParent(final long key, final LongArrayList path) {
-    final Node node = storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
+  private long captureLinkedRecord(final long key) {
+    final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
     // Read the parent first: computing the hash may rebind a shared record view.
     final long parentKey = node.getParentKey();
-    ownHashBaselines.put(key, node.computeHash(bytes));
-    path.add(key);
+    moveCapturedKeys[moveCapturedCount] = key;
+    moveCapturedOwnHashes[moveCapturedCount++] = node.computeHash(bytes);
     return parentKey;
+  }
+
+  /**
+   * Where the own hash a record had before the move in progress was captured.
+   *
+   * @param key the record
+   * @return its index in the captures, or -1 if the move changes none of its links
+   */
+  private int capturedIndex(final long key) {
+    for (int i = 0; i < moveCapturedCount; i++) {
+      if (moveCapturedKeys[i] == key) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * The parent of a path record the move in progress rewrites.
+   *
+   * @param key the record
+   * @return its parent key
+   */
+  private long parentKeyThroughWritePath(final long key) {
+    final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+    return node.getParentKey();
+  }
+
+  /**
+   * Closes the hash maintenance {@link #beginMoveBelowCommonAncestor} opened, after the caller
+   * relinked the records: the stored hashes then hold what a rehash of the document gives.
+   *
+   * <p>
+   * Each path below the common ancestor is walked once, from its start upwards: the former path loses
+   * the moved subtree and its records, the new path gains them, and each record's own hash is
+   * replaced on the way. What the two paths hand up is one change of the ancestor's hash, which one
+   * walk carries from there to the document root; it computes no own hash above the ancestor and
+   * changes no count, since the ancestor and every record above it hold the moved subtree before and
+   * after. Does not move the cursor.
+   *
+   * @param movedKey the root of the moved subtree
+   */
+  public void finishMoveBelowCommonAncestor(final long movedKey) {
+    ownHashRefreshActive = false;
+    long formerCarry = moveFormerRightOnPath
+        ? 0L
+        : replaceNeighbourOwnHash(moveFormerRightKey);
+    long newCarry = moveNewRightOnPath
+        ? 0L
+        : replaceNeighbourOwnHash(moveNewRightKey);
+    final Node moved = storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
+    long contribution = moved.computeHash(bytes);
+    if (!movedIsValue) {
+      // Its stored hash keeps its children's part; only its own part is replaced.
+      contribution += moved.getHash() - movedOwnHash;
+      moved.setHash(contribution);
+    }
+    formerCarry -= movedContribution;
+    newCarry += contribution;
+    final long carry =
+        walkMovePath(moveFormerPathKeys, formerCarry, true) + walkMovePath(moveNewPathKeys, newCarry, false);
+    Node node = storageEngineWriter.prepareRecordForModification(moveAncestorKey, IndexType.DOCUMENT, -1);
+    long parentKey = node.getParentKey();
+    long delta = carry * PRIME;
+    final int captured = capturedIndex(moveAncestorKey);
+    if (captured >= 0) {
+      // The ancestor is one of the two parents, so the move changed its links.
+      delta += node.computeHash(bytes) - moveCapturedOwnHashes[captured];
+    }
+    node.setHash(node.getHash() + delta);
+    while (parentKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      node = storageEngineWriter.prepareRecordForModification(parentKey, IndexType.DOCUMENT, -1);
+      parentKey = node.getParentKey();
+      delta *= PRIME;
+      node.setHash(node.getHash() + delta);
+    }
+    moveCapturedCount = 0;
+  }
+
+  /**
+   * Replaces the own hash of a record that got a new left sibling.
+   *
+   * @param key the record, or the null node key for none
+   * @return the change of its hash
+   */
+  private long replaceNeighbourOwnHash(final long key) {
+    if (key == Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      return 0L;
+    }
+    final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+    final long delta = node.computeHash(bytes) - moveCapturedOwnHashes[capturedIndex(key)];
+    // A leaf's hash is not stored: it is its own hash, so only its ancestors have to follow.
+    if (!isValueNode(node.getKind())) {
+      node.setHash(node.getHash() + delta);
+    }
+    return delta;
+  }
+
+  /**
+   * Walks one path below the common ancestor from its start upwards: each record loses or gains the
+   * moved subtree in its descendant count, has its own hash replaced and takes the change of its
+   * child.
+   *
+   * @param path the node keys of the path, drained here
+   * @param childCarry the change of the hashes of the children of the path's first record; of the
+   *        ancestor's children if the path is empty
+   * @param former whether this is the path the subtree left
+   * @return the change of the hash of the path's last record, or {@code childCarry} if it is empty
+   */
+  private long walkMovePath(final LongArrayList path, final long childCarry, final boolean former) {
+    long carry = childCarry;
+    for (int i = 0; i < path.size(); i++) {
+      final long key = path.getLong(i);
+      final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+      final int captured = capturedIndex(key);
+      // A record that is not captured keeps its links: its count, changed below, is all that differs.
+      final long ownHashBefore = captured >= 0
+          ? moveCapturedOwnHashes[captured]
+          : node.computeHash(bytes);
+      if (former) {
+        setRemoveDescendants(movedDescendantCount, node);
+      } else {
+        setAddDescendants(true, node, movedDescendantCount + 1);
+      }
+      carry = carry * PRIME + node.computeHash(bytes) - ownHashBefore;
+      node.setHash(node.getHash() + carry);
+    }
+    path.clear();
+    return carry;
   }
 
   /**
@@ -381,10 +593,10 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * A record's change goes to its parent. A parent that is still captured has a later turn of its
    * own: it receives the change as a carry and applies it then, so a record whose children were
    * captured before it is read and written once, however many of them changed. The captures of a move
-   * are queued that way: the records beside the paths first, then each path from its start upwards,
-   * then their common ancestor. A parent that is not captured has no turn, so the change climbs
-   * through it at once, as far as the document root or the next captured record: a rename climbs from
-   * the renamed record, a move from the common ancestor, in one walk.
+   * that merges texts are queued that way: the records beside the paths first, then each path from
+   * its start upwards. A parent that is not captured has no turn, so the change climbs through it at
+   * once, as far as the document root or the next captured record: a rename climbs from the renamed
+   * record in one walk.
    */
   public void finishOwnHashRefresh() {
     ownHashRefreshActive = false;
@@ -392,14 +604,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       replaceOwnHash(ownHashBaselineKeys.getLong(i));
     }
     ownHashBaselineKeys.clear();
-    for (int i = 0; i < ownHashFirstPathKeys.size(); i++) {
-      replaceOwnHash(ownHashFirstPathKeys.getLong(i));
-    }
-    ownHashFirstPathKeys.clear();
-    for (int i = 0; i < ownHashSecondPathKeys.size(); i++) {
-      replaceOwnHash(ownHashSecondPathKeys.getLong(i));
-    }
-    ownHashSecondPathKeys.clear();
   }
 
   /**
@@ -413,10 +617,6 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     long key = queuedKey;
     long carried = ownHashCarries.remove(key);
     boolean captured = ownHashBaselines.containsKey(key);
-    if (carried == 0L && !captured) {
-      // Done on an earlier turn, or a moved leaf whose present hash joined its new ancestors already.
-      return;
-    }
     while (true) {
       // With a carry the stored hash changes for certain: prepare the record instead of reading it twice.
       final DataRecord record = carried != 0L
@@ -434,6 +634,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         delta += current.computeHash(bytes) - ownHashBaselines.remove(key);
       }
       if (delta == 0L) {
+        // Unchanged, or a moved leaf whose capture was taken when its present hash joined its new
+        // ancestors.
         return;
       }
       // A leaf's hash is not stored: it is its own hash, so only its ancestors have to follow.

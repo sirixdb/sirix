@@ -215,6 +215,7 @@ final class MoveHashFullRehashPropertyTest {
         Arguments.of("already the left sibling", "e:a", Position.LEFT_SIBLING, "c:c1"),
         Arguments.of("behind its former right sibling", "e:n1", Position.RIGHT_SIBLING, "e:n2"),
         Arguments.of("into its former right sibling", "e:n1", Position.FIRST_CHILD, "e:n2"),
+        Arguments.of("below a child of its former right sibling", "e:p", Position.FIRST_CHILD, "e:g"),
         Arguments.of("into its former left sibling", "e:n2", Position.FIRST_CHILD, "e:n1"),
         Arguments.of("before its former left sibling", "e:n2", Position.LEFT_SIBLING, "e:n1"),
         Arguments.of("right of its own parent", "e:a", Position.RIGHT_SIBLING, "e:p"),
