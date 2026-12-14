@@ -62,7 +62,7 @@ public final class HotInMemoryReadBenchmarkSmoke {
     final Path temporaryDirectory = Path.of(System.getProperty("java.io.tmpdir"));
     try (Stream<Path> entries = Files.list(temporaryDirectory)) {
       return entries.filter(path -> path.getFileName().toString().startsWith("hot-inmem-read"))
-          .collect(Collectors.toCollection(HashSet::new));
+                    .collect(Collectors.toCollection(HashSet::new));
     }
   }
 
