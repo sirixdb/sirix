@@ -133,6 +133,10 @@ public final class BooleanNode extends AbstractFlyweightNode
   /**
    * Primary constructor with all primitive fields.
    */
+  // java:S107, java:S1172: the list is the record's stored fields in the order every node kind's
+  // constructor takes them, and the factory, the page builder and the deserializer pass it for all
+  // kinds alike. A leaf stores no hash (TXN-909), so its hash argument stays in the list unused
+  @SuppressWarnings({"java:S107", "java:S1172"})
   public BooleanNode(long nodeKey, long parentKey, int previousRevision, int lastModifiedRevision, long rightSiblingKey,
       long leftSiblingKey, long hash, boolean value, LongHashFunction hashFunction, byte[] deweyID) {
     this.nodeKey = nodeKey;
@@ -151,6 +155,10 @@ public final class BooleanNode extends AbstractFlyweightNode
   /**
    * Constructor with SirixDeweyID instead of byte array.
    */
+  // java:S107, java:S1172: the list is the record's stored fields in the order every node kind's
+  // constructor takes them, and the factory, the page builder and the deserializer pass it for all
+  // kinds alike. A leaf stores no hash (TXN-909), so its hash argument stays in the list unused
+  @SuppressWarnings({"java:S107", "java:S1172"})
   public BooleanNode(long nodeKey, long parentKey, int previousRevision, int lastModifiedRevision, long rightSiblingKey,
       long leftSiblingKey, long hash, boolean value, LongHashFunction hashFunction, SirixDeweyID deweyID) {
     this.nodeKey = nodeKey;
@@ -286,6 +294,9 @@ public final class BooleanNode extends AbstractFlyweightNode
    * @param boolValue the boolean value
    * @return the total number of bytes written
    */
+  // java:S107: one argument per stored field, written straight into the page. A parameter object
+  // would be an allocation per created record on the import path
+  @SuppressWarnings("java:S107")
   public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
       final long nodeKey, final long parentKey, final long rightSibKey, final long leftSibKey, final int prevRev,
       final int lastModRev, final boolean boolValue) {

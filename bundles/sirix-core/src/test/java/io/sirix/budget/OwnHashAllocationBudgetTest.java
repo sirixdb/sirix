@@ -48,9 +48,6 @@ final class OwnHashAllocationBudgetTest {
   private static final LongHashFunction FUNCTION =
       ResourceConfiguration.newBuilder("hashes").hashKind(HashType.ROLLING).build().nodeHashFunction;
 
-  /** Keeps the hashes from being optimized away without allocating itself. */
-  private static volatile long sink;
-
   @ParameterizedTest
   @EnumSource(value = NodeKind.class, names = {"ELEMENT", "TEXT", "COMMENT", "PROCESSING_INSTRUCTION"})
   void theOwnHashOfABoundRecordAllocatesNothing(final NodeKind kind) throws Exception {
@@ -85,17 +82,22 @@ final class OwnHashAllocationBudgetTest {
       final MemorySegment compressedPage = serialize(compressed);
       final ThreadMXBean bean = ZeroAllocationBudget.counter();
       final long thread = Thread.currentThread().threadId();
+      final long uncompressed = create(NodeKind.TEXT, value, false).computeHash(bytes);
+      long matching = 0;
       for (int i = 0; i < HASHES; i++) {
-        sink ^= hashBound(compressed, compressedPage, bytes);
+        if (hashBound(compressed, compressedPage, bytes) == uncompressed) {
+          matching++;
+        }
       }
       final long before = bean.getThreadAllocatedBytes(thread);
       for (int i = 0; i < HASHES; i++) {
-        sink ^= hashBound(compressed, compressedPage, bytes);
+        if (hashBound(compressed, compressedPage, bytes) == uncompressed) {
+          matching++;
+        }
       }
       assertTrue(bean.getThreadAllocatedBytes(thread) - before > 0,
           "hashing a compressed value must allocate its decompression, otherwise the zero bound is vacuous");
-      assertEquals(create(NodeKind.TEXT, value, false).computeHash(bytes), hashBound(compressed, compressedPage, bytes),
-          "a compressed value is hashed uncompressed");
+      assertEquals(2L * HASHES, matching, "a compressed value is hashed uncompressed");
     }
   }
 

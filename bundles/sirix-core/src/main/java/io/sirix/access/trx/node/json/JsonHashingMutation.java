@@ -183,30 +183,39 @@ final class JsonHashingMutation {
       if (descendants < 0) {
         throw hashing.negativeCount(key, states.getLong(offset + OLD_COUNT), states.getLong(offset + COUNT_DELTA));
       }
-      final long hash;
-      if (isValueNode(original.getKind())) {
-        hash = original.computeHash(bytes);
-      } else {
-        final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-        node.setDescendantCount(descendants);
-        hash = states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)
-            + states.getLong(offset + HASH_DELTA) * PRIME + node.computeHash(bytes);
-        node.setHash(hash);
-        writer.persistRecord(node, IndexType.DOCUMENT, -1);
-      }
+      final long hash = finishedHash(offset, key, original, descendants);
       final long parent = states.getLong(offset + NEW_PARENT);
       contribute(parent, hash, descendants + 1);
-      final int parentOffset = offsets.get(parent);
-      if (parentOffset >= 0) {
-        final long pending = states.getLong(parentOffset + PENDING) - 1;
-        states.set(parentOffset + PENDING, pending);
-        if (pending == 0) {
-          ready.add(parentOffset);
-        }
-      }
+      releaseParent(parent);
     }
     if (completed != offsets.size()) {
       throw new IllegalStateException("Cyclic structural hash dependencies");
+    }
+  }
+
+  /** The hash of a finished boundary record; a container's is stored with its descendant count. */
+  private long finishedHash(final int offset, final long key, final StructNode original, final long descendants) {
+    if (isValueNode(original.getKind())) {
+      return original.computeHash(bytes);
+    }
+    final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+    node.setDescendantCount(descendants);
+    final long hash = states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)
+        + states.getLong(offset + HASH_DELTA) * PRIME + node.computeHash(bytes);
+    node.setHash(hash);
+    writer.persistRecord(node, IndexType.DOCUMENT, -1);
+    return hash;
+  }
+
+  /** One child of a captured parent is finished; the parent is ready after its last one. */
+  private void releaseParent(final long parent) {
+    final int parentOffset = offsets.get(parent);
+    if (parentOffset >= 0) {
+      final long pending = states.getLong(parentOffset + PENDING) - 1;
+      states.set(parentOffset + PENDING, pending);
+      if (pending == 0) {
+        ready.add(parentOffset);
+      }
     }
   }
 

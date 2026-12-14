@@ -14,9 +14,10 @@ section: Fixed
   **Breaking for existing ROLLING resources:** stored hash values change and there is no
   migration; a resource written before this change holds old values until its nodes are rewritten,
   so re-import it. Comment own hashes now use raw value bytes without a length prefix, changing
-  their hash values while avoiding String allocation and re-encoding. For a JSON record and for an
-  XML text, comment or processing instruction, the
-  hash that `sdb:hash` returns no longer changes when a record is inserted or appended directly
-  behind the node, and changes when one is inserted directly before it. An XML element's stored
-  hash changes on neither, because an XML insertion does not replace the own hash of the record it
-  relinks (the known gap TXN-909 states).
+  their hash values while avoiding String allocation and re-encoding. In both models, inserting a sibling
+  directly before a node changes its hash. Appending a sibling after it leaves its hash intact.
+  XML insertions, removals and imports now update relinked records and their ancestors through
+  the document root, including the neighbour that survives a text merge. An XML attribute or processing instruction that is
+  renamed and renamed back now has the hash it had before: `setName` stored no namespace key for a
+  name without a namespace where the creation stores the key of the empty URI, so the same document
+  could hold two different hashes depending on how it was edited.

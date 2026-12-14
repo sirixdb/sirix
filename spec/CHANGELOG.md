@@ -111,11 +111,16 @@
   every own hash covers the left sibling key and none the right one, so a
   move of a JSON array scalar or of an XML text, comment or processing instruction among its
   siblings now changes the hashes, and an append no longer changes the hash of the record before
-  it. TXN-910 states how a move and a rename maintain stored hashes: own hashes are replaced, the
+  it. Clause 6 requires XML and JSON inserts, removals, moves and imports to update the hashes
+  of relinked records and their ancestors through the document root (2026-12-14). The result
+  must equal a full recomputation in both models. Update the TXN-903 implementation note and
+  the CONV-306 inventory for the XML import fold and its allocation check. TXN-910 states how
+  a move and a rename maintain stored hashes. Own hashes are replaced, the
   children's part stays, and an XML move that removes no record computes own hashes only up to the
   lowest common ancestor of the former and the new parent, reads the records it rewrites through
   the write path alone and writes each path record in one walk; an XML rename writes each ancestor
-  once. Stored hash values of ROLLING resources
+  once and stores the name keys that a creation with that name stores, so a record renamed back has
+  the hash it had. Stored hash values of ROLLING resources
   change, without a compatibility path; hashing stays off by default. Decided by the maintainer on
   2026-12-11 (left sibling key only, before the 1.0 format freeze). Remove the unused JSON record
   base classes `AbstractStringNode`, `AbstractBooleanNode` and `AbstractNullNode`.

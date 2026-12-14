@@ -47,6 +47,50 @@ final class XmlHashRefreshWorkBudgetTest {
   Path directory;
 
   @ParameterizedTest
+  @CsvSource({"insert", "remove", "import"})
+  void structuralChangesCarryOncePerAncestor(final String operation) throws Exception {
+    final Path path = directory.resolve("carry");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashKind(HashType.ROLLING)
+                                                   .build());
+      try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><p><a/><b/></p></root>"),
+            XmlNodeTrx.Commit.No);
+        final long root = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long parent = writer.getNodeKey();
+        if (operation.equals("remove")) {
+          assertTrue(writer.moveToFirstChild());
+        }
+        try (final HashWrites writes = new HashWrites(writer, parent)) {
+          final var total = WorkCounter.alwaysOn("ancestorPreparations", "one preparation for the hash carry",
+              () -> writes.preparationsOf(parent, root, 0));
+          final var maximum = WorkCounter.alwaysOn("mostPreparations", "most preparations of any ancestor",
+              () -> writes.mostPreparationsOf(parent, root, 0));
+          WorkCapture.of(total, maximum).run(() -> {
+            switch (operation) {
+              case "insert" -> writer.insertElementAsFirstChild(new QNm("new"));
+              case "remove" -> writer.remove();
+              case "import" -> writer.insertSubtreeAsFirstChild(
+                  XmlShredder.createStringReader(
+                      "<!--leading--><tree>" + "<d>".repeat(32) + "value" + "</d>".repeat(32) + "</tree>"),
+                  XmlNodeTrx.Commit.No);
+              default -> throw new AssertionError(operation);
+            }
+          })
+                     .assertExactly(total, 3, "the parent, root element and document each receive the aggregate")
+                     .assertExactly(maximum, 1,
+                         "the whole operation shares one carry even for multiple imported roots");
+        }
+        writer.commit();
+      }
+    }
+  }
+
+  @ParameterizedTest
   @CsvSource({"first,0,<a>moved</a>", "right,0,<a>moved</a>", "left,0,<a>moved</a>", "first,6,<a>moved</a>",
       "right,6,<a>moved</a>", "left,6,<a>moved</a>", "first,0,<!--moved-->", "right,0,<!--moved-->",
       "left,0,<!--moved-->"})

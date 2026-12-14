@@ -22,17 +22,10 @@ import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
-import io.sirix.node.Bytes;
-import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
-import io.sirix.node.interfaces.DataRecord;
-import io.sirix.node.interfaces.Node;
-import io.sirix.node.interfaces.StructNode;
-import io.sirix.node.xml.ElementNode;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.service.xml.shredder.XmlShredder;
-import it.unimi.dsi.fastutil.longs.Long2LongMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,6 +43,7 @@ import java.util.Set;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
+import static io.sirix.access.trx.node.RollingHashOracle.assertStoredHashesEqualFullRehash;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -61,10 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * Two oracles. The hashed diff of every revision pair must report exactly the differences of the
  * full comparison: an edit that left the hash of an ancestor unchanged would be skipped. And the
- * stored hashes must stay what the write path defines them to be: for JSON every stored hash equals
- * a fresh recomputation from the record and its children after every edit; for XML, whose inserts
- * and removals do not refresh own hashes, a move or a rename must change no record's difference
- * between its stored hash and that recomputation.
+ * stored hashes must equal a full recomputation after every edit in both data models.
  *
  * <p>
  * The FMSE import is the caller that moves, renames, inserts and removes without anyone naming the
@@ -73,8 +64,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class HashedDiffEditSequenceTest {
 
   private static final String RESOURCE = "resource";
-
-  private static final long PRIME = 77081L;
 
   private static final int REVISIONS = 6;
 
@@ -110,7 +99,9 @@ final class HashedDiffEditSequenceTest {
     }
 
     @Override
-    public void diffDone() {}
+    public void diffDone() {
+      // Nothing to release: the collected verdicts are read after the diff returns.
+    }
   }
 
   /** The structural records below the document root, in document order. */
@@ -155,7 +146,7 @@ final class HashedDiffEditSequenceTest {
 
   @ParameterizedTest
   @MethodSource("seeds")
-  void xmlHashedDiffReportsEveryEditAndMovesKeepStoredHashesExact(final long seed) {
+  void xmlHashedDiffReportsEveryEditAndStoredHashesEqualARecomputation(final long seed) {
     final Random random = new Random(seed);
     final List<String> history = new ArrayList<>();
     try (final var database = xmlDatabase("xml" + seed); final var session = database.beginResourceSession(RESOURCE)) {
@@ -166,6 +157,8 @@ final class HashedDiffEditSequenceTest {
         for (int revision = 2; revision <= REVISIONS; revision++) {
           for (int edits = 1 + random.nextInt(3); edits > 0; edits--) {
             xmlEdit(writer, random, ++step, history);
+            assertStoredHashesEqualFullRehash(
+                key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1), history.toString());
           }
           writer.commit();
         }
@@ -223,6 +216,8 @@ final class HashedDiffEditSequenceTest {
           final XmlNodeReadOnlyTrx reader = targetSession.beginNodeReadOnlyTrx();
           final FMSE fmse = FMSE.createInstance(new DefaultNodeComparisonFactory())) {
         fmse.diff(writer, reader);
+        assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
+            name);
       }
       assertEquals(serialize(targetSession, 1), serialize(session, 2), "the import must produce the given document");
 
@@ -252,10 +247,8 @@ final class HashedDiffEditSequenceTest {
     } else if (choice == 5) {
       final int index = pick(random, nodes, 0, NodeKind.ELEMENT);
       assertTrue(writer.moveTo(nodes.keys.getLong(index)));
-      final Long2LongMap before = xmlStoredMinusRecomputed(writer);
       writer.setName(new QNm("n" + step));
       history.add("rename " + nodes.keys.getLong(index));
-      assertEquals(before, xmlStoredMinusRecomputed(writer), "a rename must replace own hashes only: " + history);
     } else if (choice == 6) {
       final int index = pick(random, nodes, 1, NodeKind.TEXT, NodeKind.COMMENT);
       if (index >= 0) {
@@ -314,8 +307,6 @@ final class HashedDiffEditSequenceTest {
       return;
     }
     assertTrue(writer.moveTo(anchor));
-    final Long2LongMap before = xmlStoredMinusRecomputed(writer);
-    assertTrue(writer.moveTo(anchor));
     switch (mode) {
       case 0 -> writer.moveSubtreeToFirstChild(moved);
       case 1 -> writer.moveSubtreeToRightSibling(moved);
@@ -327,55 +318,6 @@ final class HashedDiffEditSequenceTest {
             ? " right of "
             : " left of ")
         + anchor);
-    final Long2LongMap after = xmlStoredMinusRecomputed(writer);
-    for (final Long2LongMap.Entry entry : after.long2LongEntrySet()) {
-      assertEquals(before.get(entry.getLongKey()), entry.getLongValue(), "node " + entry.getLongKey()
-          + ": a move must replace own hashes and keep the children's part of every stored hash: " + history);
-    }
-  }
-
-  /**
-   * For every record of the document, attributes and namespaces included: its stored hash minus its
-   * own hash computed now minus {@code PRIME} times the stored hashes of its children.
-   */
-  private static Long2LongMap xmlStoredMinusRecomputed(final XmlNodeTrx writer) {
-    final Long2LongOpenHashMap result = new Long2LongOpenHashMap();
-    final LongArrayList pending = new LongArrayList();
-    final LongArrayList children = new LongArrayList();
-    pending.add(0L);
-    try (final BytesOut<?> bytes = Bytes.elasticHeapByteBuffer()) {
-      while (!pending.isEmpty()) {
-        final long key = pending.removeLong(pending.size() - 1);
-        // Read everything of one record before the next read: records may be shared views.
-        final DataRecord record = writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1);
-        final Node node = (Node) record;
-        long difference = node.getHash() - node.computeHash(bytes);
-        children.clear();
-        if (record instanceof ElementNode element) {
-          for (int i = 0, count = element.getAttributeCount(); i < count; i++) {
-            children.add(element.getAttributeKey(i));
-          }
-          for (int i = 0, count = element.getNamespaceCount(); i < count; i++) {
-            children.add(element.getNamespaceKey(i));
-          }
-        }
-        long child = record instanceof StructNode struct
-            ? struct.getFirstChildKey()
-            : -1;
-        while (child >= 0) {
-          children.add(child);
-          final StructNode childNode = writer.getStorageEngineWriter().getRecord(child, IndexType.DOCUMENT, -1);
-          child = childNode.getRightSiblingKey();
-        }
-        for (int i = 0; i < children.size(); i++) {
-          final Node childNode = writer.getStorageEngineWriter().getRecord(children.getLong(i), IndexType.DOCUMENT, -1);
-          difference -= PRIME * childNode.getHash();
-        }
-        result.put(key, difference);
-        pending.addAll(children);
-      }
-    }
-    return result;
   }
 
   private static Recorder xmlDiff(final XmlResourceSession session, final int newRevision, final int oldRevision,

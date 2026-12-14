@@ -74,7 +74,9 @@ final class JsonHashedDiffReorderTest {
     }
 
     @Override
-    public void diffDone() {}
+    public void diffDone() {
+      // Nothing to release: the collected verdicts are read after the diff returns.
+    }
   }
 
   // ------------------------------------------------------------------ the defect

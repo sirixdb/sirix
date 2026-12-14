@@ -23,12 +23,12 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   /**
    * Prime for computing the hash.
    */
-  private static final long PRIME = 77081L;
+  protected static final long PRIME = 77081L;
 
   /**
    * The hash type.
    */
-  private final HashType hashType;
+  protected final HashType hashType;
 
   /**
    * The node read-only trx.
@@ -38,7 +38,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   /**
    * The storage engine writer.
    */
-  private final StorageEngineWriter storageEngineWriter;
+  protected final StorageEngineWriter storageEngineWriter;
 
   /**
    * {@code true} if bulk inserting is enabled, {@code false} otherwise
@@ -293,8 +293,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (nodeKey == Fixed.NULL_NODE_KEY.getStandardProperty() || ownHashBaselines.containsKey(nodeKey)) {
       return;
     }
-    final DataRecord record = storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    if (record instanceof Node node && record.getKind() != NodeKind.DELETE) {
+    final DataRecord stored = storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1);
+    if (stored instanceof Node node && stored.getKind() != NodeKind.DELETE) {
       captureOwnHash(nodeKey, node.computeHash(bytes));
     }
   }
@@ -306,8 +306,10 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * @param ownHash its own hash before the change
    */
   public void captureOwnHash(final long nodeKey, final long ownHash) {
-    if (!ownHashBaselines.containsKey(nodeKey)) {
-      ownHashBaselines.put(nodeKey, ownHash);
+    // The first capture wins and queues the record; a lambda here would capture the key list.
+    final int captured = ownHashBaselines.size();
+    ownHashBaselines.putIfAbsent(nodeKey, ownHash);
+    if (ownHashBaselines.size() != captured) {
       ownHashBaselineKeys.add(nodeKey);
     }
   }
@@ -320,8 +322,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   public void captureOwnHashPath(final long nodeKey) {
     long key = nodeKey;
     while (key >= 0 && !ownHashBaselines.containsKey(key)) {
-      final DataRecord record = storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
-      if (!(record instanceof Node node) || record.getKind() == NodeKind.DELETE) {
+      final DataRecord stored = storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
+      if (!(stored instanceof Node node) || stored.getKind() == NodeKind.DELETE) {
         return;
       }
       // Read the parent first: computing the hash may rebind a shared record view.
@@ -619,10 +621,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     boolean captured = ownHashBaselines.containsKey(key);
     while (true) {
       // With a carry the stored hash changes for certain: prepare the record instead of reading it twice.
-      final DataRecord record = carried != 0L
-          ? storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1)
-          : storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
-      if (!(record instanceof Node current) || record.getKind() == NodeKind.DELETE) {
+      final boolean prepared = carried != 0L;
+      final DataRecord stored = queuedRecord(key, prepared);
+      if (!(stored instanceof Node current) || stored.getKind() == NodeKind.DELETE) {
         // Removed by the change (a merged text); its removal took its hash off the ancestors.
         ownHashBaselines.remove(key);
         return;
@@ -638,16 +639,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         // ancestors.
         return;
       }
-      // A leaf's hash is not stored: it is its own hash, so only its ancestors have to follow.
-      if (!isValueNode(kind)) {
-        // The prepared record is the transaction's own copy; setting the hash on it is the write.
-        final Node node = carried != 0L
-            ? current
-            : storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-        node.setHash(kind == NodeKind.NAMESPACE
-            ? node.computeHash(bytes)
-            : node.getHash() + delta);
-      }
+      storeReplacedHash(current, key, kind, delta, prepared);
       if (parentKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
         return;
       }
@@ -660,6 +652,43 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       carried = delta;
       captured = false;
     }
+  }
+
+  /**
+   * Reads one queued record for its turn.
+   *
+   * @param key the record
+   * @param prepared whether its stored hash changes for certain, so that it is prepared at once
+   * @return the record
+   */
+  private DataRecord queuedRecord(final long key, final boolean prepared) {
+    return prepared
+        ? storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1)
+        : storageEngineWriter.getRecord(key, IndexType.DOCUMENT, -1);
+  }
+
+  /**
+   * Stores the hash of a record whose own hash or children's part changed. A leaf's hash is not
+   * stored: it is its own hash, so only its ancestors have to follow.
+   *
+   * @param current the record as its turn read it
+   * @param key its key
+   * @param kind its kind
+   * @param delta the change of its hash
+   * @param prepared whether {@code current} is already the transaction's own copy
+   */
+  private void storeReplacedHash(final Node current, final long key, final NodeKind kind, final long delta,
+      final boolean prepared) {
+    if (isValueNode(kind)) {
+      return;
+    }
+    // The prepared record is the transaction's own copy; setting the hash on it is the write.
+    final Node node = prepared
+        ? current
+        : storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+    node.setHash(kind == NodeKind.NAMESPACE
+        ? node.computeHash(bytes)
+        : node.getHash() + delta);
   }
 
   /**
@@ -683,6 +712,11 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   protected abstract StructNode getStructuralNode();
+
+  /** A nested removal during a text-merging move leaves link corrections to the outer refresh. */
+  protected final boolean isRefreshingOwnHashes() {
+    return ownHashRefreshActive;
+  }
 
   /**
    * Binds the owning transaction's count maintenance.
@@ -770,6 +804,26 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   /**
+   * The hash a removal takes off the ancestors of the removed record.
+   *
+   * @param startNode the removed record
+   * @param startNodeKey its key
+   * @param removedLeaf whether a leaf leaves the document, as opposed to a record that moves
+   * @return the hash its ancestors hold for it
+   */
+  private long hashOfRemovedRecord(final Node startNode, final long startNodeKey, final boolean removedLeaf) {
+    if (removedLeaf && ownHashRefreshActive && ownHashBaselines.containsKey(startNodeKey)) {
+      // A leaf's hash follows its fields. The open refresh already relinked this one (a text merged
+      // away by a move); its ancestors still hold the hash it had when the refresh opened.
+      return ownHashBaselines.remove(startNodeKey);
+    }
+    final long stored = startNode.getHash();
+    return stored == 0L
+        ? startNode.computeHash(bytes)
+        : stored;
+  }
+
+  /**
    * Adapting the structure with a rolling hash for all ancestors only with remove.
    */
   private void rollingRemove(final boolean keepStartHash) {
@@ -784,15 +838,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     final long startDescendantCount = startNodeIsStruct
         ? ((StructNode) startNode).getDescendantCount()
         : 0;
-    long hashToRemove = startNode.getHash();
-    if (hashToRemove == 0L) {
-      hashToRemove = startNode.computeHash(bytes);
-    }
-    if (!keepStartHash && ownHashRefreshActive && startNodeIsValue && ownHashBaselines.containsKey(startNodeKey)) {
-      // A leaf's hash follows its fields. The open refresh already relinked this one (a text merged
-      // away by a move); its ancestors still hold the hash it had when the refresh opened.
-      hashToRemove = ownHashBaselines.remove(startNodeKey);
-    }
+    long hashToRemove = hashOfRemovedRecord(startNode, startNodeKey, !keepStartHash && startNodeIsValue);
     long hashToAdd = 0;
     long newHash;
     // go the path to the root — track position via local key to avoid moveTo allocations. A moved

@@ -113,7 +113,7 @@ final class ScalarRecordFieldUpdateTest {
       records[i] = write(kind, key, expected[i]);
     }
     final int target = 1;
-    final StructNode record = records[target];
+    final StructNode updated = records[target];
     assertAll(kind, fields, expected, records, "after writing");
 
     for (final Field field : fields) {
@@ -126,7 +126,7 @@ final class ScalarRecordFieldUpdateTest {
       long previous = initial;
       for (final long value : steps) {
         final int heapEndBefore = PageLayout.getHeapEnd(page.getSlottedPage());
-        field.set.accept(record, value);
+        field.set.accept(updated, value);
         final int heapEndAfter = PageLayout.getHeapEnd(page.getSlottedPage());
         final String step = NAMES[field.index] + " " + previous + " -> " + value;
 
@@ -151,13 +151,13 @@ final class ScalarRecordFieldUpdateTest {
     final List<Field> fields = fields(kind);
     final long key = 11L; // a true value for the boolean: a zeroed page does not hold one by itself
     final long[] expected = initialValues(key);
-    final StructNode record = write(kind, key, expected);
+    final StructNode written = write(kind, key, expected);
 
     // Of a record in its page, and of one that is not in a page.
-    final StructNode snapshot = (StructNode) ((FlyweightNode) record).toSnapshot();
+    final StructNode snapshot = (StructNode) ((FlyweightNode) written).toSnapshot();
     final StructNode detached = (StructNode) ((FlyweightNode) create(kind, key, expected)).toSnapshot();
     for (final StructNode copy : List.of(snapshot, detached)) {
-      assertEquals(record.getClass(), copy.getClass());
+      assertEquals(written.getClass(), copy.getClass());
       assertFalse(((FlyweightNode) copy).isBound(), "a snapshot is not bound to a page");
       assertEquals(key, copy.getNodeKey(), "nodeKey");
       for (final Field field : fields) {
@@ -167,7 +167,7 @@ final class ScalarRecordFieldUpdateTest {
 
     // The snapshot is a record of its own: later updates of the page do not reach it.
     for (final Field field : fields) {
-      field.set.accept(record, field.index == VALUE
+      field.set.accept(written, field.index == VALUE
           ? 1 - expected[VALUE]
           : expected[field.index] + 100_000);
     }

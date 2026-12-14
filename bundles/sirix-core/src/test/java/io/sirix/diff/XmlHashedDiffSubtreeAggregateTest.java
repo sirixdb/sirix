@@ -12,6 +12,8 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffFactory.DiffType;
+import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.io.StorageType;
 import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
@@ -35,10 +37,12 @@ import java.util.Set;
 import java.util.Random;
 import java.util.function.Consumer;
 
+import static io.sirix.access.trx.node.RollingHashOracle.assertStoredHashesEqualFullRehash;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -159,8 +163,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
       final boolean moveAgain) {
     try (final var database = database("relinked");
         final var session = database.beginResourceSession(RESOURCE);
-        final var writer = session.beginNodeTrx();
-        final var bytes = Bytes.elasticHeapByteBuffer()) {
+        final var writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><p><a/><b/><c/><d/></p><q/></root>"),
           XmlNodeTrx.Commit.No);
       assertTrue(moveToElement(writer, "b"));
@@ -175,56 +178,149 @@ final class XmlHashedDiffSubtreeAggregateTest {
       assertTrue(moveToElement(writer, "c"));
       writer.moveSubtreeToRightSibling(moved);
       if (moveAgain) {
-        assertTrue(moveToElement(writer, "p"));
-        final long parent = writer.getNodeKey();
-        final long root = writer.getParentKey();
         assertTrue(moveToElement(writer, "q"));
-        final long target = writer.getNodeKey();
-        final long[] affected = {parent, target, root, 0};
-        final long[] beforeMove = hashGaps(writer, affected);
-        assertTrue(writer.moveTo(target));
         writer.moveSubtreeToFirstChild(valueKey);
-        final long[] afterMove = hashGaps(writer, affected);
-        for (int i = 0; i < affected.length; i++) {
-          assertEquals(beforeMove[i], afterMove[i],
-              "TXN-910: moving a relinked value preserves the hash difference of node " + affected[i]);
-        }
       }
-      assertTrue(writer.moveTo(valueKey));
-      final Node record = writer.getStorageEngineWriter().getRecord(valueKey, IndexType.DOCUMENT, -1);
-      final long own = record.computeHash(bytes);
-      assertTrue(writer.moveToParent());
-      final long[] keys = {writer.getNodeKey(), writer.getParentKey(), 0};
-      final long[] before = hashes(writer, keys);
+      assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
+          "before removing the relinked " + kind);
       assertTrue(writer.moveTo(valueKey));
       writer.remove();
-      final long[] after = hashes(writer, keys);
-      long factor = 77081L;
-      for (int i = 0; i < keys.length; i++) {
-        assertEquals(before[i] - own * factor, after[i],
-            "TXN-909: removal subtracts the present value contribution from node " + keys[i]);
-        factor *= 77081L;
-      }
+      assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
+          "after removing the relinked " + kind);
       writer.commit();
     }
   }
 
-  private static long[] hashGaps(final XmlNodeTrx writer, final long[] keys) {
-    final long[] result = new long[keys.length];
-    try (final var bytes = Bytes.elasticHeapByteBuffer()) {
-      for (int i = 0; i < keys.length; i++) {
-        assertTrue(writer.moveTo(keys[i]));
-        result[i] = writer.getHash() - writer.getNode().computeHash(bytes);
-        if (writer.moveToFirstChild()) {
-          do {
-            result[i] -= 77081L * (writer.getKind() == NodeKind.ELEMENT
-                ? writer.getHash()
-                : writer.getNode().computeHash(bytes));
-          } while (writer.moveToRightSibling());
+  @Test
+  void importsAndTextMergesRefreshTheWholePathAndTheSurvivingNeighbour() {
+    try (final var database = database("boundary"); final var session = database.beginResourceSession(RESOURCE)) {
+      try (final var writer = session.beginNodeTrx()) {
+        writer.insertElementAsFirstChild(new QNm("root"));
+        writer.insertElementAsFirstChild(new QNm("p"));
+        final long parent = writer.getNodeKey();
+        writer.insertTextAsFirstChild("left");
+        writer.insertElementAsRightSibling(new QNm("separator"));
+        final long separator = writer.getNodeKey();
+        writer.insertTextAsRightSibling("right");
+        final long mergedAway = writer.getNodeKey();
+        writer.insertElementAsRightSibling(new QNm("tail"));
+        final long tail = writer.getNodeKey();
+        writer.insertTextAsFirstChild("unchanged");
+        assertExact(writer, "single inserts");
+        writer.commit();
+        assertTrue(writer.moveTo(separator));
+        writer.remove();
+        assertFalse(writer.moveTo(separator));
+        assertFalse(writer.moveTo(mergedAway));
+        assertExact(writer, "two texts merged before a nonempty element");
+        assertTrue(writer.moveTo(parent));
+        writer.insertSubtreeAsFirstChild(
+            XmlShredder.createStringReader("<!--before--><?p data?><a xmlns:x='urn:test' x:id='1'><x:b>text</x:b></a>"),
+            XmlNodeTrx.Commit.No);
+        assertEquals(new QNm("a"), writer.getName());
+        assertExact(writer, "import with leading siblings, attribute and namespace");
+        assertTrue(writer.moveTo(tail));
+        writer.insertSubtreeAsLeftSibling(XmlShredder.createStringReader("<c><d/></c>"), XmlNodeTrx.Commit.No);
+        assertExact(writer, "import before a nonempty element");
+        writer.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<e/>"), XmlNodeTrx.Commit.No);
+        assertExact(writer, "import as a right sibling");
+        assertTrue(writer.moveTo(parent));
+        writer.remove();
+        assertExact(writer, "subtree removal");
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        writer.remove();
+        assertExact(writer, "empty document after removal");
+        writer.insertElementAsFirstChild(new QNm("again"));
+        assertExact(writer, "first child after removal");
+        writer.commit();
+      }
+      try (final var reader = session.beginNodeReadOnlyTrx()) {
+        assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+            "committed document");
+      }
+    }
+  }
+
+  @Test
+  void insertingTextBeforeAnElementRelinksBothSidesAcrossCommit() {
+    try (final var database = database("relink"); final var session = database.beginResourceSession(RESOURCE)) {
+      final long left;
+      final long right;
+      final long text;
+      try (final var writer = session.beginNodeTrx()) {
+        writer.insertElementAsFirstChild(new QNm("root"));
+        writer.insertCommentAsFirstChild(value(8192));
+        left = writer.getNodeKey();
+        writer.insertElementAsRightSibling(new QNm("right"));
+        right = writer.getNodeKey();
+        writer.commit();
+        assertTrue(writer.moveTo(right));
+        final long order = writer.getStructuralMutationSequence();
+        writer.insertTextAsLeftSibling("between");
+        text = writer.getNodeKey();
+        assertTrue(writer.getStructuralMutationSequence() > order);
+        assertEquals(left, writer.getLeftSiblingKey());
+        assertEquals(right, writer.getRightSiblingKey());
+        assertExact(writer, "insert before element");
+        writer.commit();
+      }
+      try (final var reader = session.beginNodeReadOnlyTrx()) {
+        assertTrue(reader.moveTo(left));
+        assertEquals(text, reader.getRightSiblingKey());
+        assertTrue(reader.moveTo(right));
+        assertEquals(text, reader.getLeftSiblingKey());
+        assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+            "committed left insertion");
+      }
+    }
+  }
+
+  @Test
+  void rollbackDiscardsUnfinishedImportFrames() {
+    try (final var database = database("partial");
+        final var session = database.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx()) {
+      writer.insertElementAsFirstChild(new QNm("root"));
+      writer.commit();
+      final var incomplete = XmlShredder.createStringReader("<i><j>t</j><k>");
+      assertThrows(SirixIOException.class, () -> writer.insertSubtreeAsFirstChild(incomplete, XmlNodeTrx.Commit.No));
+      assertThrows(SirixUsageException.class, writer::commit);
+      writer.rollback();
+      assertTrue(writer.moveTo(1));
+      assertFalse(writer.hasFirstChild());
+      assertExact(writer, "rolled back");
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<new><v/></new>"), XmlNodeTrx.Commit.No);
+      assertExact(writer, "next import");
+      writer.commit();
+    }
+  }
+
+  @Test
+  void everyRevisionPublishedDuringImportHasExactHashes() {
+    try (final var database = database("automatic"); final var session = database.beginResourceSession(RESOURCE)) {
+      try (final var writer = session.beginNodeTrx(5)) {
+        writer.insertSubtreeAsFirstChild(
+            XmlShredder.createStringReader("<r><a n='1'>v</a><b><c/><d/><e/><f/><g/></b><h/><i/><j/><k/><l/></r>"),
+            XmlNodeTrx.Commit.No);
+        assertExact(writer, "end of import");
+        writer.commit();
+        writer.awaitPendingAsyncCommit();
+      }
+      final int latest = session.getMostRecentRevisionNumber();
+      assertTrue(latest > 1);
+      for (int revision = 1; revision <= latest; revision++) {
+        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+          assertStoredHashesEqualFullRehash(
+              key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1), "revision " + revision);
         }
       }
     }
-    return result;
+  }
+
+  private static void assertExact(final XmlNodeTrx writer, final String stage) {
+    assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
+        stage);
   }
 
   private static String value(final int length) {
@@ -332,7 +428,9 @@ final class XmlHashedDiffSubtreeAggregateTest {
     }
 
     @Override
-    public void diffDone() {}
+    public void diffDone() {
+      // Nothing to release: the collected verdicts are read after the diff returns.
+    }
   }
 
   /** Revision 2 moves {@code <m>}; revision 3 changes its text and moves it away and back. */
@@ -364,6 +462,57 @@ final class XmlHashedDiffSubtreeAggregateTest {
           rename(writer, "x", "y");
           rename(writer, "y", "x");
         });
+  }
+
+  /**
+   * A rename stores the name keys that the creation of a record of that kind stores, so a record
+   * renamed and renamed back holds the fields it had: its hash and the hashes of its ancestors are
+   * the ones from before. Before, a rename stored no namespace key where the creation of an attribute
+   * or of a processing instruction stores the key of the empty URI, and the record kept another own
+   * hash for the same name. The element is the control: its creation stores no namespace key either.
+   */
+  @ParameterizedTest
+  @CsvSource({"ELEMENT", "ATTRIBUTE", "PROCESSING_INSTRUCTION"})
+  void aRecordRenamedBackHasTheHashesItHadBefore(final NodeKind kind) {
+    try (final var database = database("renamed-back-" + kind);
+        final var session = database.beginResourceSession(RESOURCE);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><e a=\"1\"><c/></e><?p v?></root>"),
+          XmlNodeTrx.Commit.No);
+      assertTrue(moveToElement(writer, "root"));
+      final long rootElement = writer.getNodeKey();
+      assertTrue(moveToElement(writer, kind == NodeKind.PROCESSING_INSTRUCTION
+          ? "p"
+          : "e"));
+      if (kind == NodeKind.ATTRIBUTE) {
+        assertTrue(writer.moveToAttribute(0));
+      }
+      assertEquals(kind, writer.getKind());
+      final long[] keys = {writer.getNodeKey(), rootElement, 0L};
+      final QNm name = writer.getName();
+      final long[] before = hashes(writer, keys);
+
+      assertTrue(writer.moveTo(keys[0]));
+      writer.setName(new QNm("other"));
+      final long[] renamed = hashes(writer, keys);
+      for (int i = 0; i < keys.length; i++) {
+        assertNotEquals(before[i], renamed[i], "the rename must change the hash of record " + keys[i]);
+      }
+
+      assertTrue(writer.moveTo(keys[0]));
+      writer.setName(name);
+      assertEquals(List.of(before[0], before[1], before[2]), hashesAsList(writer, keys),
+          "renamed back, the record and its ancestors must have the hashes they had");
+      writer.commit();
+    }
+  }
+
+  private static List<Long> hashesAsList(final XmlNodeTrx writer, final long[] keys) {
+    final List<Long> hashes = new ArrayList<>(keys.length);
+    for (final long hash : hashes(writer, keys)) {
+      hashes.add(hash);
+    }
+    return hashes;
   }
 
   /** Passed before the fix too: with no earlier move or rename the children's part was kept. */

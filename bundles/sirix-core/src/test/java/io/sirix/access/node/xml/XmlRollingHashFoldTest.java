@@ -11,6 +11,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.io.StorageType;
+import io.sirix.node.Bytes;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,14 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The stored hash of an XML document root under {@link HashType#ROLLING}.
  *
  * <p>
- * The rule this checks: the document root holds no hash of its own record, so its hash is the sum
- * over its children of (child hash × 77081), in wrapping 64-bit arithmetic. A getter that folded a
- * self-hash of the document root's own record into that value, or that answered a hash the record
- * does not hold, is rejected.
- *
- * <p>
- * The document is built with single inserts only, because the hash pass after a subtree import adds
- * to the ancestors by a different rule.
+ * TXN-909 includes the document root's own fields exactly once, alongside the weighted sum of its
+ * children's hashes. Compute both terms independently in the committed reader.
  */
 final class XmlRollingHashFoldTest {
 
@@ -45,7 +40,49 @@ final class XmlRollingHashFoldTest {
   private Path directory;
 
   @Test
-  @DisplayName("the document root's hash is the fold of its children's hashes, after inserts and after a remove")
+  void countsWithoutHashesIncludeTheTextRemovedByCoalescence() {
+    final Path path = directory.resolve("counts");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashKind(HashType.NONE)
+                                                   .descendantCounts(true)
+                                                   .build());
+      try (final var session = database.beginResourceSession(RESOURCE)) {
+        final long root;
+        final long tail;
+        try (final var writer = session.beginNodeTrx()) {
+          writer.insertElementAsFirstChild(new QNm("root"));
+          root = writer.getNodeKey();
+          writer.insertTextAsFirstChild("left");
+          final long left = writer.getNodeKey();
+          writer.insertElementAsRightSibling(new QNm("separator"));
+          final long separator = writer.getNodeKey();
+          writer.insertTextAsRightSibling("right");
+          writer.insertElementAsRightSibling(new QNm("tail"));
+          tail = writer.getNodeKey();
+          assertTrue(writer.moveTo(separator));
+          writer.remove();
+          assertTrue(writer.moveTo(tail));
+          assertEquals(left, writer.getLeftSiblingKey());
+          assertTrue(writer.moveTo(root));
+          assertEquals(2, writer.getDescendantCount());
+          writer.commit();
+        }
+        try (final var reader = session.beginNodeReadOnlyTrx()) {
+          assertEquals(3, reader.getDescendantCount());
+          assertTrue(reader.moveTo(root));
+          assertTrue(reader.moveToFirstChild());
+          assertEquals("leftright", reader.getValue());
+          assertEquals(tail, reader.getRightSiblingKey());
+        }
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("the document root includes its own hash and the fold of its children, after inserts and after a remove")
   void theDocumentRootHashFoldsItsChildren() {
     final Path path = directory.resolve("rolling");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
@@ -94,7 +131,9 @@ final class XmlRollingHashFoldTest {
     assertTrue(reader.moveToDocumentRoot());
     final long stored = reader.getHash();
     assertNotEquals(0L, stored, "the document root must hold a hash " + context);
-    assertEquals(fold, stored, "the document root's hash must be the fold of its children's hashes " + context);
+    try (final var bytes = Bytes.elasticHeapByteBuffer()) {
+      assertEquals(reader.getNode().computeHash(bytes) + fold, stored, "TXN-909 document hash " + context);
+    }
   }
 
   private static long foldOfTheChildrenOfTheDocumentRoot(final XmlNodeReadOnlyTrx reader) {

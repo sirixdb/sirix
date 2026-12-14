@@ -12,13 +12,8 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
-import io.sirix.node.Bytes;
-import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
-import io.sirix.node.interfaces.Node;
-import io.sirix.node.interfaces.StructNode;
-import io.sirix.node.xml.ElementNode;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -36,6 +31,7 @@ import java.util.function.LongFunction;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
+import static io.sirix.access.trx.node.RollingHashOracle.assertStoredHashesEqualFullRehash;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,18 +46,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * how a move maintains hashes. The documents are deeper than the moves reach, so that records above
  * the lowest common ancestor of the old and the new parent exist in every case, and they are
  * changed by moves only.
- *
- * <p>
- * A JSON import stores exact hashes. An XML import does not replace the own hashes of the records
- * it links (TXN-909's note), and a move keeps that difference record by record. The XML cases
- * therefore store the rehash in every record once after the import: from a document without a
- * difference, every move must lead to a document without one.
  */
 final class MoveHashFullRehashPropertyTest {
 
   private static final String RESOURCE = "resource";
-
-  private static final long PRIME = 77081L;
 
   private static final int MOVES = 24;
 
@@ -120,74 +108,6 @@ final class MoveHashFullRehashPropertyTest {
   }
 
   // ------------------------------------------------------------------ the oracle
-
-  /**
-   * Rehashes the document from its records and collects every record whose stored hash differs.
-   *
-   * @param records the record source of a transaction
-   * @param context what led to this state, for the failure message
-   */
-  private static void assertStoredHashesEqualFullRehash(final LongFunction<DataRecord> records, final String context) {
-    final List<String> mismatches = new ArrayList<>();
-    try (final BytesOut<?> bytes = Bytes.elasticHeapByteBuffer()) {
-      rehash(records, 0L, bytes, mismatches, null);
-    }
-    assertEquals(List.of(), mismatches, "every stored hash must equal a full rehash; " + context);
-  }
-
-  private static long rehash(final LongFunction<DataRecord> records, final long key, final BytesOut<?> bytes,
-      final List<String> mismatches, final Long2LongOpenHashMap rehashes) {
-    final DataRecord record = records.apply(key);
-    // Read everything of one record before the next read: records may be shared views.
-    final Node node = (Node) record;
-    final NodeKind kind = node.getKind();
-    final long stored = node.getHash();
-    long rehashed = node.computeHash(bytes);
-    final LongArrayList children = new LongArrayList();
-    if (record instanceof ElementNode element) {
-      for (int i = 0, count = element.getAttributeCount(); i < count; i++) {
-        children.add(element.getAttributeKey(i));
-      }
-      for (int i = 0, count = element.getNamespaceCount(); i < count; i++) {
-        children.add(element.getNamespaceKey(i));
-      }
-    }
-    long child = record instanceof StructNode struct
-        ? struct.getFirstChildKey()
-        : -1;
-    while (child != -1) {
-      children.add(child);
-      child = ((StructNode) records.apply(child)).getRightSiblingKey();
-    }
-    for (int i = 0; i < children.size(); i++) {
-      rehashed += PRIME * rehash(records, children.getLong(i), bytes, mismatches, rehashes);
-    }
-    if (rehashed != stored) {
-      mismatches.add(kind + " " + key + ": stored " + stored + ", rehashed " + rehashed);
-      if (rehashes != null) {
-        rehashes.put(key, rehashed);
-      }
-    }
-    return rehashed;
-  }
-
-  /**
-   * Stores the rehash in every record of an imported XML document whose stored hash differs from it,
-   * and checks that none differs afterwards.
-   */
-  private static void storeFullRehash(final XmlNodeTrx writer) {
-    final Long2LongOpenHashMap rehashes = new Long2LongOpenHashMap();
-    try (final BytesOut<?> bytes = Bytes.elasticHeapByteBuffer()) {
-      rehash(records(writer), 0L, bytes, new ArrayList<>(), rehashes);
-    }
-    for (final var entry : rehashes.long2LongEntrySet()) {
-      final Node node =
-          writer.getStorageEngineWriter().prepareRecordForModification(entry.getLongKey(), IndexType.DOCUMENT, -1);
-      node.setHash(entry.getLongValue());
-    }
-    writer.moveToDocumentRoot();
-    assertStoredHashesEqualFullRehash(records(writer), "after the import and the stored rehash");
-  }
 
   private static LongFunction<DataRecord> records(final XmlNodeTrx writer) {
     return key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1);
@@ -258,7 +178,7 @@ final class MoveHashFullRehashPropertyTest {
     try (final var database = xmlDatabase("case"); final var session = database.beginResourceSession(RESOURCE)) {
       try (final XmlNodeTrx writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(XML), XmlNodeTrx.Commit.No);
-        storeFullRehash(writer);
+        assertStoredHashesEqualFullRehash(records(writer), "after the import");
         final long movedKey = xmlKey(writer, moved);
         assertTrue(writer.moveTo(xmlKey(writer, anchor)));
         switch (position) {
@@ -286,7 +206,7 @@ final class MoveHashFullRehashPropertyTest {
         final var session = database.beginResourceSession(RESOURCE)) {
       try (final XmlNodeTrx writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
-        storeFullRehash(writer);
+        assertStoredHashesEqualFullRehash(records(writer), "after the import");
         int moves = 0;
         for (int attempt = 0; attempt < MOVES * 20 && moves < MOVES; attempt++) {
           if (xmlMove(writer, random, history)) {

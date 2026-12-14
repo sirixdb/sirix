@@ -147,7 +147,11 @@ import static java.util.Objects.requireNonNull;
  *
  * @author Johannes Lichtenberger, University of Konstanz
  */
-@SuppressWarnings("resource")
+// java:S6539: the write transaction is the one place where the JSON editing API meets the hashing,
+// counting,
+// index and diff collaborators, and splitting it is a refactoring of its own, not part of a hashing
+// change
+@SuppressWarnings({"resource", "java:S6539"})
 final class JsonNodeTrxImpl extends
     AbstractNodeTrxImpl<JsonNodeReadOnlyTrx, JsonNodeTrx, JsonNodeFactory, ImmutableNode, InternalJsonNodeReadOnlyTrx>
     implements InternalJsonNodeTrx, ForwardingJsonNodeReadOnlyTrx {
@@ -579,12 +583,7 @@ final class JsonNodeTrxImpl extends
         final boolean repairForest = repairHashes || (!perInsertHashAdaptation && countMaintenance.isEnabled());
         if (repairHashes) {
           bulkHashes.capturePath(getNodeKey());
-          // Only a right neighbour gets a new left sibling; no own hash covers a right sibling key
-          // (TXN-909), so the left neighbour at the other two positions keeps its hash.
-          if (insertionPosition == InsertPosition.AS_FIRST_CHILD
-              || insertionPosition == InsertPosition.AS_RIGHT_SIBLING) {
-            bulkHashes.capturePath(insertionBoundary(insertionPosition));
-          }
+          captureRightNeighbourPath(bulkHashes, insertionPosition);
         }
         mutationStarted = true;
         nodeHashing.setBulkInsert(true);
@@ -636,6 +635,17 @@ final class JsonNodeTrxImpl extends
       }
     });
     return this;
+  }
+
+  /**
+   * Captures the neighbour an import gives a new left sibling. Only a right neighbour gets one; no
+   * own hash covers a right sibling key (TXN-909), so the left neighbour at the other two positions
+   * keeps its hash.
+   */
+  private void captureRightNeighbourPath(final JsonHashingMutation bulkHashes, final InsertPosition insertionPosition) {
+    if (insertionPosition == InsertPosition.AS_FIRST_CHILD || insertionPosition == InsertPosition.AS_RIGHT_SIBLING) {
+      bulkHashes.capturePath(insertionBoundary(insertionPosition));
+    }
   }
 
   private void recordBulkInsertionBaseRevision(final boolean storeDiffs) {

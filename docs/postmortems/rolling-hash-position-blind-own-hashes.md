@@ -82,13 +82,12 @@
 - Regression test: `JsonHashedDiffReorderTest`, `XmlHashedDiffReorderTest`,
   `XmlHashedDiffSubtreeAggregateTest` and `HashedDiffEditSequenceTest` in
   `bundles/sirix-core/src/test/java/io/sirix/diff/`
-  (`./gradlew :sirix-core:test --tests 'io.sirix.diff.*HashedDiff*'`). Before the fix, as the
-  recorded fail-before arm has it, 15 of the 32 tests of the subtree-aggregate class, 9 of the 95 and
-  23 of the 104 of the two matrix classes and 41 of the 84 of the sequence class fail. The sequence
+  (`./gradlew :sirix-core:test --tests 'io.sirix.diff.*HashedDiff*'`). The fail-before proofs record the
+  failures for the subtree aggregate, both edit matrices and the sequence class. The sequence
   class comprises 80 random histories and 4 FMSE imports; after the fix all pass. They assert
   the invariant, not an output: the hashed diff reports exactly the differences of the full
-  comparison, for every edit kind at the first, a middle and the last position; and a move or
-  rename leaves the difference between every stored hash and its recomputation unchanged.
+  comparison, for every edit kind at the first, a middle and the last position; and every stored hash
+  equals its recomputation after each edit.
   `namespaceRenameAndRemovalPreserveHashContributionsAfterReopen` additionally covers inline and
   overflow namespaces with stored Dewey IDs through a fresh database session. TXN-909 supplies
   the namespace own-hash oracle; TXN-910 supplies the exact ancestor differences for rename and
@@ -98,16 +97,15 @@
   insert/rename/remove histories in one transaction. `removingARelinkedValueSubtractsItsPresentContribution`
   covers text, comment and processing-instruction boundary changes, followed by removal or a
   second move and removal, with short and overflow-sized values. The oracle checks restoration
-  for rename histories, unchanged stored-minus-recomputed differences for moves, and the exact
-  removed value contribution at every ancestor; it does not assume the known XML metadata gap
-  is zero.
+  for rename histories and a full recomputation after moves and removals, including the changes
+  to ancestor counts and surviving links.
   A fail-before proof for these 16 cases was recorded against the in-branch commit `a79c8879b`,
   before the target branch was merged: all pass with the fix, while the 8 overflow cases fail
   without it and the 8 short-value twins pass. It cannot be recorded again on the merged history,
   because the head's test sources no longer compile against that commit's main sources
   (`RecordRevisionsLookupTest` calls the `StorageEngineReader` overload of
   `RecordRevisionsLookup.revisionsFor`, which only `6ffd42068` added), and no manifest carries it
-  any more. The `removing*` cases are a subset of the 32 of `XmlHashedDiffSubtreeAggregateTest`
+  any more. The `removing*` cases are part of `XmlHashedDiffSubtreeAggregateTest`
   and stay covered by that class's whole-class entry recorded above; what the in-branch base added
   was isolating the value-cache defect alone, which only ever existed inside this branch.
   `renamedValueHashIsCurrentBeforeCommit` and `relinkedValueHashIsCurrentBeforeCommit` compare the
@@ -181,3 +179,52 @@ with `NodeKind.STRING_VALUE` and `FsstAwareSlotCopier`; serializers and pinned b
 commit and cold reads at the inline/raw/overflow boundary, checking the raw-record sentinel for
 the middle case. `XmlHashRefreshWorkBudgetTest` separately bounds the source parent's hash writes
 for all three move positions after boundary captures were moved ahead of ancestor paths.
+
+## Rename and the namespace key
+
+Found by `RollingHashEditScriptPropertyTest`, the generated edit scripts added to this change: its
+path property runs one script twice, the second time with moves, renames and value changes that are
+undone right away, and requires the same stored hash for every record. It failed for the document
+`<a><?p v?></a>`, one insert and one "rename and rename back" of the processing instruction.
+
+- Symptom: on a ROLLING resource an attribute or a processing instruction that was renamed and
+  renamed back had another hash than before, and so had every ancestor. Two revisions with the same
+  content then differ in their hashes: the hashed diff descends where it could skip, and `sdb:hash`
+  and the REST `ETag` change without a content change. No difference is missed.
+- Root cause: the creation of an attribute, a namespace and a processing instruction stores the key
+  of the empty URI for a name without a namespace; `setName` stored no key (-1) in that case, which
+  is what only the creation of an element does. The own hash covers the namespace key, so the
+  renamed record hashed other fields for the same name. The defect predates this change; before it,
+  no test compared a renamed-back record with the untouched one.
+- Fix: `setName` takes the namespace key by the rule of the creation of the record's kind
+  ([TXN-910](../../spec/TXN-transactions-durability.md#txn-910--hash-maintenance-of-moves-and-renames)
+  clause 8).
+- Regression test: `XmlHashedDiffSubtreeAggregateTest.aRecordRenamedBackHasTheHashesItHadBefore`
+  renames an element, an attribute and a processing instruction and renames them back; without the
+  fix the attribute and the processing instruction cases fail, the element case is the control.
+- Lesson: on the row of this change in [LESSONS.md](../LESSONS.md).
+
+## XML structural edits and imports
+
+The XML edit property failed on an import of `<a/>` before it applied any edits. The document
+hash omitted the document's own contribution. An earlier test even expected that omission.
+A move test seeded the tree with recomputed hashes, so it could only detect drift after seeding.
+
+An insertion or removal added or subtracted the affected subtree while leaving the old contributions
+of the parent, the right neighbour and each ancestor whose count changed. Import computed an
+element's hash before its final descendant count was known. Above the insertion parent it propagated
+the root's own hash with a single multiplier regardless of depth.
+
+The writer now captures the parent's original contribution before changing its links, replaces the
+right neighbour's contribution while the record is writable, and folds the subtree and neighbour
+deltas into one walk to the document. Each level accounts for its own new count and multiplies
+the incoming delta once. A text merge also removes the right text and corrects its successor.
+During import each open element accumulates its children's hashes and sizes. The writer closes it
+with its final count, includes attributes and namespaces in the hash alone, then carries the
+imported roots together. Imports that can publish intermediate revisions maintain each insert.
+
+`RollingHashOracle` now checks both models from the first import onward. The edit property and
+the move, FMSE and text-merge regressions exercise the writer's actual state. The work budget
+counts the carry at each existing ancestor, and the allocation test replays the fold and inverse
+on writable records. An aggregate test must check the starting state too. A seeded or relative
+comparison can preserve a wrong answer indefinitely.

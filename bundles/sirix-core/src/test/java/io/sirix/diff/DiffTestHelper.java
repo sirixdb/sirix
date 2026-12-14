@@ -269,25 +269,6 @@ public final class DiffTestHelper {
     inOrder.verify(listener, times(1)).diffDone();
   }
 
-  static void verifyOptimizedThird(final DiffObserver listener) {
-    final InOrder inOrder = inOrder(listener);
-    inOrder.verify(listener, times(1))
-           .diffListener(eq(DiffType.SAME), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(1))
-           .diffListener(eq(DiffType.DELETED), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(1))
-           .diffListener(eq(DiffType.SAMEHASH), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(1))
-           .diffListener(eq(DiffType.DELETED), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(1))
-           .diffListener(eq(DiffType.SAME), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(3))
-           .diffListener(eq(DiffType.DELETED), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(1))
-           .diffListener(eq(DiffType.SAMEHASH), isA(Long.class), isA(Long.class), isA(DiffDepth.class));
-    inOrder.verify(listener, times(1)).diffDone();
-  }
-
   static void verifyDiffFourth(final DiffObserver pListener) {
     final InOrder inOrder = inOrder(pListener);
     inOrder.verify(pListener, times(3))
