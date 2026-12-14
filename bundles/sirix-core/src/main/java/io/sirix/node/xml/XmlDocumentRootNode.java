@@ -252,30 +252,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
   // ==================== DIRECT WRITE ====================
 
   /**
-   * Encode an XmlDocumentRootNode record directly to a MemorySegment from parameter values. Static --
-   * reads nothing from any instance. Zero field intermediation.
-   *
-   * @param target the target MemorySegment (reinterpreted slotted page)
-   * @param offset absolute byte offset to write at
-   * @param heapOffsets pre-allocated offset array (reused, FIELD_COUNT elements)
-   * @param nodeKey the node key (delta base for structural keys)
-   * @param firstChildKey the first child key
-   * @param lastChildKey the last child key
-   * @param childCount the child count
-   * @param descendantCount the descendant count
-   * @param hash the hash value
-   * @param storeDescendantCount whether the resource stores descendant counts; without them the field
-   *        is absent (FMT-501)
-   * @return the total number of bytes written
-   */
-  public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
-      final long nodeKey, final long firstChildKey, final long lastChildKey, final long childCount,
-      final long descendantCount, final long hash, final boolean storeDescendantCount) {
-    return writeDocumentRootRecord(target, offset, heapOffsets, nodeKey, firstChildKey, lastChildKey, childCount,
-        descendantCount, hash, -1, 0, NodeKind.XML_DOCUMENT, storeDescendantCount);
-  }
-
-  /**
    * Serialize this node from Java fields.
    */
   @Override
