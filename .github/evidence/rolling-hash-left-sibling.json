@@ -4,8 +4,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.xmlhasheddiffsubtreeaggregatetest",
       "kind": "fail-before",
-      "commit": "dc05347893c101327d1ca5f5bf081d47f3124a71",
-      "base": "0001d466dd50341e9923608083b0d111e866e0ac",
+      "commit": "3bdee1d89ca48ac5cbc3a4047b19e1902ef87e6b",
+      "base": "afd9153136455e91f588bf930531b0b47723143a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest",
       "verdict": "proven",
@@ -20,8 +20,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.jsonhasheddiffreordertest",
       "kind": "fail-before",
-      "commit": "dc05347893c101327d1ca5f5bf081d47f3124a71",
-      "base": "0001d466dd50341e9923608083b0d111e866e0ac",
+      "commit": "3bdee1d89ca48ac5cbc3a4047b19e1902ef87e6b",
+      "base": "afd9153136455e91f588bf930531b0b47723143a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.JsonHashedDiffReorderTest",
       "verdict": "proven",
@@ -36,8 +36,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.xmlhasheddiffreordertest",
       "kind": "fail-before",
-      "commit": "dc05347893c101327d1ca5f5bf081d47f3124a71",
-      "base": "0001d466dd50341e9923608083b0d111e866e0ac",
+      "commit": "3bdee1d89ca48ac5cbc3a4047b19e1902ef87e6b",
+      "base": "afd9153136455e91f588bf930531b0b47723143a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.XmlHashedDiffReorderTest",
       "verdict": "proven",
@@ -52,8 +52,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.diff.hasheddiffeditsequencetest",
       "kind": "fail-before",
-      "commit": "dc05347893c101327d1ca5f5bf081d47f3124a71",
-      "base": "0001d466dd50341e9923608083b0d111e866e0ac",
+      "commit": "3bdee1d89ca48ac5cbc3a4047b19e1902ef87e6b",
+      "base": "afd9153136455e91f588bf930531b0b47723143a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.diff.HashedDiffEditSequenceTest",
       "verdict": "proven",
@@ -68,17 +68,17 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.node.leafhashtest",
       "kind": "fail-before",
-      "commit": "dc05347893c101327d1ca5f5bf081d47f3124a71",
-      "base": "0001d466dd50341e9923608083b0d111e866e0ac",
+      "commit": "3bdee1d89ca48ac5cbc3a4047b19e1902ef87e6b",
+      "base": "afd9153136455e91f588bf930531b0b47723143a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.node.LeafHashTest",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 16,
+      "head_tests": 43,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 16,
+      "base_tests": 43,
       "base_failed": 16
     }
   ]
