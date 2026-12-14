@@ -999,3 +999,11 @@ tests = ["io.sirix.access.trx.node.NodeRevisionTest"]
 [[association]]
 class = "io.sirix.service.json.replay.JsonReplayManifest"
 tests = ["io.sirix.access.trx.node.json.JsonIdentityImportTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.JsonReplayNodeFactory"
+tests = ["io.sirix.access.trx.node.json.JsonIdentityImportTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.xml.InsertPos"
+tests = ["io.sirix.access.trx.node.NodeRevisionTest"]

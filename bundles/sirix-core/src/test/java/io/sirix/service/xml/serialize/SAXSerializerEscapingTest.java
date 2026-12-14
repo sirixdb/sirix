@@ -49,7 +49,7 @@ final class SAXSerializerEscapingTest {
           final StringWriter output = new StringWriter();
           handler.setResult(new StreamResult(output));
           new SAXSerializer(session, handler, session.getMostRecentRevisionNumber()).call();
-          assertElement(parse(input).getDocumentElement(), parse(output.toString()).getDocumentElement(), false);
+          assertElement(parse(input).getDocumentElement(), parse(output.toString()).getDocumentElement(), 0);
         }
       }
     } finally {
