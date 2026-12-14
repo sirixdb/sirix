@@ -39,6 +39,8 @@ import io.brackit.query.jdm.json.Object;
 import io.brackit.query.util.serialize.Serializer;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.query.json.JsonDBArraySlice;
+import io.sirix.query.json.JsonDBItem;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.serialize.StringValue;
 import org.jspecify.annotations.Nullable;
@@ -61,6 +63,8 @@ public final class JsonDBSerializer implements Serializer, AutoCloseable {
 
   private final boolean prettyPrint;
 
+  private final boolean includeNodeIdentity;
+
   private boolean first;
 
   private @Nullable ColumnarJsonWriter columnarWriter;
@@ -68,8 +72,13 @@ public final class JsonDBSerializer implements Serializer, AutoCloseable {
   private final Set<JsonNodeReadOnlyTrx> trxSet;
 
   public JsonDBSerializer(final Appendable out, final boolean prettyPrint) {
+    this(out, prettyPrint, false);
+  }
+
+  public JsonDBSerializer(final Appendable out, final boolean prettyPrint, final boolean includeNodeIdentity) {
     this.out = requireNonNull(out);
     this.prettyPrint = prettyPrint;
+    this.includeNodeIdentity = includeNodeIdentity;
     first = true;
     trxSet = new HashSet<>();
   }
@@ -153,6 +162,9 @@ public final class JsonDBSerializer implements Serializer, AutoCloseable {
       var serializerBuilder =
           new JsonSerializer.Builder(trx.getResourceSession(), out, trx.getRevisionNumber()).serializeTimestamp(true)
                                                                                             .isXQueryResultSequence();
+      if (includeNodeIdentity && item instanceof JsonDBItem jsonNode && !(item instanceof JsonDBArraySlice)) {
+        serializerBuilder.withQueryResultNodeIdentity(jsonNode.getCollection().getDatabase().getName());
+      }
       if (prettyPrint) {
         serializerBuilder.prettyPrint().withInitialIndent();
       }
