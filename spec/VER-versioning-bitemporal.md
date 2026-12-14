@@ -110,14 +110,36 @@ History MUST be returned newest-first over its requested revision range and pres
 ### VER-206 — Last-modified revision stamping
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeDelegate.java](../bundles/sirix-core/src/main/java/io/sirix/node/delegates/NodeDelegate.java):`setLastModifiedRevision`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java); [JsonNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeFactoryImpl.java); [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`adaptForInsert`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`adaptForRemove`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`adaptForMove`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java)
-- **Verified by:** No existing test mapped. **Planned:** LastModifiedRevisionStampingConformance: for JSON and XML, apply every mutation kind (scalar value update, same-kind and type-changing replace, insert as first child/last child/left sibling/right sibling, remove, move, name change, attribute and namespace mutation, bulk insert, copy-subtree) and assert, after cold reopen, that every record whose value, name, listed structural links or attribute/namespace membership changed carries the writing revision and its preceding last-modified revision, including affected parents and siblings, while records with only hash/count bookkeeping changes keep both revision fields. Derive expected semantic changes from the mutation and an independent tree model, rather than a byte comparison. On a non-root XML element, insert and remove an attribute and a namespace separately; assert the owning element receives the writing revision and its previous stamp, and a conditional subtree replacement with a token from before each membership change is rejected in both hash modes. Also change the value/name of a retained attribute or namespace record and assert that scanning those records rejects the stale subtree replacement; an unchanged subtree and an edit outside it remain accepted. Run the same insert after a scalar-descendant update under an anchor container with ROLLING and NONE and assert identical insertion verdicts; also cover hash-only ancestor updates, count-only updates, reads and empty commits.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** Value-update paths stamp (`setStringValueFused` and the sibling setters, `updateObjectRecordValue`, the XML value path) and new records receive the writing revision from the node factories. The structural adaptation paths do not: `adaptForInsert` rebinds the parent child count and the first/last-child and sibling links, and `adaptForRemove`/`adaptForMove` relink neighbours, all without touching `setLastModifiedRevision`. XML attribute and namespace removal changes the surviving element's membership lists without stamping it; the deleted record is absent from a head-revision scan. A deletion, relinking or membership change is therefore invisible to a stamp-based reader at this baseline, which is exactly the missed-conflict case TXN-311 must not have. `storeNodeHistory` controls the separate record-to-revisions index, not this field; the field is serialized unconditionally by [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java).
+- **Verified by:** [NodeRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeRevisionTest.java), [NodeRevisionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/NodeRevisionPropertyTest.java), [JsonIdentityImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonIdentityImportTest.java).
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Conditional verdicts with both hash modes and the subtree scan remain under TXN-311.
 
-Every document record whose value, name, structural links (parent, left sibling, right sibling, first child or last child), or attribute or namespace membership a commit changes MUST carry that commit's revision number in its last-modified revision field, and MUST carry its previous last-modified revision in the previous-revision field. A record created in revision N MUST carry N. Structural mutations MUST stamp every record whose listed links change, including affected parents, siblings and records at both ends of a move. Inserting or removing an XML attribute or namespace MUST stamp its owning element because that element's membership changes, even when none of the listed links changes. Derived bookkeeping changes alone — node hash, descendant count and child count — MUST NOT bump either revision field, including when those fields share a document record with the semantic fields. Reading a record MUST NOT stamp it, and an empty commit MUST NOT stamp anything. Thus TXN-311 MUST yield identical verdicts with hashing on or off. Derived structures (path summary, secondary indexes, projections) are out of this requirement's scope; TXN-311 consults document records rather than those structures.
+In JSON and XML, the first semantic mutation of a surviving document record in a writing revision N MUST copy its last-modified revision into its previous revision and set its last-modified revision to N.
+Further mutations in N MUST leave that pair alone, even if they undo an earlier edit.
+A newly allocated record MUST start at (N, -1), including revision 1 and records edited before their first commit.
+The document node starts at (0, -1) and has 0 as its first predecessor.
+A predecessor other than -1 MUST be strictly earlier than the last modification.
+The same pair MUST be readable after commit and cold reopen, independently of `storeNodeHistory`.
+
+Value changes, renames, changes of parent, left/right sibling or first/last child, and changes in direct child membership or order MUST stamp the affected records.
+This includes the moved node, its old and new parents and relinked neighbours, even for an interior edit with child counts off.
+Inserting or removing an XML attribute or namespace MUST stamp its owner.
+Changing a retained attribute or namespace MUST stamp that record.
+A replacement retaining the key continues its chain.
+Deletion leaves no live record and a fresh replacement key starts a separate chain.
+Reads, empty commits and derived bookkeeping alone (hashes, path keys, child and descendant counts) MUST NOT stamp a node.
+A rollback discards its changes along with the records.
+Revert preserves the restored snapshot's pairs (TXN-311 separately checks the revert boundary).
+
+Ordinary inserts, subtree copies, bulk loads and intermediate import commits follow the same rules.
+Identity replay MUST preserve source pairs in destination revision numbers.
+For a copied suffix, live records already present start at destination revision 1 and earlier predecessors become -1, except that the document retains its bootstrap predecessor 0.
+The revision pair in the document-root heap record and its compact record encoding MUST survive round trips.
+The compact encoding carries signed varints for previous and last-modified revisions in that order after the optional count.
+Stamping MUST use the writable record directly, without a per-record allocation or history lookup.
 
 ### VER-301 — Versioning-strategy equivalence
 
@@ -187,7 +209,7 @@ Transaction-time revision selection MUST use commit history. Enabling valid-time
 
 - VER-201/204: remaining timestamp evidence and implementation gaps are recorded under each requirement above; historical import follows FMT-402.
 - VER-303: automatic retention scheduling and physical reclamation remain deferred designs. Explicit truncate now has the decided fail-fast reader protection in TXN-404.
-- VER-206: complete structural stamping is a decided target with a recorded implementation mismatch. It is the precondition the revision-based conditional check of TXN-311 depends on, and it is not delivered by this specification change.
+- VER-206: see TXN-311 for the outstanding conditional checks.
 - Storage amplification is strategy-dependent. No unmeasured constant-factor or globally minimal storage promise is introduced; CONV-301 preserves existing work budgets.
 
 ## Traceability
@@ -202,7 +224,7 @@ Transaction-time revision selection MUST use commit history. Enabling valid-time
 | VER-203 | See [VER-203 verification and gaps](#ver-203--ceiling-bounded-point-in-time-lookup) above. | partial |
 | VER-204 | [RevisionIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexTest.java) **Planned:** StrictTimestampLookupConformance: constant/regressing live clocks; imported equal/decreasing/increasing sequences and cascades; exact/between-timestamp floor lookup for adjusted times, separate original metadata queries, search threshold/tail/cold-rebuild and both overloads; independent strict-sequence oracle with the stated four-revision example. | designed |
 | VER-205 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`restoresJsonAndXmlAndPreservesHistoryAfterColdReopen` **Planned:** HistoryMetadataConformance: range/limit/invalid bounds, author/message escaping, microsecond-separated timestamps and tombstones; adjusted imports expose original and effective timestamps separately after cold reopen and backup/restore; timestamp-only history matches effective full-history values. | partial |
-| VER-206 | No existing test mapped. **Planned:** LastModifiedRevisionStampingConformance: every mutation kind in JSON and XML; assert stamps and previous stamps for value/name/listed-link and attribute/namespace membership changes against an independent tree model after cold reopen, including insertion/removal on a non-root XML element and stale subtree replacement refusal, retained attribute/namespace edits found by the subtree scan, unchanged fields for hash/count-only bookkeeping, and identical insertion verdicts under ROLLING and NONE after a descendant update. | designed |
+| VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
 | VER-301 | See [VER-301 verification and gaps](#ver-301--versioning-strategy-equivalence) above. | partial |
 | VER-302 | [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java) **Planned:** RestoreWindowConformance: windows 1, 3 and larger; compare revisions before/at/after multiple window boundaries and reject zero/negative window. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |

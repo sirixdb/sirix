@@ -487,7 +487,7 @@ tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadR
 # REST-219: a result window never mutates, on every query route and format.
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlGet"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
+tests = ["io.sirix.rest.crud.ReadNodeKindMatrixTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.PermissionCheckingQuery"
@@ -982,3 +982,20 @@ tests = ["io.sirix.node.json.StringNodeTest", "io.sirix.node.LeafHashTest", "io.
 [[association]]
 class = "io.sirix.rest.KotlinJsonStreamingShredder"
 tests = ["io.sirix.rest.JsonStreamingShredderTest"]
+
+# VER-206 and REST-222 cover linked writes, revision-width changes and their serialized history.
+[[association]]
+class = "io.sirix.access.trx.node.NodeRevisions"
+tests = ["io.sirix.access.trx.node.NodeRevisionTest"]
+
+[[association]]
+class = "io.sirix.node.AbstractFlyweightNode"
+tests = ["io.sirix.access.trx.node.NodeRevisionTest"]
+
+[[association]]
+class = "io.sirix.service.json.serialize.JsonRevisionMetadata"
+tests = ["io.sirix.access.trx.node.NodeRevisionTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonReplayManifest"
+tests = ["io.sirix.access.trx.node.json.JsonIdentityImportTest"]

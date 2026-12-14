@@ -164,6 +164,8 @@ public final class DiffReadSerializer {
       writer.hash(hash);
     }
     writer.field("type", kind.name());
+    writer.field("lastModifiedRevision", reader.getLastModifiedRevisionNumber());
+    writer.field("previousRevision", reader.getPreviousRevisionNumber());
     if (container) {
       if (tree.withCounts) {
         writer.field("descendantCount", reader.getDescendantCount());

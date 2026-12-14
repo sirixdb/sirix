@@ -430,6 +430,29 @@ The OpenAPI schema (REST-101) MUST declare the parameter on `createResource` as 
 string, MUST NOT declare it on any other operation, and MUST record the refusal on
 `createMultipleResources`.
 
+### REST-222 — Node revision metadata
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java), JsonLimitedSerializer, JsonRecordSerializer, DiffReadSerializer, [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java), [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt)
+- **Verified by:** [ReadNodeKindMatrixTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ReadNodeKindMatrixTest.kt), [NodeRevisionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/NodeRevisionPropertyTest.java), [NodeRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeRevisionTest.java).
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** No query-result metadata mode is introduced.
+
+On a resource GET without a query, full `withMetaData` (REST-215, including `true` and `all`) MUST expose the selected record's [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) pair.
+JSON MUST emit integer `lastModifiedRevision` and `previousRevision` in each real node's `metadata`, including named fields, limited reads, page parents, revision envelopes, character and UTF-8 output.
+A diff read uses the old side for deleted ghosts and the new side for live records, and MUST omit both fields on synthetic groups and runs.
+XML MUST emit decimal `rest:lastModifiedRevision` and `rest:previousRevision` on each element alongside `rest:id` and on the `rest:item` of an addressed non-element.
+The XML builder's `emitMetaData()` uses the same prefix as its ID attribute.
+Absent metadata, ID-only output, `nodeKey`, `nodeKeyAndChildCount`, queries, HEAD, empty JSON and the flat diff MUST remain unchanged.
+
+`lastModifiedRevision` identifies the latest mutation of this key as of the selected snapshot, including rename, move and direct child edits.
+Follow the same key at `previousRevision` until -1 (no earlier change, including an ordinary revision-1 insertion) or the document's bootstrap 0.
+Deleted keys retain REST-203's missing-node response, and a replacement under a new key does not inherit the removed node's history.
+A pruned target remains subject to ordinary revision availability rules.
+Emit the stored fields without further history reads or per-node temporary objects.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST
@@ -1403,6 +1426,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-219 | [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt) | partial |
 | REST-220 | [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt) | partial |
 | REST-221 | See [REST-221 verification](#rest-221--name-indexes-built-by-the-creating-commit). | partial |
+| REST-222 | See [REST-222 verification](#rest-222--node-revision-metadata). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java) **Planned:** RestDiffConformance: XML rejection, invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |

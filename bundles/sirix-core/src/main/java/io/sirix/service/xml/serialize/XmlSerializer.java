@@ -118,6 +118,8 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   private final boolean serializeTimestamp;
 
   private final boolean metaData;
+  private static final byte[] LAST_MODIFIED = "lastModifiedRevision".getBytes(Constants.DEFAULT_ENCODING);
+  private static final byte[] PREVIOUS = "previousRevision".getBytes(Constants.DEFAULT_ENCODING);
 
   /**
    * Initialize XMLStreamReader implementation with transaction. The cursor points to the node the
@@ -221,20 +223,11 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
           // Emit attributes.
           // Add virtual rest:id attribute.
           if (serializeId || metaData) {
-            if (serializeRest) {
-              out.write(CharsForSerializing.REST_PREFIX.getBytes());
-            } else if (revisions.length > 1 || (revisions.length == 1 && revisions[0] == -1)) {
-              out.write(CharsForSerializing.SID_PREFIX.getBytes());
-            } else {
-              out.write(CharsForSerializing.SPACE.getBytes());
+            writeMetadataAttribute(CharsForSerializing.ID.getBytes(), key);
+            if (metaData) {
+              writeRevisions(rtx);
             }
-            out.write(CharsForSerializing.ID.getBytes());
-            out.write(CharsForSerializing.EQUAL_QUOTE.getBytes());
-            write(rtx.getNodeKey());
-            out.write(CharsForSerializing.QUOTE.getBytes());
           }
-          // (The id attribute above already covers metaData mode — a second metaData-gated
-          // copy here emitted the SAME attribute twice, producing malformed XML.)
 
           // Iterate over all persistent attributes.
           for (int index = 0, attCount = rtx.getAttributeCount(); index < attCount; index++) {
@@ -419,6 +412,32 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     }
   }
 
+  private void writeRevisions(final XmlNodeReadOnlyTrx rtx) throws IOException {
+    writeMetadataAttribute(LAST_MODIFIED, rtx.getLastModifiedRevisionNumber());
+    writeMetadataAttribute(PREVIOUS, rtx.getPreviousRevisionNumber());
+  }
+
+  private void writeMetadataAttribute(final byte[] name, final long value) throws IOException {
+    if (serializeRest) {
+      out.write(CharsForSerializing.REST_PREFIX.getBytes());
+    } else if (revisions.length > 1 || revisions[0] == -1) {
+      out.write(CharsForSerializing.SID_PREFIX.getBytes());
+    } else {
+      out.write(CharsForSerializing.SPACE.getBytes());
+    }
+    out.write(name);
+    out.write(CharsForSerializing.EQUAL_QUOTE.getBytes());
+    if (value == -1) {
+      out.write('-');
+      out.write('1');
+    } else if (value == 0) {
+      out.write('0');
+    } else {
+      write(value);
+    }
+    out.write(CharsForSerializing.QUOTE.getBytes());
+  }
+
   @Override
   protected void emitRevisionStartNode(final XmlNodeReadOnlyTrx rtx) {
     try {
@@ -427,9 +446,14 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
           : revisions.length;
 
       if (serializeRest || length > 1) {
+        // Match emitRevisionEndNode even when metadata moves the cursor to a leaf.
+        final boolean documentHasChildren = rtx.hasFirstChild();
         indent();
         if (serializeRest) {
           write("<rest:item");
+          if (metaData && rtx.moveTo(startNodeKey) && rtx.getKind() != NodeKind.ELEMENT) {
+            writeRevisions(rtx);
+          }
         } else {
           write("<sdb:sirix-item");
         }
@@ -459,7 +483,7 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
           write(">");
         }
 
-        if (rtx.hasFirstChild())
+        if (documentHasChildren)
           stack.push(Constants.NULL_ID_LONG);
 
         if (indent) {

@@ -59,13 +59,16 @@ import java.lang.foreign.ValueLayout;
 /**
  * Node representing an XML namespace, using primitive fields.
  *
- * <p>Supports LeanStore-style flyweight binding: when bound to a slotted page MemorySegment,
- * getters/setters read/write directly to page memory via the per-record offset table.
- * When unbound, they operate on Java primitive fields (normal mode).</p>
+ * <p>
+ * Supports LeanStore-style flyweight binding: when bound to a slotted page MemorySegment,
+ * getters/setters read/write directly to page memory via the per-record offset table. When unbound,
+ * they operate on Java primitive fields (normal mode).
+ * </p>
  *
  * @author Johannes Lichtenberger
  */
-public final class NamespaceNode extends AbstractFlyweightNode implements NameNode, ImmutableXmlNode, Node, FlyweightNode {
+public final class NamespaceNode extends AbstractFlyweightNode
+    implements NameNode, ImmutableXmlNode, Node, FlyweightNode {
 
   // === PRIMITIVE FIELDS ===
   private long nodeKey;
@@ -102,8 +105,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   private static final int FIELD_COUNT = NodeFieldLayout.NAMESPACE_FIELD_COUNT;
 
   /**
-   * Constructor for flyweight binding.
-   * All fields except nodeKey and hashFunction will be read from page memory after bind().
+   * Constructor for flyweight binding. All fields except nodeKey and hashFunction will be read from
+   * page memory after bind().
    *
    * @param nodeKey the node key
    * @param hashFunction the hash function from resource config
@@ -117,9 +120,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
    * Primary constructor with all primitive fields.
    */
   public NamespaceNode(final long nodeKey, final long parentKey, final int previousRevision,
-      final int lastModifiedRevision, final long pathNodeKey, final int prefixKey,
-      final int localNameKey, final int uriKey, final long hash,
-      final LongHashFunction hashFunction, final byte[] deweyID, final QNm qNm) {
+      final int lastModifiedRevision, final long pathNodeKey, final int prefixKey, final int localNameKey,
+      final int uriKey, final long hash, final LongHashFunction hashFunction, final byte[] deweyID, final QNm qNm) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.previousRevision = previousRevision;
@@ -138,9 +140,9 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
    * Constructor with SirixDeweyID.
    */
   public NamespaceNode(final long nodeKey, final long parentKey, final int previousRevision,
-      final int lastModifiedRevision, final long pathNodeKey, final int prefixKey,
-      final int localNameKey, final int uriKey, final long hash,
-      final LongHashFunction hashFunction, final SirixDeweyID deweyID, final QNm qNm) {
+      final int lastModifiedRevision, final long pathNodeKey, final int prefixKey, final int localNameKey,
+      final int uriKey, final long hash, final LongHashFunction hashFunction, final SirixDeweyID deweyID,
+      final QNm qNm) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.previousRevision = previousRevision;
@@ -158,17 +160,16 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   // ==================== FLYWEIGHT BIND/UNBIND ====================
 
   /**
-   * Bind this node as a flyweight to a page MemorySegment.
-   * When bound, getters/setters read/write directly to page memory via the offset table.
+   * Bind this node as a flyweight to a page MemorySegment. When bound, getters/setters read/write
+   * directly to page memory via the offset table.
    *
-   * @param page       the page MemorySegment
+   * @param page the page MemorySegment
    * @param recordBase absolute byte offset of this record in the page
-   * @param nodeKey    the node key (for delta decoding)
-   * @param slotIndex  the slot index in the page directory
+   * @param nodeKey the node key (for delta decoding)
+   * @param slotIndex the slot index in the page directory
    */
   @Override
-  public void bind(final MemorySegment page, final long recordBase, final long nodeKey,
-      final int slotIndex) {
+  public void bind(final MemorySegment page, final long recordBase, final long nodeKey, final int slotIndex) {
     this.page = page;
     this.recordBase = recordBase;
     this.nodeKey = nodeKey;
@@ -177,8 +178,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   /**
-   * Unbind from page memory and materialize all fields into Java primitives.
-   * After unbind, the node operates in primitive mode.
+   * Unbind from page memory and materialize all fields into Java primitives. After unbind, the node
+   * operates in primitive mode.
    */
   @Override
   public void unbind() {
@@ -221,10 +222,25 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
     return slotIndex;
   }
 
-  @Override public boolean isWriteSingleton() { return writeSingleton; }
-  @Override public void setWriteSingleton(final boolean ws) { this.writeSingleton = ws; }
-  @Override public KeyValueLeafPage getOwnerPage() { return ownerPage; }
-  @Override public void setOwnerPage(final KeyValueLeafPage p) { this.ownerPage = p; }
+  @Override
+  public boolean isWriteSingleton() {
+    return writeSingleton;
+  }
+
+  @Override
+  public void setWriteSingleton(final boolean ws) {
+    this.writeSingleton = ws;
+  }
+
+  @Override
+  public KeyValueLeafPage getOwnerPage() {
+    return ownerPage;
+  }
+
+  @Override
+  public void setOwnerPage(final KeyValueLeafPage p) {
+    this.ownerPage = p;
+  }
 
   // ==================== FLYWEIGHT FIELD READ HELPERS ====================
 
@@ -248,28 +264,26 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   // ==================== DIRECT WRITE ====================
 
   /**
-   * Encode a NamespaceNode record directly to a MemorySegment from parameter values.
-   * Static -- reads nothing from any instance. Zero field intermediation.
+   * Encode a NamespaceNode record directly to a MemorySegment from parameter values. Static -- reads
+   * nothing from any instance. Zero field intermediation.
    *
-   * @param target       the target MemorySegment (reinterpreted slotted page)
-   * @param offset       absolute byte offset to write at
-   * @param heapOffsets  pre-allocated offset array (reused, FIELD_COUNT elements)
-   * @param nodeKey      the node key (delta base for structural keys)
-   * @param parentKey    the parent node key
-   * @param pathNodeKey  the path node key
-   * @param prefixKey    the prefix key
+   * @param target the target MemorySegment (reinterpreted slotted page)
+   * @param offset absolute byte offset to write at
+   * @param heapOffsets pre-allocated offset array (reused, FIELD_COUNT elements)
+   * @param nodeKey the node key (delta base for structural keys)
+   * @param parentKey the parent node key
+   * @param pathNodeKey the path node key
+   * @param prefixKey the prefix key
    * @param localNameKey the local name key
-   * @param uriKey       the URI key
-   * @param prevRev      the previous revision number
-   * @param lastModRev   the last modified revision number
-   * @param hash         the hash value
+   * @param uriKey the URI key
+   * @param prevRev the previous revision number
+   * @param lastModRev the last modified revision number
+   * @param hash the hash value
    * @return the total number of bytes written
    */
-  public static int writeNewRecord(final MemorySegment target, final long offset,
-      final int[] heapOffsets, final long nodeKey,
-      final long parentKey, final long pathNodeKey,
-      final int prefixKey, final int localNameKey, final int uriKey,
-      final int prevRev, final int lastModRev, final long hash) {
+  public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
+      final long nodeKey, final long parentKey, final long pathNodeKey, final int prefixKey, final int localNameKey,
+      final int uriKey, final int prevRev, final int lastModRev, final long hash) {
     long pos = offset;
 
     // Write nodeKind byte
@@ -329,9 +343,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
    */
   @Override
   public int serializeToHeap(final MemorySegment target, final long offset) {
-    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey,
-        parentKey, pathNodeKey, prefixKey, localNameKey, uriKey,
-        previousRevision, lastModifiedRevision, hash);
+    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, parentKey, pathNodeKey, prefixKey, localNameKey,
+        uriKey, previousRevision, lastModifiedRevision, hash);
   }
 
   @Override
@@ -340,8 +353,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   /**
-   * Set DeweyID fields directly after creation, bypassing write-through.
-   * The DeweyID is already in the page trailer -- this just sets the Java cache fields.
+   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
+   * the page trailer -- this just sets the Java cache fields.
    */
   public void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
     this.sirixDeweyID = id;
@@ -397,8 +410,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   private void resizeParentKey(final long parentKey) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NS_PARENT_KEY, NodeFieldLayout.NAMESPACE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NS_PARENT_KEY,
+        NodeFieldLayout.NAMESPACE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, parentKey, nodeKey));
   }
 
@@ -433,8 +446,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   private void resizePathNodeKey(final long pathNodeKey) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NS_PATH_NODE_KEY, NodeFieldLayout.NAMESPACE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NS_PATH_NODE_KEY,
+        NodeFieldLayout.NAMESPACE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, pathNodeKey, nodeKey));
   }
 
@@ -464,8 +477,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   private void resizePrefixKey(final int prefixKey) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NS_PREFIX_KEY, NodeFieldLayout.NAMESPACE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NS_PREFIX_KEY,
+        NodeFieldLayout.NAMESPACE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, prefixKey));
   }
 
@@ -495,8 +508,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   private void resizeLocalNameKey(final int localNameKey) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NS_LOCAL_NAME_KEY, NodeFieldLayout.NAMESPACE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NS_LOCAL_NAME_KEY,
+        NodeFieldLayout.NAMESPACE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, localNameKey));
   }
 
@@ -526,8 +539,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   private void resizeURIKey(final int uriKey) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NS_URI_KEY, NodeFieldLayout.NAMESPACE_FIELD_COUNT,
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NS_URI_KEY,
+        NodeFieldLayout.NAMESPACE_FIELD_COUNT,
         (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, uriKey));
   }
 
@@ -557,9 +570,7 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NS_PREV_REVISION, NodeFieldLayout.NAMESPACE_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.NS_PREV_REVISION, revision);
   }
 
   @Override
@@ -573,7 +584,8 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   @Override
   public void setLastModifiedRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NS_LAST_MOD_REVISION) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NS_LAST_MOD_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -588,9 +600,7 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex,
-        NodeFieldLayout.NS_LAST_MOD_REVISION, NodeFieldLayout.NAMESPACE_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.NS_LAST_MOD_REVISION, revision);
   }
 
   @Override
@@ -618,8 +628,7 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   public void setHash(final long hash) {
     if (page != null) {
       // Hash is ALWAYS in-place (fixed 8 bytes)
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.NS_HASH) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NS_HASH) & 0xFF;
       DeltaVarIntCodec.writeLongToSegment(page, dataRegionStart + fieldOff, hash);
       return;
     }
@@ -730,28 +739,26 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
   // ==================== SNAPSHOT ====================
 
   /**
-   * Create a deep copy snapshot of this node.
-   * When bound, reads all fields from page memory. When unbound, uses Java fields.
+   * Create a deep copy snapshot of this node. When bound, reads all fields from page memory. When
+   * unbound, uses Java fields.
    */
   public NamespaceNode toSnapshot() {
     if (page != null) {
       // Bound mode: read all fields from page
-      return new NamespaceNode(nodeKey,
-          readDeltaField(NodeFieldLayout.NS_PARENT_KEY, nodeKey),
-          readSignedField(NodeFieldLayout.NS_PREV_REVISION),
-          readSignedField(NodeFieldLayout.NS_LAST_MOD_REVISION),
-          readDeltaField(NodeFieldLayout.NS_PATH_NODE_KEY, nodeKey),
-          readSignedField(NodeFieldLayout.NS_PREFIX_KEY),
-          readSignedField(NodeFieldLayout.NS_LOCAL_NAME_KEY),
-          readSignedField(NodeFieldLayout.NS_URI_KEY),
-          readLongField(NodeFieldLayout.NS_HASH),
-          hashFunction,
-          getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null,
+      return new NamespaceNode(nodeKey, readDeltaField(NodeFieldLayout.NS_PARENT_KEY, nodeKey),
+          readSignedField(NodeFieldLayout.NS_PREV_REVISION), readSignedField(NodeFieldLayout.NS_LAST_MOD_REVISION),
+          readDeltaField(NodeFieldLayout.NS_PATH_NODE_KEY, nodeKey), readSignedField(NodeFieldLayout.NS_PREFIX_KEY),
+          readSignedField(NodeFieldLayout.NS_LOCAL_NAME_KEY), readSignedField(NodeFieldLayout.NS_URI_KEY),
+          readLongField(NodeFieldLayout.NS_HASH), hashFunction, getDeweyIDAsBytes() != null
+              ? getDeweyIDAsBytes().clone()
+              : null,
           qNm);
     }
-    return new NamespaceNode(nodeKey, parentKey, previousRevision, lastModifiedRevision,
-        pathNodeKey, prefixKey, localNameKey, uriKey, hash, hashFunction,
-        getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null, qNm);
+    return new NamespaceNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, pathNodeKey, prefixKey,
+        localNameKey, uriKey, hash, hashFunction, getDeweyIDAsBytes() != null
+            ? getDeweyIDAsBytes().clone()
+            : null,
+        qNm);
   }
 
   // ==================== VISITOR / OBJECT METHODS ====================
@@ -776,10 +783,6 @@ public final class NamespaceNode extends AbstractFlyweightNode implements NameNo
 
   @Override
   public String toString() {
-    return ToStringHelper.of(this)
-                      .add("nodeKey", nodeKey)
-                      .add("parentKey", parentKey)
-                      .add("qNm", qNm)
-                      .toString();
+    return ToStringHelper.of(this).add("nodeKey", nodeKey).add("parentKey", parentKey).add("qNm", qNm).toString();
   }
 }

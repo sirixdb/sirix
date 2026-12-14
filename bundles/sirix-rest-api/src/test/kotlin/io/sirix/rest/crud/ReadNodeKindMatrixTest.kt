@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -55,6 +56,76 @@ class ReadNodeKindMatrixTest {
     lateinit var location: Path
 
     private data class Target(val key: Long, val expected: String, val page: String = expected)
+
+    @Test
+    fun fullJsonMetadataFollowsTheSelectedRevision() = runBlocking {
+        val path = location.resolve("db")
+        Databases.createJsonDatabase(DatabaseConfiguration(path))
+        Databases.openJsonDatabase(path).use { db ->
+            db.createResource(ResourceConfiguration.newBuilder("res").build())
+            db.beginResourceSession("res").use { session ->
+                session.beginNodeTrx().use { writer ->
+                    writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""{"a":1}"""))
+                    assertTrue(writer.moveTo(2))
+                    writer.setObjectKeyName("b")
+                    writer.commit()
+                }
+            }
+        }
+        serve { client, port ->
+            for (option in listOf("", "&maxLevel=3", "&nextTopLevelNodes=1")) {
+                for (revision in 1..2) {
+                    val url = "/json/db/res?revision=$revision&withMetaData=all$option"
+                    val response = client.get(port, "localhost", url).send().coAwait()
+                    assertEquals(200, response.statusCode(), response.bodyAsString())
+                    val root = requireNotNull(response.bodyAsJsonObject())
+                    assertEquals(1, root.getJsonObject("metadata").getInteger("lastModifiedRevision"))
+                    val field = root.getJsonArray("value").getJsonObject(0).getJsonObject("metadata")
+                    assertEquals(revision, field.getInteger("lastModifiedRevision"))
+                    assertEquals(if (revision == 1) -1 else 1, field.getInteger("previousRevision"))
+                }
+            }
+            for (option in listOf("", "&withMetaData=nodeKey", "&withMetaData=nodeKeyAndChildCount")) {
+                val body = client.get(port, "localhost", "/json/db/res?revision=2$option").send().coAwait().bodyAsString()!!
+                assertFalse(body.contains("lastModifiedRevision") || body.contains("previousRevision"), body)
+            }
+        }
+    }
+
+    @Test
+    fun fullXmlMetadataIncludesElementsAndAddressedAttributes() = runBlocking {
+        val path = location.resolve("db")
+        Databases.createXmlDatabase(DatabaseConfiguration(path))
+        Databases.openXmlDatabase(path).use { db ->
+            db.createResource(ResourceConfiguration.newBuilder("res").build())
+            db.beginResourceSession("res").use { session ->
+                session.beginNodeTrx().use { writer ->
+                    writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("""<r a="one"/>"""), XmlNodeTrx.Commit.No)
+                    writer.commit()
+                    assertTrue(writer.moveTo(2))
+                    writer.setValue("two")
+                    writer.commit()
+                }
+            }
+        }
+        serve { client, port ->
+            for (key in 1..2) {
+                val url = "/xml/db/res?nodeId=$key&withMetaData=true"
+                val response = client.get(port, "localhost", url).send().coAwait()
+                assertEquals(200, response.statusCode(), response.bodyAsString())
+                val root = parseXml(response.bodyAsString()!!)
+                val element = root.getElementsByTagName(if (key == 1) "r" else "rest:item").item(0) as Element
+                assertEquals(key.toString(), element.getAttributeNS("https://sirix.io/rest", "lastModifiedRevision"))
+                assertEquals(if (key == 1) "-1" else "1", element.getAttributeNS("https://sirix.io/rest", "previousRevision"))
+            }
+            for (suffix in listOf("", "?withMetaData=nodeKey", "?withMetaData=nodeKeyAndChildCount")) {
+                val response = client.get(port, "localhost", "/xml/db/res$suffix").send().coAwait()
+                val body = response.bodyAsString()!!
+                assertEquals(200, response.statusCode(), body)
+                assertFalse(body.contains("lastModifiedRevision") || body.contains("previousRevision"), body)
+            }
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(value = HashType::class, names = ["NONE", "ROLLING"])

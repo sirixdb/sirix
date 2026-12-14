@@ -68,7 +68,7 @@ public final class XmlSerializationAssertions {
       }
     }
     assertEquals(persistentAttributes + (metadata
-        ? 1
+        ? 3
         : 0), actualAttributes);
     Node expectedChild = expected.getFirstChild();
     Node actualChild = actual.getFirstChild();

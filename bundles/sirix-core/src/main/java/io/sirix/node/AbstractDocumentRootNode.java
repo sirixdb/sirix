@@ -41,6 +41,8 @@ import org.jspecify.annotations.Nullable;
  * same field layout; only their kind byte differs.
  */
 public abstract class AbstractDocumentRootNode extends AbstractFlyweightNode implements StructNode {
+  protected int previousRevision = -1;
+  protected int lastModifiedRevision;
   protected @Nullable LongHashFunction hashFunction;
   protected @Nullable SirixDeweyID sirixDeweyID;
   protected byte @Nullable [] deweyIDBytes;
@@ -138,7 +140,8 @@ public abstract class AbstractDocumentRootNode extends AbstractFlyweightNode imp
    */
   protected static int writeDocumentRootRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
       final long nodeKey, final long firstChildKey, final long lastChildKey, final long childCount,
-      final long descendantCount, final long hash, final NodeKind kind, final boolean storeDescendantCount) {
+      final long descendantCount, final long hash, final int previousRevision, final int lastModifiedRevision,
+      final NodeKind kind, final boolean storeDescendantCount) {
     long pos = offset;
 
     // Write nodeKind byte
@@ -170,13 +173,13 @@ public abstract class AbstractDocumentRootNode extends AbstractFlyweightNode imp
       pos += DescendantCountCodec.write(target, pos, descendantCount);
     }
 
-    // Field 4: previousRevision (signed varint) -- always 0 for document root
+    // Field 4: previousRevision (signed varint)
     heapOffsets[NodeFieldLayout.XDOCROOT_PREV_REVISION] = (int) (pos - dataStart);
-    pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, 0);
+    pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, previousRevision);
 
-    // Field 5: lastModifiedRevision (signed varint) -- always 0 for document root
+    // Field 5: lastModifiedRevision (signed varint)
     heapOffsets[NodeFieldLayout.XDOCROOT_LAST_MOD_REVISION] = (int) (pos - dataStart);
-    pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, 0);
+    pos += DeltaVarIntCodec.writeSignedToSegment(target, pos, lastModifiedRevision);
 
     // Field 6: hash (fixed 8 bytes)
     heapOffsets[NodeFieldLayout.XDOCROOT_HASH] = (int) (pos - dataStart);

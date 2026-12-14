@@ -404,6 +404,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
                 appendSeparator();
               }
               appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
+              appendRevisions(rtx);
               if (storesDescendantCounts(rtx)) {
                 appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
                     String.valueOf(rtx.getDescendantCount()));
@@ -507,6 +508,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
               // fixtures expect the precise kind, while JsonLimitedSerializer/JsonRecordSerializer
               // collapse the wire-name to OBJECT_KEY for the pagination-style payload.
               appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
+              appendRevisions(rtx);
             }
             appendObjectEnd(true).appendSeparator();
             appendObjectKey(JsonLiterals.QUOTED_VALUE);
@@ -628,6 +630,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
           appendSeparator();
         }
         appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
+        appendRevisions(rtx);
         if (isStructural && storesDescendantCounts(rtx)) {
           appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
               String.valueOf(rtx.getDescendantCount()));
@@ -1080,6 +1083,13 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     appendColon();
     out.text(value);
     return this;
+  }
+
+  private void appendRevisions(final JsonNodeReadOnlyTrx rtx) throws IOException {
+    appendSeparator().appendObjectKey("\"lastModifiedRevision\"");
+    JsonRevisionMetadata.write(out, rtx.getLastModifiedRevisionNumber());
+    appendSeparator().appendObjectKey("\"previousRevision\"");
+    JsonRevisionMetadata.write(out, rtx.getPreviousRevisionNumber());
   }
 
   private JsonSerializer appendSeparator() throws IOException {

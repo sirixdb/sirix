@@ -21,6 +21,7 @@
 
 package io.sirix.access.trx.node.json;
 
+import io.sirix.access.trx.node.NodeRevisions;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import com.fasterxml.jackson.core.JsonParser;
 import com.google.gson.stream.JsonReader;
@@ -3430,10 +3431,12 @@ final class JsonNodeTrxImpl extends
    */
   private void processMoveAsRightSibling(final StructNode fromNode, final StructNode toNode) {
     // Increment child count of parent if moving between different parents.
-    if (fromNode.getParentKey() != toNode.getParentKey() && storeChildCount) {
+    if (fromNode.getParentKey() != toNode.getParentKey()) {
       final StructNode parentNode =
           storageEngineWriter.prepareRecordForModification(toNode.getParentKey(), IndexType.DOCUMENT, -1);
-      parentNode.incrementChildCount();
+      if (storeChildCount) {
+        parentNode.incrementChildCount();
+      }
       persistUpdatedRecord(parentNode);
     }
 
@@ -4018,10 +4021,9 @@ final class JsonNodeTrxImpl extends
       // Install the stable cursor record in the modified page before touching its fields.
       // On a sparse page it can still be bound to the complete page. setRecord detaches that
       // read binding and retains this instance across the path-summary traversal below.
-      persistUpdatedRecord(node);
+      installRecord(node);
       nameNode.setLocalNameKey(newNameKey);
       nameNode.setName(renamed);
-      nameNode.setPreviousRevision(storageEngineWriter.getRevisionToRepresent());
       if (container) {
         nodeReadOnlyTrx.setCurrentNode(node);
       }
@@ -4059,7 +4061,7 @@ final class JsonNodeTrxImpl extends
       }
 
       nodeReadOnlyTrx.setCurrentNode(node);
-      persistUpdatedRecord((DataRecord) node);
+      persistUpdatedRecord((Node) node);
       if (updateHashes) {
         hashes.finish();
       }
@@ -4146,8 +4148,6 @@ final class JsonNodeTrxImpl extends
       final long oldHash = node.computeHash(bytes);
       final byte[] byteVal = getBytes(value);
       node.setRawValue(byteVal);
-      node.setPreviousRevision(node.getLastModifiedRevisionNumber());
-      node.setLastModifiedRevision(storageEngineWriter.getRevisionNumber());
 
       nodeReadOnlyTrx.setCurrentNode(node);
       persistUpdatedRecord(node);
@@ -4204,8 +4204,6 @@ final class JsonNodeTrxImpl extends
       notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
       final long oldHash = node.computeHash(bytes);
       node.setValue(value);
-      node.setPreviousRevision(node.getLastModifiedRevisionNumber());
-      node.setLastModifiedRevision(storageEngineWriter.getRevisionNumber());
 
       nodeReadOnlyTrx.setCurrentNode(node);
       persistUpdatedRecord(node);
@@ -4264,8 +4262,6 @@ final class JsonNodeTrxImpl extends
       notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
       final long oldHash = node.computeHash(bytes);
       node.setValue(value);
-      node.setPreviousRevision(node.getLastModifiedRevisionNumber());
-      node.setLastModifiedRevision(storageEngineWriter.getRevisionNumber());
 
       nodeReadOnlyTrx.setCurrentNode(node);
       persistUpdatedRecord(node);
@@ -4320,8 +4316,6 @@ final class JsonNodeTrxImpl extends
     final long oldHash = node.computeHash(bytes);
     final byte[] byteVal = getBytes(value);
     node.setRawValue(byteVal);
-    node.setPreviousRevision(node.getLastModifiedRevisionNumber());
-    node.setLastModifiedRevision(storageEngineWriter.getRevisionNumber());
 
     // Persist before re-acquiring. If the encoded record crossed the inline ceiling,
     // setRawValue deliberately unbound it and queued an overflow snapshot. Re-acquiring first
@@ -4359,8 +4353,6 @@ final class JsonNodeTrxImpl extends
     notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, node, pathNodeKey);
     final long oldHash = node.computeHash(bytes);
     node.setValue(value);
-    node.setPreviousRevision(node.getLastModifiedRevisionNumber());
-    node.setLastModifiedRevision(storageEngineWriter.getRevisionNumber());
 
     // Persist before re-acquiring; see setStringValueFused for the inline-to-overflow case.
     persistUpdatedRecord(node);
@@ -4398,8 +4390,6 @@ final class JsonNodeTrxImpl extends
     notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, node, pathNodeKey);
     final long oldHash = node.computeHash(bytes);
     node.setValue(value);
-    node.setPreviousRevision(node.getLastModifiedRevisionNumber());
-    node.setLastModifiedRevision(storageEngineWriter.getRevisionNumber());
 
     // Persist before re-acquiring; see setStringValueFused for the inline-to-overflow case.
     persistUpdatedRecord(node);
@@ -4453,6 +4443,7 @@ final class JsonNodeTrxImpl extends
     // Phase 1: Update parent — childCount + firstChild/lastChild if no siblings.
     // Complete all parent modifications BEFORE acquiring any sibling singletons.
     final StructNode parent = storageEngineWriter.prepareRecordForModificationDocument(parentKey);
+    NodeRevisions.stamp(parent, storageEngineWriter.getRevisionNumber());
     final long parentPathNodeKey = resolveParentPathNodeKey
         ? getPathNodeKey(parent)
         : -1;
@@ -4483,12 +4474,14 @@ final class JsonNodeTrxImpl extends
     // Phase 2: Update left sibling
     if (hasLeft) {
       final StructNode leftSib = storageEngineWriter.prepareRecordForModificationDocument(leftSibKey);
+      NodeRevisions.stamp(leftSib, storageEngineWriter.getRevisionNumber());
       leftSib.setRightSiblingKey(structNodeKey);
     }
 
     // Phase 3: Update right sibling
     if (hasRight) {
       final StructNode rightSib = storageEngineWriter.prepareRecordForModificationDocument(rightSibKey);
+      NodeRevisions.stamp(rightSib, storageEngineWriter.getRevisionNumber());
       rightSib.setLeftSiblingKey(structNodeKey);
     }
 

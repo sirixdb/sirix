@@ -457,8 +457,7 @@ public final class BooleanNode extends AbstractFlyweightNode
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      resizeRecordField(NodeFieldLayout.BOOLVAL_PREV_REVISION,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.BOOLVAL_PREV_REVISION, revision);
       return;
     }
     this.previousRevision = revision;
@@ -476,8 +475,7 @@ public final class BooleanNode extends AbstractFlyweightNode
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      resizeRecordField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION, revision);
       return;
     }
     this.lastModifiedRevision = revision;

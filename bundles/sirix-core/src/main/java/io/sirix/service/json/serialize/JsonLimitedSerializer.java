@@ -492,6 +492,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
             // because the client toggles maxLevel/maxChildren/maxNodes. (Historically this
             // collapsed to the legacy "OBJECT_KEY" label.)
             appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(rtx.getKind()));
+            appendRevisions(rtx);
             // The fused record is the container: its count is the inner OBJECT/ARRAY's.
             if (storesDescendantCounts(rtx)) {
               appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
@@ -593,6 +594,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
             // because the client toggles maxLevel/maxChildren/maxNodes. (Historically this
             // collapsed to the legacy "OBJECT_KEY" label.)
             appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(rtx.getKind()));
+            appendRevisions(rtx);
           }
           appendObjectEnd(true).appendSeparator();
           appendObjectKey(JsonLiterals.QUOTED_VALUE);
@@ -766,6 +768,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
           appendSeparator();
         }
         appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
+        appendRevisions(rtx);
         if (isStructural && storesDescendantCounts(rtx)) {
           appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
               String.valueOf(rtx.getDescendantCount()));
@@ -953,6 +956,13 @@ public final class JsonLimitedSerializer implements Callable<Void> {
     }
     out.append(value);
     return this;
+  }
+
+  private void appendRevisions(final JsonNodeReadOnlyTrx rtx) throws IOException {
+    appendSeparator().appendObjectKey("\"lastModifiedRevision\"");
+    JsonRevisionMetadata.write(out, rtx.getLastModifiedRevisionNumber());
+    appendSeparator().appendObjectKey("\"previousRevision\"");
+    JsonRevisionMetadata.write(out, rtx.getPreviousRevisionNumber());
   }
 
   private JsonLimitedSerializer appendSeparator() throws IOException {

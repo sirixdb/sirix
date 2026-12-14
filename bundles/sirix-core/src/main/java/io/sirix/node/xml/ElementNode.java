@@ -1002,9 +1002,7 @@ public final class ElementNode extends AbstractFlyweightNode
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ELEM_PREV_REVISION,
-        NodeFieldLayout.ELEMENT_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.ELEM_PREV_REVISION, revision);
   }
 
   @Override
@@ -1037,9 +1035,7 @@ public final class ElementNode extends AbstractFlyweightNode
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ELEM_LAST_MOD_REVISION,
-        NodeFieldLayout.ELEMENT_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.ELEM_LAST_MOD_REVISION, revision);
   }
 
   @Override

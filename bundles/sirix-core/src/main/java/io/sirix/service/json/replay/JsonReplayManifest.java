@@ -25,6 +25,20 @@ public record JsonReplayManifest(int version, Path sourceResource, UUID sourceId
     }
   }
 
+  /** The document is the one identity already present in destination revision zero. */
+  public int previousRevisionOf(final JsonReplayRecord record) {
+    final int previous = mapPreviousRevision(record.previousRevision());
+    return record.key() == 0 && record.lastModifiedRevision() > 0
+        ? Math.max(0, previous)
+        : previous;
+  }
+
+  public int lastModifiedRevisionOf(final JsonReplayRecord record) {
+    return record.key() == 0 && record.lastModifiedRevision() == 0
+        ? 0
+        : mapLastModifiedRevision(record.lastModifiedRevision());
+  }
+
   /** A predecessor outside the copied suffix is unavailable, never an empty destination revision. */
   public int mapPreviousRevision(final int sourceRevision) {
     if (sourceRevision < 0) {

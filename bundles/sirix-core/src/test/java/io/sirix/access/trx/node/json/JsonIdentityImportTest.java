@@ -72,6 +72,25 @@ final class JsonIdentityImportTest {
     JsonNodeTrxImpl.replayTestHook = null;
   }
 
+  @Test
+  void emptySnapshotPreservesUnmodifiedBootstrapDocument() {
+    try (var original = create(directory.resolve("source"), VersioningType.SLIDING_SNAPSHOT, HashType.NONE, false);
+        var copy = create(directory.resolve("target"), VersioningType.SLIDING_SNAPSHOT, HashType.NONE, false);
+        var source = original.beginResourceSession("resource");
+        var target = copy.beginResourceSession("resource")) {
+      try (var writer = source.beginNodeTrx()) {
+        writer.commit();
+      }
+      try (var reader = source.beginNodeReadOnlyTrx(); var writer = target.beginNodeTrx()) {
+        ((InternalJsonNodeTrx) writer).importRevision(JsonIdentityDeltaReader.snapshot(reader, 1), reader);
+      }
+      try (var result = target.beginNodeReadOnlyTrx()) {
+        assertEquals(0, result.getNode().getLastModifiedRevisionNumber());
+        assertEquals(-1, result.getPreviousRevisionNumber());
+      }
+    }
+  }
+
   static Stream<Arguments> configurations() {
     return Stream.of(VersioningType.values())
                  .flatMap(
@@ -575,7 +594,16 @@ final class JsonIdentityImportTest {
       assertEquals(source.getDescendantCount(), target.getDescendantCount());
       assertEquals(source.getDeweyID(), target.getDeweyID());
       assertEquals(source.getHash(), target.getHash());
-      if (key != 0) {
+      if (key == 0) {
+        final var root = source.getNode();
+        final int last = root.getLastModifiedRevisionNumber();
+        assertEquals(last == 0
+            ? 0
+            : Math.max(1, last - revisionOffset), target.getNode().getLastModifiedRevisionNumber());
+        assertEquals(last == 0
+            ? -1
+            : Math.max(0, root.getPreviousRevisionNumber() - revisionOffset), target.getPreviousRevisionNumber());
+      } else {
         final int previous = source.getPreviousRevisionNumber();
         final int modified = source.getNode().getLastModifiedRevisionNumber();
         assertEquals(previous < 0

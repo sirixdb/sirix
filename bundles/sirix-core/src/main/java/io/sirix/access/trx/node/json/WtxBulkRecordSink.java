@@ -3,6 +3,7 @@
  */
 package io.sirix.access.trx.node.json;
 
+import io.sirix.access.trx.node.NodeRevisions;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -210,6 +211,7 @@ final class WtxBulkRecordSink implements BulkRecordSink {
   public void fixupDocument(final long documentKey, final long firstChildKey, final long lastChildKey,
       final long childCount, final long addedDescendants) {
     final StructNode document = storageEngineWriter.prepareRecordForModificationDocument(documentKey);
+    NodeRevisions.stamp(document, storageEngineWriter.getRevisionNumber());
     document.setFirstChildKey(firstChildKey);
     document.setLastChildKey(lastChildKey);
     if (storeChildCount) {

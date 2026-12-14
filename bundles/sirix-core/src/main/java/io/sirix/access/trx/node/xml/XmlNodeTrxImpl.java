@@ -1999,7 +1999,7 @@ final class XmlNodeTrxImpl extends
 
           final long newPathNodeKey = node2.getPathNodeKey();
           nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node2);
-          persistUpdatedRecord(node2);
+          persistUpdatedRecord((Node) node2);
           finishRenameHashes(refreshOwnHash, savedNodeKey);
 
           // Hash propagation rebinds the write singleton to ancestors. The restored read cursor
@@ -2077,8 +2077,6 @@ final class XmlNodeTrxImpl extends
         final long oldHash = node.computeHash(bytes);
         final byte[] byteVal = getBytes(value);
         node.setRawValue(byteVal);
-        node.setPreviousRevision(node.getLastModifiedRevisionNumber());
-        node.setLastModifiedRevision(nodeReadOnlyTrx.getRevisionNumber());
 
         nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node);
         persistUpdatedRecord(node);

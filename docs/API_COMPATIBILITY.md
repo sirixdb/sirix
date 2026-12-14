@@ -42,7 +42,7 @@ The schema covers:
   `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`,
   `withMetaData=true|nodeKey|nodeKeyAndChildCount`, `prettyPrint`).
 * The wire formats: the metadata-wrapped node
-  (`{"key", "metadata": {nodeKey, hash?, type, descendantCount?, childCount?}, "value"}`),
+  (`{"key", "metadata": {nodeKey, lastModifiedRevision, previousRevision, hash?, type, descendantCount?, childCount?}, "value"}`),
   the multi-revision envelope
   (`{"sirix": [{"revisionNumber", "revisionTimestamp", "revision"}, …]}`,
   XML: `<sdb:sirix>`), the history entries
@@ -118,6 +118,14 @@ before retrying.
 
 ## Recent wire-format changes (already in effect)
 
+* **Per-node history.** A resource GET with `withMetaData=all` or `true`
+  includes `lastModifiedRevision` and `previousRevision` in JSON metadata.
+  XML adds the corresponding `rest:` attributes on elements and on the
+  `rest:item` of an addressed non-element. Read the same `nodeId` at
+  `revision=previousRevision` to follow the chain. Stop at -1 (creation)
+  or 0 (document bootstrap). Direct child edits, renames, moves and
+  sibling relinks count. A change to a descendant alone leaves an
+  ancestor's pair unchanged. See [REST-222](../spec/REST-api.md#rest-222--node-revision-metadata).
 * **Concrete fused node-type names.** `withMetaData` now reports the stored
   node kind verbatim — object members fused with their value are
   `OBJECT_NAMED_OBJECT|ARRAY|STRING|NUMBER|BOOLEAN|NULL` (instead of the

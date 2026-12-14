@@ -549,9 +549,7 @@ public final class TextNode extends AbstractFlyweightNode
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.TEXT_PREV_REVISION,
-        NodeFieldLayout.TEXT_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.TEXT_PREV_REVISION, revision);
   }
 
   @Override
@@ -583,9 +581,7 @@ public final class TextNode extends AbstractFlyweightNode
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.TEXT_LAST_MOD_REVISION,
-        NodeFieldLayout.TEXT_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.TEXT_LAST_MOD_REVISION, revision);
   }
 
   @Override

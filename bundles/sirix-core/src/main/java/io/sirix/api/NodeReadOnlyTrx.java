@@ -250,4 +250,9 @@ public interface NodeReadOnlyTrx extends AutoCloseable {
    * @return the revision number of the previous revision of the current node
    */
   int getPreviousRevisionNumber();
+
+  /** Writing revision of the last semantic change to the current node (VER-206). */
+  default int getLastModifiedRevisionNumber() {
+    throw new UnsupportedOperationException();
+  }
 }
