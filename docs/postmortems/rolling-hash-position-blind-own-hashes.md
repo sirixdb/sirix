@@ -115,7 +115,9 @@
   committed reader, including a hash read before the edit that would prime a stale cache.
   `LeafHashTest` additionally checks all eight kinds through field changes, ignored hash writes,
   page binding, snapshots, wire decoding and ROLLING singleton reuse, including a missing hash function.
-  Its 16 cases all pass at head and all fail at the merge base in the recorded fail-before proof.
+  Those 16 cases all pass at head and all fail at the merge base in the recorded fail-before proof;
+  the 27 the class gained for the value a page stores compare a bound record's hash with the same
+  record's in memory and pass on both sides, for 43 cases in all.
   Hash equality alone cannot detect redundant work: `JsonHashingWorkBudgetTest` also requires
   zero inserted-leaf writes and zero captured-leaf preparations, with canonical recomputation
   checking every root's contribution. `XmlHashRefreshWorkBudgetTest` covers short and overflow
