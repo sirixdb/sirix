@@ -2,3 +2,4 @@
 kind: row
 ---
 | Independent write paths skipped revision stamps or linked a record to its own revision. | Model the changed keys from edits, including direct membership and neighbour links. Check each predecessor after several edits in one commit and a cold reopen. | [Node history](postmortems/node-revision-metadata.md), `NodeRevisionPropertyTest` |
+| A field write that resizes a record can unbind its write singleton, so every later write of the same fixup is dropped. | End each prepared-record sequence with an install rather than relying on the record staying bound; it costs nothing while it is. | [Node history](postmortems/node-revision-metadata.md) |

@@ -4469,13 +4469,14 @@ final class JsonNodeTrxImpl extends
     if (!hasRight) {
       parent.setLastChildKey(structNodeKey);
     }
-    // No persistUpdatedRecord — bound write singletons mutate directly on heap
+    installRecord(parent);
 
     // Phase 2: Update left sibling
     if (hasLeft) {
       final StructNode leftSib = storageEngineWriter.prepareRecordForModificationDocument(leftSibKey);
       NodeRevisions.stamp(leftSib, storageEngineWriter.getRevisionNumber());
       leftSib.setRightSiblingKey(structNodeKey);
+      installRecord(leftSib);
     }
 
     // Phase 3: Update right sibling
@@ -4483,6 +4484,7 @@ final class JsonNodeTrxImpl extends
       final StructNode rightSib = storageEngineWriter.prepareRecordForModificationDocument(rightSibKey);
       NodeRevisions.stamp(rightSib, storageEngineWriter.getRevisionNumber());
       rightSib.setLeftSiblingKey(structNodeKey);
+      installRecord(rightSib);
     }
 
     return parentPathNodeKey;
