@@ -42,7 +42,7 @@ The schema covers:
   `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`,
   `withMetaData=true|nodeKey|nodeKeyAndChildCount`, `prettyPrint`).
 * The wire formats: the metadata-wrapped node
-  (`{"key", "metadata": {nodeKey, lastModifiedRevision, previousRevision, hash?, type, descendantCount?, childCount?}, "value"}`),
+  (`{"key", "metadata": {nodeKey, hash?, type, lastModifiedRevision, previousRevision, descendantCount?, childCount?}, "value"}`),
   the multi-revision envelope
   (`{"sirix": [{"revisionNumber", "revisionTimestamp", "revision"}, …]}`,
   XML: `<sdb:sirix>`), the history entries
