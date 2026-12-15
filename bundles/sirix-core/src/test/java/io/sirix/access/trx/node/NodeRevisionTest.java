@@ -66,6 +66,7 @@ final class NodeRevisionTest {
         w.rollback();
       }
     }
+    Databases.clearGlobalCaches();
     try (var db = Databases.openJsonDatabase(path);
         var session = db.beginResourceSession("res");
         var first = session.beginNodeReadOnlyTrx(1);
@@ -145,6 +146,7 @@ final class NodeRevisionTest {
         w.commit();
       }
     }
+    Databases.clearGlobalCaches();
     try (var db = Databases.openXmlDatabase(path);
         var session = db.beginResourceSession("res");
         var third = session.beginNodeReadOnlyTrx(3);
@@ -193,6 +195,8 @@ final class NodeRevisionTest {
     final var xml = directory.resolve("xml");
     Databases.createJsonDatabase(new DatabaseConfiguration(json));
     Databases.createXmlDatabase(new DatabaseConfiguration(xml));
+    final long jsonMaxKey;
+    final long xmlMaxKey;
     try (var jsonDb = Databases.openJsonDatabase(json); var xmlDb = Databases.openXmlDatabase(xml)) {
       jsonDb.createResource(ResourceConfiguration.newBuilder("res").build());
       xmlDb.createResource(ResourceConfiguration.newBuilder("res").build());
@@ -200,7 +204,7 @@ final class NodeRevisionTest {
         w.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""
             {"a":[1,true,"s",null,{},[]],"b":true,"c":1,"d":"s","e":null,"f":{}}
             """));
-        exerciseWidths(w);
+        jsonMaxKey = exerciseWidths(w);
       }
       try (var session = xmlDb.beginResourceSession("res"); var w = session.beginNodeTrx()) {
         w.insertElementAsFirstChild(new QNm("root"));
@@ -212,17 +216,35 @@ final class NodeRevisionTest {
         w.insertCommentAsRightSibling("comment");
         w.insertPIAsRightSibling("target", "content");
         w.commit();
-        exerciseWidths(w);
+        xmlMaxKey = exerciseWidths(w);
       }
+    }
+    Databases.clearGlobalCaches();
+    try (var db = Databases.openJsonDatabase(json);
+        var session = db.beginResourceSession("res");
+        var reader = session.beginNodeReadOnlyTrx()) {
+      checkWideWidths(reader, jsonMaxKey);
+    }
+    try (var db = Databases.openXmlDatabase(xml);
+        var session = db.beginResourceSession("res");
+        var reader = session.beginNodeReadOnlyTrx()) {
+      checkWideWidths(reader, xmlMaxKey);
     }
   }
 
-  private static void exerciseWidths(final NodeTrx writer) {
+  private static void checkWideWidths(final NodeCursor cursor, final long maxKey) {
+    for (long key = 0; key <= maxKey; key++) {
+      check(cursor, key, 8192, 64);
+    }
+  }
+
+  private static long exerciseWidths(final NodeTrx writer) {
     assertTrue(writer.moveTo(1));
     assertEquals(1, writer.getLastModifiedRevisionNumber());
     assertEquals(-1, writer.getPreviousRevisionNumber());
     final var storage = writer.getStorageEngineWriter();
-    for (long key = 0; key <= writer.getMaxNodeKey(); key++) {
+    final long maxKey = writer.getMaxNodeKey();
+    for (long key = 0; key <= maxKey; key++) {
       for (final int revision : new int[] {63, 64, 8192}) {
         final Node node = storage.prepareRecordForModificationDocument(key);
         NodeRevisions.stamp(node, revision);
@@ -231,25 +253,26 @@ final class NodeRevisionTest {
       assertEquals(8192, read.getLastModifiedRevisionNumber(), "last for " + key);
       assertEquals(64, read.getPreviousRevisionNumber(), "previous for " + key);
     }
-    writer.rollback();
+    writer.commit();
+    return maxKey;
   }
 
   @Test
-  void emptyCommitsAndMultiDigitRevisionsInUtf8Metadata() throws Exception {
+  void emptyCommitsAndWideRevisionPairInUtf8MetadataAfterColdReopen() throws Exception {
     final var path = directory.resolve("bytes");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (var db = Databases.openJsonDatabase(path)) {
       db.createResource(ResourceConfiguration.newBuilder("res").build());
       try (var session = db.beginResourceSession("res"); var w = session.beginNodeTrx()) {
         w.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":[1]}"));
-        for (int rev = 2; rev < 10; rev++) {
+        for (int rev = 2; rev <= 63; rev++) {
           w.commit();
         }
         w.moveTo(3);
-        w.setNumberValue(10);
+        w.setNumberValue(64);
         w.commit();
         w.moveTo(3);
-        w.setNumberValue(11);
+        w.setNumberValue(65);
         w.commit();
         for (final long limit : new long[] {3, Long.MAX_VALUE}) {
           final var bytes = new ByteArrayOutputStream();
@@ -258,10 +281,28 @@ final class NodeRevisionTest {
           final var array = root.getJSONArray("value").getJSONObject(0);
           assertEquals(1, array.getJSONObject("metadata").getInt("lastModifiedRevision"));
           final var number = array.getJSONArray("value").getJSONObject(0).getJSONObject("metadata");
-          assertEquals(11, number.getInt("lastModifiedRevision"));
-          assertEquals(10, number.getInt("previousRevision"));
+          assertEquals(65, number.getInt("lastModifiedRevision"));
+          assertEquals(64, number.getInt("previousRevision"));
         }
       }
+    }
+    Databases.clearGlobalCaches();
+    try (var db = Databases.openJsonDatabase(path);
+        var session = db.beginResourceSession("res");
+        var widened = session.beginNodeReadOnlyTrx(64);
+        var latest = session.beginNodeReadOnlyTrx()) {
+      check(widened, 3, 64, 1);
+      check(latest, 2, 1, -1);
+      check(latest, 3, 65, 64);
+      final var bytes = new ByteArrayOutputStream();
+      JsonSerializer.newBuilder(session, bytes).withMetaData(true).build().call();
+      final var number = new JSONObject(bytes.toString(StandardCharsets.UTF_8)).getJSONArray("value")
+                                                                              .getJSONObject(0)
+                                                                              .getJSONArray("value")
+                                                                              .getJSONObject(0)
+                                                                              .getJSONObject("metadata");
+      assertEquals(65, number.getInt("lastModifiedRevision"));
+      assertEquals(64, number.getInt("previousRevision"));
     }
   }
 }
