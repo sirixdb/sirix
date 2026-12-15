@@ -116,6 +116,16 @@ Clients that send `lastTopLevelNodeKey` must send `startNodeKey` instead, retain
 `nextTopLevelNodes` as the page size. Verify that the client or SDK emits the new name
 before retrying.
 
+## Java source compatibility
+
+`NodeReadOnlyTrx.getLastModifiedRevisionNumber()` is abstract, like
+`getPreviousRevisionNumber()`. External implementations must implement the new
+accessor or inherit it from a reader implementation or forwarding reader.
+Implementations that previously inherited the throwing default must add an
+override to compile against this release. JSON and XML readers return the stored
+last-modified revision; path-summary readers explicitly reject the operation with
+`UnsupportedOperationException`, as they do for the previous-revision accessor.
+
 ## Recent wire-format changes (already in effect)
 
 * **Per-node history.** A resource GET with `withMetaData=all` or `true`

@@ -4,8 +4,9 @@ import io.sirix.node.NodeKind;
 
 /**
  * The fixed wire text shared by the JSON emitters ({@link JsonSerializer},
- * {@link JsonLimitedSerializer}): the pre-quoted metadata/envelope key literals, and the
- * pre-quoted {@link NodeKind} names emitted as the {@code "type"} value.
+ * {@link JsonLimitedSerializer}, {@link JsonRecordSerializer}, {@link DiffReadSerializer}): the
+ * metadata/envelope key names, pre-quoted for the emitters that write the quotes themselves, and
+ * the pre-quoted {@link NodeKind} names emitted as the {@code "type"} value.
  *
  * <p>Single-sourced deliberately. The limited and unlimited emitters must produce identical
  * envelopes for the same node — a paginated REST read must not disagree with a full read on a
@@ -21,6 +22,10 @@ final class JsonLiterals {
   static final String QUOTED_NODE_KEY = "\"nodeKey\"";
   static final String QUOTED_HASH = "\"hash\"";
   static final String QUOTED_TYPE = "\"type\"";
+  static final String LAST_MODIFIED_REVISION = "lastModifiedRevision";
+  static final String QUOTED_LAST_MODIFIED_REVISION = "\"" + LAST_MODIFIED_REVISION + "\"";
+  static final String PREVIOUS_REVISION = "previousRevision";
+  static final String QUOTED_PREVIOUS_REVISION = "\"" + PREVIOUS_REVISION + "\"";
   static final String QUOTED_DESCENDANT_COUNT = "\"descendantCount\"";
   static final String QUOTED_CHILD_COUNT = "\"childCount\"";
   static final String QUOTED_VALUE = "\"value\"";

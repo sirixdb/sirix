@@ -296,4 +296,9 @@ public abstract class AbstractForwardingPathSummaryReader extends ForwardingObje
   public int getPreviousRevisionNumber() {
     return delegate().getPreviousRevisionNumber();
   }
+
+  @Override
+  public int getLastModifiedRevisionNumber() {
+    return delegate().getLastModifiedRevisionNumber();
+  }
 }

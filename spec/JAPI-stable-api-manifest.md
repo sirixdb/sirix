@@ -52,7 +52,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.JsonDiff` | stable | [JsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/api/JsonDiff.java) | `a792593b27516d93217f3dba5565de52e057fafbab604c0ec362d3cbd660fda2` |
 | `io.sirix.api.Movement` | stable | [Movement.java](../bundles/sirix-core/src/main/java/io/sirix/api/Movement.java) | `390d33db6a09cb19c94c83563dcfc9eeef5eeafffe25e598cc847dd6375db92c` |
 | `io.sirix.api.NodeCursor` | stable | [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java) | `e1936bfb304cbf6aa933959a11abfda8b508e00a2ac0b115626bb563dc7a1805` |
-| `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | `636768587a6356d15f0f6bcc0896e4543d5b8d8469853e860eb276980ec7f60e` |
+| `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | `128a285534549135b2f5cb32702b24a81dad377a3880aa993b1317eae31968ad` |
 | `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `df74accc678b7d190c1c4ba7aa6ba1c0726b26cbbab83682a1a8e1c2bf2d99b4` |
 | `io.sirix.api.PostCommitHook` | expert | [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java) | `56a830e10ceeaaff9466af87be1d404632b16653dcbd00bf2ce55cdc7f072e30` |
 | `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | `f439321ae821118266704dfa807bc293b5f15e0c3bb29cb8e5c64d3e61210a8f` |
@@ -284,6 +284,7 @@ Source: [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/
 [internal] boolean storeDeweyIDs();
 [internal] SirixDeweyID getDeweyID();
 [stable] int getPreviousRevisionNumber();
+[stable] int getLastModifiedRevisionNumber();
 ```
 
 ### io.sirix.api.NodeTrx

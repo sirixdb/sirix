@@ -959,9 +959,9 @@ public final class JsonLimitedSerializer implements Callable<Void> {
   }
 
   private void appendRevisions(final JsonNodeReadOnlyTrx rtx) throws IOException {
-    appendSeparator().appendObjectKey("\"lastModifiedRevision\"");
+    appendSeparator().appendObjectKey(JsonLiterals.QUOTED_LAST_MODIFIED_REVISION);
     JsonRevisionMetadata.write(out, rtx.getLastModifiedRevisionNumber());
-    appendSeparator().appendObjectKey("\"previousRevision\"");
+    appendSeparator().appendObjectKey(JsonLiterals.QUOTED_PREVIOUS_REVISION);
     JsonRevisionMetadata.write(out, rtx.getPreviousRevisionNumber());
   }
 
