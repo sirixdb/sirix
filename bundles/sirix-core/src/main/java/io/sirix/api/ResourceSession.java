@@ -237,7 +237,9 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * @return new {@link StorageEngineWriter} instance
    * @throws SirixException if Sirix fails to create a new instance
    */
-  StorageEngineWriter beginStorageEngineWriter();
+  default StorageEngineWriter beginStorageEngineWriter() {
+    return beginStorageEngineWriter(getMostRecentRevisionNumber());
+  }
 
   /**
    * Begin a read-only transaction on the latest committed revision.

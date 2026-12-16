@@ -2115,7 +2115,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public StorageEngineWriter beginStorageEngineWriter() {
     assertNotInCommitCallback();
-    return beginStorageEngineWriter(getMostRecentRevisionNumber());
+    return InternalResourceSession.super.beginStorageEngineWriter();
   }
 
   @Override
