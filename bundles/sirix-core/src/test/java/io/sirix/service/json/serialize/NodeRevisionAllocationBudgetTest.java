@@ -52,6 +52,9 @@ final class NodeRevisionAllocationBudgetTest {
                 NodeRevisions.stamp(record, revision);
                 NodeRevisions.stamp(record, revision);
                 out.setLength(0);
+                JsonRevisionMetadata.write(out, Integer.MIN_VALUE);
+                JsonRevisionMetadata.write(out, -12);
+                out.setLength(0);
                 JsonRevisionMetadata.write(out, record.getLastModifiedRevisionNumber());
                 JsonRevisionMetadata.write(out, record.getPreviousRevisionNumber());
                 sum += out.length();

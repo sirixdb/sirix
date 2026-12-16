@@ -7,14 +7,13 @@ final class JsonRevisionMetadata {
   private JsonRevisionMetadata() {}
 
   static void write(final Appendable out, final int revision) throws IOException {
-    if (revision == -1) {
-      out.append("-1");
-    } else {
-      digits(out, revision);
+    if (revision < 0) {
+      out.append('-');
     }
+    digits(out, revision < 0 ? -(long) revision : revision);
   }
 
-  private static void digits(final Appendable out, final int value) throws IOException {
+  private static void digits(final Appendable out, final long value) throws IOException {
     if (value >= 10) {
       digits(out, value / 10);
     }

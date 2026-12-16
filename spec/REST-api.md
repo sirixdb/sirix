@@ -438,13 +438,22 @@ string, MUST NOT declare it on any other operation, and MUST record the refusal 
 - **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java), JsonLimitedSerializer, JsonRecordSerializer, DiffReadSerializer, [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java), [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt)
 - **Verified by:** [ReadNodeKindMatrixTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ReadNodeKindMatrixTest.kt), [NodeRevisionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/NodeRevisionPropertyTest.java), [NodeRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeRevisionTest.java).
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** No query-result metadata mode is introduced.
+- **Gap/note:** No query-result metadata mode is introduced. XML namespace and collision regressions: `XmlRevisionMetadataNamespaceTest`; signed decimal emission: `JsonRevisionMetadataTest` and `XmlRevisionMetadataNamespaceTest`.
 
 On a resource GET without a query, full `withMetaData` (REST-215, including `true` and `all`) MUST expose the selected record's [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) pair.
 JSON MUST emit integer `lastModifiedRevision` and `previousRevision` in each real node's `metadata`, including named fields, limited reads, page parents, revision envelopes, character and UTF-8 output.
 A diff read uses the old side for deleted ghosts and the new side for live records, and MUST omit both fields on synthetic groups and runs.
 XML MUST emit decimal `rest:lastModifiedRevision` and `rest:previousRevision` on each element alongside `rest:id` and on the `rest:item` of an addressed non-element.
-The XML builder's `emitMetaData()` uses the same prefix as its ID attribute.
+The XML builder's `emitMetaData()` MUST put generated revision attributes and the virtual ID
+in `https://sirix.io/rest`, including standalone single-revision output. Prefer `rest`,
+reuse an applicable existing binding (including `sdb` in revision envelopes), and choose
+an unbound prefix when that prefix is bound to another URI. Local declarations,
+inherited bindings, shadowing and detached subtree roots MUST be respected. Stored
+attributes MUST remain intact. A stored attribute with the same REST namespace URI
+and local name as a generated attribute (`id`, `lastModifiedRevision`, or
+`previousRevision`) MUST cause a clear error before the conflicting start tag is
+emitted, regardless of its prefix. Cursor state MUST be restored after checks. Decimal emission MUST handle the full signed
+integer range, including -1, 0 and Integer.MIN_VALUE, without per-value strings or arrays.
 Absent metadata, ID-only output, `nodeKey`, `nodeKeyAndChildCount`, queries, HEAD, empty JSON and the flat diff MUST remain unchanged.
 
 `lastModifiedRevision` identifies the latest mutation of this key as of the selected snapshot, including rename, move and direct child edits.

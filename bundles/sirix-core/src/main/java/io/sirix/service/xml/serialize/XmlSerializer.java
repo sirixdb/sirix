@@ -39,6 +39,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentMap;
 
 import io.sirix.access.DatabaseConfiguration;
@@ -120,6 +122,12 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   private final boolean metaData;
   private static final byte[] LAST_MODIFIED = "lastModifiedRevision".getBytes(Constants.DEFAULT_ENCODING);
   private static final byte[] PREVIOUS = "previousRevision".getBytes(Constants.DEFAULT_ENCODING);
+  private static final String METADATA_URI = "https://sirix.io/rest";
+  private static final byte[] METADATA_DECLARATION = "=\"https://sirix.io/rest\"".getBytes(Constants.DEFAULT_ENCODING);
+  private final List<String> metadataPrefixes = new ArrayList<>();
+  private final List<byte[]> metadataPrefixBytes = new ArrayList<>();
+  private byte[] metadataPrefix;
+  private boolean declareMetadataPrefix;
 
   /**
    * Initialize XMLStreamReader implementation with transaction. The cursor points to the node the
@@ -187,6 +195,9 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
           write("\"/>");
           break;
         case ELEMENT:
+          if (metaData) {
+            prepareMetadata(rtx);
+          }
           // Emit start element.
           indent();
           out.write(CharsForSerializing.OPEN.getBytes());
@@ -219,6 +230,11 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
           } while (emittedPrefixes != null && rtx.moveToParent());
           if (emittedPrefixes != null) {
             rtx.moveTo(key);
+          }
+          if (metaData && declareMetadataPrefix) {
+            out.write(CharsForSerializing.XMLNS_COLON.getBytes());
+            out.write(metadataPrefix);
+            out.write(METADATA_DECLARATION);
           }
           // Emit attributes.
           // Add virtual rest:id attribute.
@@ -418,7 +434,11 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   }
 
   private void writeMetadataAttribute(final byte[] name, final long value) throws IOException {
-    if (serializeRest) {
+    if (metaData) {
+      out.write(' ');
+      out.write(metadataPrefix);
+      out.write(':');
+    } else if (serializeRest) {
       out.write(CharsForSerializing.REST_PREFIX.getBytes());
     } else if (revisions.length > 1 || revisions[0] == -1) {
       out.write(CharsForSerializing.SID_PREFIX.getBytes());
@@ -427,15 +447,100 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     }
     out.write(name);
     out.write(CharsForSerializing.EQUAL_QUOTE.getBytes());
-    if (value == -1) {
-      out.write('-');
-      out.write('1');
-    } else if (value == 0) {
-      out.write('0');
-    } else {
-      write(value);
-    }
+    writeSignedDecimal(value);
     out.write(CharsForSerializing.QUOTE.getBytes());
+  }
+
+  private void writeSignedDecimal(final long value) throws IOException {
+    if (value < 0) {
+      out.write('-');
+    }
+    writeNegativeDigits(value > 0 ? -value : value);
+  }
+
+  private void writeNegativeDigits(final long value) throws IOException {
+    if (value <= -10) {
+      writeNegativeDigits(value / 10);
+    }
+    out.write((int) ('0' - value % 10));
+  }
+
+  private int revisionCount() {
+    return revisions.length == 1 && revisions[0] < 0
+        ? session.getMostRecentRevisionNumber()
+        : revisions.length;
+  }
+
+  private String preferredMetadataPrefix() {
+    return serializeRest || serializeRestSequence || revisionCount() == 1
+        ? "rest"
+        : "sdb";
+  }
+
+  private byte[] prefixBytes(final int index) {
+    while (metadataPrefixes.size() <= index) {
+      final int next = metadataPrefixes.size();
+      final String prefix = next == 0
+          ? preferredMetadataPrefix()
+          : "rest" + next;
+      metadataPrefixes.add(prefix);
+      metadataPrefixBytes.add(prefix.getBytes(Constants.DEFAULT_ENCODING));
+    }
+    return metadataPrefixBytes.get(index);
+  }
+
+  private void prepareMetadata(final XmlNodeReadOnlyTrx rtx) {
+    final long key = rtx.getNodeKey();
+    final int uriKey = rtx.keyForName(METADATA_URI);
+    final int idKey = rtx.keyForName("id");
+    final int lastKey = rtx.keyForName("lastModifiedRevision");
+    final int previousKey = rtx.keyForName("previousRevision");
+    try {
+      for (int i = 0, count = rtx.getAttributeCount(); i < count; i++) {
+        rtx.moveToAttribute(i);
+        final int local = rtx.getLocalNameKey();
+        if (rtx.getURIKey() == uriKey && (local == idKey || local == lastKey || local == previousKey)) {
+          throw new IllegalStateException("Stored attribute conflicts with generated REST metadata: "
+              + rtx.nameForKey(local));
+        }
+        rtx.moveTo(key);
+      }
+      for (int candidate = 0; ; candidate++) {
+        final byte[] bytes = prefixBytes(candidate);
+        final int prefixKey = rtx.keyForName(metadataPrefixes.get(candidate));
+        final long binding = namespaceBinding(rtx, prefixKey);
+        if (binding == Long.MIN_VALUE || binding == uriKey) {
+          metadataPrefix = bytes;
+          declareMetadataPrefix = binding == Long.MIN_VALUE
+              && !(candidate == 0 && (serializeRestSequence || revisionCount() > 1));
+          return;
+        }
+      }
+    } finally {
+      rtx.moveTo(key);
+    }
+  }
+
+  private long namespaceBinding(final XmlNodeReadOnlyTrx rtx, final int prefixKey) {
+    final long key = rtx.getNodeKey();
+    try {
+      do {
+        if (rtx.getKind() != NodeKind.ELEMENT) {
+          continue;
+        }
+        final long owner = rtx.getNodeKey();
+        for (int i = 0, count = rtx.getNamespaceCount(); i < count; i++) {
+          rtx.moveToNamespace(i);
+          if (rtx.getPrefixKey() == prefixKey) {
+            return rtx.getURIKey();
+          }
+          rtx.moveTo(owner);
+        }
+      } while (rtx.moveToParent());
+      return Long.MIN_VALUE;
+    } finally {
+      rtx.moveTo(key);
+    }
   }
 
   @Override
@@ -451,6 +556,12 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
         indent();
         if (serializeRest) {
           write("<rest:item");
+          if (metaData) {
+            metadataPrefix = prefixBytes(0);
+            if (!serializeRestSequence) {
+              write(" xmlns:rest=\"https://sirix.io/rest\"");
+            }
+          }
           if (metaData && rtx.moveTo(startNodeKey) && rtx.getKind() != NodeKind.ELEMENT) {
             writeRevisions(rtx);
           }

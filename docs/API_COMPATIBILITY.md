@@ -130,8 +130,12 @@ last-modified revision; path-summary readers explicitly reject the operation wit
 
 * **Per-node history.** A resource GET with `withMetaData=all` or `true`
   includes `lastModifiedRevision` and `previousRevision` in JSON metadata.
-  XML adds the corresponding `rest:` attributes on elements and on the
-  `rest:item` of an addressed non-element. Read the same `nodeId` at
+  XML adds the corresponding attributes in `https://sirix.io/rest` on elements and on the
+  `rest:item` of an addressed non-element. Standalone `emitMetaData()` also
+  binds this namespace for its virtual ID and revision attributes. Prefixes may
+  change to avoid stored namespace bindings; revision envelopes reuse `sdb`.
+  A stored attribute with a generated attribute's expanded name causes a clear
+  error before that element's start tag is emitted. Read the same `nodeId` at
   `revision=previousRevision` to follow the chain. Stop at -1 (creation)
   or 0 (document bootstrap). Direct child edits, renames, moves and
   sibling relinks count. A change to a descendant alone leaves an

@@ -109,7 +109,7 @@ tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.seriali
 
 [[association]]
 class = "io.sirix.service.xml.serialize.XmlSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.xml.serialize.XmlSerializerRestNodeTest"]
+tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.xml.serialize.XmlSerializerRestNodeTest", "io.sirix.service.xml.serialize.XmlRevisionMetadataNamespaceTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.GetRevisionTimestamp"
@@ -994,7 +994,7 @@ tests = ["io.sirix.access.trx.node.NodeRevisionTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonRevisionMetadata"
-tests = ["io.sirix.access.trx.node.NodeRevisionTest"]
+tests = ["io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.service.json.serialize.JsonRevisionMetadataTest"]
 
 [[association]]
 class = "io.sirix.service.json.replay.JsonReplayManifest"

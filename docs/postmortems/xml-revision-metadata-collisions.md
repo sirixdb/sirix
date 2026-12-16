@@ -1,0 +1,10 @@
+# XML revision metadata collided with stored attributes
+
+- Fix / issue: [REST-222](../../spec/REST-api.md#rest-222--node-revision-metadata).
+- Symptom: full metadata could serialize a valid document into XML with duplicate attributes or attributes bound to a user's namespace.
+- Trigger: serialize `<r lastModifiedRevision="domain" previousRevision="external"/>` with standalone `emitMetaData()`, or use a stored `rest` binding or a stored REST metadata expanded name.
+- Root cause: generated names followed a lexical prefix switch without checking effective namespace bindings or stored expanded names. The same assumption applied to the virtual ID. Signed decimal writers also assumed the only negative value was -1.
+- Why tests missed it: metadata fixtures used nonconflicting names and namespace bindings, and revision tests used only the stored revision domain. Attribute counts alone did not establish the namespace identity of generated attributes.
+- Regression tests: `XmlRevisionMetadataNamespaceTest` parses namespace-aware output, compares persistent attributes and bindings, checks standalone/REST/multiple revisions and detached subtrees, and rejects all three expanded-name conflicts. It also checks signed XML decimals; `JsonRevisionMetadataTest` checks signed character and UTF-8 output against literal decimal examples, including Integer.MIN_VALUE. The original implementation emits duplicate unqualified attributes for the first fixture and malformed decimal text for -2; no separate fail-before run was performed in this review round.
+- Verification command: `./gradlew :sirix-core:test --tests '*XmlRevisionMetadataNamespaceTest' --tests '*JsonRevisionMetadataTest' --tests '*XmlSerializerEscapingTest' --tests '*XmlSerializerRestNodeTest' --tests '*NodeRevisionTest'`.
+- Lesson: compare generated and stored attributes by namespace URI and local name before emitting a start tag; prefix substitution only resolves binding conflicts, never duplicate expanded names. [Lesson destination](../LESSONS.md).
