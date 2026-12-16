@@ -86,7 +86,7 @@ final class JsonIdentityImportTest {
       }
       try (var result = target.beginNodeReadOnlyTrx()) {
         assertEquals(0, result.getNode().getLastModifiedRevisionNumber());
-        assertEquals(-1, result.getPreviousRevisionNumber());
+        assertEquals(0, result.getPreviousRevisionNumber());
       }
     }
   }
@@ -595,14 +595,8 @@ final class JsonIdentityImportTest {
       assertEquals(source.getDeweyID(), target.getDeweyID());
       assertEquals(source.getHash(), target.getHash());
       if (key == 0) {
-        final var root = source.getNode();
-        final int last = root.getLastModifiedRevisionNumber();
-        assertEquals(last == 0
-            ? 0
-            : Math.max(1, last - revisionOffset), target.getNode().getLastModifiedRevisionNumber());
-        assertEquals(last == 0
-            ? -1
-            : Math.max(0, root.getPreviousRevisionNumber() - revisionOffset), target.getPreviousRevisionNumber());
+        assertEquals(0, target.getLastModifiedRevisionNumber());
+        assertEquals(0, target.getPreviousRevisionNumber());
       } else {
         final int previous = source.getPreviousRevisionNumber();
         final int modified = source.getNode().getLastModifiedRevisionNumber();

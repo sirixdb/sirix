@@ -162,7 +162,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
         if (ctx.queryParam("maxLevel").isNotEmpty()) serializerBuilder.maxLevel(ctx.queryParam("maxLevel")[0].toLong())
         ctx.queryParam("withMetaData").firstOrNull()?.let { mode ->
-            if (mode != "nodeKey" && mode != "nodeKeyAndChildCount") serializerBuilder.emitMetaData()
+            if (mode != "false" && mode != "nodeKey" && mode != "nodeKeyAndChildCount") serializerBuilder.emitMetaData()
         }
         val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
         return XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, revisions[0], nodeId)

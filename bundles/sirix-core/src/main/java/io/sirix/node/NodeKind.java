@@ -458,8 +458,6 @@ public enum NodeKind implements DeweyIdSerializer {
           firstChildKey, Fixed.NULL_NODE_KEY.getStandardProperty(), // lastChildKey not stored for XML doc root
           childCount, descendantCount, hashFunction);
       node.setHash(hash);
-      node.setPreviousRevision(DeltaVarIntCodec.decodeSigned(source));
-      node.setLastModifiedRevision(DeltaVarIntCodec.decodeSigned(source));
       return node;
     }
 
@@ -474,8 +472,6 @@ public enum NodeKind implements DeweyIdSerializer {
       if (resourceConfiguration.hasDescendantCounts()) {
         DescendantCountCodec.encode(sink, node.getDescendantCount());
       }
-      DeltaVarIntCodec.encodeSigned(sink, node.getPreviousRevisionNumber());
-      DeltaVarIntCodec.encodeSigned(sink, node.getLastModifiedRevisionNumber());
     }
   },
 
@@ -1417,11 +1413,14 @@ public enum NodeKind implements DeweyIdSerializer {
           ? DescendantCountCodec.decode(source)
           : 0;
 
-      final var node = new JsonDocumentRootNode(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), firstChildKey,
-          firstChildKey, childCount, descendantCount, hashFunction);
-      node.setPreviousRevision(DeltaVarIntCodec.decodeSigned(source));
-      node.setLastModifiedRevision(DeltaVarIntCodec.decodeSigned(source));
-      return node;
+      return new JsonDocumentRootNode(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), firstChildKey, firstChildKey, // lastChildKey
+                                                                                                                   // same
+                                                                                                                   // as
+                                                                                                                   // firstChildKey
+                                                                                                                   // for
+                                                                                                                   // document
+                                                                                                                   // root
+          childCount, descendantCount, hashFunction);
     }
 
     public void serialize(final BytesOut<?> sink, final DataRecord record,
@@ -1431,8 +1430,6 @@ public enum NodeKind implements DeweyIdSerializer {
       if (resourceConfiguration.hasDescendantCounts()) {
         DescendantCountCodec.encode(sink, node.getDescendantCount());
       }
-      DeltaVarIntCodec.encodeSigned(sink, node.getPreviousRevisionNumber());
-      DeltaVarIntCodec.encodeSigned(sink, node.getLastModifiedRevisionNumber());
     }
   },
 

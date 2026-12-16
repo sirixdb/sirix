@@ -109,20 +109,31 @@ class ReadNodeKindMatrixTest {
             }
         }
         serve { client, port ->
-            for (key in 1..2) {
-                val url = "/xml/db/res?nodeId=$key&withMetaData=true"
-                val response = client.get(port, "localhost", url).send().coAwait()
-                assertEquals(200, response.statusCode(), response.bodyAsString())
-                val root = parseXml(response.bodyAsString()!!)
-                val element = root.getElementsByTagName(if (key == 1) "r" else "rest:item").item(0) as Element
-                assertEquals(key.toString(), element.getAttributeNS("https://sirix.io/rest", "lastModifiedRevision"))
-                assertEquals(if (key == 1) "-1" else "1", element.getAttributeNS("https://sirix.io/rest", "previousRevision"))
-            }
-            for (suffix in listOf("", "?withMetaData=nodeKey", "?withMetaData=nodeKeyAndChildCount")) {
-                val response = client.get(port, "localhost", "/xml/db/res$suffix").send().coAwait()
-                val body = response.bodyAsString()!!
-                assertEquals(200, response.statusCode(), body)
-                assertFalse(body.contains("lastModifiedRevision") || body.contains("previousRevision"), body)
+            for (key in 0..2) {
+                var baseline: String? = null
+                for (mode in listOf("", "false", "true", "all", "nodeKey", "nodeKeyAndChildCount")) {
+                    val suffix = if (mode.isEmpty()) "" else "&withMetaData=$mode"
+                    val response = client.get(port, "localhost", "/xml/db/res?nodeId=$key$suffix").send().coAwait()
+                    val body = response.bodyAsString()!!
+                    assertEquals(200, response.statusCode(), body)
+                    if (mode.isEmpty()) baseline = body
+                    if (mode == "false") assertEquals(baseline, body)
+                    val root = parseXml(body)
+                    val item = root.getElementsByTagNameNS("https://sirix.io/rest", "item").item(0) as Element
+                    val element = if (key == 2) item else item.getElementsByTagName("r").item(0) as Element
+                    val full = mode == "true" || mode == "all"
+                    if (full) {
+                        assertEquals(if (key == 2) "2" else "1", element.getAttributeNS("https://sirix.io/rest", "lastModifiedRevision"))
+                        assertEquals(if (key == 2) "1" else "-1", element.getAttributeNS("https://sirix.io/rest", "previousRevision"))
+                    } else {
+                        assertFalse(body.contains("lastModifiedRevision") || body.contains("previousRevision"), body)
+                    }
+                    if (key != 2) {
+                        assertEquals("1", element.getAttributeNS("https://sirix.io/rest", "id"))
+                        assertFalse(item.hasAttributeNS("https://sirix.io/rest", "lastModifiedRevision"))
+                        assertFalse(item.hasAttributeNS("https://sirix.io/rest", "previousRevision"))
+                    }
+                }
             }
         }
     }

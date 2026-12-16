@@ -8,6 +8,9 @@ public final class NodeRevisions {
 
   /** Stamp once per writing revision, including when a node is linked and edited before commit. */
   public static void stamp(final Node node, final int revision) {
+    if (node.getNodeKey() == 0) {
+      return;
+    }
     final int last = node.getLastModifiedRevisionNumber();
     if (last != revision) {
       node.setPreviousRevision(last);

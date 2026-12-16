@@ -368,7 +368,8 @@ public final class JsonReplayTransitionValidator {
         && Objects.equals(expected.stringValue(), actual.stringValue())
         && Objects.equals(expected.numberValue(), actual.numberValue())
         && expected.booleanValue() == actual.booleanValue()
-        && manifest.previousRevisionOf(expected) == actual.previousRevision()
-        && manifest.lastModifiedRevisionOf(expected) == actual.lastModifiedRevision();
+        && (expected.key() == 0
+            || (manifest.mapPreviousRevision(expected.previousRevision()) == actual.previousRevision()
+                && manifest.mapLastModifiedRevision(expected.lastModifiedRevision()) == actual.lastModifiedRevision()));
   }
 }

@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+VER-206 and REST-222: exclude synthetic document key 0 from node history, preserve base compact and slotted bytes, and make XML withMetaData=false match omission.
+
 REST-222: XML full metadata uses the existing REST namespace, resolves prefix bindings and refuses expanded-name conflicts before emitting the affected start tag.
 
 - Clarify [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) for direct child edits, repeated mutations, document roots and replay.

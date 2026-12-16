@@ -64,8 +64,8 @@ final class DescendantCountGoldenImages {
       case OBJECT_NAMED_OBJECT -> "34020000000000020000" + hash + "00" + field;
       case OBJECT_NAMED_ARRAY -> "35020000000000020000" + hash + "00" + field;
       case ELEMENT -> "01020000000002000000000000" + hash + field + "0000";
-      case JSON_DOCUMENT -> "1f00" + field + "0204";
-      case XML_DOCUMENT -> "0900" + hash + field + "0204";
+      case JSON_DOCUMENT -> "1f00" + field;
+      case XML_DOCUMENT -> "0900" + hash + field;
       case PATH -> "10010000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
           + "0000000000000000" + field + "00000000000000000000000000010100000001000000";
       case STRING_VALUE -> "1e0200000000000278";
@@ -94,8 +94,8 @@ final class DescendantCountGoldenImages {
       case OBJECT_NAMED_OBJECT -> "34000102030405060708091112020000000000020000000000000000000000" + field;
       case OBJECT_NAMED_ARRAY -> "35000102030405060708091112020000000000020000000000000000000000" + field;
       case ELEMENT -> elementHeader(width) + "0200000000020000000000000000000000000000" + field + "0000";
-      case JSON_DOCUMENT -> "1f" + rootHeader(width) + "000000" + field + "02040000000000000000";
-      case XML_DOCUMENT -> "09" + rootHeader(width) + "000000" + field + "02040000000000000000";
+      case JSON_DOCUMENT -> "1f" + rootHeader(width) + "000000" + field + "00000000000000000000";
+      case XML_DOCUMENT -> "09" + rootHeader(width) + "000000" + field + "00000000000000000000";
       case PATH -> codec(kind, settings, count);
       case STRING_VALUE -> "1e0001020304050200000000000278";
       case BOOLEAN_VALUE -> "1b000102030405020000000001";
@@ -195,12 +195,8 @@ final class DescendantCountGoldenImages {
     assertEquals(key == 0
         ? -1
         : 0, node.getParentKey());
-    assertEquals(key == 0
-        ? 1
-        : 0, node.getPreviousRevisionNumber());
-    assertEquals(key == 0
-        ? 2
-        : 0, node.getLastModifiedRevisionNumber());
+    assertEquals(0, node.getPreviousRevisionNumber());
+    assertEquals(0, node.getLastModifiedRevisionNumber());
     if (record instanceof StructNode structure) {
       assertEquals(-1, structure.getRightSiblingKey());
       assertEquals(-1, structure.getLeftSiblingKey());

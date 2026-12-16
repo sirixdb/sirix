@@ -620,7 +620,7 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
               write(" xmlns:rest=\"https://sirix.io/rest\"");
             }
           }
-          if (metaData && rtx.moveTo(startNodeKey) && rtx.getKind() != NodeKind.ELEMENT) {
+          if (metaData && rtx.moveTo(startNodeKey) && rtx.getKind() != NodeKind.ELEMENT && rtx.getKind() != NodeKind.XML_DOCUMENT) {
             writeRevisions(rtx);
           }
         } else {

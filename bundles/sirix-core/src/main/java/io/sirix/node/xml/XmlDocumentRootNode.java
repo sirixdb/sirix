@@ -198,8 +198,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     this.lastChildKey = readDeltaField(NodeFieldLayout.XDOCROOT_LAST_CHILD_KEY, nk);
     this.childCount = readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT);
     this.descendantCount = readDescendantCountField();
-    this.previousRevision = getPreviousRevisionNumber();
-    this.lastModifiedRevision = getLastModifiedRevisionNumber();
     this.hash = readLongField(NodeFieldLayout.XDOCROOT_HASH);
     this.ownerPage = null;
     this.page = null;
@@ -251,13 +249,10 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
 
   // ==================== DIRECT WRITE ====================
 
-  /**
-   * Serialize this node from Java fields.
-   */
   @Override
   public int serializeToHeap(final MemorySegment target, final long offset, final boolean storeDescendantCount) {
     return writeDocumentRootRecord(target, offset, getHeapOffsets(), nodeKey, firstChildKey, lastChildKey, childCount,
-        descendantCount, hash, previousRevision, lastModifiedRevision, NodeKind.XML_DOCUMENT, storeDescendantCount);
+        descendantCount, hash, NodeKind.XML_DOCUMENT, storeDescendantCount);
   }
 
   @Override
@@ -536,7 +531,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     if (page != null) {
       return readSignedField(NodeFieldLayout.XDOCROOT_PREV_REVISION);
     }
-    return previousRevision;
+    return 0; // Document root is always in revision 0
   }
 
   @Override
@@ -554,11 +549,12 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
       resizePreviousRevision(revision);
       return;
     }
-    previousRevision = revision;
+    // Document root doesn't track previous revision in primitive mode
   }
 
   private void resizePreviousRevision(final int revision) {
-    resizeRevisionField(NodeFieldLayout.XDOCROOT_PREV_REVISION, revision);
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.XDOCROOT_PREV_REVISION, FIELD_COUNT,
+        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
   }
 
   @Override
@@ -566,7 +562,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     if (page != null) {
       return readSignedField(NodeFieldLayout.XDOCROOT_LAST_MOD_REVISION);
     }
-    return lastModifiedRevision;
+    return 0;
   }
 
   @Override
@@ -584,11 +580,12 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
       resizeLastModifiedRevision(revision);
       return;
     }
-    lastModifiedRevision = revision;
+    // Document root doesn't track last modified revision in primitive mode
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    resizeRevisionField(NodeFieldLayout.XDOCROOT_LAST_MOD_REVISION, revision);
+    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.XDOCROOT_LAST_MOD_REVISION, FIELD_COUNT,
+        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
   }
 
   @Override
@@ -632,8 +629,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     this.childCount = childCount;
     this.hash = hash;
     this.descendantCount = descendantCount;
-    this.previousRevision = DeltaVarIntCodec.decodeSigned(source);
-    this.lastModifiedRevision = DeltaVarIntCodec.decodeSigned(source);
     this.hashFunction = hashFunction;
     this.deweyIDBytes = deweyId;
     this.sirixDeweyID = null;
@@ -652,8 +647,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
           new XmlDocumentRootNode(nk, readDeltaField(NodeFieldLayout.XDOCROOT_FIRST_CHILD_KEY, nk),
               readDeltaField(NodeFieldLayout.XDOCROOT_LAST_CHILD_KEY, nk),
               readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT), readDescendantCountField(), hashFunction);
-      snapshot.previousRevision = getPreviousRevisionNumber();
-      snapshot.lastModifiedRevision = getLastModifiedRevisionNumber();
       snapshot.hash = readLongField(NodeFieldLayout.XDOCROOT_HASH);
       if (deweyIDBytes != null) {
         snapshot.deweyIDBytes = deweyIDBytes.clone();
@@ -665,8 +658,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     }
     final XmlDocumentRootNode snapshot =
         new XmlDocumentRootNode(nodeKey, firstChildKey, lastChildKey, childCount, descendantCount, hashFunction);
-    snapshot.previousRevision = getPreviousRevisionNumber();
-    snapshot.lastModifiedRevision = getLastModifiedRevisionNumber();
     snapshot.hash = this.hash;
     if (deweyIDBytes != null) {
       snapshot.deweyIDBytes = deweyIDBytes.clone();

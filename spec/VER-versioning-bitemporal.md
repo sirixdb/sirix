@@ -117,10 +117,10 @@ History MUST be returned newest-first over its requested revision range and pres
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Conditional verdicts with both hash modes and the subtree scan remain under TXN-311.
 
-In JSON and XML, the first semantic mutation of a surviving document record in a writing revision N MUST copy its last-modified revision into its previous revision and set its last-modified revision to N.
+In JSON and XML, the first semantic mutation of a surviving ordinary node record in a writing revision N MUST copy its last-modified revision into its previous revision and set its last-modified revision to N.
 Further mutations in N MUST leave that pair alone, even if they undo an earlier edit.
 A newly allocated record MUST start at (N, -1), including revision 1 and records edited before their first commit.
-The document node starts at (0, -1) and has 0 as its first predecessor.
+Synthetic document node key 0 is excluded: its base getters return zero and it has no modification chain. Its compact bytes and slotted zero placeholders MUST remain unchanged; ordinary root elements and objects are included. RevisionRootPage retains resource snapshot information.
 A predecessor other than -1 MUST be strictly earlier than the last modification.
 The same pair MUST be readable after commit and cold reopen, independently of `storeNodeHistory`.
 
@@ -136,9 +136,7 @@ Revert preserves the restored snapshot's pairs (TXN-311 separately checks the re
 
 Ordinary inserts, subtree copies, bulk loads and intermediate import commits follow the same rules.
 Identity replay MUST preserve source pairs in destination revision numbers.
-For a copied suffix, live records already present start at destination revision 1 and earlier predecessors become -1, except that the document retains its bootstrap predecessor 0.
-The revision pair in the document-root heap record and its compact record encoding MUST survive round trips.
-The compact encoding carries signed varints for previous and last-modified revisions in that order after the optional count.
+For a copied suffix, live records already present start at destination revision 1 and earlier predecessors become -1. Document-node replay preserves the existing zero semantics.
 Stamping MUST use the writable record directly, without a per-record allocation or history lookup.
 
 ### VER-301 — Versioning-strategy equivalence

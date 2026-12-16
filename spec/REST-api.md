@@ -441,9 +441,9 @@ string, MUST NOT declare it on any other operation, and MUST record the refusal 
 - **Gap/note:** No query-result metadata mode is introduced. XML namespace, collision and linear-depth traversal regressions: `XmlRevisionMetadataNamespaceTest`; signed decimal emission: `JsonRevisionMetadataTest` and `XmlRevisionMetadataNamespaceTest`.
 
 On a resource GET without a query, full `withMetaData` (REST-215, including `true` and `all`) MUST expose the selected record's [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) pair.
-JSON MUST emit integer `lastModifiedRevision` and `previousRevision` in each real node's `metadata`, including named fields, limited reads, page parents, revision envelopes, character and UTF-8 output.
-A diff read uses the old side for deleted ghosts and the new side for live records, and MUST omit both fields on synthetic groups and runs.
-XML MUST emit decimal `rest:lastModifiedRevision` and `rest:previousRevision` on each element alongside `rest:id` and on the `rest:item` of an addressed non-element.
+JSON MUST emit integer `lastModifiedRevision` and `previousRevision` in each ordinary node's `metadata`, including named fields, limited reads, page parents, revision envelopes, character and UTF-8 output.
+A diff read uses the old side for deleted ghosts and the new side for live records, and MUST omit both fields on synthetic groups, runs and document node key 0.
+XML MUST emit decimal `rest:lastModifiedRevision` and `rest:previousRevision` on each element alongside `rest:id` and on the `rest:item` of an addressed ordinary non-element. Synthetic document node key 0 has no revision chain and its wrapper MUST omit the pair. XML `withMetaData=false` MUST behave as omitted; `true` and `all` enable full metadata, and reduced modes keep baseline IDs.
 The XML builder's `emitMetaData()` MUST put generated revision attributes and the virtual ID
 in `https://sirix.io/rest`, including standalone single-revision output. Prefer `rest`,
 reuse an applicable existing binding (including `sdb` in revision envelopes), and choose
@@ -459,7 +459,7 @@ integer range, including -1, 0 and Integer.MIN_VALUE, without per-value strings 
 Absent metadata, ID-only output, `nodeKey`, `nodeKeyAndChildCount`, queries, HEAD, empty JSON and the flat diff MUST remain unchanged.
 
 `lastModifiedRevision` identifies the latest mutation of this key as of the selected snapshot, including rename, move and direct child edits.
-Follow the same key at `previousRevision` until -1 (no earlier change, including an ordinary revision-1 insertion) or the document's bootstrap 0.
+Follow the same key at `previousRevision` until -1 (no earlier change, including an ordinary revision-1 insertion).
 Deleted keys retain REST-203's missing-node response, and a replacement under a new key does not inherit the removed node's history.
 A pruned target remains subject to ordinary revision availability rules.
 Emit the stored fields without further history reads or per-node temporary objects.

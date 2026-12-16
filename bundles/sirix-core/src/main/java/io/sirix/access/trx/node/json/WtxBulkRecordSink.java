@@ -213,7 +213,6 @@ final class WtxBulkRecordSink implements BulkRecordSink {
   public void fixupDocument(final long documentKey, final long firstChildKey, final long lastChildKey,
       final long childCount, final long addedDescendants) {
     final StructNode document = storageEngineWriter.prepareRecordForModificationDocument(documentKey);
-    NodeRevisions.stamp(document, storageEngineWriter.getRevisionNumber());
     document.setFirstChildKey(firstChildKey);
     document.setLastChildKey(lastChildKey);
     if (storeChildCount) {

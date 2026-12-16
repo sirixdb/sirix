@@ -1222,7 +1222,10 @@ components:
       description: |
         Full metadata adds two integers per node on resource reads without a
         query. XML uses `rest:lastModifiedRevision` and `rest:previousRevision`
-        on elements and on the rest:item of an addressed non-element.
+        on ordinary elements and on the rest:item of an addressed ordinary non-element.
+        Synthetic document key 0 has no node modification chain and its wrapper
+        omits both fields. XML false behaves as omitted, retaining baseline IDs;
+        true/all enable full metadata in https://sirix.io/rest.
         The two abbreviated modes keep the existing XML IDs alone.
         JSON: wrap every node as `{"key": …, "metadata": {…}, "value": …}`.
         `nodeKey` → metadata = `{nodeKey}`; `nodeKeyAndChildCount` → metadata =

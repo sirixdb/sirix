@@ -99,8 +99,7 @@ final class BulkImportDescendantCountTest {
         final ResourceSession<?, ?> session = CountModel.JSON.session(db);
         final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       assertEquals(values(json), reader.getDescendantCount(), name + ": the committed document root");
-      // VER-206: the document existed at bootstrap. All assembled records are new.
-      assertEquals(1, reader.getLastModifiedRevisionNumber());
+      assertEquals(0, reader.getLastModifiedRevisionNumber());
       assertEquals(0, reader.getPreviousRevisionNumber());
       final var descendants = new DescendantAxis((JsonNodeReadOnlyTrx) reader);
       while (descendants.hasNext()) {

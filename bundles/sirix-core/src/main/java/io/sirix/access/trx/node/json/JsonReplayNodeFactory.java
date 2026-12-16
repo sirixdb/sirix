@@ -29,8 +29,8 @@ final class JsonReplayNodeFactory {
   static StructNode stage(final JsonReplayRecord record, final JsonReplayManifest manifest,
       final LongHashFunction hashFunction) {
     final long key = record.key();
-    final int previous = manifest.previousRevisionOf(record);
-    final int modified = manifest.lastModifiedRevisionOf(record);
+    final int previous = manifest.mapPreviousRevision(record.previousRevision());
+    final int modified = manifest.mapLastModifiedRevision(record.lastModifiedRevision());
     final var dewey = record.deweyID();
     final int nameKey = record.nameKey();
     final long pathKey = record.pathKey();
@@ -38,12 +38,7 @@ final class JsonReplayNodeFactory {
     // absent Dewey IDs, despite their non-null parameter annotations.
     @SuppressWarnings("NullAway")
     final StructNode staged = switch (record.kind()) {
-      case JSON_DOCUMENT -> {
-        final var root = new JsonDocumentRootNode(key, -1, -1, 0, 0, hashFunction, dewey);
-        root.setPreviousRevision(previous);
-        root.setLastModifiedRevision(modified);
-        yield root;
-      }
+      case JSON_DOCUMENT -> new JsonDocumentRootNode(key, -1, -1, 0, 0, hashFunction, dewey);
       case ARRAY ->
         new ArrayNode(key, -1, pathKey, previous, modified, -1, -1, -1, -1, 0, 0, record.hash(), hashFunction, dewey);
       case OBJECT ->
