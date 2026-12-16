@@ -50,9 +50,9 @@ final class LeafRevisionRepresentationTest {
     assertEquals(record.hashCode(), detached.hashCode());
     final Node other = (Node) record.toSnapshot();
     other.setNodeKey(1001);
-    assertNotEquals(record, other);
-    assertNotEquals(record, new Object());
-    assertNotEquals(record, null);
+    assertNotEquals(node, other);
+    assertFalse(node.equals(new Object()));
+    assertFalse(node.equals(null));
     assertEquals(-1, detached.getPreviousRevisionNumber());
     assertEquals(1, detached.getLastModifiedRevisionNumber());
     assertArrayEquals(dewey, detached.getDeweyIDAsBytes());
