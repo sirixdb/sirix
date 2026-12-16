@@ -43,6 +43,9 @@ public abstract class AbstractFlyweightNode implements FlyweightNode {
 
   // Resize consumes the encoder synchronously. Share one primitive scratch value per
   // thread instead of capturing a lambda on every record at revision 64, 8192, etc.
+  // Intentional thread-lifetime cache: one int, no node/page/session references. Removing it
+  // after each resize would reintroduce allocation at every revision-width transition.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<RevisionEncoder> REVISION_ENCODER = ThreadLocal.withInitial(RevisionEncoder::new);
 
   private static final class RevisionEncoder implements DeltaVarIntCodec.FieldEncoder {

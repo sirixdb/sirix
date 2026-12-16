@@ -11,3 +11,10 @@
 - [Lesson](../LESSONS.md) — derive each key's change history from operations and check the stored predecessor at every snapshot.
 
 - Maintainer correction: key 0 is synthetic and its zero getters are not a stored modification chain. Its compact encodings and slotted placeholders are restored to the base; stamping excludes it and replay ignores its revision pair. Existing base golden vectors verify both encodings and count/hash settings, while cold reopen and replay tests retain coverage for ordinary root objects and elements. XML full metadata remains supported, with false explicitly matching omission.
+
+- CI follow-up: class-name mutation selection ran leaf record tests without the existing
+  VER-206 history scenarios, and the explicit JSON writer and bulk sink associations omitted
+  revision and identity replay scenarios. Associate those existing behavior suites with each
+  affected writer and leaf representation. `NodeRevisionTest` now also checks the public cursor
+  getters against its operation-derived expected revisions, before materializing a node snapshot;
+  this rejects a cursor that exposes a different pair from the stored record.

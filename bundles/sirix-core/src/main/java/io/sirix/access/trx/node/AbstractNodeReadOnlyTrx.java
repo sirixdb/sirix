@@ -1622,7 +1622,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (SINGLETON_ENABLED && singletonMode && currentSingleton != null) {
       return currentSingleton;
     }
-    return getCurrentNode();
+    throw new IllegalStateException("An open cursor must have a current node");
   }
 
   @Override

@@ -5,6 +5,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.node.interfaces.Node;
 import io.sirix.service.json.serialize.JsonSerializer;
@@ -32,6 +33,10 @@ final class NodeRevisionTest {
 
   private static void check(final NodeCursor cursor, final long key, final int last, final int previous) {
     assertTrue(cursor.moveTo(key));
+    if (cursor instanceof NodeReadOnlyTrx reader) {
+      assertEquals(last, reader.getLastModifiedRevisionNumber(), "cursor last for " + key);
+      assertEquals(previous, reader.getPreviousRevisionNumber(), "cursor previous for " + key);
+    }
     final var node = cursor.getNode();
     assertEquals(last, node.getLastModifiedRevisionNumber(), "last for " + key);
     assertEquals(previous, node.getPreviousRevisionNumber(), "previous for " + key);
@@ -72,9 +77,13 @@ final class NodeRevisionTest {
         var first = session.beginNodeReadOnlyTrx(1);
         var third = session.beginNodeReadOnlyTrx(3);
         var latest = session.beginNodeReadOnlyTrx()) {
-      final var closed = session.beginNodeReadOnlyTrx();
-      closed.close();
-      assertThrows(IllegalStateException.class, closed::getLastModifiedRevisionNumber);
+      for (final long key : new long[] {0, 2}) {
+        final var closed = session.beginNodeReadOnlyTrx();
+        assertTrue(closed.moveTo(key));
+        closed.close();
+        assertThrows(IllegalStateException.class, closed::getLastModifiedRevisionNumber);
+        assertThrows(IllegalStateException.class, closed::getPreviousRevisionNumber);
+      }
       check(first, 2, 1, -1);
       check(third, 2, 2, 1);
       check(third, 3, 3, 1);
