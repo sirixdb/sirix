@@ -977,3 +977,8 @@ tests = ["io.sirix.node.xml.AttributeNodeTest", "io.sirix.node.LeafHashTest", "i
 [[association]]
 class = "io.sirix.node.json.StringNode"
 tests = ["io.sirix.node.json.StringNodeTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest"]
+
+# The streaming shredder's behavior tests use the public JsonStreamingShredder name.
+[[association]]
+class = "io.sirix.rest.KotlinJsonStreamingShredder"
+tests = ["io.sirix.rest.JsonStreamingShredderTest"]
