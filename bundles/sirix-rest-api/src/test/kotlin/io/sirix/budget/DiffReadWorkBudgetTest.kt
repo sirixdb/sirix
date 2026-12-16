@@ -170,7 +170,6 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
     /** REST-303/304/309: child widths are exact even when descendant sizes are unknown. */
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
-    @Disabled("Requires CONF-110 and revised REST-309 count-reuse coverage")
     fun omittedChildCountsRecoverOnlyDirectLists(storage: StorageType) {
         for ((hash, withCounts) in listOf(HashType.ROLLING to true, HashType.NONE to true, HashType.NONE to false)) {
             for (storedChildren in listOf(false, true)) {
@@ -526,7 +525,6 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
-    @Disabled("Requires CONF-110 independent counts")
     fun cappedAndGroupedIndependentlyCountedEditsKeepClassificationWithinWorkBounds(storage: StorageType) =
         assertCappedAndGroupedEditsKeepClassification(storage, independentlyCountedConfiguration)
 
@@ -637,7 +635,6 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
-    @Disabled("Requires CONF-110 independent counts")
     fun netZeroIndependentlyCountedHistoryAllowsOnlyClassificationBelowUnchangedCollapse(storage: StorageType) =
         assertNetZeroHistoryAllowsOnlyClassification(storage, independentlyCountedConfiguration)
 

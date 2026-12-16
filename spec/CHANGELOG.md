@@ -158,6 +158,13 @@
   declares is exposed, so a browser client can read `ETag` and `Sirix-Diff-Source`, and every
   request header it declares is allowed by the preflight, so that client can send the `If-Match`
   and `If-None-Match` preconditions back.
+- Record the count-source integration of the diff-annotated read
+  ([REST-304](REST-api.md#rest-304--diff-metadata-change-type-counts-and-sizes),
+  [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read)):
+  the read decides count availability by the resource's `descendantCounts` setting (CONF-110), so
+  a hashless resource that stores counts reports exact sizes; the independent-count and
+  count-reuse cases of the conformance plan run, the large-subtree allocation case stays gated.
+  No requirement text changes.
 - Add [REST-221](REST-api.md#rest-221--name-indexes-built-by-the-creating-commit):
   `PUT /{database}/{resource}` accepts the repeatable `nameIndex` parameter and builds one name
   index per named field in the transaction that shreds the body, before its commit, so the

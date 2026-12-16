@@ -14,6 +14,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.budget.EngineWorkCounters;
 import io.sirix.budget.WorkCapture;
+import io.sirix.counts.CountModel;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,16 +59,33 @@ abstract class CoreDiffReadFixture {
 
   /**
    * Shreds {@code initial} as revision one and then applies {@code edits}, which commit whenever they
-   * need a further revision.
+   * need a further revision. The resource stores descendant counts, as every resource created with
+   * the product defaults does (CONF-110); a case whose expectations depend on count availability
+   * names its configuration instead.
    */
   void history(final String resource, final HashType hash, final boolean storeChildCount, final String initial,
       final Consumer<JsonNodeTrx> edits) {
+    history(resource, hash, true, storeChildCount, initial, edits);
+  }
+
+  /**
+   * As {@link #history(String, HashType, boolean, String, Consumer)} on one of CONF-110's legal
+   * {@code hashKind}/{@code descendantCounts} pairs.
+   */
+  void history(final String resource, final CountModel.Settings settings, final boolean storeChildCount,
+      final String initial, final Consumer<JsonNodeTrx> edits) {
+    history(resource, settings.hashKind, settings.counts, storeChildCount, initial, edits);
+  }
+
+  private void history(final String resource, final HashType hash, final boolean descendantCounts,
+      final boolean storeChildCount, final String initial, final Consumer<JsonNodeTrx> edits) {
     if (!Files.exists(databasePath())) {
       Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
     }
     try (var database = Databases.openJsonDatabase(databasePath())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .hashKind(hash)
+                                                   .descendantCounts(descendantCounts)
                                                    .storeDiffs(true)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .storeChildCount(storeChildCount)

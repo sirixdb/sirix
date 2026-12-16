@@ -7,7 +7,6 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.service.json.shredder.JsonShredder
 import io.vertx.core.json.JsonObject
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -128,7 +127,6 @@ internal class DiffReadSourceTest : DiffReadFixture() {
 
     @ParameterizedTest
     @CsvSource("NONE,true")
-    @Disabled("Requires CONF-110: counts on a hashless resource cannot be requested yet")
     fun generatedIndependentlyCountedHistoriesMatchForcedComputedByteForByte(hash: HashType, withCounts: Boolean) =
         assertGeneratedHistoryMatchesForcedComputed(hash, withCounts)
 

@@ -3,6 +3,7 @@ package io.sirix.service.json.serialize;
 import com.google.gson.JsonObject;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.counts.CountModel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -184,29 +185,46 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
    */
   @Test
   void anUnevenRangeSplitKeepsASingleContainerUnitAsItsOwnCollapsedRecord() throws Exception {
-    for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
-      final String resource = "uneven" + hash.name();
-      final long[] keys = new long[5];
-      history(resource, hash, true, "[[0],1,2,3]", writer -> {
-        keys[0] = at(writer, 0);
-        keys[1] = at(writer, 1);
-        keys[3] = at(writer, 3);
-        replaceTwoAfterAnUpdatedContainer(writer, keys);
-        writer.commit();
-      });
-      final JsonObject response = read(resource, 1, 2, new CoreDiffRead.Request().budget(4)).result().json();
-      assertFields(diff(response), "totalChanges", 3, "totalChangeCounts", counts(0, 1, 0, 2), "grouped", true);
-      assertFields(meta(response), "change", "unchanged", "collapsed", false, "changes", 3);
-      final List<JsonObject> records = children(response);
-      assertEquals(3, records.size());
-      final boolean exact = hash == HashType.ROLLING;
-      assertSingleContainerUnit(records.get(0), keys[0], exact);
-      assertFields(meta(records.get(1)), "kind", "group", "collapsed", true, "groupFirst", keys[1], "groupFirstSide",
-          "old", "groupLast", keys[4], "groupLastSide", "new", "groupedChanges", 2, "changes", 2, "changeCounts",
-          counts(0, 0, 0, 2), "size", 4, "descs", 4, "mods", 4, "exact", exact);
-      assertFields(records.get(2), "value", 3);
-      assertFields(meta(records.get(2)), "kind", "node", "nodeKey", keys[3], "change", "unchanged", "collapsed", false);
+    for (final CountModel.Settings settings : CountModel.Settings.values()) {
+      assertUnevenRangeSplit("uneven" + settings.name(), settings);
     }
+  }
+
+  /**
+   * The uneven split on one of CONF-110's legal hash and count pairs. REST-304: the sizes come from
+   * the fixture's own subtree walk where counts are stored, and are the records this response
+   * serializes where they are not, so the collapsed container unit stands for its two records with
+   * counts and for itself alone without them. The envelope's {@code hashed} flag follows the hash
+   * kind alone, so a hashless resource that stores counts reports exact sizes and no hashes.
+   */
+  private void assertUnevenRangeSplit(final String resource, final CountModel.Settings settings) throws Exception {
+    final long[] keys = new long[5];
+    history(resource, settings, true, "[[0],1,2,3]", writer -> {
+      keys[0] = at(writer, 0);
+      keys[1] = at(writer, 1);
+      keys[3] = at(writer, 3);
+      replaceTwoAfterAnUpdatedContainer(writer, keys);
+      writer.commit();
+    });
+    final boolean counts = settings.counts;
+    final JsonObject response = read(resource, 1, 2, new CoreDiffRead.Request().budget(4)).result().json();
+    assertFields(diff(response), "totalChanges", 3, "totalChangeCounts", counts(0, 1, 0, 2), "grouped", true, "hashed",
+        settings.hashKind != HashType.NONE);
+    assertFields(meta(response), "change", "unchanged", "collapsed", false, "changes", 3, "exact", counts);
+    if (counts) {
+      final long root = childList(resource, 2, 0).get(0);
+      assertFields(meta(response), "size", subtreeSize(resource, 2, root), "oldSize", subtreeSize(resource, 1, root));
+    }
+    final List<JsonObject> records = children(response);
+    assertEquals(3, records.size());
+    assertSingleContainerUnit(records.get(0), keys[0], counts, counts
+        ? subtreeSize(resource, 2, keys[0])
+        : 1);
+    assertFields(meta(records.get(1)), "kind", "group", "collapsed", true, "groupFirst", keys[1], "groupFirstSide",
+        "old", "groupLast", keys[4], "groupLastSide", "new", "groupedChanges", 2, "changes", 2, "changeCounts",
+        counts(0, 0, 0, 2), "size", 4, "descs", 4, "mods", 4, "exact", counts);
+    assertFields(records.get(2), "value", 3);
+    assertFields(meta(records.get(2)), "kind", "node", "nodeKey", keys[3], "change", "unchanged", "collapsed", false);
   }
 
   /**
@@ -216,11 +234,11 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
    */
   @Test
   void aChangedScopeRootLeavesOneChangeRecordLessForItsChunks() throws Exception {
-    for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
-      final String resource = "renamed" + hash.name();
+    for (final CountModel.Settings settings : CountModel.Settings.values()) {
+      final String resource = "renamed" + settings.name();
       final long[] keys = new long[5];
       final long[] member = new long[1];
-      history(resource, hash, true, "{\"old\":[[0],1,2,3]}", writer -> {
+      history(resource, settings, true, "{\"old\":[[0],1,2,3]}", writer -> {
         member[0] = at(writer, 0);
         writer.setObjectKeyName("new");
         keys[0] = at(writer, 0, 0);
@@ -229,7 +247,7 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
         replaceTwoAfterAnUpdatedContainer(writer, keys, 0);
         writer.commit();
       });
-      final boolean exact = hash == HashType.ROLLING;
+      final boolean exact = settings.counts;
       final CoreDiffRead.Request scoped = new CoreDiffRead.Request().scope(member[0], false);
       final JsonObject tight = read(resource, 1, 2, scoped.copy().budget(4)).result().json();
       assertFields(diff(tight), "totalChanges", 4, "totalChangeCounts", counts(0, 2, 0, 2), "grouped", true);
@@ -244,7 +262,9 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
       assertFields(diff(wider), "totalChanges", 4, "grouped", true);
       records = children(wider);
       assertEquals(3, records.size());
-      assertSingleContainerUnit(records.get(0), keys[0], exact);
+      assertSingleContainerUnit(records.get(0), keys[0], exact, exact
+          ? subtreeSize(resource, 2, keys[0])
+          : 1);
       assertFields(meta(records.get(1)), "kind", "group", "groupFirst", keys[1], "groupFirstSide", "old", "groupLast",
           keys[4], "groupLastSide", "new", "groupedChanges", 2, "changeCounts", counts(0, 0, 0, 2));
       assertFields(meta(records.get(2)), "kind", "node", "nodeKey", keys[3], "change", "unchanged");
@@ -276,9 +296,11 @@ final class CoreDiffReadEdgeTest extends CoreDiffReadFixture {
   }
 
   /** A chunk of one unit is that unit's node record, not expanded, carrying the entry it hides. */
-  private static void assertSingleContainerUnit(final JsonObject record, final long key, final boolean exact) {
+  private static void assertSingleContainerUnit(final JsonObject record, final long key, final boolean exact,
+      final long size) {
     assertFields(meta(record), "kind", "node", "nodeKey", key, "change", "unchanged", "collapsed", true, "changes", 1,
-        "groupedChanges", 1, "changeCounts", counts(0, 1, 0, 0), "exact", exact);
+        "groupedChanges", 1, "changeCounts", counts(0, 1, 0, 0), "exact", exact, "size", size, "oldSize", size, "descs",
+        size - 1);
     assertEquals(List.of(), children(record));
   }
 }
