@@ -10,7 +10,9 @@ final class JsonRevisionMetadata {
     if (revision < 0) {
       out.append('-');
     }
-    digits(out, revision < 0 ? -(long) revision : revision);
+    digits(out, revision < 0
+        ? -(long) revision
+        : revision);
   }
 
   private static void digits(final Appendable out, final long value) throws IOException {

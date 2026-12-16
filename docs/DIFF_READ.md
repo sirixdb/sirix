@@ -21,9 +21,8 @@ last child bounds. Include the side of **each** bound; a moved key can occur
 both as an old ghost and as a new record. Do not reuse the ordinary read's
 exclusive-start paging semantics for a diff range.
 
-The `lastModifiedRevision` and `previousRevision` fields come from the old
-snapshot for ghosts and the new snapshot for live records. Synthetic
-groups and runs have no revision pair.
+For per-node history fields and their snapshot selection, see
+[REST-222](../spec/REST-api.md#rest-222--node-revision-metadata).
 
 Records retain the metadata-mode representation, with `change`, four
 `changeCounts`, `changes`, `size`, `oldSize` where applicable, `mods`,

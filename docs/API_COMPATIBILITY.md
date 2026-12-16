@@ -42,7 +42,7 @@ The schema covers:
   `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`,
   `withMetaData=true|nodeKey|nodeKeyAndChildCount`, `prettyPrint`).
 * The wire formats: the metadata-wrapped node
-  (`{"key", "metadata": {nodeKey, hash?, type, lastModifiedRevision, previousRevision, descendantCount?, childCount?}, "value"}`),
+  (see the schema's `NodeMetadata` definition),
   the multi-revision envelope
   (`{"sirix": [{"revisionNumber", "revisionTimestamp", "revision"}, …]}`,
   XML: `<sdb:sirix>`), the history entries
@@ -121,26 +121,17 @@ before retrying.
 `NodeReadOnlyTrx.getLastModifiedRevisionNumber()` is abstract, like
 `getPreviousRevisionNumber()`. External implementations must implement the new
 accessor or inherit it from a reader implementation or forwarding reader.
-Implementations that previously inherited the throwing default must add an
-override to compile against this release. JSON and XML readers return the stored
-last-modified revision; path-summary readers explicitly reject the operation with
+JSON and XML readers follow
+[VER-206](../spec/VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping);
+path-summary readers explicitly reject the operation with
 `UnsupportedOperationException`, as they do for the previous-revision accessor.
 
 ## Recent wire-format changes (already in effect)
 
-* **Per-node history.** A resource GET with `withMetaData=all` or `true`
-  includes `lastModifiedRevision` and `previousRevision` in JSON metadata.
-  XML adds the corresponding attributes in `https://sirix.io/rest` on elements and on the
-  `rest:item` of an addressed ordinary non-element. Synthetic document key 0
-  has no modification chain and its wrapper omits the pair. XML
-  `withMetaData=false` behaves as omitted, retaining baseline IDs. Standalone `emitMetaData()` also
-  binds this namespace for its virtual ID and revision attributes. Prefixes may
-  change to avoid stored namespace bindings; revision envelopes reuse `sdb`.
-  A stored attribute with a generated attribute's expanded name causes a clear
-  error before that element's start tag is emitted. Read the same `nodeId` at
-  `revision=previousRevision` to follow the chain. Stop at -1 (creation). Direct child edits, renames, moves and
-  sibling relinks count. A change to a descendant alone leaves an
-  ancestor's pair unchanged. See [REST-222](../spec/REST-api.md#rest-222--node-revision-metadata).
+* **Per-node history.** Full resource-read metadata now exposes the node revision
+  pair. See [REST-222](../spec/REST-api.md#rest-222--node-revision-metadata)
+  for scope, history traversal and XML namespace/collision rules, including the
+  namespace change for standalone `emitMetaData()`.
 * **Concrete fused node-type names.** `withMetaData` now reports the stored
   node kind verbatim — object members fused with their value are
   `OBJECT_NAMED_OBJECT|ARRAY|STRING|NUMBER|BOOLEAN|NULL` (instead of the

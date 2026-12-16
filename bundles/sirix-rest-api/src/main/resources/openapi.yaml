@@ -1515,8 +1515,9 @@ components:
           minimum: -1
           description: |
             Earlier revision in which the same key changed. Read the key at that
-            revision to continue its history. Stop at -1 (first version) or
-            0 (document bootstrap). Repeated edits in a commit share one link.
+            revision to continue its history. Stop at -1 (no earlier change).
+            Synthetic document key 0 has no modification chain and omits this field. Repeated edits in a commit
+            share one link.
         hash:
           type: string
           description: |

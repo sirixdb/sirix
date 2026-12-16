@@ -469,7 +469,9 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     if (value < 0) {
       out.write('-');
     }
-    writeNegativeDigits(value > 0 ? -value : value);
+    writeNegativeDigits(value > 0
+        ? -value
+        : value);
   }
 
   private void writeNegativeDigits(final long value) throws IOException {
@@ -514,13 +516,13 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
         rtx.moveToAttribute(i);
         final int local = rtx.getLocalNameKey();
         if (rtx.getURIKey() == uriKey && (local == idKey || local == lastKey || local == previousKey)) {
-          throw new IllegalStateException("Stored attribute conflicts with generated REST metadata: "
-              + rtx.nameForKey(local));
+          throw new IllegalStateException(
+              "Stored attribute conflicts with generated REST metadata: " + rtx.nameForKey(local));
         }
         rtx.moveTo(key);
       }
       enterNamespaceScope(rtx);
-      for (int candidate = 0; ; candidate++) {
+      for (int candidate = 0;; candidate++) {
         final byte[] bytes = prefixBytes(candidate);
         final int prefixKey = rtx.keyForName(metadataPrefixes.get(candidate));
         final long binding = namespaceScope.get(prefixKey);
@@ -620,7 +622,8 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
               write(" xmlns:rest=\"https://sirix.io/rest\"");
             }
           }
-          if (metaData && rtx.moveTo(startNodeKey) && rtx.getKind() != NodeKind.ELEMENT && rtx.getKind() != NodeKind.XML_DOCUMENT) {
+          if (metaData && rtx.moveTo(startNodeKey) && rtx.getKind() != NodeKind.ELEMENT
+              && rtx.getKind() != NodeKind.XML_DOCUMENT) {
             writeRevisions(rtx);
           }
         } else {

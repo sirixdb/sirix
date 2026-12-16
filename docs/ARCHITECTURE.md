@@ -550,6 +550,10 @@ Every document is stored as a tree of **nodes**, where each node has:
 
 This is the symmetry the design now enforces: **the object key and its value are stored the same way whether the value is a scalar or a nested object/array.** The scalar variants carry the value inline; the `OBJECT_NAMED_OBJECT`/`OBJECT_NAMED_ARRAY` variants additionally carry the container's structural pointers (`firstChildKey`, `lastChildKey`, `childCount`, `descendantCount`) so the nested children hang directly off the fused node. The previous indirection node — a standalone "object key" node whose only job was to hold the field name and point at a single value child — has been removed entirely. Eliminating it removes one node, one slot, and one pointer hop per object field.
 
+Node revision-field semantics are defined by
+[VER-206](../spec/VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping),
+including the synthetic document node exception.
+
 Array *elements* are unnamed (positional, not keyed), so they remain standalone value nodes (`STRING_VALUE`, `NUMBER_VALUE`, `BOOLEAN_VALUE`, `NULL_VALUE`) or plain `OBJECT`/`ARRAY` containers. Only *object fields* — which always carry a name — use the fused `OBJECT_NAMED_*` records.
 
 ```
@@ -563,8 +567,8 @@ Array *elements* are unnamed (positional, not keyed), so they remain standalone 
 │  ┌─────────────────────────────────────────────────────────────────────┐  │
 │  │ nodeKey           (64-bit)  Unique identifier, stable across time   │  │
 │  │ parentKey         (64-bit)  Parent node's key                       │  │
-│  │ previousRevision  (32-bit)  When node was created                   │  │
-│  │ lastModRevision   (32-bit)  When node was last modified             │  │
+│  │ previousRevision  (32-bit)  See VER-206                             │  │
+│  │ lastModRevision   (32-bit)  See VER-206                             │  │
 │  └─────────────────────────────────────────────────────────────────────┘  │
 │                                                                           │
 │  Structural Node Fields (tree nodes & fused object/array fields):         │

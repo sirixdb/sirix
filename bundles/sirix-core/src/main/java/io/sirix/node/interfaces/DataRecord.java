@@ -41,9 +41,9 @@ public interface DataRecord {
   int getPreviousRevisionNumber();
 
   /**
-   * Get the previous revision of this record.
+   * Get the last-modified revision of this record.
    *
-   * @return the previous revision
+   * @return the last-modified revision
    */
   int getLastModifiedRevisionNumber();
 }
