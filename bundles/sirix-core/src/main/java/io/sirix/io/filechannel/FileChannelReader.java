@@ -989,9 +989,9 @@ public final class FileChannelReader extends AbstractReader {
       buffer.clear().limit(spanLen);
       readFully(buffer, start, "coalesced page span");
       buffer.flip();
-      // A compact fragment decode copies into independently owned native storage and retains nothing
-      // of the span, so borrowBatchInput does not govern it. Gating it there would return allocator
-      // frames for the very offsets scalar reads decode compact.
+      // A compact fragment decode copies into a compact-image pool block the page owns (MEM-301) and
+      // retains nothing of the span, so borrowBatchInput does not govern it. Gating it there would
+      // return allocator frames for the very offsets scalar reads decode compact.
       final boolean useSegments = byteHandler.supportsMemorySegments() && (compactHOTFragments || borrowBatchInput);
       final MemorySegment span = useSegments
           ? MemorySegment.ofBuffer(buffer)

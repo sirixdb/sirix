@@ -6,8 +6,10 @@ import io.sirix.utils.ToStringHelper;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
 import io.sirix.access.trx.node.CommitCredentials;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.api.Axis;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -1098,6 +1100,11 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
   @Override
   public long getDescendantCount() {
     assertNotClosed();
+    final ResourceConfiguration resourceConfig = resourceSession.getResourceConfig();
+    if (!resourceConfig.hasDescendantCounts()) {
+      // JAPI-112: path nodes of a resource without counts store none.
+      throw DescendantCountSupport.refusal(resourceConfig);
+    }
     return getStructuralNode().getDescendantCount();
   }
 

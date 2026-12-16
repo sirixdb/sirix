@@ -1587,15 +1587,15 @@ page monitor. So a reader-held site resolves the whole page's tags in one ascend
 and injection is an array index.
 
 **The site is the return of `NodeStorageEngineReader#getRecordPage(IndexLogKey, boolean)`.** Three
-properties put it there: it is outside every record-page-cache compute, it is before any chunk attaches
+properties put it there: it is outside every record-page-cache load, it is before any chunk attaches
 (expansion is `ensureChunkFor`/`getSlot`, always later), and it is a single funnel every route to a
 record page returns through.
 
 The FSST sites named in the original seam sketch cannot host it. `resolveFsstSymbolTables` at
-`NodeStorageEngineReader:2262`/`:2295` runs *inside* `getOrLoadAndGuard`'s loader, which is exactly the
-compute-inside-a-compute that `ensureFsstSymbolTablesLoaded`'s own javadoc forbids; FSST escapes it by
-pre-loading every table, and an 18M-entry dictionary cannot be pre-loaded. Record materialization is the
-other half of the problem — it runs after `ensureChunkFor`.
+`NodeStorageEngineReader` runs *inside* `getOrLoadAndGuard`'s loader, where a dictionary walk would
+take a second load-lock stripe of the same cache. The lock-order constraint is documented on
+`ensureFsstSymbolTablesLoaded`; FSST pre-loads every table, and an 18M-entry dictionary cannot be
+pre-loaded. Record materialization is the other half of the problem — it runs after `ensureChunkFor`.
 
 **The guard transfer is load-bearing.** The dictionary walk re-enters `getRecordPage` for NAME,
 PROJECTION and PATH_SUMMARY pages, and every entry calls `closeCurrentPageGuard()` and repoints
@@ -1653,7 +1653,7 @@ it — so a page written without it can only be expanded eagerly, where no table
 resource must be written with `sirix.chunkedBody.enable=true`.
 
 **4. The versioning combine can never resolve.** `getPageFragments`/`materializeFragments` run inside the
-record-page cache's compute, so a dictionary walk there re-enters the same cache. Refused loudly with a
+record-page cache's loader, so the load-lock constraint above also applies there. Refused loudly with a
 message naming the combine. It only bites a page that already has fragment history, which a freshly
 built resource has for none.
 
@@ -1845,6 +1845,11 @@ It also explains the two symptoms. A cold scan gives the clean refusal; the
 `AssertionError: Type not known` appears when a page was already cached from an earlier POINT lookup
 (so built lazily) while its neighbours came through the eager path — a mixed population, which reads as
 garbage rather than refusing.
+
+That message, quoted here and in 2b below, is the message as it then read. Since
+[FMT-219](../spec/FMT-disk-format.md#fmt-219--number-type-tags) every number decoder refuses a tag
+outside the one table with `SirixIOException: Unknown number type tag <n> (FMT-219)`, so a rerun shows
+that refusal instead.
 
 **Consequence: the lane is not one bug away from working.** It needs every read path that can touch a
 converted page to be lazy, scans included — a change to how record pages are LOADED, not to the lane.

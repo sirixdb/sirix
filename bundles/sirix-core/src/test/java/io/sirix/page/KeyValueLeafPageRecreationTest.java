@@ -36,7 +36,7 @@ final class KeyValueLeafPageRecreationTest {
       final var array = new ArrayNode(1, 0, 0, -1, 1, -1, -1, 2, 2, 1, 1, 37, HASH_FUNCTION, (SirixDeweyID) null);
       if (direct) {
         final long offset = page.prepareHeapForDirectWrite(array.estimateSerializedSize(), 0);
-        final int bytes = array.serializeToHeap(page.getSlottedPage(), offset);
+        final int bytes = array.serializeToHeap(page.getSlottedPage(), offset, config.hasDescendantCounts());
         page.completeDirectWrite(NodeKind.ARRAY.getId(), 1, 1, bytes, null);
       } else {
         page.serializeNewRecord(array, 1, 1);

@@ -19,6 +19,8 @@ final class BitemporalStorageEpochEvictionTest {
   @TempDir
   Path directory;
 
+  /** Whether the caps below were saved; zero is a saved value too: a cache without a cap. */
+  private boolean cachesReinitialized;
   private long previousRecordCacheBytes;
   private long previousFragmentCacheBytes;
 
@@ -26,7 +28,7 @@ final class BitemporalStorageEpochEvictionTest {
   void restore() {
     StorageEpochTestSupport.setPlainTransactionBound(0);
     Databases.clearGlobalCaches();
-    if (previousRecordCacheBytes > 0) {
+    if (cachesReinitialized) {
       Databases.reinitializeBufferManagerForTesting(previousRecordCacheBytes, previousFragmentCacheBytes);
     }
   }
@@ -52,6 +54,7 @@ final class BitemporalStorageEpochEvictionTest {
     final BufferManagerImpl bufferManager = (BufferManagerImpl) Databases.getGlobalBufferManager();
     previousRecordCacheBytes = bufferManager.getRecordPageCacheMaxWeightBytes();
     previousFragmentCacheBytes = bufferManager.getRecordPageFragmentCacheMaxWeightBytes();
+    cachesReinitialized = true;
     Databases.reinitializeBufferManagerForTesting(16L * 64 * 1024, 16L * 64 * 1024);
     final Path pressured = directory.resolve("pressured");
     final int rotations = BitemporalStorageEpochTest.load(pressured, events, bound);

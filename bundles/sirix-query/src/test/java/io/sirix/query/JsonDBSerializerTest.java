@@ -13,6 +13,7 @@ import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.sequence.AbstractSequence;
 import io.brackit.query.sequence.BaseIter;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBArray;
 import io.sirix.query.node.BasicXmlDBStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -26,6 +27,7 @@ import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -120,17 +122,42 @@ final class JsonDBSerializerTest {
       try (final JsonDBSerializer serializer = new JsonDBSerializer(output, false)) {
         serializer.serialize(new Query(chain, "jn:doc('json','records')").execute(context));
       }
-      assertEquals(1,
-          JsonParser.parseString(output.toString())
-                    .getAsJsonObject()
-                    .getAsJsonArray("rest")
-                    .get(0)
-                    .getAsJsonObject()
-                    .getAsJsonArray("revision")
-                    .get(0)
-                    .getAsJsonObject()
-                    .get("g")
-                    .getAsInt());
+      final var wrapper =
+          JsonParser.parseString(output.toString()).getAsJsonObject().getAsJsonArray("rest").get(0).getAsJsonObject();
+      assertFalse(wrapper.has("nodeKey"));
+      assertEquals(1, wrapper.getAsJsonArray("revision").get(0).getAsJsonObject().get("g").getAsInt());
+    }
+  }
+
+  @Test
+  void identityAppliesToTheStoredArrayAndLeavesAnArrayViewAlone() {
+    try (final var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        final var context = SirixQueryContext.createWithJsonStore(store);
+        final var chain = SirixCompileChain.createWithJsonStore(store)) {
+      store.create("json", "records", "[1,2,3]");
+      final String query = "jn:doc('json','records')";
+      final var array = (JsonDBArray) new Query(chain, query).execute(context);
+      final var output = new StringBuilder();
+      try (final var serializer = new JsonDBSerializer(output, false, true)) {
+        serializer.serialize(array);
+      }
+      final var wrapper =
+          JsonParser.parseString(output.toString()).getAsJsonObject().getAsJsonArray("rest").get(0).getAsJsonObject();
+      assertEquals("json", wrapper.get("database").getAsString());
+      assertEquals("records", wrapper.get("resource").getAsString());
+      assertEquals(array.getNodeKey(), wrapper.get("nodeKey").getAsLong());
+
+      final var sliceBaseline = new StringBuilder();
+      final var baselineArray = (JsonDBArray) new Query(chain, query).execute(context);
+      try (final var serializer = new JsonDBSerializer(sliceBaseline, false)) {
+        serializer.serialize(baselineArray.range(Int32.ZERO, Int32.ONE));
+      }
+      final var sliceOutput = new StringBuilder();
+      final var enabledArray = (JsonDBArray) new Query(chain, query).execute(context);
+      try (final var serializer = new JsonDBSerializer(sliceOutput, false, true)) {
+        serializer.serialize(enabledArray.range(Int32.ZERO, Int32.ONE));
+      }
+      assertEquals(sliceBaseline.toString(), sliceOutput.toString());
     }
   }
 }

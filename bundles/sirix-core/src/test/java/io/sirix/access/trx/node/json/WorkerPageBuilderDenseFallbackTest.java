@@ -68,8 +68,8 @@ final class WorkerPageBuilderDenseFallbackTest {
     final long namedLongKey = builder.createObjectNamedNumberNode(rootKey, 141, 142, 22, "long", Long.MIN_VALUE);
     final long objectKey = builder.createObjectNamedObjectNode(rootKey, 151, 23, "object");
     final long arrayKey = builder.createObjectNamedArrayNode(rootKey, 161, 24, "array");
-    builder.fixupContainer(objectKey, 701, 702, 2, 703);
-    builder.fixupContainer(arrayKey, 801, 802, 2, 803);
+    builder.fixupContainer(objectKey, 701, 702, 2, 2, 703);
+    builder.fixupContainer(arrayKey, 801, 802, 2, 2, 803);
 
     final List<KeyValueLeafPage> pages = builder.finish(arrayKey);
     assertEquals(1, pages.size());

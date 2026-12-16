@@ -2,10 +2,12 @@ package io.sirix.query.node;
 
 import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.Bool;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Object;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.query.function.DateTimeToInstant;
 import java.time.Instant;
@@ -24,20 +26,23 @@ import org.jspecify.annotations.Nullable;
  */
 public final class XmlStoreOptions {
   private static final String HASH_TYPE = "hashType";
+  private static final String DESCENDANT_COUNTS = "descendantCounts";
   private static final String COMMIT_MESSAGE = "commitMessage";
   private static final String COMMIT_TIMESTAMP = "commitTimestamp";
 
-  private static final XmlStoreOptions NONE = new XmlStoreOptions(null, null, null);
+  private static final XmlStoreOptions NONE = new XmlStoreOptions(null, null, null, null);
 
   private static final DateTimeToInstant DATE_TIME_TO_INSTANT = new DateTimeToInstant();
 
   private final @Nullable HashType hashType;
+  private final @Nullable Boolean descendantCounts;
   private final @Nullable String commitMessage;
   private final @Nullable Instant commitTimestamp;
 
-  private XmlStoreOptions(final @Nullable HashType hashType, final @Nullable String commitMessage,
-      final @Nullable Instant commitTimestamp) {
+  private XmlStoreOptions(final @Nullable HashType hashType, final @Nullable Boolean descendantCounts,
+      final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
     this.hashType = hashType;
+    this.descendantCounts = descendantCounts;
     this.commitMessage = commitMessage;
     this.commitTimestamp = commitTimestamp;
   }
@@ -62,7 +67,7 @@ public final class XmlStoreOptions {
       final @Nullable Instant commitTimestamp) {
     return commitMessage == null && commitTimestamp == null
         ? NONE
-        : new XmlStoreOptions(null, commitMessage, commitTimestamp);
+        : new XmlStoreOptions(null, null, commitMessage, commitTimestamp);
   }
 
   /**
@@ -76,6 +81,7 @@ public final class XmlStoreOptions {
    */
   public static XmlStoreOptions of(final Object options, final String function) {
     HashType hashType = null;
+    Boolean descendantCounts = null;
     String commitMessage = null;
     Instant commitTimestamp = null;
     for (int i = 0, members = options.len(); i < members; i++) {
@@ -83,16 +89,49 @@ public final class XmlStoreOptions {
       final Sequence value = options.value(i);
       switch (name) {
         case HASH_TYPE -> hashType = hashType(string(value, name, function), function);
+        case DESCENDANT_COUNTS -> descendantCounts = descendantCounts(value, function);
         case COMMIT_MESSAGE -> commitMessage = string(value, name, function);
         case COMMIT_TIMESTAMP -> commitTimestamp = timestamp(value, function);
         default -> throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
-            "Unknown option %s of %s: the options are %s, %s and %s", name, function, HASH_TYPE, COMMIT_MESSAGE,
-            COMMIT_TIMESTAMP);
+            "Unknown option %s of %s: the options are %s, %s, %s and %s", name, function, HASH_TYPE, DESCENDANT_COUNTS,
+            COMMIT_MESSAGE, COMMIT_TIMESTAMP);
       }
     }
-    return hashType == null && commitMessage == null && commitTimestamp == null
+    if (hashType != null && descendantCounts != null) {
+      // Both chosen by the call: refused here, before the store or a source is touched. A call that
+      // chooses one of them is checked against the store's other setting when the two are combined.
+      requireCountsWithHashes(hashType, descendantCounts);
+    }
+    return hashType == null && descendantCounts == null && commitMessage == null && commitTimestamp == null
         ? NONE
-        : new XmlStoreOptions(hashType, commitMessage, commitTimestamp);
+        : new XmlStoreOptions(hashType, descendantCounts, commitMessage, commitTimestamp);
+  }
+
+  /**
+   * CONF-110: the value must be the boolean; a string, a number or an empty sequence is refused and
+   * never read as one, because the choice fixes the record layout of the resource for good.
+   */
+  private static Boolean descendantCounts(final @Nullable Sequence value, final String function) {
+    if (value instanceof Bool chosen) {
+      return chosen.bool;
+    }
+    throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
+        "Option %s of %s must be the boolean true() or false()", DESCENDANT_COUNTS, function);
+  }
+
+  /**
+   * CONF-110: node hashes require descendant counts.
+   *
+   * @throws QueryException if {@code hashType} is ROLLING and {@code descendantCounts} is false; the
+   *         message names both settings
+   */
+  static void requireCountsWithHashes(final HashType hashType, final boolean descendantCounts) {
+    try {
+      DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts);
+    } catch (final IllegalArgumentException refused) {
+      throw new QueryException(refused, ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE, "Options %s and %s: %s", HASH_TYPE,
+          DESCENDANT_COUNTS, refused.getMessage());
+    }
   }
 
   /** CONF-111: the domain is NONE and ROLLING; any other name is refused, never defaulted. */
@@ -135,6 +174,15 @@ public final class XmlStoreOptions {
    */
   public @Nullable HashType hashType() {
     return hashType;
+  }
+
+  /**
+   * Whether the call chose to store descendant counts.
+   *
+   * @return the choice, or {@code null} to keep the store's
+   */
+  public @Nullable Boolean descendantCounts() {
+    return descendantCounts;
   }
 
   /**

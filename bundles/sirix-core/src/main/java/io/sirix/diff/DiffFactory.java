@@ -37,6 +37,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixException;
+import io.sirix.service.json.serialize.DiffReadWork;
 
 /**
  * Factory method for public access.
@@ -208,6 +209,8 @@ public final class DiffFactory {
     /** The maximum depth. */
     long oldMaxDepth;
 
+    DiffReadWork requestWork;
+
     /**
      * Constructor.
      *
@@ -335,6 +338,12 @@ public final class DiffFactory {
       this.skipSubtrees = skipSubtrees;
       return this;
     }
+
+    /** Attach the cancellation and work context of an HTTP diff request. */
+    public Builder<R, W> requestWork(final DiffReadWork work) {
+      requestWork = work;
+      return this;
+    }
   }
 
   /**
@@ -350,7 +359,7 @@ public final class DiffFactory {
    *
    * @param builder {@link Builder} reference
    */
-  public static synchronized void invokeJsonDiff(final Builder<JsonNodeReadOnlyTrx, JsonNodeTrx> builder) {
+  public static void invokeJsonDiff(final Builder<JsonNodeReadOnlyTrx, JsonNodeTrx> builder) {
     DiffAlgorithm.JSON.invoke(builder);
   }
 

@@ -16,8 +16,6 @@ import io.sirix.index.aggregate.DerivedIndexTestSupport;
 import io.sirix.index.aggregate.TemporalAggregateDeclarations;
 import io.sirix.io.IOStorage;
 import io.sirix.io.StorageType;
-import io.sirix.page.NamePage;
-import io.sirix.page.PageReference;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ResourceLock("FrameSlotAllocator.pressureListener")
 final class BackupPressureHandlerTest {
@@ -122,12 +121,14 @@ final class BackupPressureHandlerTest {
   }
 
   private static void assertPressureEvictsLivePages(final BufferManagerImpl live) {
-    final PageReference key = new PageReference().setKey(123456L).revisionCacheKey(1);
-    final NamePage page = new NamePage();
-    live.getPageCache().put(key, page);
-    assertSame(page, live.getPageCache().get(key));
+    // Pressure evicts frames only (MEM-202), so the probe is a frame in the live record-page cache.
+    final ShardedPageCache<CacheablePage> recordPages = MemCacheSeam.recordPages(live);
+    final FramePageStub page = FramePageStub.ofFrame(123456L, 64L * 1024L).cachedIn(recordPages);
+    assertSame(page, recordPages.get(MemCachePageStub.keyOf(123456L)));
     Objects.requireNonNull(FrameSlotAllocator.pressureListener())
            .onPressure(FrameSlotAllocator.ShortfallKind.BYTES, 1L, FrameSlotAllocator.NO_FRAME_CLASS);
-    assertNull(live.getPageCache().get(key), "TXN-613: pressure must still evict pages from the live cache");
+    assertNull(recordPages.get(MemCachePageStub.keyOf(123456L)),
+        "TXN-613: pressure must still evict pages from the live cache");
+    assertTrue(page.isClosed(), "TXN-613: the evicted page is torn down");
   }
 }

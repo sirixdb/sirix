@@ -198,6 +198,117 @@ final class XmlStoreOptionsTest {
     assertEquals(HashType.NONE, hashKind(location, "chosen"));
   }
 
+  /**
+   * CONF-110 through the options object: {@code ROLLING} with {@code descendantCounts} false is
+   * refused naming both members, and nothing is created.
+   */
+  @Test
+  void hashesWithoutCountsAreRefusedBeforeAnythingIsCreated() throws IOException {
+    final String options = "{'hashType':'ROLLING','descendantCounts':false()}";
+    final Path source = Files.writeString(directory.resolve("source.xml"), "<a/>");
+    for (final String call : creations(source, options)) {
+      // A missing database stays missing.
+      final Path missing = Files.createTempDirectory(directory, "missing");
+      assertNamesBothSettings(assertThrows(QueryException.class, () -> run(missing, call), call));
+      assertFalse(Files.exists(missing.resolve(DATABASE)), call + " created the database");
+
+      // An existing database keeps exactly its resources.
+      final Path existing = Files.createTempDirectory(directory, "existing");
+      run(existing, "xn:store('" + DATABASE + "','kept',<a/>)");
+      assertNamesBothSettings(assertThrows(QueryException.class, () -> run(existing, call), call));
+      assertEquals(List.of("kept"), resources(existing), call);
+    }
+  }
+
+  /**
+   * The hash kind may be the store's setting and the call's only choice {@code descendantCounts}
+   * false, or the other way round: the pair the created resource would get is refused all the same,
+   * before a database is created.
+   */
+  @Test
+  void hashesWithoutCountsAreRefusedWhenOneOfTheTwoIsTheStoreSetting() throws IOException {
+    final Path source = Files.writeString(directory.resolve("source.xml"), "<a/>");
+    for (final boolean storeHashes : List.of(true, false)) {
+      final String options = storeHashes
+          ? "{'descendantCounts':false()}"
+          : "{'hashType':'ROLLING'}";
+      for (final String call : creations(source, options)) {
+        // A missing database stays missing.
+        final Path missing = Files.createTempDirectory(directory, "missing");
+        assertNamesBothSettings(assertThrows(QueryException.class, () -> run(store(missing, storeHashes), call), call));
+        assertFalse(Files.exists(missing.resolve(DATABASE)), call + " created the database");
+
+        // An existing database keeps exactly its resources.
+        final Path existing = Files.createTempDirectory(directory, "existing");
+        run(store(existing, storeHashes), "xn:store('" + DATABASE + "','kept',<a/>)");
+        assertNamesBothSettings(
+            assertThrows(QueryException.class, () -> run(store(existing, storeHashes), call), call));
+        assertEquals(List.of("kept"), resources(existing), call);
+      }
+    }
+  }
+
+  /**
+   * A call that chooses one of the two settings keeps the store's other one where the pair is legal.
+   */
+  @Test
+  void aLegalChoiceIsCombinedWithTheStoreSetting() {
+    final Path hashed = directory.resolve("hashed");
+    run(store(hashed, true), "xn:store('" + DATABASE + "','counted',<a/>,{'descendantCounts':true()})");
+    assertEquals(HashType.ROLLING, hashKind(hashed, "counted"));
+    assertTrue(storesCounts(hashed, "counted"));
+
+    final Path uncounted = directory.resolve("uncounted");
+    run(store(uncounted, false), "xn:store('" + DATABASE + "','kept',<a/>,{})");
+    run(store(uncounted, false), "xn:store('" + DATABASE + "','plain',<a/>,{'hashType':'NONE'})");
+    run(store(uncounted, false),
+        "xn:store('" + DATABASE + "','both',<a/>,{'hashType':'ROLLING','descendantCounts':true()})");
+    assertFalse(storesCounts(uncounted, "kept"));
+    assertFalse(storesCounts(uncounted, "plain"));
+    assertEquals(HashType.NONE, hashKind(uncounted, "plain"));
+    assertTrue(storesCounts(uncounted, "both"));
+    assertEquals(HashType.ROLLING, hashKind(uncounted, "both"));
+  }
+
+  /**
+   * "The whole object MUST be validated before any database, resource or source is touched": a call
+   * whose object is invalid reports the object, not the source it never opened.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"{'hashType':'POSTORDER'}", "{'descendantCounts':'false'}", "{'commitTimestamp':'yesterday'}",
+      "{'hashtype':'ROLLING'}", "{'hashType':'ROLLING','descendantCounts':false()}"})
+  void anInvalidObjectIsRefusedBeforeASourceIsOpened(final String options) {
+    final Path absent = directory.resolve("absent.xml");
+    final Path location = directory.resolve("stores");
+    final String call = "xn:load('" + DATABASE + "','refused','" + absent.toUri() + "'," + options + ")";
+    final QueryException refused = assertThrows(QueryException.class, () -> run(location, call), call);
+    assertNamesMember(refused.getMessage(), options);
+    assertFalse(refused.getMessage().contains("absent.xml"), "the source was opened first: " + refused.getMessage());
+    assertFalse(Files.exists(location.resolve(DATABASE)), call + " created the database");
+  }
+
+  /**
+   * The three creating calls of the specification: one node, a sequence of nodes and a loaded source.
+   */
+  private static List<String> creations(final Path source, final String options) {
+    return List.of("xn:store('" + DATABASE + "','refused',<a/>," + options + ")",
+        "xn:store('" + DATABASE + "',(),(<a/>,<b/>)," + options + ")",
+        "xn:load('" + DATABASE + "','refused','" + source.toUri() + "'," + options + ")");
+  }
+
+  /** A store whose own settings are ROLLING with counts, or NONE without counts. */
+  private static BasicXmlDBStore.Builder store(final Path location, final boolean hashes) {
+    return hashes
+        ? BasicXmlDBStore.newBuilder().location(location).hashType(HashType.ROLLING)
+        : BasicXmlDBStore.newBuilder().location(location).descendantCounts(false);
+  }
+
+  private static void assertNamesBothSettings(final QueryException refused) {
+    final String message = refused.getMessage();
+    assertTrue(message.contains("hashType") && message.contains("descendantCounts"),
+        "the refusal names hashType and descendantCounts: " + message);
+  }
+
   /** The refusal names the member the object got wrong. */
   private static void assertNamesMember(final String message, final String options) {
     final String member = options.substring(options.lastIndexOf("{'") + 2).contains("storageType")
@@ -211,6 +322,21 @@ final class XmlStoreOptionsTest {
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
       new Query(chain, query).evaluate(context);
+    }
+  }
+
+  private static void run(final BasicXmlDBStore.Builder builder, final String query) {
+    try (final BasicXmlDBStore store = builder.build();
+        final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
+      new Query(chain, query).evaluate(context);
+    }
+  }
+
+  private static boolean storesCounts(final Path location, final String resource) {
+    try (final var database = Databases.openXmlDatabase(location.resolve(DATABASE));
+        final var session = database.beginResourceSession(resource)) {
+      return session.getResourceConfig().hasDescendantCounts();
     }
   }
 

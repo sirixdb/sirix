@@ -60,8 +60,8 @@ class RequestFailureHandlingTest {
                 val response = client.get(server.actualPort(), "localhost", "/wrapped").send().coAwait()
                 testContext.verify {
                     assertEquals(status, response.statusCode())
-                    assertEquals(status, response.bodyAsJsonObject().getInteger("statusCode"))
-                    assertEquals("refused", response.bodyAsJsonObject().getString("message"))
+                    assertEquals(status, response.bodyAsJsonObject()!!.getInteger("statusCode"))
+                    assertEquals("refused", response.bodyAsJsonObject()!!.getString("message"))
                     testContext.completeNow()
                 }
             } catch (failure: Throwable) {
@@ -84,8 +84,8 @@ class RequestFailureHandlingTest {
             val response = client.get(server.actualPort(), "localhost", "/bad").send().coAwait()
             assertEquals(400, response.statusCode())
             assertEquals("application/json", response.getHeader("Content-Type"))
-            assertEquals(400, response.bodyAsJsonObject().getInteger("statusCode"))
-            assertEquals(message, response.bodyAsJsonObject().getString("message"))
+            assertEquals(400, response.bodyAsJsonObject()!!.getInteger("statusCode"))
+            assertEquals(message, response.bodyAsJsonObject()!!.getString("message"))
         } finally {
             client.close()
             server.close().coAwait()
@@ -115,7 +115,7 @@ class RequestFailureHandlingTest {
                 testContext.verify {
                     assertEquals(500, boomResponse.statusCode(), "an Error must map to a 500, not a hang")
                     val body = boomResponse.bodyAsJsonObject()
-                    assertEquals(500, body.getInteger("statusCode"))
+                    assertEquals(500, body!!.getInteger("statusCode"))
                     assertEquals("Internal server error", body.getString("message"))
                 }
 
@@ -154,7 +154,7 @@ class RequestFailureHandlingTest {
                     assertEquals(400, response.statusCode())
                     assertEquals(
                         "database names must not contain path separators",
-                        response.bodyAsJsonObject().getString("message")
+                        response.bodyAsJsonObject()!!.getString("message")
                     )
                     testContext.completeNow()
                 }
@@ -192,14 +192,14 @@ class RequestFailureHandlingTest {
                 val internal = client.get(server.actualPort(), "localhost", "/internal").send().coAwait()
                 testContext.verify {
                     assertEquals(400, missing.statusCode())
-                    assertEquals(400, missing.bodyAsJsonObject().getInteger("statusCode"))
+                    assertEquals(400, missing.bodyAsJsonObject()!!.getInteger("statusCode"))
                     assertEquals(
                         "Hash code is missing in If-Match (or legacy ETag) HTTP-Header.",
-                        missing.bodyAsJsonObject().getString("message")
+                        missing.bodyAsJsonObject()!!.getString("message")
                     )
                     assertEquals(500, internal.statusCode())
-                    assertEquals(500, internal.bodyAsJsonObject().getInteger("statusCode"))
-                    assertEquals("Internal server error", internal.bodyAsJsonObject().getString("message"))
+                    assertEquals(500, internal.bodyAsJsonObject()!!.getInteger("statusCode"))
+                    assertEquals("Internal server error", internal.bodyAsJsonObject()!!.getString("message"))
                     testContext.completeNow()
                 }
             } catch (t: Throwable) {

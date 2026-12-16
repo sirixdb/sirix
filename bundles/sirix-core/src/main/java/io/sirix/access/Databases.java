@@ -14,6 +14,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.BufferManagerImpl;
+import io.sirix.cache.HeapCacheBudget;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixDatabaseLockException;
@@ -812,14 +813,14 @@ public final class Databases {
   }
 
   /**
-   * System property for record page cache size in bytes. Default is 50% of the allocator allowance.
-   * Example: -Dsirix.cache.recordPage=1073741824 (for 1GB cache)
+   * Removed system property (MEM-201): it capped the record page cache. The frame caches share the
+   * allocator's frame budget and none has a cap; initialization fails when this property is set.
    */
   public static final String PROP_RECORD_PAGE_CACHE = "sirix.cache.recordPage";
 
   /**
-   * System property for record page fragment cache size in bytes. Default is 18.75% of the allocator
-   * allowance. Example: -Dsirix.cache.recordPageFragment=536870912 (for 512MB cache)
+   * Removed system property (MEM-201): it capped the record page fragment cache. Initialization fails
+   * when this property is set.
    */
   public static final String PROP_RECORD_PAGE_FRAGMENT_CACHE = "sirix.cache.recordPageFragment";
 
@@ -845,18 +846,16 @@ public final class Databases {
    * with longer histories under random point-in-time access should raise
    * {@link #PROP_REVISION_ROOT_CACHE_ENTRIES}.
    */
-  private static final int DEFAULT_REVISION_ROOT_CACHE_ENTRIES = 20_000;
+  private static final int DEFAULT_REVISION_ROOT_CACHE_ENTRIES = BufferManagerImpl.DEFAULT_REVISION_ROOT_CACHE_ENTRIES;
 
   /**
-   * Initialize the global BufferManager with sizes based on memory budget. Called when the first
-   * database is opened.
+   * Initialize the global BufferManager. Called when the first database is opened.
    * <p>
-   * Cache sizes can be overridden via system properties:
+   * The record-page, record-fragment and frame-holding HOT caches share the allocator's frame budget
+   * and have no cap of their own (MEM-201); {@code sirix.cache.recordPage} and
+   * {@code sirix.cache.recordPageFragment}, their caps in earlier versions, are refused when set.
+   * System properties size the other caches:
    * <ul>
-   * <li>{@code -Dsirix.cache.recordPage=<bytes>} - Record page cache size (default: 50% of
-   * budget)</li>
-   * <li>{@code -Dsirix.cache.recordPageFragment=<bytes>} - Record page fragment cache size (default:
-   * 18.75% of budget)</li>
    * <li>{@code -Dsirix.cache.page.max.entries=<entries>} - Metadata entry cap (default: 50,000).
    * Legacy {@code sirix.cache.page} estimates one entry per 1,000 bytes.</li>
    * <li>{@code -Dsirix.cache.revisionRoot.max.entries=<entries>} - Revision-root page cache capacity
@@ -868,16 +867,7 @@ public final class Databases {
   private static synchronized void initializeGlobalBufferManager(final long maxSegmentAllocationSize) {
     if (GLOBAL_BUFFER_MANAGER == null) {
       final long budgetBytes = maxSegmentAllocationSize;
-      final long defaultRecordPageCacheBytes = budgetBytes / 2;
-      // Divide before multiplying so even a large allowance cannot overflow.
-      final long defaultRecordPageFragmentCacheBytes = budgetBytes / 16 * 3 + budgetBytes % 16 * 3 / 16;
       final long defaultPageCacheBytes = PageCache.DEFAULT_MAX_ENTRIES * PageCache.LEGACY_BYTES_PER_ENTRY;
-
-      // Allow user override via system properties (support values > 2GB)
-      final long maxRecordPageCacheBytes =
-          ConfigurationProperties.positiveBytes(PROP_RECORD_PAGE_CACHE, defaultRecordPageCacheBytes);
-      final long maxRecordPageFragmentCacheBytes =
-          ConfigurationProperties.positiveBytes(PROP_RECORD_PAGE_FRAGMENT_CACHE, defaultRecordPageFragmentCacheBytes);
       final long maxPageCacheBytes = defaultPageCacheBytes; // PageCache resolves both operator overrides.
 
       // Fixed sizes (don't scale with budget). The old fixed 5,000-entry revision-root cap
@@ -885,18 +875,10 @@ public final class Databases {
       // the default is larger now and, unlike before, overridable for long histories.
       final int maxRevisionRootPageCache =
           ConfigurationProperties.positiveInt(PROP_REVISION_ROOT_CACHE_ENTRIES, DEFAULT_REVISION_ROOT_CACHE_ENTRIES);
-      final int maxNamesCacheSize = 500;
-      final int maxPathSummaryCacheSize = 20;
+      final int maxNamesCacheSize = BufferManagerImpl.NAMES_CACHE_ENTRIES;
+      final int maxPathSummaryCacheSize = BufferManagerImpl.PATH_SUMMARY_CACHE_ENTRIES;
 
       logger.info("Initializing global BufferManager with effective allocator allowance: {} bytes", budgetBytes);
-      logger.info("  - RecordPageCache: {} bytes ({} MB){}", maxRecordPageCacheBytes,
-          maxRecordPageCacheBytes / (1024 * 1024), System.getProperty(PROP_RECORD_PAGE_CACHE) != null
-              ? " (user-configured)"
-              : " (default: 50% of budget)");
-      logger.info("  - RecordPageFragmentCache: {} bytes ({} MB){}", maxRecordPageFragmentCacheBytes,
-          maxRecordPageFragmentCacheBytes / (1024 * 1024), System.getProperty(PROP_RECORD_PAGE_FRAGMENT_CACHE) != null
-              ? " (user-configured)"
-              : " (default: 18.75% of budget)");
       logger.info("  - RevisionRootPageCache size: {} entries{}", maxRevisionRootPageCache,
           System.getProperty(PROP_REVISION_ROOT_CACHE_ENTRIES) != null
               ? " (user-configured)"
@@ -904,8 +886,8 @@ public final class Databases {
       logger.info("  - NamesCache size: {} (fixed)", maxNamesCacheSize);
       logger.info("  - PathSummaryCache size: {} (fixed)", maxPathSummaryCacheSize);
 
-      GLOBAL_BUFFER_MANAGER = new BufferManagerImpl(maxPageCacheBytes, maxRecordPageCacheBytes,
-          maxRecordPageFragmentCacheBytes, maxRevisionRootPageCache, maxNamesCacheSize, maxPathSummaryCacheSize);
+      GLOBAL_BUFFER_MANAGER = new BufferManagerImpl(maxPageCacheBytes, budgetBytes, maxRevisionRootPageCache,
+          System::getProperty, HeapCacheBudget.global());
 
       // Initialize global epoch tracker (large slot count for all databases/resources)
       GLOBAL_EPOCH_TRACKER = new RevisionEpochTracker(RevisionEpochTracker.defaultSlotCount());
@@ -968,8 +950,10 @@ public final class Databases {
    * <p>
    * Must be called BEFORE opening any database, or after all databases are closed.
    *
-   * @param recordPageCacheBytes maximum weight in bytes for the record page cache
-   * @param recordPageFragmentCacheBytes maximum weight in bytes for the record page fragment cache
+   * @param recordPageCacheBytes cap in bytes of the record page cache, which no configuration can set
+   *        (MEM-201); non-positive for no cap, as in a database's buffer manager
+   * @param recordPageFragmentCacheBytes cap in bytes of the record page fragment cache, which no
+   *        configuration can set; non-positive for no cap
    */
   public static synchronized void reinitializeBufferManagerForTesting(long recordPageCacheBytes,
       long recordPageFragmentCacheBytes) {
@@ -986,8 +970,10 @@ public final class Databases {
    * <p>
    * Must be called BEFORE opening any database, or after all databases are closed.
    *
-   * @param recordPageCacheBytes maximum weight in bytes for the record page cache
-   * @param recordPageFragmentCacheBytes maximum weight in bytes for the record page fragment cache
+   * @param recordPageCacheBytes cap in bytes of the record page cache, which no configuration can set
+   *        (MEM-201); non-positive for no cap, as in a database's buffer manager
+   * @param recordPageFragmentCacheBytes cap in bytes of the record page fragment cache, which no
+   *        configuration can set; non-positive for no cap
    * @param pageCacheBytes legacy metadata estimate (1,000 bytes per entry), subject to entry-count
    *        override
    */
@@ -1010,8 +996,6 @@ public final class Databases {
     // Fixed sizes (same as default initialization)
     int maxRevisionRootPageCache =
         ConfigurationProperties.positiveInt(PROP_REVISION_ROOT_CACHE_ENTRIES, DEFAULT_REVISION_ROOT_CACHE_ENTRIES);
-    int maxNamesCacheSize = 500;
-    int maxPathSummaryCacheSize = 20;
 
     logger.info("Reinitializing BufferManager for testing:");
     logger.info("  - RecordPageCache: {} bytes ({} MB)", recordPageCacheBytes, recordPageCacheBytes / (1024 * 1024));
@@ -1019,8 +1003,8 @@ public final class Databases {
         recordPageFragmentCacheBytes / (1024 * 1024));
     logger.info("  - PageCache legacy estimate: {} bytes; effective entry cap logged by PageCache", pageCacheBytes);
 
-    GLOBAL_BUFFER_MANAGER = new BufferManagerImpl(pageCacheBytes, recordPageCacheBytes, recordPageFragmentCacheBytes,
-        maxRevisionRootPageCache, maxNamesCacheSize, maxPathSummaryCacheSize);
+    GLOBAL_BUFFER_MANAGER = BufferManagerImpl.withTestCaps(pageCacheBytes, Allocators.getInstance().getMaxBufferSize(),
+        maxRevisionRootPageCache, recordPageCacheBytes, recordPageFragmentCacheBytes, HeapCacheBudget.global());
 
     // Initialize global epoch tracker
     if (GLOBAL_EPOCH_TRACKER == null) {

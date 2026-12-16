@@ -302,12 +302,23 @@ segment verdicts stay above 256, 64 and 128 MiB, and the per-store projection fi
 1.5 GiB. Each override accepts a non-negative decimal `long` byte count, is capped by its share and
 can disable retention with zero; invalid values fail configuration. The existing HOT entry-count
 limit and persisted-page allocation can further reduce the applicable HOT cache capacities.
-GC-owned compact native images are conservatively charged to this envelope; allocator-frame pages
-retain their separate native allocation.
+Compact native images are conservatively charged to this envelope; their pool slabs are also
+reserved from the allocator budget, up to the same share
+([MEM-301](../spec/MEM-memory-pool.md#mem-301--one-account-for-the-compact-images)); allocator-frame
+pages retain their separate native allocation.
 
 These are retained payload-cache ceilings, not a process RSS guarantee. Operators must fit the
 native arena (which now also holds the derived slabs), runtime heap, other native/direct memory
 and OS/application reserve within the machine or container allowance.
+
+The compact-image share is the one ceiling taken from the heap envelope that is spent out of the
+allocator budget: `sirix.hotHeapCache.maxBytes` bounds how many pool blocks are held at once, while
+the slabs behind them are charged to `sirix.allocator.maxSize` and stay mapped until shutdown
+([MEM-302](../spec/MEM-memory-pool.md#mem-302--pool-slabs-are-not-elastic-in-10)). Fit the arena to
+that share: at a share near or above `sirix.allocator.maxSize` the pool's slabs come out of the
+frame budget for the life of the process, so the frame caches run permanently smaller and later
+frame allocations reach the pressure listener more often. Clamping the share by a fraction of the
+allocator budget is a follow-up, tracked as [#1565](https://github.com/sirixdb/sirix/issues/1565).
 
 ## Observability
 

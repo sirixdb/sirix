@@ -34,12 +34,15 @@ final class JsonHashingMutation {
   private final InternalJsonNodeReadOnlyTrx cursor;
   private final HashType hashType;
   private final BytesOut<?> bytes;
+  /** The owning hash maintenance, which refuses a negative count for the transaction (TXN-902). */
+  private final JsonNodeHashing hashing;
   private final Long2IntOpenHashMap offsets = new Long2IntOpenHashMap(16);
   private final LongArrayList states = new LongArrayList(16 * WIDTH);
   private final LongArrayList ready = new LongArrayList(16);
 
   JsonHashingMutation(final StorageEngineWriter writer, final InternalJsonNodeReadOnlyTrx cursor,
-      final HashType hashType, final BytesOut<?> bytes) {
+      final HashType hashType, final BytesOut<?> bytes, final JsonNodeHashing hashing) {
+    this.hashing = hashing;
     this.writer = writer;
     this.cursor = cursor;
     this.hashType = hashType;
@@ -179,7 +182,7 @@ final class JsonHashingMutation {
       final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
       final long descendants = states.getLong(offset + OLD_COUNT) + states.getLong(offset + COUNT_DELTA);
       if (descendants < 0) {
-        throw new IllegalStateException("Negative descendant count after structural mutation at " + key);
+        throw hashing.negativeCount(key, states.getLong(offset + OLD_COUNT), states.getLong(offset + COUNT_DELTA));
       }
       node.setDescendantCount(descendants);
       node.setHash(states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)

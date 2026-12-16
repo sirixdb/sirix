@@ -29,6 +29,7 @@ import java.io.PrintWriter
 class PermissionCheckingQuery {
     private val module: Module
     private var isPrettyPrint: Boolean = false
+    private var isResultWindow: Boolean = false
     val keycloak: OAuth2Auth
     val user: User
     val authz: AuthorizationProvider
@@ -82,6 +83,11 @@ class PermissionCheckingQuery {
                     throw HttpException(HttpResponseStatus.FORBIDDEN.code(), "User is not allowed to modify the database")
                 }
             }
+            // REST-219: every page re-evaluates the query, so a windowed updating query would apply
+            // and commit its updates once per page. Refuse it before evaluation and before any effect.
+            if (isResultWindow) {
+                throw HttpException(HttpResponseStatus.BAD_REQUEST.code(), RESULT_WINDOW_MUTATION_MESSAGE)
+            }
         }
 
         val result = body.evaluate(ctx, TupleImpl())
@@ -125,5 +131,29 @@ class PermissionCheckingQuery {
     fun prettyPrint(): PermissionCheckingQuery {
         this.isPrettyPrint = true
         return this
+    }
+
+    /**
+     * Mark this query as evaluated for a window of its result sequence: an updating query is then
+     * refused with 400 before evaluation (REST-219). A `snapshot` is accepted only together with a
+     * window (REST-403), so this marker refuses an updating query under one too (REST-404).
+     */
+    fun inResultWindow(): PermissionCheckingQuery {
+        this.isResultWindow = true
+        return this
+    }
+
+    companion object {
+        /**
+         * The one refusal message of REST-219 and REST-404, shared with [SessionMutationAuthorizer]:
+         * it must hold for a mutating function call too, so it states what the caller did — asked
+         * for a window or a snapshot on a query that changes data — rather than claiming the query
+         * is updating.
+         */
+        internal const val RESULT_WINDOW_MUTATION_MESSAGE =
+            "A result window (startResultSeqIndex) or a snapshot cannot be used with a query that changes " +
+                "data or commits: every page re-evaluates the query, so the change would be applied once per " +
+                "page, and a snapshot reads the database as of an earlier instant. Send the query without " +
+                "startResultSeqIndex or snapshot."
     }
 }

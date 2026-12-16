@@ -114,6 +114,26 @@ change. What it asks of every pull request:
   rebase locally, and a union can drop the blank line between two entries. See
   [Shared append-only files](docs/DEVELOPMENT.md#shared-append-only-files).
 
+## Sign your work
+
+Every commit in a pull request carries a sign-off: a last line
+`Signed-off-by: Your Name <your-email>` in its message, with the email the commit is authored with.
+It certifies the [Developer Certificate of Origin](DCO): that you wrote the change, or otherwise
+have the right to submit it under the project's open source license, and that a public record of
+the contribution, including the sign-off, is kept. `git commit -s` adds the line for you:
+
+```bash
+git commit -s -m "Explain what the change does"
+```
+
+The `DCO sign-off` check fails a pull request with a commit that lacks it, naming each such commit.
+To fix commits you already pushed, sign off the last one with `git commit --amend -s --no-edit`, or
+all of the pull request's commits with `git rebase --signoff <base>` (the check prints the base
+commit to use), then `git push --force-with-lease`. `git commit -s` signs off with your configured
+`user.email`, so set that to the address you commit with. A co-author signs off too: each person
+named in a `Co-authored-by:` trailer adds their own `Signed-off-by:` line. The check is described in
+[Verification](docs/VERIFICATION.md#dco-sign-off-check).
+
 ## Code Style
 
 - **No star imports** — use explicit imports for every type

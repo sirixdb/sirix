@@ -4,6 +4,9 @@
 Reads the results ledger and reports, per series, whether the latest night drifted against the
 nights before it. A series is the accepted nightly measurements that share conditions id, kit,
 benchmark, params, metric, binary kind, runtime and runner kind; a night's level is their median.
+On a hosted runner a machine-independent metric (allocation, an engine work counter) is pooled over
+the CPU classes of the hosted pool: its conditions id is the pool's (`pooled-<provider>-<label>`),
+computed when the ledger is read, so no recorded row changes.
 
     window    the 14 most recent earlier recorded nights
     baseline  the median level of the 7 oldest nights of the window
@@ -17,8 +20,9 @@ raised by one first, so that the logarithms exist.
 A night that exceeds is `unconfirmed`; when the previous recorded night exceeded the same way it is
 `drift` (or `faster`). The tier reports and alarms; it never passes or fails a change.
 
-On a hosted runner only CPU time and allocation are judged. Its wall-clock series are analysed and
-listed, marked informational, and never alarm: a shared machine's neighbours move wall-clock time.
+On a hosted runner only the machine-independent metrics are judged. Its CPU-time and wall-clock
+series are analysed per CPU class and listed, marked informational, and never alarm: a shared
+machine's neighbours move both by more than the 2 % bound night to night.
 
     bench_trend.py report [--ledger FILE] [--night YYYY-MM-DD]
 
@@ -32,6 +36,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,8 +66,13 @@ DOWNWARD = "downward"
 # conditions, kit, benchmark, params, metric, binary kind, runtime, runner kind
 SeriesKey = tuple[str, str, str, tuple[tuple[str, str], ...], str, str, str, str]
 
-# On a hosted runner these are the metrics a nightly judges; every other time is informational.
-HOSTED_JUDGED_METRICS = (bench_ledger.CPU_METRIC, bench_ledger.timed_gate.ALLOCATION_METRIC)
+# Metrics a neighbour on a shared machine cannot move and that do not depend on the CPU model: the
+# allocation per operation and every engine work counter, recorded as `work_<counter>_per_op`. On a
+# hosted runner they are the judged metrics and are pooled over its CPU classes; every time is
+# informational there.
+MACHINE_INDEPENDENT_METRICS = (bench_ledger.timed_gate.ALLOCATION_METRIC,)
+WORK_COUNTER_PREFIX = "work_"
+POOL_PREFIX = "pooled-"
 
 
 class TrendError(ValueError):
@@ -107,9 +117,34 @@ def describe(key: SeriesKey) -> str:
     return f"{kit} {benchmark}{'{' + rendered + '}' if rendered else ''} {metric} [{binary}, {conditions}{where}]"
 
 
+def is_machine_independent(metric: str) -> bool:
+    """Allocation or an engine work counter: the same figure on every CPU class of a hosted pool."""
+    return metric in MACHINE_INDEPENDENT_METRICS or metric.startswith(WORK_COUNTER_PREFIX)
+
+
 def is_informational(key: SeriesKey) -> bool:
-    """A wall-clock series of a hosted runner: reported, never judged."""
-    return key[7] == bench_ledger.HOSTED and key[4] not in HOSTED_JUDGED_METRICS
+    """A time series (CPU or wall clock) of a hosted runner: reported per CPU class, never judged."""
+    return key[7] == bench_ledger.HOSTED and not is_machine_independent(key[4])
+
+
+def is_pooled(key: SeriesKey) -> bool:
+    """A hosted series pooled over the CPU classes of its runner pool."""
+    return key[7] == bench_ledger.HOSTED and is_machine_independent(key[4])
+
+
+def pool_id(run: Mapping[str, Any]) -> str:
+    """The conditions id a pooled series carries: `pooled-<provider>-<label>`, lowercased and hyphenated."""
+    runner = run["runner"]
+    name = f"{runner['provider']}-{runner['label']}"
+    return POOL_PREFIX + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def series_conditions(run: Mapping[str, Any], metric: str) -> str:
+    """The conditions part of a series key: the pool's id for a machine-independent hosted metric,
+    otherwise the run's own conditions id (one series per CPU class or dedicated condition)."""
+    if bench_ledger.runner_kind(run) == bench_ledger.HOSTED and is_machine_independent(metric):
+        return pool_id(run)
+    return run["conditions"]
 
 
 def nightly_series(rows: Iterable[Mapping[str, Any]]) -> dict[SeriesKey, list[Night]]:
@@ -125,7 +160,7 @@ def nightly_series(rows: Iterable[Mapping[str, Any]]) -> dict[SeriesKey, list[Ni
         run = runs[row["run"]]
         head = run["arms"][bench_ledger.HEAD]
         key = (
-            run["conditions"],
+            series_conditions(run, row["metric"]),
             run["kit"],
             row["benchmark"],
             tuple(sorted(row["params"].items())),

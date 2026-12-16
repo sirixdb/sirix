@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "groups": [
+    {"id": "point-reads", "title": "Point reads", "summary": "One node reached by its key, and the read-only transaction a point read opens."},
+    {"id": "range-reads", "title": "Range reads (axes)", "summary": "Walks over many nodes through the document axes, per node visited."},
+    {"id": "index", "title": "Index (HOT)", "summary": "Point lookups and range scans in the height-optimised trie behind the CAS, PATH and NAME indexes."},
+    {"id": "queries", "title": "Queries", "summary": "Whole JSONBench and ClickBench queries, per query, with the answer checked."},
+    {"id": "writes", "title": "Writes", "summary": "Inserts with their commit, commits of a few touched nodes, and a bulk import."},
+    {"id": "time-travel", "title": "Time travel", "summary": "Reads of past revisions of a document with thousands of revisions."},
+    {"id": "diff", "title": "Diff", "summary": "Differences between two revisions."},
+    {"id": "storage-components", "title": "Storage components", "summary": "Micro-benchmarks of single storage components, allocation only.", "collapsed": true, "metrics": ["alloc_bytes_per_op"]}
+  ],
+  "workloads": [
+    {"id": "P1", "group": "point-reads", "title": "moveTo(nodeKey), random keys", "benchmark": "JsonDocumentReadBenchmark.moveToNodeKey", "params": {"records": "10000"}, "unit": "move", "judged": ["alloc_bytes_per_op"]},
+    {"id": "P2", "group": "point-reads", "title": "Open a read-only transaction and read one node", "benchmark": "DurableCommitBenchmark.openTransactionAndPointRead", "params": {}, "unit": "read", "judged": ["alloc_bytes_per_op"]},
+
+    {"id": "R1", "group": "range-reads", "title": "Descendant axis, whole document", "benchmark": "JsonDocumentReadBenchmark.descendantScan", "params": {"records": "10000"}, "unit": "node", "judged": ["alloc_bytes_per_op"]},
+    {"id": "R2", "group": "range-reads", "title": "First-child and right-sibling walk", "benchmark": "JsonDocumentReadBenchmark.firstChildRightSiblingWalk", "params": {"records": "10000"}, "unit": "node", "judged": ["alloc_bytes_per_op"]},
+    {"id": "R3", "group": "range-reads", "title": "Child axis over a 10,000-element array", "benchmark": "JsonDocumentReadBenchmark.childAxisScan", "params": {"records": "10000"}, "unit": "node", "judged": ["alloc_bytes_per_op"]},
+    {"id": "R4", "group": "range-reads", "title": "Following axis from mid-document", "benchmark": "JsonDocumentReadBenchmark.followingAxisScan", "params": {"records": "10000"}, "unit": "node", "judged": ["alloc_bytes_per_op"]},
+
+    {"id": "I1", "group": "index", "title": "CAS index point lookup", "benchmark": "HotInMemoryReadBenchmark.pointGet", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I2", "group": "index", "title": "CAS index range scan, 1,000 keys", "benchmark": "HotIndexReadBenchmark.casRangeScan", "params": {}, "unit": "scan", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I3", "group": "index", "title": "PATH index scan of one path", "benchmark": "HotIndexReadBenchmark.pathIndexScan", "params": {}, "unit": "scan", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I4", "group": "index", "title": "NAME index point lookup", "benchmark": "HotIndexReadBenchmark.nameIndexPointGet", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I5", "group": "index", "title": "Typed CAS equality lookup", "benchmark": "CASDecimalEqualityBenchmark.equalityLookup", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I6", "group": "index", "title": "CAS index point lookup, recently read keys", "benchmark": "HotInMemoryReadBenchmark.pointGetHotKeys", "params": {}, "unit": "lookup", "judged": ["alloc_bytes_per_op"]},
+    {"id": "I7", "group": "index", "title": "CAS index lower-bound seek", "benchmark": "HotInMemoryReadBenchmark.lowerBoundSeek", "params": {}, "unit": "seek", "judged": ["alloc_bytes_per_op"]},
+
+    {"id": "Q1", "group": "queries", "title": "JSONBench Q1-Q5, 1M events", "benchmark": "JsonBench.query", "params": {}, "unit": "query", "judged": ["alloc_bytes_per_op"]},
+    {"id": "Q2", "group": "queries", "title": "ClickBench, 10 queries, 1M synthetic rows", "benchmark": "ClickBench.query", "params": {}, "unit": "query", "judged": ["alloc_bytes_per_op"]},
+
+    {"id": "W1", "group": "writes", "title": "Insert a number and commit", "benchmark": "JsonWritePathBenchmark.insertNumberAsRightSiblingCommit", "params": {}, "unit": "insert", "judged": ["alloc_bytes_per_op"]},
+    {"id": "W1s", "group": "writes", "title": "Insert a string and commit", "benchmark": "JsonWritePathBenchmark.insertStringAsRightSiblingCommit", "params": {}, "unit": "insert", "judged": ["alloc_bytes_per_op"]},
+    {"id": "W1o", "group": "writes", "title": "Insert an object record and commit", "benchmark": "JsonWritePathBenchmark.insertObjectRecordStringAsRightSiblingCommit", "params": {}, "unit": "insert", "judged": ["alloc_bytes_per_op"]},
+    {"id": "W2", "group": "writes", "title": "Durable commit of touched nodes", "benchmark": "CommitLatencyBenchmark.commitDurable", "params": {}, "unit": "commit", "judged": ["alloc_bytes_per_op"]},
+    {"id": "W3", "group": "writes", "title": "Bulk import (Chicago subset)", "benchmark": "ChicagoShredderBenchmark.chicagoShredder", "params": {}, "unit": "import", "judged": ["alloc_bytes_per_op"]},
+    {"id": "W4", "group": "writes", "title": "HOT appends beside committed leaves, then commit", "benchmark": "HotWriterSiblingReadBenchmark.appendsBesideCommittedLeavesThenCommit", "params": {}, "unit": "shot", "judged": ["alloc_bytes_per_op"]},
+
+    {"id": "T1", "group": "time-travel", "title": "Point-in-time read across 5,001 revisions", "benchmark": "VersionedDocWorkloadBenchmark.w2RandomPointInTimeRead", "params": {}, "unit": "read", "judged": ["alloc_bytes_per_op"]},
+    {"id": "T2", "group": "time-travel", "title": "History of one field", "benchmark": "VersionedDocWorkloadBenchmark.w4FieldHistoryAxis", "params": {}, "unit": "history", "judged": ["alloc_bytes_per_op"]},
+
+    {"id": "D1", "group": "diff", "title": "Diff of adjacent revisions", "benchmark": "VersionedDocWorkloadBenchmark.w6AdjacentDiff", "params": {}, "unit": "diff", "judged": ["alloc_bytes_per_op"]},
+    {"id": "D2", "group": "diff", "title": "Hash-guided diff, 10 touches in a 1 MB document", "benchmark": "DiffBenchmark.recomputeDiff", "params": {}, "unit": "diff", "judged": ["alloc_bytes_per_op"]},
+
+    {"id": "C1", "group": "storage-components", "title": "LZ77 page encode, record heap", "benchmark": "PageCodecEncodeBenchmark.lz77Encode", "params": {"shape": "RECORD_HEAP"}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C2", "group": "storage-components", "title": "LZ77 page encode, incompressible", "benchmark": "PageCodecEncodeBenchmark.lz77Encode", "params": {"shape": "INCOMPRESSIBLE"}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C3", "group": "storage-components", "title": "Zero-run page encode", "benchmark": "PageCodecEncodeBenchmark.zeroRunEncodeFromArray", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C4", "group": "storage-components", "title": "Var-int decode, eight bytes at a time", "benchmark": "SegmentVarIntDecodeBenchmark.bulkEightByte", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C5", "group": "storage-components", "title": "Var-int decode, byte by byte", "benchmark": "SegmentVarIntDecodeBenchmark.byteWise", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C6", "group": "storage-components", "title": "HOT indirect page lookup, found", "benchmark": "HotIndirectPageLookupBenchmark.lookupFound", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"], "note": "Its entry opts out of the allocation leg, so it has no allocation series."},
+    {"id": "C7", "group": "storage-components", "title": "HOT indirect page lookup, missing", "benchmark": "HotIndirectPageLookupBenchmark.lookupMissingEquality", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"], "note": "Its entry opts out of the allocation leg, so it has no allocation series."},
+    {"id": "C8", "group": "storage-components", "title": "Node references merge, adopting the bitmap", "benchmark": "NodeReferencesMergeBenchmark.mergeAdoptingBitmap", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C9", "group": "storage-components", "title": "Node references merge, copying the bitmap", "benchmark": "NodeReferencesMergeBenchmark.mergeCopyingBitmap", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C10", "group": "storage-components", "title": "Page serialize", "benchmark": "PageSerializeBenchmark.serialize", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C11", "group": "storage-components", "title": "Page deserialize", "benchmark": "PageSerializeBenchmark.deserialize", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C12", "group": "storage-components", "title": "String region dictionary, add values", "benchmark": "StringRegionDictionaryBenchmark.addValues", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]},
+    {"id": "C13", "group": "storage-components", "title": "Bitmap references page, random lookup", "benchmark": "BitmapReferencesPageBenchmark.randomLookup", "params": {}, "unit": "op", "judged": ["alloc_bytes_per_op"]}
+  ]
+}

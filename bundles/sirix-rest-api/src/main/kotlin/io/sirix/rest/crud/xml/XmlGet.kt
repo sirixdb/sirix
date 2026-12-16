@@ -9,6 +9,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.query.SirixCompileChain
@@ -129,11 +130,9 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                 if (startResultSeqIndex == null) {
                     PermissionCheckingQuery(
                         sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
-                    ).prettyPrint().serialize(
-                        queryCtx, XmlDBSerializer(printStream, true, true)
-                    )
+                    ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
                 } else {
-                    QuerySerializer.serializePaginated(
+                    val more = QuerySerializer.serializePaginated(
                         sirixCompileChain,
                         query,
                         queryCtx,
@@ -144,6 +143,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                         routingContext.get("user")!!,
                         XmlDBSerializer(printStream, true, true),
                     ) { serializer, startItem -> serializer.serialize(startItem) }
+                    routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
                 }
             }
         }

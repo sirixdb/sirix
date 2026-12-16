@@ -79,8 +79,15 @@ final class DescendantCountWorkBudgetTest {
 
   /**
    * TXN-907's constant read allowance beyond the ancestor chain; recorded by the first measurement.
+   *
+   * <p>
+   * First measurement (descendant-count step 2, depths 2, 4 and 8, the same at every depth): a JSON
+   * insert read <i>d</i> + 4 records and an XML insert <i>d</i> + 5; a JSON remove read <i>d</i> + 11
+   * and an XML remove <i>d</i> + 21. The allowance is the largest of the four. Each figure includes
+   * the operation's own navigation and pointer surgery, which is why a removal costs more than an
+   * insert; none grows with the 50 siblings of a level.
    */
-  static final long C = UNMEASURED;
+  static final long C = 21;
 
   private static final int[] DEPTHS = {2, 4, 8};
 

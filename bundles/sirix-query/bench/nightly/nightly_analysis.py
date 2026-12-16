@@ -14,8 +14,9 @@ step both read, so they cannot disagree with each other.
 
     nightly_analysis.py --ledger FILE --out analysis.json [--tags FILE] [--require-otava]
 
-A series is judged only where it may be: on a hosted runner the wall-clock series are analysed and
-shown but never produce a change to act on (bench_trend.is_informational).
+A series is judged only where it may be: on a hosted runner the CPU-time and wall-clock series are
+analysed per CPU class but never produce a change to act on (bench_trend.is_informational); the
+allocation series are pooled over the CPU classes (bench_trend.is_pooled) and judged.
 Needs the standard library; Otava (`apache-otava`, numpy, scipy) is imported when it is installed.
 """
 
@@ -248,6 +249,7 @@ def analyse_series(
     *,
     use_otava: bool,
     images: Mapping[str, str | None] | None = None,
+    conditions_of: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     states = [bench_trend.state_of(nights, index) for index in range(len(nights))]
     detections = _conv304_detections(nights, states)
@@ -268,6 +270,7 @@ def analyse_series(
         "runtime": runtime,
         "runner": runner,
         "informational": informational,
+        "pooled": bench_trend.is_pooled(key),
         "nights": [
             {
                 "night": night.night,
@@ -276,6 +279,7 @@ def analyse_series(
                 "level": night.level,
                 "processes": night.processes,
                 "image": (images or {}).get(night.run),
+                "conditions": (conditions_of or {}).get(night.run),
                 "state": state.state,
                 "drift": state.drift,
                 "fence": state.fence,
@@ -307,9 +311,18 @@ def analyse(
         require_otava()  # fail on a missing installation before any work, not mid-series
     units = units_of(rows)
     images = {row["run"]: (row.get("runner") or {}).get("image") for row in rows if row["kind"] == "run"}
+    # The CPU class each night ran on, kept per night so that a pooled series still says where it was measured.
+    conditions_of = {row["run"]: row["conditions"] for row in rows if row["kind"] == "run"}
     series = bench_trend.nightly_series(rows)
     analysed = [
-        analyse_series(key, nights, units.get((key[1], key[2], key[4]), ""), use_otava=use_otava, images=images)
+        analyse_series(
+            key,
+            nights,
+            units.get((key[1], key[2], key[4]), ""),
+            use_otava=use_otava,
+            images=images,
+            conditions_of=conditions_of,
+        )
         for key, nights in sorted(series.items())
     ]
     nights = sorted({entry["night"] for item in analysed for entry in item["nights"]})

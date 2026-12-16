@@ -492,10 +492,8 @@ public final class JsonLimitedSerializer implements Callable<Void> {
             // because the client toggles maxLevel/maxChildren/maxNodes. (Historically this
             // collapsed to the legacy "OBJECT_KEY" label.)
             appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(rtx.getKind()));
-            // Mirror legacy OBJECT_KEY: emit descendantCount when a hash is present.
-            // Fused record's descendantCount equals the inner OBJECT/ARRAY's descendantCount —
-            // the fusion collapses one OBJECT_KEY level so the count drops by 1 vs legacy.
-            if (hash != 0L) {
+            // The fused record is the container: its count is the inner OBJECT/ARRAY's.
+            if (storesDescendantCounts(rtx)) {
               appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
                   String.valueOf(rtx.getDescendantCount()));
             }
@@ -669,6 +667,15 @@ public final class JsonLimitedSerializer implements Callable<Void> {
   }
 
   /**
+   * REST-215: a container's {@code descendantCount} is emitted exactly when its resource stores
+   * counts, whatever its hash kind. Asked of the transaction's own resource, because a query result
+   * can come from another resource than the serializer's.
+   */
+  private static boolean storesDescendantCounts(final JsonNodeReadOnlyTrx rtx) {
+    return rtx.getResourceSession().getResourceConfig().hasDescendantCounts();
+  }
+
+  /**
    * Emit end tag for a node.
    */
   private void emitEndNode(JsonNodeReadOnlyTrx rtx, boolean isLast) throws IOException {
@@ -759,7 +766,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
           appendSeparator();
         }
         appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
-        if (hash != 0L && isStructural) {
+        if (isStructural && storesDescendantCounts(rtx)) {
           appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
               String.valueOf(rtx.getDescendantCount()));
         }

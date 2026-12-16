@@ -105,6 +105,13 @@ def census_record(line, method='run', descriptor='(I)Z', indexes=(7,), descripti
                        'sourceFile': source, 'lineNumber': line})
 
 
+def generated_record(line, shape='K1_NULL_CHECK_INTRINSIC', klass='a.Kt', source='Kt.kt', **fields):
+    """One line of the census the KOTLINGENERATED interceptor writes: identity and shape."""
+    record = json.loads(census_record(line, klass=klass, source=source, **fields))
+    record['shape'] = shape
+    return json.dumps(record)
+
+
 def toml_value(value):
     if isinstance(value, bool):
         return 'true' if value else 'false'
@@ -171,7 +178,8 @@ class Lane:
 
     def run(self, mutants, head=None, base=None, changed=(11,), exit_code=0, baz_changed=(),
             census=(), stream=(), report=True, timed_out=False, stream_unreadable=False,
-            report_bytes=None, census_unreadable=False, targets=('a.Foo',)):
+            report_bytes=None, census_unreadable=False, targets=('a.Foo',), generated=(),
+            only=(), skip=()):
         dispositions = self.root / mutation.DISPOSITIONS_FILE
         if head is None:
             dispositions.unlink(missing_ok=True)
@@ -204,13 +212,16 @@ class Lane:
                     ''.join(record + '\n' for record in census).encode())
             if census_unreadable:
                 (directory / mutation.CENSUS_FILE).mkdir()
+            if generated:
+                (directory / mutation.GENERATED_CENSUS_FILE).write_text(
+                    ''.join(record + '\n' for record in generated))
             if timed_out:
                 raise subprocess.TimeoutExpired(command, timeout)
             return exit_code
         with patch.object(mutation, 'resolve_targets', return_value=(list(targets), [])), \
              patch.object(mutation, 'test_scope', return_value=(['a.FooTest*'], [], {})), \
              patch.object(mutation, 'execute', side_effect=execute):
-            code = mutation.run(self.root, self.output, 10, blocking=True)
+            code = mutation.run(self.root, self.output, 10, blocking=True, only=only, skip=skip)
         results = json.loads((self.output / 'results.json').read_text())
         return code, results, (self.output / 'summary.md').read_text()
 
@@ -219,6 +230,16 @@ class Lane:
 def lane():
     with tempfile.TemporaryDirectory() as temp:
         yield Lane(Path(temp))
+
+
+@contextlib.contextmanager
+def kotlin_lane():
+    """A lane that also holds `a.Kt`, compiled from Kotlin, whose generated mutants CONV-205 filters."""
+    with lane() as work:
+        classes = work.root / 'bundles/sirix-core/build/classes/kotlin/main/a'
+        classes.mkdir(parents=True)
+        (classes / 'Kt.class').write_bytes(class_file('a.Kt', 'Kt.kt', METHODS))
+        yield work
 
 
 def states(results):
@@ -731,8 +752,10 @@ class ReviewTest(unittest.TestCase):
         parser = mutation.build_parser()
         actions = {name: {option for action in sub._actions for option in action.option_strings}
                    for name, sub in parser._subparsers._group_actions[0].choices.items()}
+        # --only/--skip choose which modules a split lane's job analyses (CONV-204); neither
+        # carries a disposition, and every entry is still judged by exactly one job.
         self.assertEqual(actions['run'], {'-h', '--help', '--output', '--seconds', '--blocking',
-                                          '--root'})
+                                          '--root', '--only', '--skip'})
         self.assertEqual(actions['select'], {'-h', '--help', '--output', '--base', '--head',
                                              '--root'})
         with lane() as work, patch.dict('os.environ', {'PR_MUTATION_DISPOSITIONS': entry()}):
@@ -1689,6 +1712,154 @@ class AssociationTest(unittest.TestCase):
             (REPOSITORY / mutation.DISPOSITIONS_FILE).read_text())
         self.assertEqual(errors, [])
         self.assertTrue(all(entry['kind'] in mutation.KINDS for entry in entries))
+
+
+class PartitionTest(unittest.TestCase):
+    """CONV-204: a lane split into jobs analyses each module once and judges each entry once."""
+
+    def test_the_partition_names_whole_modules_and_one_side_only(self):
+        self.assertIsNone(mutation.partition_of([], []))
+        self.assertEqual(mutation.partition_of(['sirix-rest-api'], []),
+                         {'modules': ['sirix-rest-api'], 'unlocated': False})
+        skipping = mutation.partition_of([], ['sirix-rest-api'])
+        self.assertTrue(skipping['unlocated'])
+        self.assertEqual(set(skipping['modules']) | {'sirix-rest-api'}, set(mutation.DIRECTORIES))
+        self.assertNotIn('sirix-rest-api', skipping['modules'])
+        for only, skip in ((['sirix-rest-api'], ['sirix-core']), (['sirix-nowhere'], []),
+                           ([], ['bundles/sirix-core'])):
+            with self.subTest(only=only, skip=skip), self.assertRaises(ValueError):
+                mutation.partition_of(only, skip)
+
+    def test_the_job_of_its_own_runs_only_its_module(self):
+        with lane() as work:
+            code, results, summary = work.run([mutant('KILLED', 11)], only=['sirix-rest-api'])
+            self.assertEqual((code, results['modules']), (0, []))
+            self.assertEqual(results['partition'], {'modules': ['sirix-rest-api'], 'unlocated': False})
+            self.assertIn('This job analyses sirix-rest-api.', summary)
+            # CI uploads each job's output directory as its artifact, under the directory's name.
+            self.assertIn(f'are in the `{work.output.name}` artifact.', summary)
+
+    def test_a_new_core_entry_is_judged_by_the_core_job_and_not_failed_by_the_other(self):
+        with lane() as work:
+            code, results, summary = work.run([mutant('SURVIVED', 11)], head=entry(),
+                                              only=['sirix-rest-api'])
+            self.assertEqual((code, states(results)), (0, []))
+            self.assertEqual(results['dispositions']['elsewhere'], 1)
+            self.assertIn('Entries judged by the other mutation job: 1.', summary)
+        with lane() as work:
+            code, results, _ = work.run([mutant('SURVIVED', 11)], head=entry(),
+                                        skip=['sirix-rest-api'])
+            self.assertEqual((code, states(results)), (0, ['accepted']))
+            self.assertEqual(results['dispositions']['elsewhere'], 0)
+
+    def test_an_entry_whose_class_no_module_compiles_is_judged_by_the_skipping_job(self):
+        gone = entry(**{'class': 'a.Gone'})
+        with lane() as work:
+            code, results, _ = work.run([mutant('KILLED', 11)], head=gone, base=gone,
+                                        only=['sirix-rest-api'])
+            self.assertEqual((code, states(results)), (0, []))
+        with lane() as work:
+            code, results, _ = work.run([mutant('KILLED', 11)], head=gone, base=gone,
+                                        skip=['sirix-rest-api'])
+            self.assertEqual((code, states(results)), (1, ['stale']))
+
+    def test_an_unsplit_lane_judges_every_entry(self):
+        gone = entry(**{'class': 'a.Gone'})
+        with lane() as work:
+            code, results, _ = work.run([mutant('SURVIVED', 11)], head=entry() + gone, base=gone)
+            self.assertEqual(states(results), ['accepted', 'stale'])
+            self.assertIsNone(results['partition'])
+            self.assertEqual(code, 1)
+
+
+class GeneratedCensusVerdictTest(unittest.TestCase):
+    """CONV-202/CONV-205: an entry for a mutant outside the domain disposes of nothing.
+
+    The compiler-generated filter removes its mutants before PIT runs them, so no rule judges
+    them; an entry that still names one is stale, and the reporter says which shape removed it.
+    """
+
+    KT = {'klass': 'a.Kt', 'source': 'Kt.kt'}
+    ENTRY = {'class': 'a.Kt', 'mutator': 'org.pitest.mutationtest.engine.gregor.mutators.'
+             'VoidMethodCallMutator', 'description': 'removed call to kotlin/jvm/internal/'
+             'Intrinsics::checkNotNullExpressionValue'}
+
+    def generated(self, line=11):
+        return generated_record(line, mutator=self.ENTRY['mutator'],
+                                description=self.ENTRY['description'])
+
+    def test_an_existing_entry_for_a_filtered_mutant_is_stale_and_names_the_shape(self):
+        with kotlin_lane() as work:
+            code, results, summary = work.run([mutant('KILLED', 11)], head=entry(**self.ENTRY),
+                                              base=entry(**self.ENTRY), generated=[self.generated()],
+                                              targets=('a.Foo', 'a.Kt'))
+            self.assertEqual((code, states(results)), (1, ['stale']))
+            action = results['dispositions']['entries'][0]['action']
+            self.assertIn('compiler-generated filter removes this mutant (K1_NULL_CHECK_INTRINSIC, '
+                          'Kt.kt:11)', action)
+            self.assertIn('delete it', action)
+            self.assertIn('Kotlin compiler-generated mutants removed from the domain: 1', summary)
+
+    def test_a_new_entry_for_a_filtered_mutant_is_stale_rather_than_accepted(self):
+        with kotlin_lane() as work:
+            code, results, _ = work.run([mutant('KILLED', 11)], head=entry(**self.ENTRY),
+                                        generated=[self.generated()], targets=('a.Foo', 'a.Kt'))
+            self.assertEqual((code, states(results)), (1, ['stale']))
+
+    def test_an_entry_the_filter_did_not_remove_is_judged_as_before(self):
+        # The filter keeps a mutant of another instruction of the same method.
+        with kotlin_lane() as work:
+            other = generated_record(11, indexes=(8,), mutator=self.ENTRY['mutator'],
+                                     description=self.ENTRY['description'])
+            code, results, _ = work.run([mutant('KILLED', 11)], head=entry(**self.ENTRY),
+                                        base=entry(**self.ENTRY), generated=[other],
+                                        census=[census_record(21, **self.KT, **{
+                                            'mutator': self.ENTRY['mutator'],
+                                            'description': self.ENTRY['description']})],
+                                        targets=('a.Foo', 'a.Kt'))
+            self.assertEqual(states(results), ['not judged'])
+            self.assertEqual(code, 0)
+
+    def test_a_generated_record_outside_the_table_fails_the_run(self):
+        with kotlin_lane() as work:
+            code, results, summary = work.run(
+                [mutant('KILLED', 11)], generated=[generated_record(11, shape='K9_GUESSED')])
+            self.assertEqual(code, 1)
+            self.assertEqual(results['modules'][0]['generated']['violations'],
+                             [f'a.Kt:11 ({MUTATOR}) names no listed shape (K9_GUESSED)'])
+            self.assertIn('outside its closed table', summary)
+
+    def test_the_local_checker_reaches_the_lane_state_from_the_generated_census(self):
+        with kotlin_lane() as work:
+            work.run([mutant('KILLED', 11)], head=entry(**self.ENTRY), base=entry(**self.ENTRY),
+                     generated=[self.generated()], targets=('a.Foo', 'a.Kt'))
+            report = work.output / 'sirix-core/report/mutations.xml'
+            generated = work.output / 'sirix-core' / mutation.GENERATED_CENSUS_FILE
+            with patch.object(mutation, 'changed_sources', return_value=(
+                    {}, {'sirix-core': {SOURCE: [11]}})), \
+                 patch.object(mutation, 'current_commit', return_value='e' * 40), \
+                 patch.object(mutation, 'merge_base_file', return_value=entry(**self.ENTRY)):
+                failing, text = mutation.check_dispositions(work.root, [report], 'f' * 40,
+                                                            False, [generated])
+            self.assertTrue(failing)
+            self.assertIn('FAIL entry 1 [stale]', text)
+            self.assertIn('K1_NULL_CHECK_INTRINSIC', text)
+            self.assertIn('Kotlin compiler-generated mutants removed from the domain: 1', text)
+
+    def test_the_local_checker_fails_on_a_generated_record_outside_the_table(self):
+        with kotlin_lane() as work:
+            work.run([mutant('KILLED', 11)])
+            report = work.output / 'sirix-core/report/mutations.xml'
+            generated = work.output / 'sirix-core' / mutation.GENERATED_CENSUS_FILE
+            generated.write_text(generated_record(11, source='Kt.java') + '\n')
+            with patch.object(mutation, 'changed_sources', return_value=(
+                    {}, {'sirix-core': {SOURCE: [11]}})), \
+                 patch.object(mutation, 'current_commit', return_value='e' * 40), \
+                 patch.object(mutation, 'merge_base_file', return_value=None):
+                failing, text = mutation.check_dispositions(work.root, [report], 'f' * 40,
+                                                            False, [generated])
+            self.assertTrue(failing)
+            self.assertIn('is in a class not compiled from Kotlin', text)
 
 
 class CensusVerdictTest(unittest.TestCase):

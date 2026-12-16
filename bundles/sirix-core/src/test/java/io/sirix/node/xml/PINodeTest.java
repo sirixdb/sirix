@@ -21,9 +21,9 @@
 
 package io.sirix.node.xml;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.Holder;
 import io.sirix.XmlTestHelper;
-import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.exception.SirixException;
 import io.sirix.node.NodeKind;
@@ -43,6 +43,7 @@ import org.junit.Test;
 
 import java.nio.ByteBuffer;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -92,9 +93,7 @@ public class PINodeTest {
         config.storeChildCount()
             ? 1L
             : 0L, // childCount
-        config.hashType != HashType.NONE
-            ? 1L
-            : 0L, // descendantCount
+        0L, // descendantCount: a processing instruction is a leaf and stores none (FMT-501)
         0L, // hash
         1L, // pathNodeKey
         14, // prefixKey
@@ -119,6 +118,28 @@ public class PINodeTest {
     check(node2);
   }
 
+  /**
+   * A snapshot of a node that is not bound to a page is a record of its own: it holds every field and
+   * its own copy of the value, so a later change of the node's value does not reach it.
+   */
+  @Test
+  public void testSnapshotOfAnUnboundNodeOwnsItsValue() {
+    final byte[] value = {(byte) 17, (byte) 18};
+    final var config = storageEngineReader.getResourceSession().getResourceConfig();
+    final PINode node = new PINode(99L, 13L, Constants.NULL_REVISION_NUMBER, 0, 16L, 22L, 17L, 17L,
+        config.storeChildCount()
+            ? 1L
+            : 0L,
+        0L, 0L, 1L, 14, 15, 13, value, false, LongHashFunction.xx3(), SirixDeweyID.newRootID(), new QNm(""));
+
+    final PINode snapshot = node.toSnapshot();
+
+    check(snapshot);
+    assertArrayEquals(new byte[] {(byte) 17, (byte) 18}, snapshot.getRawValue());
+    value[0] = (byte) 99;
+    assertArrayEquals(new byte[] {(byte) 17, (byte) 18}, snapshot.getRawValue());
+  }
+
   private void check(final PINode node) {
     // Now compare.
     assertEquals(99L, node.getNodeKey());
@@ -127,7 +148,7 @@ public class PINodeTest {
     assertEquals(17L, node.getFirstChildKey());
     assertEquals(16L, node.getRightSiblingKey());
     assertEquals(22L, node.getLeftSiblingKey());
-    assertEquals(1, node.getDescendantCount());
+    assertEquals(0, node.getDescendantCount());
     assertEquals(1, node.getChildCount());
 
     assertEquals(13, node.getURIKey());

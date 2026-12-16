@@ -73,13 +73,13 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
       final Map<Long, Long> positions = Map.of(7L, reported);
       final CoreDiffRead.Observed work =
           new CoreDiffRead.Observed(Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions),
-              Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, List.of(), 0);
+              Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, 0);
       assertThrows(AssertionError.class, () -> assertAccounting(work, 2));
     }
     final Map<Long, Long> positions = Map.of(7L, 2L);
     assertAccounting(new CoreDiffRead.Observed(Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions),
-        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, List.of(), 0), 2);
-    assertAccounting(new CoreDiffRead.Observed(Map.of(), Map.of(), Map.of(), 0, List.of(), 0), 0);
+        Map.of(1, Map.of(CoreDiffRead.Purpose.CLASSIFICATION, positions)), positions, 0, 0), 2);
+    assertAccounting(new CoreDiffRead.Observed(Map.of(), Map.of(), Map.of(), 0, 0), 0);
   }
 
   @Test
@@ -143,7 +143,7 @@ final class CoreDiffReadOracleTest extends CoreDiffReadFixture {
 
   private static CoreDiffRead.Observed observed(final Map<CoreDiffRead.Purpose, Map<Long, Long>> byPurpose,
       final Map<Integer, Map<CoreDiffRead.Purpose, Map<Long, Long>>> bySide) {
-    return new CoreDiffRead.Observed(byPurpose, bySide, Map.of(), 0, List.of(), 0);
+    return new CoreDiffRead.Observed(byPurpose, bySide, Map.of(), 0, 0);
   }
 
   @Test

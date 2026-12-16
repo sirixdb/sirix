@@ -65,7 +65,7 @@ class XmlSessionDBStoreAuthTest {
         @Suppress("UNCHECKED_CAST")
         val parserStream = Mockito.mock(Stream::class.java) as Stream<NodeSubtreeParser>
 
-        val store = XmlSessionDBStore(ctx, delegate, userWith("$DB-view"), authz)
+        val store = XmlSessionDBStore(ctx, delegate, userWith("$DB-view"), authz, resultWindow = false)
 
         assertForbidden { store.create(DB) }
         assertForbidden { store.create(DB, parser) }
@@ -90,7 +90,7 @@ class XmlSessionDBStoreAuthTest {
         val looked = stubCollection()
         Mockito.`when`(delegate.lookup(DB)).thenReturn(looked)
 
-        val store = XmlSessionDBStore(ctx, delegate, userWith("$DB-view"), authz)
+        val store = XmlSessionDBStore(ctx, delegate, userWith("$DB-view"), authz, resultWindow = false)
 
         val collection = assertDoesNotThrow<XmlDBCollection?> { store.lookup(DB) }
         assertInstanceOf(AuthCheckingXmlDBCollection::class.java, collection)
@@ -103,7 +103,7 @@ class XmlSessionDBStoreAuthTest {
         val parser = Mockito.mock(NodeSubtreeParser::class.java)
         val wrapped = stubCollection()
 
-        val guarded = AuthCheckingXmlDBCollection(wrapped, userWith("$DB-view"), authz)
+        val guarded = AuthCheckingXmlDBCollection(wrapped, userWith("$DB-view"), authz, resultWindow = false)
 
         assertForbidden { guarded.delete() }
         assertForbidden { guarded.remove(1L) }
@@ -133,7 +133,7 @@ class XmlSessionDBStoreAuthTest {
         val created = stubCollection()
         Mockito.`when`(delegate.create(DB)).thenReturn(created)
 
-        val store = XmlSessionDBStore(ctx, delegate, userWith("$DB-create"), authz)
+        val store = XmlSessionDBStore(ctx, delegate, userWith("$DB-create"), authz, resultWindow = false)
 
         val collection = assertDoesNotThrow<XmlDBCollection> { store.create(DB) }
         assertInstanceOf(AuthCheckingXmlDBCollection::class.java, collection)
@@ -146,7 +146,7 @@ class XmlSessionDBStoreAuthTest {
         val authz = Mockito.mock(AuthorizationProvider::class.java)
         val wrapped = stubCollection()
 
-        val guarded = AuthCheckingXmlDBCollection(wrapped, userWith("$DB-delete"), authz)
+        val guarded = AuthCheckingXmlDBCollection(wrapped, userWith("$DB-delete"), authz, resultWindow = false)
 
         assertDoesNotThrow { guarded.remove(1L) }
         Mockito.verify(wrapped).remove(1L)

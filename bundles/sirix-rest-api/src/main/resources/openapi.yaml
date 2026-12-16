@@ -73,10 +73,21 @@ info:
     ## Errors
     Failures are returned as `{"statusCode": <int>, "message": "<reason>"}`
     with `Content-Type: application/json`. Malformed parameters, invalid query
-    expressions (`err:` codes) and stale node-hash update/delete preconditions
-    map to 400; failed resource PUT existence preconditions map to 412;
+    expressions (`err:` codes), stale node-hash update/delete preconditions and
+    a result window on a query that changes data or commits map to 400; failed
+    resource PUT existence preconditions map to 412;
     missing/invalid tokens to 401; missing roles to 403; unknown
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+
+    ## Cross-origin requests
+    A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
+    lists every response header declared in this schema in
+    `Access-Control-Expose-Headers`, so a browser client can read the `ETag`
+    and the `Sirix-*` headers. The preflight of such a request lists every
+    request header declared here as a header parameter in
+    `Access-Control-Allow-Headers`, so that client can send the `If-Match` and
+    `If-None-Match` preconditions back, together with the transport headers a
+    request needs anyway (`Authorization`, `Content-Type`, `Accept`).
   license:
     name: BSD 3-Clause
     url: https://github.com/sirixdb/sirix/blob/main/LICENSE
@@ -121,6 +132,7 @@ paths:
       operationId: listDatabasesOrQuery
       parameters:
         - $ref: '#/components/parameters/query'
+        - $ref: '#/components/parameters/nodeIdentity'
         - name: withResources
           in: query
           description: Include each database's resource names in the listing (ignored when `query` is given).
@@ -129,10 +141,16 @@ paths:
             default: false
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
           description: |
             Database listing (no `query` given) or query result (`query` given).
+          headers:
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
@@ -146,6 +164,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [server]
@@ -153,15 +172,31 @@ paths:
       description: |
         Executes the query in the JSON request body. Read-only queries return
         their result sequence; **updating queries auto-commit** (optionally
-        with `commitMessage` / `commitTimestamp`). Responses follow the
-        selected output format, as described below.
+        with `commitMessage` / `commitTimestamp`). A query that changes data or
+        commits cannot be paged: `startResultSeqIndex` on one is refused with
+        400 before any effect, because every window re-evaluates the query.
+        This covers an updating query and a mutating function call such as
+        `jn:store` or `sdb:commit`. Responses follow the selected output
+        format, as described below.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
 
+        Paging (REST-401 to REST-404): `startResultSeqIndex` /
+        `endResultSeqIndex` select a window of the result sequence; the
+        response tells in `Sirix-Result-More` whether an item follows it and
+        returns a `Sirix-Snapshot` token. Send the token as `snapshot` with
+        the next window: every `jn:doc` / `xn:doc` without a revision then
+        reads the revision the first window read, whatever was committed
+        since. The server keeps no state between pages. A token pins the
+        window it continues, so `snapshot` without `startResultSeqIndex` is
+        refused (400). Updating queries are refused (400) on paged requests.
+
         Quirk (as implemented): a missing or empty `query` falls back to the
         database listing, exactly like `GET /`.
       operationId: executeQuery
+      parameters:
+        - $ref: '#/components/parameters/nodeIdentity'
       requestBody:
         required: true
         content:
@@ -179,6 +214,13 @@ paths:
                   query: 'jn:doc("mydb","myresource").items[]'
                   startResultSeqIndex: 0
                   endResultSeqIndex: 19
+              nextWindow:
+                summary: Next window, at the revisions the first one read
+                value:
+                  query: 'jn:doc("mydb","myresource").items[]'
+                  startResultSeqIndex: 20
+                  endResultSeqIndex: 39
+                  snapshot: 'eyJ2IjoxLCJ0IjoiMjAyNi0xMi0wOVQxNjozMDo0NS4xMjM0NTZaIiwiciI6eyJteWRiIjp7Im15cmVzb3VyY2UiOnsibiI6MywiaSI6IjVmMWMyZTlhN2IzZDRjNjAifX19fQ'
               plan:
                 summary: Include the compiled query plan (JSON output only)
                 value:
@@ -189,8 +231,15 @@ paths:
         '200':
           description: |
             Query result. With `plan=true` (JSON output only) the result is
-            wrapped as `{"results": …, "plan": …}`. See the referenced result
-            schemas for empty-result handling.
+            wrapped as `{"results": …, "plan": …}`, except on a windowed
+            request: with `startResultSeqIndex` the plan parameters are ignored
+            and the response is the plain result envelope. See the referenced
+            result schemas for empty-result handling.
+          headers:
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
@@ -204,6 +253,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [server]
@@ -430,11 +480,17 @@ paths:
         the request fails on the first file that cannot be imported. A failed
         import removes its half-built resource; files imported before the
         failure remain.
+        This operation builds no name index, so a `nameIndex` query parameter
+        (REST-221) is rejected with 400 naming it, before any upload file is
+        staged and before the database is created, rather than silently
+        ignored; name indexes at creation are built only by
+        `PUT /{database}/{resource}`.
         See [REST-210](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-210--resource-creation-and-query-import-boundaries)
         for document validation and upload cleanup.
       operationId: createMultipleResources
       parameters:
         - $ref: '#/components/parameters/hashType'
+        - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
       requestBody:
         required: true
@@ -515,16 +571,54 @@ paths:
         With `query`: evaluates the expression with the resource (at the
         selected single revision, positioned on `nodeId` if given) as the
         initial context item; pagination via
-        `startResultSeqIndex`/`endResultSeqIndex`.
+        `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
+        revisions with `snapshot` (see `POST /`; without `revision` or
+        `revision-timestamp` the context item is pinned too).
 
         JSON-only serialization parameters: `maxChildren`, `withMetaData`,
         `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
         (XML supports `maxLevel` and `nodeId` only and is always
         pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
         node-key attributes).
+        With `diffAgainst` and full `withMetaData`, returns the aggregated tree
+        of two JSON revisions, including deleted ghosts, endpoint change counts,
+        collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
+        is the depth cap from the scope root (1 returns only that root), and
+        `startNodeKey`/`startNodeSide` and `lastChildKey`/`lastChildSide` select
+        an inclusive, side-qualified aggregated child range.
+        The ordinary `maxChildren`, `numberOfNodes` and `nextTopLevelNodes` are refused.
       operationId: getResource
       parameters:
+        - name: diffAgainst
+          in: query
+          description: Old revision for a JSON-only diff-annotated read with full metadata. Must be less than the selected single new revision. No query, revision ranges or ordinary count-based pagination.
+          schema: { type: integer, format: int32, minimum: 1 }
+        - name: rootSide
+          in: query
+          description: Revision in which nodeId is resolved; retained nodes are always returned from the new revision. Requires diffAgainst.
+          schema: { type: string, enum: [old, new], default: new }
+        - name: startNodeSide
+          in: query
+          description: Side of the first aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise. On an ordinary read, defaults to new (the selected revision).
+          schema: { type: string, enum: [old, new] }
+        - name: lastChildKey
+          in: query
+          description: Inclusive last aggregated child for a diff read; requires startNodeKey and both bound sides.
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: lastChildSide
+          in: query
+          description: Side of the last aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise.
+          schema: { type: string, enum: [old, new] }
+        - name: changeBudget
+          in: query
+          description: Maximum number of change records in the diff response; hidden changes are counted in groups.
+          schema: { type: integer, minimum: 4, default: 5000 }
+        - name: runMin
+          in: query
+          description: Maximal unchanged sibling sequences longer than this value are represented as one run. Requires diffAgainst.
+          schema: { type: integer, minimum: 0, default: 8 }
         - $ref: '#/components/parameters/query'
+        - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/revision'
         - $ref: '#/components/parameters/revisionTimestamp'
         - $ref: '#/components/parameters/startRevision'
@@ -541,16 +635,24 @@ paths:
         - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
           description: |
             Serialized resource data or query result. The `ETag` header
             carries the selected context node's hash for queries with `nodeId`,
             or the serialized node's hash for direct reads (resources with
-            `hashType=NONE`: no `ETag`).
+            `hashType=NONE`: no `ETag`). Diff-annotated reads never carry an ETag.
           headers:
+            Sirix-Diff-Source:
+              description: Source of a successful diff-annotated read; absent otherwise.
+              schema: { type: string, enum: [recorded, accumulated, computed] }
             ETag:
               $ref: '#/components/headers/ETag'
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
@@ -558,6 +660,7 @@ paths:
                   - title: Plain document data
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
+                  - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
             application/xml:
@@ -568,6 +671,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [resource]
@@ -597,6 +701,7 @@ paths:
       operationId: createResource
       parameters:
         - $ref: '#/components/parameters/hashType'
+        - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
@@ -620,6 +725,14 @@ paths:
           in: query
           description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision).'
           schema: { type: boolean, default: true }
+        - name: nameIndex
+          in: query
+          description: 'JSON only (REST-221): repeatable; each value names one object field that gets a name index restricted to it, built in the same transaction as the document, so the revision that stores the document also stores its indexes. An empty or repeated value, or the parameter on an XML body, is a 400 and nothing is created or changed. A replacement builds exactly the indexes its request names.'
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, minLength: 1 }
         - name: If-None-Match
           in: header
           required: false
@@ -703,7 +816,10 @@ paths:
         changed the resource in the meantime."`.
       operationId: updateOrQueryResource
       parameters:
+        - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/nodeId'
+        - $ref: '#/components/parameters/startResultSeqIndex'
+        - $ref: '#/components/parameters/endResultSeqIndex'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -712,6 +828,7 @@ paths:
             enum: [asFirstChild, asLeftSibling, asRightSibling, replace]
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
+        - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header
           description: The target node's hash (from a previous `ETag`); required for updates when the resource stores hashes.
@@ -736,6 +853,10 @@ paths:
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema: {}
@@ -745,6 +866,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [resource]
@@ -966,6 +1088,20 @@ components:
       description: Keycloak-issued access token (`POST /token`).
 
   headers:
+    SirixResultMore:
+      description: |
+        Queries with `startResultSeqIndex` only (REST-401): `true` when the
+        result sequence has an item after `endResultSeqIndex`, `false`
+        otherwise (also without `endResultSeqIndex` and for a single-item
+        result). Request the next window from `endResultSeqIndex + 1`.
+      schema: { type: string, enum: ['true', 'false'] }
+    SirixSnapshot:
+      description: |
+        Queries with `startResultSeqIndex` only (REST-402): an opaque
+        token naming the revision each resource was read at. Send it
+        back as `snapshot` with the next window; it never expires and grants
+        no access. Unchanged when the request read no new resource.
+      schema: { type: string }
     ETag:
       description: |
         The stable hash of the serialized node — pass it back via `If-Match`
@@ -992,6 +1128,14 @@ components:
       in: query
       description: JSONiq / XQuery expression to evaluate.
       schema: { type: string }
+    nodeIdentity:
+      name: nodeIdentity
+      in: query
+      description: |
+        Include database, resource and nodeKey in each stored node's JSON query result wrapper,
+        including in paged results. The first URL value takes precedence over the JSON body member.
+        Only true enables it (case-insensitive in the URL). XML ignores this option.
+      schema: { type: boolean, default: false }
     revision:
       name: revision
       in: query
@@ -1080,8 +1224,19 @@ components:
         `nodeKey` → metadata = `{nodeKey}`; `nodeKeyAndChildCount` → metadata =
         `{nodeKey, childCount}` (childCount on structural nodes); any other
         value (canonically `true`) → full metadata `{nodeKey, hash?, type,
-        descendantCount?, childCount}` (`hash`/`descendantCount` only when the
-        resource stores hashes).
+        descendantCount?, childCount}`. `hash` on a container node — an object,
+        an array, a fused named object or array, or the document root — is the
+        stored subtree hash, and is present only when the resource stores
+        hashes (`hashType` ≠ `NONE`); on a leaf value node it is computed from
+        the node's own content as the node is read, so it is present at any
+        hash kind, also on a resource created with `hashType=NONE`.
+        `descendantCount` is present on the container nodes
+        (objects, arrays, the fused named objects and arrays
+        `OBJECT_NAMED_OBJECT` and `OBJECT_NAMED_ARRAY`, and the document root)
+        of a resource created with descendant counts
+        (`descendantCounts=true`, the default), whatever its hash kind; it is
+        never present on a leaf node, nor on any node of a resource created
+        without counts.
       schema:
         type: string
         enum: ['true', nodeKey, nodeKeyAndChildCount]
@@ -1094,13 +1249,18 @@ components:
     startResultSeqIndex:
       name: startResultSeqIndex
       in: query
-      description: 'Queries: 0-based index of the first result-sequence item to return.'
+      description: 'Queries: 0-based index of the first result-sequence item to return; it is what selects a window. Each window re-evaluates the query, so a query that changes data or commits is refused with 400 before any effect.'
       schema: { type: integer, format: int64, minimum: 0 }
     endResultSeqIndex:
       name: endResultSeqIndex
       in: query
-      description: 'Queries: 0-based inclusive index of the last result-sequence item to return (requires `startResultSeqIndex`).'
+      description: 'Queries: 0-based inclusive index of the last result-sequence item to return. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.'
       schema: { type: integer, format: int64, minimum: 0 }
+    snapshot:
+      name: snapshot
+      in: query
+      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. Wins over a `snapshot` body field. Must be sent together with `startResultSeqIndex`, the window it continues: on its own it is refused (400), as it is on updating queries. A read without `query` ignores this parameter and is served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent one; it answers no `Sirix-Snapshot` header.'
+      schema: { type: string }
     commitMessage:
       name: commitMessage
       in: query
@@ -1127,6 +1287,21 @@ components:
         type: string
         enum: [NONE, ROLLING]
         default: NONE
+    descendantCounts:
+      name: descendantCounts
+      in: query
+      description: |
+        Whether the new resource(s) store a descendant count in every container
+        node (object, array, element, document root). The count is exact, is
+        maintained on insert and delete, and is what `sdb:descendant-count` and
+        the `descendantCount` metadata field answer from. The value is fixed at
+        creation; a replacement through `PUT` takes the supplied or default
+        value and does not inherit the replaced resource's. `false` cannot be
+        combined with `hashType=ROLLING` (400), because node hashes require
+        descendant counts. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: true
     useDeweyIDs:
       name: useDeweyIDs
       in: query
@@ -1153,6 +1328,16 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     NotFound:
       description: Unknown database, resource or node.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    SnapshotGone:
+      description: |
+        The `snapshot` token names a resource that was replaced or removed
+        since, or the request reads a revision that retention pruned
+        (REST-403). Nothing was serialized. Starting a new snapshot recovers a
+        pruned pin; a revision the request named explicitly stays pruned, as it
+        does without a token.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1214,14 +1399,21 @@ components:
         query:
           type: string
           description: The JSONiq / XQuery expression.
+        nodeIdentity:
+          type: boolean
+          default: false
+          description: Include database, resource and nodeKey for stored JSON result nodes. The URL parameter takes precedence. Only a JSON boolean true enables it in the body.
         startResultSeqIndex:
           type: integer
           format: int64
-          description: 0-based index of the first result item to serialize.
+          description: 0-based index of the first result item to serialize; it is what selects a window. Refused with 400 on a query that changes data or commits.
         endResultSeqIndex:
           type: integer
           format: int64
-          description: 0-based inclusive index of the last result item.
+          description: 0-based inclusive index of the last result item. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.
+        snapshot:
+          type: string
+          description: A `Sirix-Snapshot` token from an earlier response; see the `snapshot` parameter. Must be sent with `startResultSeqIndex`; refused with 400 on its own and on a query that changes data.
         commitMessage:
           type: string
           description: Commit message, when the query is updating.
@@ -1231,7 +1423,7 @@ components:
         plan:
           type: boolean
           default: false
-          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only).'
+          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only). Ignored together with `startResultSeqIndex`.'
         planStage:
           type: string
           enum: [parsed, optimized, both, candidates]
@@ -1244,9 +1436,15 @@ components:
         JSON query results: the result-sequence items in serialization order.
         JSON document nodes are serialized from storage (annotated with
         `revisionNumber`/`revisionTimestamp` when they stem from a versioned
-        resource). Atomics are serialized as JSON scalars. Empty result
-        sequences, including excluded pagination windows and updating queries
-        with no result, produce `{"rest":[]}`.
+        resource). With `nodeIdentity=true`, these wrappers also include the
+        node's `database` and `resource` as strings and its `nodeKey` as an
+        integer, in that order between `revisionTimestamp` and `revision`.
+        The key is the value of `sdb:nodekey` for that item. Computed results
+        and array slices keep their existing shape. Atomics are serialized as
+        JSON scalars. Empty result
+        sequences, including a window that excludes every item of a query that
+        changes nothing, and an updating query with no result, produce
+        `{"rest":[]}`.
 
         XML nodes (including index-definition nodes returned by index-creation
         queries), function items and other unsupported result items cause a
@@ -1262,10 +1460,17 @@ components:
             - revisionNumber: 1
               revisionTimestamp: '2024-01-09T15:30:00Z'
               revision: { foo: bar }
+        - rest:
+            - revisionNumber: 1
+              revisionTimestamp: '2024-01-09T15:30:00Z'
+              database: mydb
+              resource: myresource
+              nodeKey: 3
+              revision: { foo: bar }
 
     QueryResultWithPlan:
       type: object
-      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only).'
+      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only); not used for a windowed request, which answers with the plain result envelope.'
       required: [results, plan]
       properties:
         results:
@@ -1291,7 +1496,14 @@ components:
           description: The node's unique, stable key.
         hash:
           type: string
-          description: Stable node hash (only when the resource stores hashes). Serialized as a string — it does not fit in a double.
+          description: |
+            The node's stable hash, serialized as a string — it does not fit
+            in a double. On a container node (an object, an array, a fused
+            named object or array, or the document root) this is the stored
+            subtree hash, and is present only when the resource stores hashes
+            (`hashType` ≠ `NONE`). On a leaf value node it is computed from the
+            node's own content as the node is read, so it is present at any
+            hash kind, also on a resource created with `hashType=NONE`.
         type:
           type: string
           description: |
@@ -1301,15 +1513,114 @@ components:
             OBJECT_BOOLEAN_VALUE, OBJECT_NULL_VALUE); fused object members
             (key + value stored as ONE node): OBJECT_NAMED_OBJECT,
             OBJECT_NAMED_ARRAY, OBJECT_NAMED_STRING, OBJECT_NAMED_NUMBER,
-            OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NULL.
+            OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NULL. JSON_DOCUMENT is the
+            document root, which appears as the parent wrapper of a
+            record-paginated read.
         descendantCount:
           type: integer
           format: int64
-          description: Number of descendant nodes (only with full metadata on hash-storing resources).
+          description: |
+            Number of descendant nodes of a container node (object, array,
+            fused named object or array — `OBJECT_NAMED_OBJECT`,
+            `OBJECT_NAMED_ARRAY` — or the document root), 0 for an empty
+            container. Present with full metadata on the container nodes of a
+            resource created with descendant counts; absent on leaf nodes and on
+            every node of a resource created without them.
         childCount:
           type: integer
           format: int64
           description: Number of children (structural nodes; `true` and `nodeKeyAndChildCount` modes).
+
+        kind:
+          type: string
+          enum: [node, unchanged-run, group]
+          description: Diff record kind.
+        change:
+          type: string
+          enum: [unchanged, inserted, deleted, updated, replaced-old, replaced-new]
+        changes: { type: integer, format: int64, minimum: 0 }
+        changeCounts:
+          $ref: '#/components/schemas/DiffChangeCounts'
+        mods: { type: integer, format: int64, minimum: 0 }
+        descs: { type: integer, format: int64, minimum: 0 }
+        size: { type: integer, format: int64, minimum: 1 }
+        oldSize: { type: integer, format: int64, minimum: 1 }
+        oldChildCount: { type: integer, format: int64, minimum: 0 }
+        exact: { type: boolean }
+        collapsed: { type: boolean }
+        oldType: { type: string }
+        oldName: { type: string }
+        oldValue: {}
+        oldParentKey: { type: integer, format: int64 }
+        oldLeftSiblingKey: { type: integer, format: int64 }
+        replaces: { type: integer, format: int64 }
+        replacedBy: { type: integer, format: int64 }
+        groupedChanges: { type: integer, format: int64, minimum: 1 }
+        groupFirst: { type: integer, format: int64 }
+        groupFirstSide: { type: string, enum: [old, new] }
+        groupLast: { type: integer, format: int64 }
+        groupLastSide: { type: string, enum: [old, new] }
+        runLength: { type: integer, format: int64, minimum: 1 }
+        runFirstKey: { type: integer, format: int64 }
+        runFirstSide: { type: string, enum: [new] }
+        runLastKey: { type: integer, format: int64 }
+        runLastSide: { type: string, enum: [new] }
+
+    DiffChangeCounts:
+      type: object
+      required: [inserted, updated, deleted, replaced]
+      additionalProperties: false
+      properties:
+        inserted: { type: integer, format: int64, minimum: 0 }
+        updated: { type: integer, format: int64, minimum: 0 }
+        deleted: { type: integer, format: int64, minimum: 0 }
+        replaced: { type: integer, format: int64, minimum: 0 }
+
+    DiffReadEnvelope:
+      type: object
+      required: [version, database, resource, old-revision, new-revision, totalChanges, totalChangeCounts, grouped, hashed]
+      additionalProperties: false
+      properties:
+        version: { type: integer, enum: [1] }
+        database: { type: string }
+        resource: { type: string }
+        old-revision: { type: integer, minimum: 1 }
+        new-revision: { type: integer, minimum: 2 }
+        childRange:
+          type: object
+          required: [firstChildKey, firstChildSide, lastChildKey, lastChildSide]
+          properties:
+            firstChildKey: { type: integer, format: int64 }
+            firstChildSide: { type: string, enum: [old, new] }
+            lastChildKey: { type: integer, format: int64 }
+            lastChildSide: { type: string, enum: [old, new] }
+        totalChanges: { type: integer, format: int64, minimum: 0 }
+        totalChangeCounts:
+          $ref: '#/components/schemas/DiffChangeCounts'
+        grouped: { type: boolean }
+        hashed: { type: boolean }
+
+    DiffReadRecord:
+      type: object
+      required: [metadata]
+      description: Node or synthetic record in an aggregated tree. Only the scope root has diff; synthetic records have only metadata.
+      properties:
+        key: { type: string }
+        metadata:
+          $ref: '#/components/schemas/NodeMetadata'
+        value:
+          oneOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/DiffReadRecord'
+            - type: object
+              maxProperties: 0
+            - type: string
+            - type: number
+            - type: boolean
+            - type: 'null'
+        diff:
+          $ref: '#/components/schemas/DiffReadEnvelope'
 
     MetadataWrappedNode:
       type: object

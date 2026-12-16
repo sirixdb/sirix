@@ -64,7 +64,7 @@ class PermissionCheckingQueryTest {
         Mockito.`when`(authz.getAuthorizations(user)).thenReturn(Future.succeededFuture())
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
-            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithJsonStore(guarded).use { context ->
                 SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                     store.lookup("auth")!!.database.beginResourceSession("records").use { session ->
@@ -81,19 +81,22 @@ class PermissionCheckingQueryTest {
                             } else {
                                 "jn:drop-temporal-aggregate-index(jn:doc('auth','records'),0)"
                             }
-                            if (modify) {
+                            // REST-219: the DDL is an updating query, so a result window refuses
+                            // it with 400 once the caller is authorized; without MODIFY it stays 403.
+                            val applied = modify && mode != "paginate"
+                            if (applied) {
                                 run(mode, chain, context, query, keycloak, authz, user)
                             } else {
                                 val failure = assertThrows(HttpException::class.java) {
                                     run(mode, chain, context, query, keycloak, authz, user)
                                 }
-                                assertEquals(403, failure.statusCode)
+                                assertEquals(if (modify) 400 else 403, failure.statusCode)
                                 // The aggregate columns the refused DDL would have touched, unchanged.
                                 if (before != null) {
                                     assertArrayEquals(before, DerivedAggregateWitness.header(session))
                                 }
                             }
-                            val expected = if (modify) {
+                            val expected = if (applied) {
                                 if (action == "create") 1 else 0
                             } else {
                                 if (action == "drop") 1 else 0
@@ -123,7 +126,7 @@ class PermissionCheckingQueryTest {
         val authz = Mockito.mock(AuthorizationProvider::class.java)
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
-            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithJsonStore(guarded).use { context ->
                 SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                     assertEquals("1", run(mode, chain, context, "sum(jn:doc('auth','records')[].n)", keycloak, authz, user))
@@ -151,6 +154,9 @@ class PermissionCheckingQueryTest {
     fun projectionDropAuthorizesBothSignaturesAndCommitWrappers(
         mode: String, withId: Boolean, commitArguments: Int, modify: Boolean
     ) {
+        // REST-219: the drop is an updating query, so a result window refuses it with 400 once the
+        // caller is authorized; without MODIFY it stays 403.
+        val applied = modify && mode != "paginate"
         createDatabase(true)
         val user = userWith(*if (modify) arrayOf("auth-view", "modify") else arrayOf("auth-view"))
         val authz = Mockito.mock(AuthorizationProvider::class.java)
@@ -159,7 +165,7 @@ class PermissionCheckingQueryTest {
         val beforeProjection: ByteArray
         val beforeAggregate: ByteArray
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
-            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithJsonStore(guarded).use { context ->
                 SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                     store.lookup("auth")!!.database.beginResourceSession("records").use { session ->
@@ -176,7 +182,7 @@ class PermissionCheckingQueryTest {
                             3 -> "sdb:commit($drop,'drop projection',xs:dateTime('2024-02-15T00:00:00Z'))"
                             else -> error(commitArguments)
                         }
-                        if (modify) {
+                        if (applied) {
                             run(mode, chain, context, query, keycloak, authz, user)
                             val writer = session.nodeTrx.orElseThrow()
                             val catalogue = session.getWtxIndexController<JsonIndexController>(writer.revisionNumber).indexes
@@ -189,7 +195,7 @@ class PermissionCheckingQueryTest {
                             val failure = assertThrows(HttpException::class.java) {
                                 run(mode, chain, context, query, keycloak, authz, user)
                             }
-                            assertEquals(403, failure.statusCode)
+                            assertEquals(if (modify) 400 else 403, failure.statusCode)
                             assertTrue(session.nodeTrx.isEmpty)
                             assertEquals(1, session.mostRecentRevisionNumber)
                         }
@@ -203,13 +209,13 @@ class PermissionCheckingQueryTest {
         Databases.clearGlobalCaches()
         Databases.openJsonDatabase(directory.resolve("auth")).use { database ->
             database.beginResourceSession("records").use { session ->
-                assertEquals(if (modify) 2 else 1, session.mostRecentRevisionNumber)
+                assertEquals(if (applied) 2 else 1, session.mostRecentRevisionNumber)
                 for (revision in setOf(1, session.mostRecentRevisionNumber)) {
                     val catalogue = session.getRtxIndexController<JsonIndexController>(revision).indexes
-                    val expected = if (modify && revision == 2) 0 else 1
+                    val expected = if (applied && revision == 2) 0 else 1
                     assertEquals(expected, catalogue.getNrOfIndexDefsWithType(IndexType.PROJECTION))
                     assertEquals(expected, catalogue.getNrOfIndexDefsWithType(IndexType.TEMPORAL_AGGREGATE))
-                    if (!modify) {
+                    if (!applied) {
                         // A refused drop leaves the aggregate columns byte-identical. After an
                         // allowed drop the declaration is gone from the catalogue above, so there is
                         // no aggregate left to read and the count is the assertion.

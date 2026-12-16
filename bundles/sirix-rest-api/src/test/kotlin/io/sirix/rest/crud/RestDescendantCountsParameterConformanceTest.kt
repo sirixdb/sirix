@@ -138,7 +138,7 @@ class RestDescendantCountsParameterConformanceTest {
     fun refusalAgainstAnExistingTargetChangesNothing(route: Route, xml: Boolean) = runBlocking {
         DescendantCountRestSupport.withHttp(directory) { client, port ->
             val created = DescendantCountRestSupport.create(client, port, directory, Route.PUT_RESOURCE, xml, DB, "doc", "", content(xml))
-            assertEquals(200, created.statusCode(), created.bodyAsString())
+            assertEquals(201, created.statusCode(), created.bodyAsString())
         }
         val settingsBefore = DescendantCountRestSupport.settingsBytes(directory, DB, "doc")
         val contentBefore = DescendantCountRestSupport.snapshot(directory, xml, DB, "doc")
@@ -165,10 +165,13 @@ class RestDescendantCountsParameterConformanceTest {
     fun replacementDoesNotInheritTheReplacedValue(xml: Boolean) = runBlocking {
         DescendantCountRestSupport.withHttp(directory) { client, port ->
             // false -> default (true): the replacement must not inherit false.
+            // The first PUT creates the resource (201, REST-217); every later one replaces it (200).
+            var replacing = false
             for ((query, expected) in listOf("descendantCounts=false" to false, "" to true,
                 "descendantCounts=false" to false, "descendantCounts=true" to true)) {
                 val response = DescendantCountRestSupport.create(client, port, directory, Route.PUT_RESOURCE, xml, DB, "doc", query, content(xml))
-                assertEquals(200, response.statusCode(), "?$query: ${response.bodyAsString()}")
+                assertEquals(if (replacing) 200 else 201, response.statusCode(), "?$query: ${response.bodyAsString()}")
+                replacing = true
                 assertEquals(expected,
                     CountSeam.hasDescendantCounts(DescendantCountRestSupport.configuration(directory, xml, DB, "doc")),
                     "REST-214: the replacement created with ?$query must persist $expected")
@@ -187,7 +190,7 @@ class RestDescendantCountsParameterConformanceTest {
             assertEquals(201, database.statusCode(), "database creation creates no resource: ${database.bodyAsString()}")
             val created = DescendantCountRestSupport.create(client, port, directory, Route.PUT_RESOURCE, xml, DB, "doc",
                 "descendantCounts=false", content(xml))
-            assertEquals(200, created.statusCode(), created.bodyAsString())
+            assertEquals(201, created.statusCode(), created.bodyAsString())
             val settingsBefore = DescendantCountRestSupport.settingsBytes(directory, DB, "doc")
             // An update creates no resource: it neither refuses the parameter nor changes the setting.
             val update = client.post(port, "127.0.0.1", "/$DB/doc?insert=asFirstChild&descendantCounts=true")

@@ -55,8 +55,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class DescendantCountApiConformanceTest {
 
-  /** JSON fixture: object, array, fused members of every kind, an empty object and array. */
-  static final String JSON = "{\"a\":[1,{\"b\":null,\"s\":\"x\",\"t\":true}],\"e\":{},\"f\":[],\"n\":2.5}";
+  /**
+   * JSON fixture: object, an array inside an array (the only plain ARRAY record: an array that is an
+   * object member is one fused record), fused members of every kind, an empty object and array.
+   */
+  static final String JSON = "{\"a\":[1,[2],{\"b\":null,\"s\":\"x\",\"t\":true}],\"e\":{},\"f\":[],\"n\":2.5}";
 
   /**
    * XML fixture: namespaces and attributes at two depths, text, a comment and a processing
@@ -303,10 +306,10 @@ final class DescendantCountApiConformanceTest {
         final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1)) {
       final NodeCursor cursor = (NodeCursor) reader;
       cursor.moveToDocumentRoot();
-      // JSON: object, a, 1, object, b, s, t, e, f, n = 10 records (fused members count once); XML: r, c,
-      // t, comment, pi, e, u = 7.
+      // JSON: object, a, 1, array, 2, object, b, s, t, e, f, n = 12 records (fused members count once);
+      // XML: r, c, t, comment, pi, e, u = 7.
       assertEquals(model == CountModel.JSON
-          ? 10
+          ? 12
           : 7, reader.getDescendantCount());
       assertEquals(model.recordsInRevision(reader), reader.getDescendantCount());
     }

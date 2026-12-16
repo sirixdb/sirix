@@ -1,0 +1,5 @@
+---
+kind: row
+---
+| A computed flat diff counted levels from where its cursors began, which is one level off for a start node, and the cut-off branch was the only move that did not stop at the subtree root. Each filtered test reached only one of the two sources, so nothing compared them. | When two sources must agree, send one request to each and compare both answers with an expectation derived from the requirement, not from either source. Cover the boundary levels: the deepest level allowed, the first level excluded, and the start node itself. | [Flat diff depth cap](postmortems/2026-12-flat-diff-depth-cap.md), `BasicJsonDiffSubtreeSelectionTest`, `DiffCacheIdentityHttpTest` |
+| A start node missing from one revision left that cursor where the failed move stopped, and the comparison reported that position as an inserted or deleted subtree. | Branch on whether a move succeeded, never on where the cursor ended up. Test a scope root that was deleted, one that was inserted, and one that exists in neither revision. | [Flat diff absent start node](postmortems/2026-12-flat-diff-absent-start-node.md), `BasicJsonDiffSubtreeSelectionTest` |

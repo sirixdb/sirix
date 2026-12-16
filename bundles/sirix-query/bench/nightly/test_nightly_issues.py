@@ -48,7 +48,7 @@ class FakeGitHub:
 class IssueTest(AnalysisTestCase):
 
     def analysis(self, **series: list[float]) -> dict[str, Any]:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)  # a dedicated machine, where CPU time is judged
         ledger.history(
             {
                 ("AlphaBenchmark.encode", CPU): series.get("cpu", stepped(20, 4, 1000.0, 1.05)),
@@ -56,6 +56,19 @@ class IssueTest(AnalysisTestCase):
             }
         )
         return nightly_analysis.analyse(ledger.rows, use_otava=False)
+
+    def test_on_a_hosted_runner_a_cpu_step_opens_nothing_and_an_allocation_step_opens_one_issue(self) -> None:
+        ledger = Ledger(self.environment)
+        ledger.history(
+            {
+                ("AlphaBenchmark.encode", CPU): stepped(20, 4, 1000.0, 1.3),
+                ("AlphaBenchmark.encode", ALLOC): stepped(20, 4, 64.0, 1.25),
+            }
+        )
+        self.open(nightly_analysis.analyse(ledger.rows, use_otava=False))
+        (issue,) = self.client.created
+        self.assertIn("allocation +25.1%", issue["title"])
+        self.assertNotIn("CPU time", issue["title"])
 
     def open(self, analysis: dict[str, Any], client: FakeGitHub | None = None, **options: Any) -> nightly_issues.Outcome:
         self.client = client or FakeGitHub()
@@ -130,13 +143,13 @@ class IssueTest(AnalysisTestCase):
         self.assertIn("No change point needs an issue tonight.", outcome.summary())
 
     def test_a_hosted_wall_clock_change_opens_nothing(self) -> None:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment)  # hosted
         ledger.history({("AlphaBenchmark.encode", WALL): stepped(20, 4, 1000.0, 1.3)})
         self.open(nightly_analysis.analyse(ledger.rows, use_otava=False))
         self.assertEqual([], self.client.created)
 
     def test_an_otava_only_change_is_labelled_and_says_conv_304_has_not_confirmed_it(self) -> None:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)  # a dedicated machine, where CPU time is judged
         ledger.history({("AlphaBenchmark.encode", CPU): quiet(30, 1000.0)})
         with mock.patch.object(nightly_analysis, "otava_detect", return_value=[(26, 0.04, 1e-6, 1000.0, 1040.0)]), \
                 mock.patch.object(nightly_analysis, "require_otava"):
@@ -156,7 +169,7 @@ class IssueTest(AnalysisTestCase):
         self.assertIn("runner image changed", self.client.created[0]["body"])
 
     def test_a_flood_of_changes_is_capped_and_the_rest_waits_for_tomorrow(self) -> None:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)  # a dedicated machine, where CPU time is judged
         keys = [(f"Bench{index:02d}.run", CPU) for index in range(nightly_issues.MAX_NEW_ISSUES + 3)]
         ledger.history({key: stepped(20, 4, 1000.0, 1.05) for key in keys})
         outcome = self.open(nightly_analysis.analyse(ledger.rows, use_otava=False))
@@ -241,7 +254,7 @@ class CommandLineTest(AnalysisTestCase):
 class IssueDetailTest(AnalysisTestCase):
 
     def analysis(self) -> dict[str, Any]:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)  # a dedicated machine, where CPU time is judged
         ledger.history({("AlphaBenchmark.encode", CPU): stepped(20, 4, 1000.0, 1.05)})
         return nightly_analysis.analyse(ledger.rows, use_otava=False)
 
@@ -325,7 +338,7 @@ class IssueDetailTest(AnalysisTestCase):
         client = FakeGitHub()
         calls: list[str] = []
         client.issues = lambda: calls.append("issues") or []  # type: ignore[method-assign]
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)  # a dedicated machine, where CPU time is judged
         ledger.history({("AlphaBenchmark.encode", CPU): quiet(24, 1000.0)})
         nightly_issues.open_issues(nightly_analysis.analyse(ledger.rows, use_otava=False), client, repository="sirixdb/sirix", dashboard=DASHBOARD, now=EVENING)
         self.assertEqual([], calls)
@@ -348,7 +361,7 @@ class MainDetailTest(AnalysisTestCase):
     GOOD = {"GITHUB_REPOSITORY": "sirixdb/sirix", "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main"}
 
     def analysis_file(self) -> Path:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)  # a dedicated machine, where CPU time is judged
         ledger.history({("AlphaBenchmark.encode", CPU): stepped(20, 4, 1000.0, 1.05)})
         path = self.base / "analysis.json"
         path.write_text(json.dumps(nightly_analysis.analyse(ledger.rows, use_otava=False)), encoding="utf-8")

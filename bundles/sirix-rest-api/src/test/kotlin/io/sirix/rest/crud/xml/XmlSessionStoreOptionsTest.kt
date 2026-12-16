@@ -43,7 +43,7 @@ class XmlSessionStoreOptionsTest {
         val many = action == "createMany" || action == "addAll"
         BasicXmlDBStore.newBuilder().location(directory).build().use { delegate ->
             val collection = if (action == "import" || action == "addAll") delegate.create("db") else null
-            val session = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), delegate, user, authz)
+            val session = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), delegate, user, authz, resultWindow = false)
             val parsers = listOf<NodeSubtreeParser>(DocumentParser("<first/>"), DocumentParser("<second/>"))
             val write = {
                 when (action) {
@@ -53,8 +53,8 @@ class XmlSessionStoreOptionsTest {
                         override fun next(): NodeSubtreeParser? = if (iterator.hasNext()) iterator.next() else null
                         override fun close() {}
                     }, options)
-                    "import" -> AuthCheckingXmlDBCollection(collection!!, user, authz).importResource("r", parsers[0], options)
-                    "addAll" -> AuthCheckingXmlDBCollection(collection!!, user, authz).addAll(parsers, options)
+                    "import" -> AuthCheckingXmlDBCollection(collection!!, user, authz, resultWindow = false).importResource("r", parsers[0], options)
+                    "addAll" -> AuthCheckingXmlDBCollection(collection!!, user, authz, resultWindow = false).addAll(parsers, options)
                 }
             }
             if (allowed) write() else assertEquals(403, assertThrows(HttpException::class.java) { write() }.statusCode)

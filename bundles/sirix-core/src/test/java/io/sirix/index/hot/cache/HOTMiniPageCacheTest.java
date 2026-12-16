@@ -651,9 +651,10 @@ final class HOTMiniPageCacheTest {
       cache.admit(evicted, cache.generation(evicted), 1, KEY, -1, null);
     }
     assertTrue(cache.getCurrentWeightBytes() <= 4_096);
-    cache.evictUnderPressure(); // First pass clears recently used pages' HOT bits.
-    cache.evictUnderPressure(); // Second pass can evict the unguarded cold pages.
-    assertTrue(cache.getCurrentWeightBytes() <= 4_096 * 3 / 4);
+    // The first revolution clears recently used pages' HOT bits, the second evicts the unguarded pages.
+    final long held = cache.getCurrentWeightBytes();
+    assertEquals(held, cache.pages().evictBytesUnderPressure(Long.MAX_VALUE), "eviction frees what was charged");
+    assertEquals(0, cache.getCurrentWeightBytes());
     cache.clear();
     assertEquals(0, cache.getCurrentWeightBytes());
     try (final BufferManagerImpl manager = new BufferManagerImpl(1L << 20, 1L << 28, 1L << 20, 4, 4, 4)) {

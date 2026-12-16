@@ -4,7 +4,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.axis.AbstractTemporalAxis;
-import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.json.JsonDBItem;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,8 +22,7 @@ final class TemporalSirixJsonItemStreamTest {
   @Test
   void exhaustedAxisYieldsNull() {
     final EmptyAxis axis = new EmptyAxis();
-    final TemporalSirixJsonItemStream stream =
-        new TemporalSirixJsonItemStream(axis, mock(JsonDBCollection.class), false);
+    final TemporalSirixJsonItemStream stream = new TemporalSirixJsonItemStream(axis, mock(JsonDBItem.class));
 
     assertNull(stream.next());
     assertNull(stream.next());
@@ -32,8 +31,7 @@ final class TemporalSirixJsonItemStreamTest {
   @Test
   void closeClosesTheAxis() {
     final EmptyAxis axis = new EmptyAxis();
-    final TemporalSirixJsonItemStream stream =
-        new TemporalSirixJsonItemStream(axis, mock(JsonDBCollection.class), true);
+    final TemporalSirixJsonItemStream stream = new TemporalSirixJsonItemStream(axis, mock(JsonDBItem.class));
 
     stream.close();
 
@@ -42,10 +40,10 @@ final class TemporalSirixJsonItemStreamTest {
 
   @Test
   void nullArgumentsAreRejected() {
-    final JsonDBCollection collection = mock(JsonDBCollection.class);
+    final JsonDBItem item = mock(JsonDBItem.class);
     final EmptyAxis axis = new EmptyAxis();
-    assertThrows(NullPointerException.class, () -> new TemporalSirixJsonItemStream(null, collection, false));
-    assertThrows(NullPointerException.class, () -> new TemporalSirixJsonItemStream(axis, null, false));
+    assertThrows(NullPointerException.class, () -> new TemporalSirixJsonItemStream(null, item));
+    assertThrows(NullPointerException.class, () -> new TemporalSirixJsonItemStream(axis, null));
   }
 
   /** An axis over no revisions that counts {@link #close()} calls. */

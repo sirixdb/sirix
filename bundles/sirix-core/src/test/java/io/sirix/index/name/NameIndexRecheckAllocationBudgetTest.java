@@ -45,7 +45,7 @@ final class NameIndexRecheckAllocationBudgetTest {
         final DictionaryReader reader = new DictionaryReader(2);
         final ElementNode source = reader.put(1, "urn:a", LOCAL);
         final MemorySegment page = arena.allocate(source.estimateSerializedSize());
-        source.serializeToHeap(page, 0L);
+        source.serializeToHeap(page, 0L, true);
         final ElementNode bound = new ElementNode(1, LongHashFunction.xx3());
         bound.bind(page, 0L, 1, 0);
         reader.records[1] = bound;

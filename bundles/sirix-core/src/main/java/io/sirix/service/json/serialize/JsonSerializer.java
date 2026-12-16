@@ -41,6 +41,7 @@ import io.sirix.utils.LogWrapper;
 import io.sirix.utils.SirixFiles;
 import io.brackit.query.util.serialize.Serializer;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
 import java.io.FileWriter;
@@ -94,6 +95,8 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
   private final boolean withInitialIndent;
 
   private final boolean emitXQueryResultSequence;
+
+  private final @Nullable String queryResultDatabaseName;
 
   private final boolean serializeTimestamp;
 
@@ -163,6 +166,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     indentSpaces = builder.indentSpaces;
     withInitialIndent = builder.initialIndent;
     emitXQueryResultSequence = builder.emitXQueryResultSequence;
+    queryResultDatabaseName = builder.queryResultDatabaseName;
     serializeTimestamp = builder.serializeTimestamp;
     withMetaData = builder.withMetaData;
     withNodeKeyMetaData = builder.withNodeKey;
@@ -400,7 +404,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
                 appendSeparator();
               }
               appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
-              if (hash != 0L) {
+              if (storesDescendantCounts(rtx)) {
                 appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
                     String.valueOf(rtx.getDescendantCount()));
               }
@@ -593,6 +597,15 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     return (visitor == null && hasChildren) || (visitor != null && hasChildren && currentLevel() + 1 <= maxLevel());
   }
 
+  /**
+   * REST-215: a container's {@code descendantCount} is emitted exactly when its resource stores
+   * counts, whatever its hash kind. Asked of the transaction's own resource, because a query result
+   * can come from another resource than the serializer's.
+   */
+  private static boolean storesDescendantCounts(final JsonNodeReadOnlyTrx rtx) {
+    return rtx.getResourceSession().getResourceConfig().hasDescendantCounts();
+  }
+
   private void emitMetaData(JsonNodeReadOnlyTrx rtx) throws IOException {
     if (withMetaDataField) {
       // One cursor read each for the kind and hash the block consults up to four times.
@@ -615,7 +628,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
           appendSeparator();
         }
         appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
-        if (hash != 0L && isStructural) {
+        if (isStructural && storesDescendantCounts(rtx)) {
           appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
               String.valueOf(rtx.getDescendantCount()));
         }
@@ -846,6 +859,16 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
               ZoneOffset.UTC).format(rtx.getRevisionTimestamp()))).appendSeparator();
         }
 
+        if (queryResultDatabaseName != null) {
+          appendObjectKey("\"database\"");
+          appendQuotedObjectValue(StringValue.escape(queryResultDatabaseName));
+          appendSeparator().appendObjectKey("\"resource\"");
+          appendQuotedObjectValue(StringValue.escape(resourceSession.getResourceConfig().getName()));
+          appendSeparator().appendObjectKey(JsonLiterals.QUOTED_NODE_KEY);
+          appendResultNodeKey();
+          appendSeparator();
+        }
+
         appendObjectKey(JsonLiterals.QUOTED_REVISION);
 
         // A query result that IS a single fused named member (e.g. `.products[1].id`, an
@@ -1034,6 +1057,20 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     out.ascii('"');
   }
 
+  private void appendResultNodeKey() throws IOException {
+    // Write the nonnegative key directly into the buffered sink, without a temporary string.
+    long divisor = 1;
+    while (startNodeKey / divisor >= 10) {
+      divisor *= 10;
+    }
+    long remaining = startNodeKey;
+    do {
+      out.ascii((char) ('0' + remaining / divisor));
+      remaining %= divisor;
+      divisor /= 10;
+    } while (divisor > 0);
+  }
+
   private void appendObjectValue(String value) throws IOException {
     out.text(value);
   }
@@ -1106,6 +1143,11 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     return new Builder(resMgr, null, revisions).byteStream(stream);
   }
 
+  /** Byte-pipeline builder borrowing an existing single-revision reader. */
+  public static Builder newBuilder(final JsonNodeReadOnlyTrx reader, final OutputStream stream) {
+    return new Builder(reader, null).byteStream(stream);
+  }
+
   public static Builder newBuilder(final JsonResourceSession resMgr, final Writer stream, final int... revisions) {
     return new Builder(resMgr, stream, revisions);
   }
@@ -1175,6 +1217,8 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
      * Determines if it's an XQuery result sequence.
      */
     private boolean emitXQueryResultSequence;
+
+    private @Nullable String queryResultDatabaseName;
 
     /**
      * Determines if a timestamp should be serialized or not.
@@ -1365,6 +1409,12 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
     public Builder isXQueryResultSequence() {
       emitXQueryResultSequence = true;
       return this;
+    }
+
+    /** Includes the selected node's database, resource and node key in its query result wrapper. */
+    public Builder withQueryResultNodeIdentity(final String databaseName) {
+      queryResultDatabaseName = requireNonNull(databaseName);
+      return isXQueryResultSequence();
     }
 
     /**

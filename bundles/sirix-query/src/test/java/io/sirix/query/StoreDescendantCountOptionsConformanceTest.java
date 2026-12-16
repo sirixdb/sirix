@@ -134,8 +134,8 @@ final class StoreDescendantCountOptionsConformanceTest {
   void jsonStoreOptionIsPersisted() {
     final Path location = directory.resolve("jn-store");
     runJson(location, "jn:store('" + DATABASE + "','plain','[1]')");
-    runJson(location, "jn:store('" + DATABASE + "','on','[1]',false(),{'descendantCounts':true()})");
-    runJson(location, "jn:store('" + DATABASE + "','off','[1]',false(),{'descendantCounts':false()})");
+    runJson(location, "jn:store('" + DATABASE + "','on','[1]',{'descendantCounts':true()})");
+    runJson(location, "jn:store('" + DATABASE + "','off','[1]',{'descendantCounts':false()})");
     assertEquals(true, persisted(location, "plain"), "CONF-110: the option defaults to true");
     assertEquals(true, persisted(location, "on"));
     assertEquals(false, persisted(location, "off"));
@@ -151,13 +151,13 @@ final class StoreDescendantCountOptionsConformanceTest {
       final String name = "r" + Math.abs((long) value.hashCode());
       final QueryException refused = assertThrows(QueryException.class,
           () -> runJson(location,
-              "jn:store('" + DATABASE + "','" + name + "','[1]',false(),{'descendantCounts':" + value + "})"),
+              "jn:store('" + DATABASE + "','" + name + "','[1]',{'descendantCounts':" + value + "})"),
           "CONF-110: the option value MUST be the boolean, not " + value);
       assertTrue(refused.getMessage().contains(CountSeam.SETTING), refused.getMessage());
       assertNoResource(location, name);
     }
     final QueryException combined = assertThrows(QueryException.class, () -> runJson(location,
-        "jn:store('" + DATABASE + "','combined','[1]',false(),{'hashType':'ROLLING','descendantCounts':false()})"));
+        "jn:store('" + DATABASE + "','combined','[1]',{'hashType':'ROLLING','descendantCounts':false()})"));
     assertNamesBoth(combined.getMessage());
     assertNoResource(location, "combined");
   }
@@ -168,17 +168,17 @@ final class StoreDescendantCountOptionsConformanceTest {
   void xmlStoreOption() {
     final Path location = directory.resolve("xn-store");
     runXml(location, "xn:store('" + DATABASE + "','plain',<a/>)");
-    runXml(location, "xn:store('" + DATABASE + "','off',<a/>,false(),{'descendantCounts':false()})");
-    runXml(location, "xn:store('" + DATABASE + "','on',<a/>,false(),{'descendantCounts':true()})");
+    runXml(location, "xn:store('" + DATABASE + "','off',<a/>,{'descendantCounts':false()})");
+    runXml(location, "xn:store('" + DATABASE + "','on',<a/>,{'descendantCounts':true()})");
     assertEquals(true, persisted(location, "plain"), "CONF-110: the option defaults to true");
     assertEquals(false, persisted(location, "off"));
     assertEquals(true, persisted(location, "on"));
     final QueryException nonBoolean = assertThrows(QueryException.class,
-        () -> runXml(location, "xn:store('" + DATABASE + "','text',<a/>,false(),{'descendantCounts':'false'})"));
+        () -> runXml(location, "xn:store('" + DATABASE + "','text',<a/>,{'descendantCounts':'false'})"));
     assertTrue(nonBoolean.getMessage().contains(CountSeam.SETTING), nonBoolean.getMessage());
     assertNoResource(location, "text");
     final QueryException combined = assertThrows(QueryException.class, () -> runXml(location,
-        "xn:store('" + DATABASE + "','combined',<a/>,false(),{'hashType':'ROLLING','descendantCounts':false()})"));
+        "xn:store('" + DATABASE + "','combined',<a/>,{'hashType':'ROLLING','descendantCounts':false()})"));
     assertNamesBoth(combined.getMessage());
     assertNoResource(location, "combined");
   }

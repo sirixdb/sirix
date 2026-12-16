@@ -2,6 +2,379 @@
 
 ## 1.0.0 (unreleased)
 
+- Scope [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) to query requests: `snapshot` is
+  a parameter of a query, so a read without `query` ignores it, is served at the revision it selects
+  normally and answers no `Sirix-Snapshot` header, and the window-pair refusal is a query request's.
+  This is what the server does and what the served OpenAPI documents; only the prose was unscoped.
+  `revision` and `revision-timestamp` remain the way to pin a read without a query. No new default.
+- Amend [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision):
+  the implicit-revision resolver is asked with the resource's session alone. The session names the
+  resource the engine opened and the database directory it lies in, which is the identity a REST
+  pin records, so the database and resource names it used to be passed told it nothing its one
+  argument does not. Resolution is a per-row path, and it now reads that identity once per open
+  resource. No new default.
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the interceptor, the
+  PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
+  comma-separated parameters. The census still follows from the changed-line map rather than from a
+  second feature parameter, so reporter and interceptor share one path. No new default.
+- Amend [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request): a token records each
+  database and resource as the engine opened it - the resource by its own name, its database by the
+  directory the resource lies in - whatever spelling the request used, because a query literal is no
+  path parameter. One physical target has one pin however a snapshot's requests spell it, and the
+  name rule the previous entry gave decoding now describes what the server writes. Only a lookup
+  that finds no database resolves the name it was given, and a name with no canonical form names no
+  pin. No new default.
+- Correct [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision):
+  a lookup that answers no document - an empty revision 0, or a resolver that refuses - releases
+  nothing. The database hands out one session per resource and owns its lifetime, and a borrower
+  holds that session before it begins its first transaction, so the transaction-count release rule
+  of the entry below is withdrawn; the session stays cached and usable until the database closes.
+  Opening no reader for revision 0 and the unchanged refusal stay, and the vectorized pipeline
+  resolves outside the scope that closes a session when a reader fails to open. No new default.
+- Amend [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): decoding a token checks every
+  recorded database and resource name against
+  [CONF-105](CONF-configuration.md#conf-105--input-bounds)'s canonical naming rule and answers the
+  existing malformed-token 400 for any other name, and the recorded-existence check belongs to the
+  request - each recorded resource is checked once per request, a resource recorded while the
+  request evaluates by the next lookup that covers it, and every continued request checks afresh.
+  No new default.
+- Extend [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) to
+  every collection route that resolves a revision the selection does not name: a refused resolution
+  reaches the caller unchanged and releases only a session no reader holds a transaction on, and a
+  collection reaches its "no document" answer for the empty revision without opening a reader for
+  that revision, in the JSON collection as in the XML one. No new default.
+- Correct [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision): an
+  unresolved explicit revision or instant is probed at the resource's physical head rather than
+  declining the metadata probe, so it keeps the index route it takes without a snapshot while still
+  invoking no resolver and recording no pin; a collection answering no document at an implicitly
+  resolved empty revision releases the session it opened unless another reader holds it. Clarify
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): a pruned revision answers 410
+  whether the snapshot pinned it or the request named it, and the message must not attribute an
+  explicitly named one to the snapshot.
+
+- Clarify [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot): a resource-scoped query records
+  a pin for the resource it addresses only when it names no `revision` and no `revision-timestamp`,
+  and deciding whether an analytical executor may serve the request records none either, so
+  replacing that resource between windows leaves an explicit read served, not refused with 410.
+
+- Clarify QRY-801 / REST-403: explicit timestamp sources retain projection-serving providers without
+  bootstrap pins; an implicit empty revision contributes no temporal head/history item, including
+  node key 0, and is absent for deletion checks.
+
+- Clarify QRY-801 / REST-403: metadata probes distinguish unresolved explicit revision/time operands
+  from implicit head defaults, and must not add snapshot pins for solely explicit selections.
+
+- Clarify QRY-801's retained-item identity across displaced shared readers and REST-403's absence
+  of a resource context at an implicitly resolved empty revision, including `nodeId=0`; explicit
+  revision/timestamp selection and node-key validation retain their existing behavior.
+
+- Clarify [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) reader ownership
+  and the prohibition on opening or prefetching beyond a temporal ceiling; clarify
+  [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) that deleted recorded targets return
+  410 before resource-context opening, for JSON and XML routes alike. Restores the snapshot contract.
+
+- Add [FMT-222](FMT-disk-format.md#fmt-222--reserved-store-feature-bit-for-access-group-encryption)
+  and [FMT-223](FMT-disk-format.md#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids),
+  reservations for a later access-group encryption feature (keys for single subtrees, a key
+  generation per revision, group keys wrapped for each member). `incompat` store feature bit 0 is
+  reserved to mark a store that holds group-encrypted content, and the shared required
+  page-extension tags `0x81`, `0x82` and `0x83` are reserved for a page's key generation, its
+  access group and a marker that it carries key IDs per record. A 1.0 writer emits none of them and
+  the extension-block writer refuses the tags; a 1.0 reader refuses each, naming the reservation.
+  All four were refused as unknown before, so no stored byte and no accepted image changes, and
+  1.0 gains no key hierarchy, file or setting. Amend FMT-203 and FMT-204 with one sentence each
+  that points to the reservation. Requested by the maintainer on 2026-12-11.
+
+- Add [FMT-220](FMT-disk-format.md#fmt-220--reserved-zstandard-codec-id) and
+  [FMT-221](FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag), the two
+  reservations made before the format freeze. Codec ID 5 is reserved for Zstandard in every
+  page-local codec ID field (the monolith, inline and chunked record-page bodies, region payloads
+  and overflow payloads), and flag `0x01` of an indirect page (kind 4) is reserved to announce a
+  reference form other than the 1.0 form. A 1.0 writer emits neither; a 1.0 reader refuses each,
+  naming the reservation. Both values were refused as unknown before, so no stored byte and no
+  accepted image changes, and 1.0 gains no codec, setting or feature bit. Decided by the maintainer
+  on 2026-11-15 (footprint plan items S5 and S6): a later 1.x release can then add Zstandard as an
+  opt-in setting for cold data and a denser indirect-page reference form without a second format
+  generation.
+
+- Amend the Dashboard paragraph of
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
+  element of it, and a listed change of a metric its group does not draw links to the card of its
+  workload. A bug fix of the page, no new default.
+
+- Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
+  with query legs (stage 1d of the nightly redesign) and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) so that a query leg's allocation is a
+  judged machine-independent figure. The set gains whole JSONBench and ClickBench queries, one series
+  per query: in every process a timed leg records the CPU and wall-clock time of the fastest later try
+  (informational) and an allocation leg, measured under CONV-302's JVM conditions, records the bytes
+  all threads allocated in the last try (judged). Every answer is compared with a committed reference
+  by the kit's differential, and a wrong answer records the query's rows as rejected. The stores are
+  loaded before the night, the JSONBench corpus only when its pinned checksum matches. Requested by the
+  maintainer on 2026-12-06 (query results of ClickBench and JSONBench on the dashboard).
+
+- Amend [CONV-305](CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)
+  and [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) for the workload benchmark set of
+  the nightly redesign (stage 1c). Every entry of the set names its dashboard group (point reads,
+  range reads, index reads, writes, time travel, diff, storage components); the recorder refuses an
+  entry without one. The document-read benchmark gains a child axis scan over the top-level array and
+  a following axis scan from the middle record, and needs at least two records; the new HOT
+  index-read benchmark measures a CAS range scan of 1,000 keys, a PATH index scan and a NAME index
+  point lookup on `movies.json`. A night needs 10 accepted processes instead of 20, and one process
+  of the set fits a tenth of the recorder's budget instead of a twentieth; nights recorded with 20
+  stay recorded. Needs the maintainer's confirmation before merge.
+- Amend [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) with a Dashboard paragraph: the
+  page is organised by the workloads of the manifest `dashboard.json` (group, title, unit, judged
+  metrics); a workload without a recorded night is shown as pending, never as an empty chart; a series
+  no workload claims is still shown; a hosted runner's CPU time of one benchmark is one chart with a
+  colour per CPU class and no line across classes; a chart's value range spans at least 10 % of its
+  midpoint; and the page may load the stylesheet and images of the site that serves it. Requested by
+  the maintainer on 2026-12-06 and 2026-12-09 (a Hardwood-like page of reads, writes, indexes and
+  queries that looks like sirix.io).
+- Add [REST-219](REST-api.md#rest-219--no-result-window-on-a-mutating-query): a query request
+  with `startResultSeqIndex` fails with 400 before any effect whenever it would mutate — whether
+  the query is updating or mutates through a function call such as `jn:store`, `jn:replace-resource`
+  or `sdb:commit` — because every window re-evaluates the query and used to apply its updates once
+  per page. A caller without the required role still receives 403 first. `endResultSeqIndex` without
+  `startResultSeqIndex` describes no window and is refused with 400 naming both parameters, for any
+  query: it used to be ignored, so the whole result sequence was serialized and an updating query
+  committed once per request. Both query routes now read the window from
+  the query string first and, on the `POST` routes that read a request body, from the JSON body as a
+  fallback: the resource-scoped route used to ignore a body window, so such a request got the whole
+  result sequence and, when it mutated, committed once per request. The experimental
+  `plan`/`planStage` parameters are ignored on a windowed request, which answers with the plain
+  result envelope.
+- Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection): `startResultSeqIndex`
+  and `endResultSeqIndex` must be decimal 64-bit integers in the query string and, where a request
+  body is read, in the JSON body alike; a value of another type fails with 400 naming the parameter,
+  before the query is evaluated. In the body such a value used to become an internal error, or a
+  silently truncated window for a fraction; in the query string it already failed with 400, but the
+  message did not name the parameter. A body value is refused by its JSON type, not by quoting it.
+- Add [REST-220](REST-api.md#rest-220--cross-origin-header-access): an admitted cross-origin
+  request gets both halves of the schema's header contract — every response header `openapi.yaml`
+  declares is exposed, so a browser client can read `ETag` and `Sirix-Diff-Source`, and every
+  request header it declares is allowed by the preflight, so that client can send the `If-Match`
+  and `If-None-Match` preconditions back.
+- Add [REST-221](REST-api.md#rest-221--name-indexes-built-by-the-creating-commit):
+  `PUT /{database}/{resource}` accepts the repeatable `nameIndex` parameter and builds one name
+  index per named field in the transaction that shreds the body, before its commit, so the
+  revision that stores the document also stores its indexes and no index-only revision is made.
+  An empty or repeated value, the parameter on an XML body, and the parameter on
+  `POST /{database}`, which builds no such index, are each a 400 before anything is
+  touched. The JSON store, load and replace functions take the same as the `nameIndexes` option
+  ([store and load functions](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)).
+- Add [REST-401](REST-api.md#rest-401--query-result-window-and-continuation-signal) to
+  [REST-404](REST-api.md#rest-404--no-snapshot-on-a-mutating-query): revision-pinned paging of
+  query results. A paged query answers `Sirix-Result-More` and a `Sirix-Snapshot` token; sent back
+  as `snapshot`, the token pins every implicit revision selection to the revision an earlier page
+  read, or for a resource no earlier page read to the revision valid at the snapshot instant, with
+  no server-held state. A replaced, removed or pruned pin answers 410, and a resource that held no
+  document at the snapshot instant contributes none, in JSON and in XML alike. The token pins the
+  window it continues and is accepted only together with `startResultSeqIndex`; on its own it is
+  refused with 400. REST-404 therefore follows from REST-219's refusal of mutating paged queries,
+  and both headers join REST-220's exposed list. No window cap is set; that is a new default and
+  waits for the maintainer.
+- Add [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)
+  (maintainer decision of 2026-12-09): a query's store carries an implicit-revision resolver, by
+  default the most recent revision, and every read path that selects a revision the query does not
+  name consults it, the vectorized pipeline, index routes, executors and the functions that start
+  from the most recent revision included. REST-403 passes its snapshot as that resolver, so under a
+  token `sdb:most-recent-revision` answers the pinned revision, `jn:last-existing` and
+  `sdb:item-history` stop at it, and `jn:next`, `jn:last`, `jn:future` and `jn:all-times` reach no
+  revision past it, answering the pinned revision in the item's own view. A resolver answers the
+  bound without first reading the most recent revision, so no commit in between escapes it, and a
+  resolved revision 0, the empty revision, means the resource held no document then: its collection
+  answers no document and a function that reads its document fails as for a resource that is not
+  there. The XQuery temporal axes
+  on XML nodes read the most recent revision, the head, and not the pinned revision: brackit steps
+  them through the node with no query context to carry the resolver. QRY-801's note records that
+  gap and its deferred follow-up.
+
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  detached page be marked orphaned before the lock serializing the cache's detachments is released,
+  and that marking take no monitor. Deferring the physical close past that lock, as the entry below
+  requires, left the page unmapped and not yet dead for the length of the close, where a thread
+  taking a cached page private cannot tell a transfer of ownership from a page the cache is about to
+  close — the HOT copy-on-write kept a retired leaf and handed it to the transaction-intent log
+  ([write-up](../docs/postmortems/detached-page-orphan-handoff.md)). The orphan mark is part of the
+  detachment, not of the close. No new default.
+
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
+  a cache, under its eviction lock and inside its map-compute functions, do no more than detach an
+  entry and leave the physical close of the detached page — which takes that page's monitor — to
+  after both are released, a relief call retiring each detached page before it returns; and that a thread asking
+  the allocator while holding a page's monitor hold a guard on that page, so the page is no eviction
+  candidate for that window. Close the page-monitor and last-owner region-table-monitor cycle,
+  including guarded admission: guards are acquired outside compute, with publication retried when
+  the mapping changes. Cover real refusals for every derived column and HOT slot growth, last-owner
+  teardown, slot relief, replacement and colliding guarded admissions.
+
+- Require in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that
+  relief never waits for a lock a thread requesting a frame can hold, and that relief and admission
+  complete while another owner of a cached page's region table holds that table's monitor. State in
+  the same requirement that the bytes a relief call reports as freed are the frame bytes charged for
+  the entries it evicted — the figure recorded at admission, which is the amount by which the
+  cache's frame bytes drop.
+
+- Record in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  cache charges an entry's frames when it admits it, so the frames a cached record page takes
+  afterwards — a region a query builds on first use — are missing from that cache's share until the
+  entry is replaced or evicted. Relief then asks it for too little, the allocator refuses again and
+  relief runs again, which makes the effect a further relief call and never a wrong result. Charging
+  such a region to the owning cache is an open point.
+
+- Record in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that a
+  region table two cached pages retain counts its allocator frames in both caches, so relief can
+  report up to that many bytes more than it freed while the table is shared; the allocator asks
+  again while the pool has no room, which makes the effect a later relief and never a wrong result.
+  Single ownership of a shared table's frames is an open point.
+
+- Define in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) the
+  frame bytes of a cache as the allocator frames its entries hold, and state the two parts that do
+  not count: the Java heap an entry retains (a HOT leaf's estimate; a record page's unexpanded
+  chunks and deferred region payloads) and native memory that is no allocator frame (a region
+  table's own-arena payloads). A region table's and a sidecar's allocator frames do count. The
+  earlier text said "the native memory its entries retain" and named only HOT-leaf heap as excluded,
+  which counted a record page's heap as frames.
+
+- Note in [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) that the
+  per-round truncation of a cache's credit to whole bytes drifts past the stated two entries over a
+  sequence long enough to evict the whole frame budget, and that carrying the fraction would change
+  the rule. Requirement text and behaviour unchanged.
+
+- Record in [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) what bounds the
+  heap a cached complete HOT leaf retains beside its frame: only the frame budget, through the
+  leaves it admits, and relief neither counts nor frees it except by evicting the leaf. No behaviour
+  changes; the Gap/note carries it as an open point of 2026-12-09.
+
+- Amend [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): a cache's
+  evicted frame bytes stay within **two** entries of its proportional share, not one, and within one
+  entry only where two caches hold frames. The proportional rule itself is unchanged; the one-entry
+  bound did not hold for one dominant cache beside several small comparable ones, because the cache
+  furthest behind gives and a small cache's whole entry credits the dominant one almost all of it on
+  top of a positive balance.
+
+- Change [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-401](MEM-memory-pool.md#mem-401--configuration-surface): the frame caches have no cap at all.
+  `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, optional caps in the first step-2
+  text, are removed and refused when set; only proportional relief (MEM-202) decides which cache
+  gives frames back. The limits that remain are named in MEM-201: heap-only caches, the verification
+  buffer manager and test seams. A cache without a cap also gets no background clock sweeper, which
+  has nothing to defend there; `sirix.clockSweeper.highWaterPercent` reaches only the caches that
+  keep a cap, and of those only the ones of the manager whose sweepers `Databases` starts. The
+  verification manager and the explicit-weight constructor run without a sweeper and hold their caps
+  where the cache enforces them, on every put and load. The requirement's title changes with the
+  rule.
+- Amend [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback) (maintainer decision
+  of 2026-12-09): step 2 may also land with every `regression` verdict explained by a recorded cause
+  and accepted by the maintainer in the requirement's note, which records an accepted verdict with
+  its cause, its evidence and the change that removes the cause. The second comparison has one such
+  verdict, the JVM load's median commit time, accepted that day as explained by a sync collision
+  with the derived-index maintainer and removed by a change of its own. Status moves from proposed
+  to partial. CONV-302's outcome rule is unchanged.
+- Correct the test mapping of [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall)
+  and the [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) inventory row of
+  `PressureReliefAllocationBudgetTest`: what it measures is that relief allocates nothing per evicted
+  entry inside a clock revolution that has already started, every measured window's revolution being
+  started by the relief that ends its preparation. The start of a revolution allocates one key
+  iterator over the cache. No requirement text changes.
+- Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
+  relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
+  then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
+  remainder per cache and its own clock inside; what a guarded cache cannot give, the others give.
+  Caches equally far behind their share give in a stated order, fragments first.
+  The MEM-203 comparison found the strict order emptying a small cache in use before a large cold
+  one gave an entry. Slot relief keeps its order. The requirement's title changes with the rule.
+- Amend [CONV-303](CONV-conventions.md#conv-303--results-ledger-and-conditions-record) and
+  [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier) (maintainer decision of 2026-12-06):
+  on a hosted runner the machine-independent metrics, allocation per operation and the engine's work
+  counters, are judged and pooled over every CPU class of the runner pool, computed when the ledger is
+  read and without rewriting a row; CPU time is informational per CPU class and hosted wall-clock time
+  is no longer drawn. A scheduled night is named by the cron firing it belongs to. The Window paragraph
+  no longer asks the schedule to keep a run out of the window, which 5-20 hour start delays make
+  impossible: a deferred night must not be lost, is merged by every later run and tried at least every
+  six hours, a deferral is a warning on the run, and a publish asks the site that serves the dashboard
+  to deploy it. The 14-night trend rule is unchanged.
+
+- Correct the test mapping of [MEM-106](MEM-memory-pool.md#mem-106--platform-release-primitives)
+  item (5): the macOS re-charge test also witnesses per page through `mach_vm_page_range_query`
+  that the release reached every page of the run and that `MADV_FREE_REUSE` left none reusable, it
+  bounds the footprint drop by the run size with up to 1/8 of the run allowed short for memory
+  other threads of the process gain meanwhile, and it holds only the release between its two
+  footprint samples. Item (1) keeps its exact "drops by at least the run size" bound; whether to
+  give it item (5)'s allowance is recorded in MEM-106's Gap/note as the chapter's one open
+  question. No requirement text changes.
+
+- Add [FMT-219](FMT-disk-format.md#fmt-219--number-type-tags): one number type tag table (Double 0,
+  Float 1, Integer 2, Long 3, BigInteger 4, BigDecimal 5, and 0x7F as the fused overflow descriptor)
+  for the record codec and every slotted-heap image, frozen at 1.0. The `NUMBER_VALUE` heap image's
+  own numbering is retired before the freeze (maintainer decision of 2026-12-06), and every decoder
+  refuses a tag outside the table. FMT-219 also defines the body after each tag, one byte sequence
+  in every encoding; the `NUMBER_VALUE` heap image's `BigInteger` and `BigDecimal` bodies now match
+  the record codec's.
+- [CONF-110](CONF-configuration.md#conf-110--descendant-count-setting),
+  [FMT-501](FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records),
+  [JAPI-112](JAPI-java-api.md#japi-112--descendant-count-option-and-honest-refusal),
+  [TXN-901](TXN-transactions-durability.md#txn-901--descendant-count-definition-and-exactness),
+  [TXN-902](TXN-transactions-durability.md#txn-902--per-operation-maintenance-in-ordinary-transactions),
+  [REST-214](REST-api.md#rest-214--descendant-count-creation-parameter),
+  [REST-215](REST-api.md#rest-215--descendant-counts-in-serialized-metadata),
+  [QRY-701](QRY-query-execution.md#qry-701--sdbdescendant-count-answers-or-refuses) and
+  [QRY-702](QRY-query-execution.md#qry-702--planner-estimates-never-depend-on-the-refusing-getter)
+  are implemented: the `descendantCounts` setting and its creation surfaces, the count field of
+  container and path-summary records, per-operation maintenance, the refusing
+  `getDescendantCount()`, the counts-gated metadata field, `sdb:SIRIXDBF0007` and the planner
+  fallbacks.
+  [TXN-906](TXN-transactions-durability.md#txn-906--rollback-crash-and-revert-carry-counts-with-their-records)
+  and [TXN-907](TXN-transactions-durability.md#txn-907--count-maintenance-work-and-allocation-budgets)
+  are implemented for ordinary transactions; their cases after an exhausted import reservation,
+  clause 4 and the import half of clause 5 wait for step 3. Their tests are enabled
+  (descendant-count step 2) and their statuses move from proposed to partial. The requirement
+  text changes in two places. REST-215 is limited to resource reads: query results carry no
+  per-node metadata. Decided by the maintainer on 2026-12-05: REST-215 covers resource reads; a
+  read with query ignores withMetaData and emits no per-node metadata, because query results have
+  no metadata mode. TXN-902's negative-count sentence was clarified on 2026-12-05 from "MUST
+  fail before it changes any record" to "MUST fail without storing the negative value and MUST
+  mark the transaction rollback-only, so nothing the transaction changed is committed". Decided by
+  the maintainer on 2026-12-05: the guarantee is that a negative count is never stored and nothing
+  the transaction changed can commit; checking every ancestor before the change would break
+  TXN-907 clause 1. TXN-908's note now records that its timed comparison is split by step:
+  benchmarks 1 and 3 run before step 2 merges, benchmark 2 and the hashed import before step 3.
+  TXN-308's test mapping names `AbstractNodeTrxImplTest.onlyARollbackLetsAWriterWorkAfterAFailedRemoval`
+  and `XmlImportFailureRollbackTest.anImportThatFailsPartWayCommitsNothing` for its rollback-only
+  sentence; no requirement text changes. TXN-901's note records a known gap:
+  an XML import asked for a sibling position whose text starts with a comment or a processing
+  instruction is placed below the cursor, a defect present before descendant counts; with
+  `hashKind` NONE its counts are exact for the tree as stored, with ROLLING its counts and its
+  ancestors' hashes are wrong until the placement is fixed.
+- Record step 3 of [MEM](MEM-memory-pool.md) (MEM-301, MEM-302) as implemented, moving both from
+  `proposed` to `partial` without changing requirement text: compact HOT-leaf images decode into
+  blocks of one compact-image pool whose slabs are reserved from the allocator budget in 256 KiB
+  units, never above the `HOT_IMAGES` share, and stay mapped and charged until the allocator shuts
+  down; a refused lease evicts one compact image of its class, then decodes into an uncached scratch
+  lease. Their *Verified by* entries name the spec-derived tests, which exist and pass, plus the
+  pool's and the engine's own tests. A note records that slabs keep their size class in 1.0.
+- Change [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-401](MEM-memory-pool.md#mem-401--configuration-surface): the frame caches have no cap at all.
+  `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, optional caps in the first step-2
+  text, are removed and refused when set; only proportional relief (MEM-202) decides which cache
+  gives frames back. The limits that remain are named in MEM-201: heap-only caches, the verification
+  buffer manager and test seams. The requirement's title changes with the rule.
+- Record [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback): the second
+  comparison has one `regression` verdict, the JVM load's median commit time, which the maintainer
+  accepted on 2026-12-09 as explained by a sync collision with the derived-index maintainer. Status
+  moves from proposed to partial. No requirement text changes.
+- Change [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall): byte
+  relief no longer has a priority between the frame caches (combined record pages, then HOT leaves,
+  then fragments). Every frame cache gives in proportion to the frame bytes it holds, with a carried
+  remainder per cache and its own clock inside; what a guarded cache cannot give, the others give.
+  Caches equally far behind their share give in a stated order, fragments first.
+  The MEM-203 comparison found the strict order emptying a small cache in use before a large cold
+  one gave an entry. Slot relief keeps its order. The requirement's title changes with the rule.
 - [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds),
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain) and
   [REST-216](REST-api.md#rest-216--supported-hash-kind-creation-parameter) are implemented:
@@ -18,7 +391,7 @@
   update-diff caches, including REST response boundaries and truncate/restore lifecycle rules.
 
 - Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
-  (all requirements are proposed, and no product behaviour changes with this entry):
+  (see the REST chapter for current implementation and conformance status):
   - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
     the existing read with full metadata, its refusals, the `diff` member and the unchanged flat
     `/diff`.
@@ -52,6 +425,50 @@
     and the timed acceptance: 200 ms for the consecutive pair of the 50,000-node fixture and a
     paired scaling ratio of at most 2 from 100,000 to 10,000,000 nodes; the accumulation crossover
     favours accumulation only on a CONV-302 improvement verdict.
+- Narrow the PR mutation lane's domain and widen its REST test scope (decided for PR 1552):
+  - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) removes the mutants of
+    four Kotlin compiler-generated instruction shapes (null-check intrinsics including `!!`, the
+    coroutine state-machine entry, the suspension check and the Unit bridge return), and only
+    those, after the changed-line restriction, into a census of their own. The close of `use` and
+    the unlock of `withLock` stay in the domain.
+  - [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) and
+    [CONV-203](CONV-conventions.md#conv-203--disposition-review-abuse-limits-and-refactoring): a
+    filtered mutant is not reported or judged, an entry matching one is stale and is deleted, and
+    the filter is not a waiver.
+  - [CONV-204](CONV-conventions.md#conv-204--lane-test-associations): a module whose tests need a
+    service from the repository's own fixture is analysed with it running. REST's Keycloak-backed
+    tests are selected, and code reachable only through a Keycloak-protected route is not exempted.
+- Settle what the diff read's surviving mutants left open (decided for PR 1552):
+  - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope) and
+    [REST-307](REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range): `HEAD` refuses the diff-only
+    parameters without `diffAgainst` as `GET` does, and a child-range bound of key 0 is malformed,
+    refused before any diff is computed.
+  - [REST-308](REST-api.md#rest-308--change-sources-and-identical-results): a non-integer
+    `diffAccumulationMaxOperations` is refused at start-up, and FMT-218's rule for results computed
+    across an incarnation change binds the diff read.
+  - [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read):
+    clause 8 bounds child matching for an unchanged child order at `2 × (w_old + w_new)` steps;
+    an evidence-free computed comparison of a parent's child lists is classification, not `P`; the
+    allocation sentence admits the amortized growth of request-local tables, and integral numbers
+    are classified and emitted without allocating.
+  - [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): page loads after a close
+    are bounded like record reads, and every request, completed, failed or cancelled, releases its
+    readers and database handle even when one release fails.
+  - [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity): a sidecar fragment that
+    carries `data` is refused and the computed diff served.
+  - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
+    SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
+- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-optional-caps) and
+- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
+  [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) of step 2 as
+  implemented, moving them from `proposed` to `partial` without changing requirement text: the
+  frame-holding caches have no default cap and share the frame budget, `sirix.cache.recordPage` and
+  `sirix.cache.recordPageFragment` are maximum caps when set, and a byte shortfall evicts by priority
+  up to the shortfall rounded up to one batch. Their *Verified by* entries name the spec-derived
+  tests, which are enabled and pass, and the tests added with the implementation; their gap notes
+  record what the implementation settled. [MEM-203](MEM-memory-pool.md#mem-203--step-2-acceptance-or-fallback)
+  stays `proposed` until its timed comparison is recorded. CONV-306's inventory gains
+  `PressureReliefAllocationBudgetTest`.
 - Add [CONV-306](CONV-conventions.md#conv-306--exact-zero-allocation-budgets) for every exact-zero
   allocation budget in the repository. That requirement owns the shared instrument's measurement
   contract, compilation lanes, controls, exclusions and suite inventory. The MEM-102, MEM-301 and

@@ -14,10 +14,12 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ReplacementNames;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
@@ -158,10 +160,16 @@ public final class BasicJsonDBStore implements JsonDBStore {
    */
   private final HashType hashType;
 
+  /** Whether resources this store creates store descendant counts (CONF-110). */
+  private final boolean descendantCounts;
+
   /**
    * Determines the versioning type.
    */
   private final VersioningType versioningType;
+
+  /** QRY-801: the revision a selection reads when the query names none. */
+  private final ImplicitRevisionResolver implicitRevisions;
 
   /**
    * Number of nodes before an auto-commit is issued during an import of an XML document.
@@ -189,6 +197,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     /**
      * Storage type.
      */
+    private ImplicitRevisionResolver implicitRevisions = ImplicitRevisionResolver.MOST_RECENT;
+
     private StorageType storageType = System.getProperty("storageType") != null
         ? StorageType.fromString(System.getProperty("storageType"))
         : OS.isWindows()
@@ -263,6 +273,12 @@ public final class BasicJsonDBStore implements JsonDBStore {
           ? engineDefault
           : HashType.fromString(override);
     }
+
+    /**
+     * Whether resources this store creates store descendant counts (CONF-110). The default is true and
+     * no process property selects another value.
+     */
+    private boolean descendantCounts = true;
 
     /**
      * Determines the versioning type.
@@ -380,6 +396,19 @@ public final class BasicJsonDBStore implements JsonDBStore {
     }
 
     /**
+     * Sets whether resources this store creates store descendant counts (CONF-110). The default is
+     * true. Node hashes require counts: {@link #build()} refuses {@code false} together with
+     * {@link HashType#ROLLING}.
+     *
+     * @param descendantCounts {@code true} to store descendant counts
+     * @return this builder instance
+     */
+    public Builder descendantCounts(final boolean descendantCounts) {
+      this.descendantCounts = descendantCounts;
+      return this;
+    }
+
+    /**
      * Sets the versioning type of the storage.
      *
      * @param versioningType the versioning type to set
@@ -419,11 +448,25 @@ public final class BasicJsonDBStore implements JsonDBStore {
     }
 
     /**
+     * The revision a selection reads when the query names none (QRY-801). Default: the most recent
+     * revision.
+     *
+     * @param implicitRevisions the resolver every implicit selection of this store's queries asks
+     * @return this builder instance
+     */
+    public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions) {
+      this.implicitRevisions = requireNonNull(implicitRevisions);
+      return this;
+    }
+
+    /**
      * Create a new {@link BasicJsonDBStore} instance
      *
      * @return new {@link BasicJsonDBStore} instance
      */
     public BasicJsonDBStore build() {
+      // CONF-110: refused here, before this store can create anything.
+      DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts);
       return new BasicJsonDBStore(this);
     }
   }
@@ -444,10 +487,17 @@ public final class BasicJsonDBStore implements JsonDBStore {
     buildPathStatistics = builder.effectiveBuildPathStatistics();
     useDeweyIDs = builder.useDeweyIDs;
     hashType = builder.hashType;
+    descendantCounts = builder.descendantCounts;
     versioningType = builder.versioningType;
     numberOfNodesBeforeAutoCommit = builder.numberOfNodesBeforeAutoCommit;
     storeNodeHistory = builder.storeNodeHistory;
     useAsyncFlushForImports = builder.useAsyncFlushForImports;
+    implicitRevisions = builder.implicitRevisions;
+  }
+
+  @Override
+  public ImplicitRevisionResolver implicitRevisions() {
+    return implicitRevisions;
   }
 
   /**
@@ -512,7 +562,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public Options options() {
     return new Options(null, null, false, buildPathSummary, buildPathStatistics, storageType, useDeweyIDs, hashType,
-        versioningType, numberOfNodesBeforeAutoCommit, storeNodeHistory, null, true);
+        descendantCounts, versioningType, numberOfNodesBeforeAutoCommit, storeNodeHistory, null, true, List.of());
   }
 
   @Override
@@ -780,10 +830,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
       addDatabase(collection, database);
 
       if (loader == null) {
-        // Even without initial data, persist the valid-time interval index definition so the
-        // change listener maintains the index for all subsequent insertions.
-        if (resourceOptions.shouldAutoCreateValidTimeIndex()) {
-          createValidTimeIndexInOwnRevision(database, resourceName, collName, resourceOptions);
+        // Even without initial data, persist the valid-time and name index definitions so their
+        // change listeners maintain the indexes for all subsequent insertions.
+        if (resourceOptions.createsIndexes()) {
+          createIndexesInOwnRevision(database, resourceName, collName, resourceOptions);
         }
         return collection;
       }
@@ -814,9 +864,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
                 indexController.createProjectionIndexAtLoadStart(projectionDef, wtx, projectionExpectedRows);
           }
           loader.load(wtx);
-          if (resourceOptions.shouldAutoCreateValidTimeIndex()) {
-            ValidTimeIndexes.createValidTimeIndexesIfConfigured(resourceSession, wtx, collName);
-          }
+          CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, collName);
           // The FINAL commit closes the load-time projection build: it writes the dictionaries,
           // fingerprint blocks, fences and metadata that replace the tombstone.
           wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
@@ -871,15 +919,27 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   /**
    * Create the valid-time interval index for an already-committed resource in a follow-up revision:
-   * used when the data commit is out of the caller's hands (parallel shredder) or when there is no
-   * data yet (empty resource) — the definition is persisted so the change listener maintains the
-   * index for subsequent insertions.
+   * used when the data commit is out of the caller's hands (parallel shredder) — the definition is
+   * persisted so the change listener maintains the index for subsequent insertions.
    */
   private void createValidTimeIndexInOwnRevision(final Database<JsonResourceSession> database,
       final String resourceName, final String collName, final Options resourceOptions) {
     try (final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
         final JsonNodeTrx wtx = resourceSession.beginNodeTrx()) {
       ValidTimeIndexes.createValidTimeIndexesIfConfigured(resourceSession, wtx, collName);
+      wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
+    }
+  }
+
+  /**
+   * Create every index the options ask for on a resource created without data: its first revision
+   * holds the definitions, so their change listeners maintain the indexes for later insertions.
+   */
+  private void createIndexesInOwnRevision(final Database<JsonResourceSession> database, final String resourceName,
+      final String collName, final Options resourceOptions) {
+    try (final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
+        final JsonNodeTrx wtx = resourceSession.beginNodeTrx()) {
+      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, collName);
       wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
     }
   }
@@ -958,8 +1018,12 @@ public final class BasicJsonDBStore implements JsonDBStore {
       // Hardened concurrent fan-out: all-or-nothing rollback + fail-fast collision check + bounded
       // pool, shared with the single-resource parallel shredder. Replaces a raw CompletableFuture
       // join that left a half-created database on any partition failure.
+      // Requested name indexes are built in each shard's transaction before its final commit, so a
+      // resource's content and its name indexes land in one revision.
       ParallelJsonShredder.shred(database, resourceNames, partitions,
-          name -> ResourceConfigurations.create(name, resourceOptions), numberOfNodesBeforeAutoCommit, 0);
+          name -> ResourceConfigurations.create(name, resourceOptions), numberOfNodesBeforeAutoCommit, 0,
+          AfterCommitState.KEEP_OPEN, wtx -> CreationIndexes.createBeforeCommit(wtx.getResourceSession(), wtx, collName,
+              false, resourceOptions.nameIndexes()));
       // The parallel shredder commits internally, so the valid-time interval index is created in a
       // follow-up revision per resource (builder pass over the shredded data + change listener).
       if (resourceOptions.shouldAutoCreateValidTimeIndex()) {
@@ -1090,9 +1154,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     try (final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
         final JsonNodeTrx wtx = beginImportTrx(resourceSession)) {
       wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
-      if (resourceOptions.shouldAutoCreateValidTimeIndex()) {
-        ValidTimeIndexes.createValidTimeIndexesIfConfigured(resourceSession, wtx, collName);
-      }
+      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, collName);
       wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
     }
   }

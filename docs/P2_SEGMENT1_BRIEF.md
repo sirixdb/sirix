@@ -1656,6 +1656,11 @@ parks proven, not presumed.
 
 ### ~22:30 addendum: the lane's read path corrupts fused NUMBER records — and the leg was blind to it
 
+Every `Type not known` quoted in this document is the message as it then read. Since
+[FMT-219](../spec/FMT-disk-format.md#fmt-219--number-type-tags) every number decoder refuses a tag
+outside the one table with `SirixIOException: Unknown number type tag <n> (FMT-219)`, so a rerun of
+any repro below shows that refusal instead.
+
 The converted 1M arm THROWS on subtree serialization (`NodeKind.deserializeNumber: Type not known`,
 first between 2k-20k records) while all four other arms produce the SAME sha256 — established by arm. **The
 43-query leg passed 43/43 byte-identical on that same database: queries serve from the projection and never

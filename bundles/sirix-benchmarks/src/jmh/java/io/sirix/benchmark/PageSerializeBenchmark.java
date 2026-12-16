@@ -33,6 +33,7 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.LE;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.PooledBytesOut;
 import io.sirix.node.PooledGrowingSegment;
 import io.sirix.page.KeyValueLeafPage;
@@ -352,7 +353,7 @@ public class PageSerializeBenchmark {
     /** A number payload: {@code [numberType][numberData]}, here always a signed-varint int. */
     RecordBuilder number(final int value) {
       offsets[fields++] = cursor;
-      data[cursor++] = 2; // NUMBER_TYPE_INTEGER
+      data[cursor++] = NumberTypeTag.INTEGER;
       cursor += DeltaVarIntCodec.writeSignedToSegment(seg, cursor, value);
       return this;
     }

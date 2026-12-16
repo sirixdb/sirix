@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -141,7 +141,7 @@ Each ordinary data-page frame MUST begin with a four-byte length prefix followed
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped source/tests inspected; runtime conformance was not executed for this documentation change.
 
-Flag 0x80 MUST introduce a length-delimited extension block immediately after the page flags. Each entry MUST encode an unsigned one-byte tag, unsigned stop-bit payload length and payload. Tags MUST be strictly ascending and unique. Unknown optional entries MUST be skipped within their declared bounds and discarded on rewrite; unknown required entries (tag bit 0x80) MUST fail. Tag bit 0x40 denotes kind-local scope. A writer MUST reject blocks exceeding its 255-byte supported write limit before changing builder state.
+Flag 0x80 MUST introduce a length-delimited extension block immediately after the page flags. Each entry MUST encode an unsigned one-byte tag, unsigned stop-bit payload length and payload. Tags MUST be strictly ascending and unique. Unknown optional entries MUST be skipped within their declared bounds and discarded on rewrite; unknown required entries (tag bit 0x80) MUST fail. Tag bit 0x40 denotes kind-local scope. A writer MUST reject blocks exceeding its 255-byte supported write limit before changing builder state. Shared required tags `0x81` to `0x83` are reserved and stay unsupported (FMT-223).
 
 ### FMT-204 — Store feature access matrix
 
@@ -153,7 +153,7 @@ Flag 0x80 MUST introduce a length-delimited extension block immediately after th
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped unit tests prove the matrix assertions; complete open/backup/restore entry-point conformance remains to be run.
 
-The uber page MUST publish three unsigned u32 feature words atomically with the commit beacon: incompat, readOnlyCompat and compat. Unknown incompat bits MUST reject all access; unknown readOnlyCompat bits MUST reject writes while allowing reads; unknown compat bits MAY be ignored by ordinary reads/writes but MUST reject maintenance tools that cannot preserve their semantics. Reserving a bit MUST NOT imply support. At this baseline the only known bit is readOnlyCompat bit 0, the FMT-209 conditional-write metadata; every other nonzero bit is unknown.
+The uber page MUST publish three unsigned u32 feature words atomically with the commit beacon: incompat, readOnlyCompat and compat. Unknown incompat bits MUST reject all access; unknown readOnlyCompat bits MUST reject writes while allowing reads; unknown compat bits MAY be ignored by ordinary reads/writes but MUST reject maintenance tools that cannot preserve their semantics. Reserving a bit MUST NOT imply support. At this baseline the only known bit is readOnlyCompat bit 0, the FMT-209 conditional-write metadata; every other nonzero bit is unknown. `incompat` bit 0 is reserved and stays unsupported (FMT-222).
 
 ### FMT-205 — Uber feature encoding
 
@@ -480,6 +480,7 @@ projection frames it MUST equal the remaining frame length.
 The codec assignments are local to kind 9. Readers MUST reject
 ID `1` and IDs `4..255` at the kind-9 codec header. Record-body
 codec IDs and resource compression settings are separate registries.
+ID `5` is reserved for Zstandard in kind 9 and in the record-body fields (FMT-220).
 The codec frame MUST start with its marker and a stop-bit u32
 decoded size using the bit order in FMT-211. For the run codecs, opcodes
 `00..7f` MUST encode a literal run of opcode plus one bytes.
@@ -622,19 +623,279 @@ before approving the default writer policy.
 - **Code:** [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`read`; [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`readValidPublicDiffFile`; [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`removeAbove`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java):`finish`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`truncateStorageToUnderCommitLock`; [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`drawRestoredIncarnationIds`
 - **Verified by:** [JsonDiffSidecarIdentityTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarIdentityTest.java); [JsonDiffSidecarIdentityWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonDiffSidecarIdentityWorkBudgetTest.java); [JsonAsyncCommitSidecarTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonAsyncCommitSidecarTest.java); [JsonDiffSidecarRemovalTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarRemovalTest.java); [JsonDiffSidecarPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarPublicationTest.java); [JsonDiffSidecarReadValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarReadValidationTest.java); [DiffCacheIdentityHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffCacheIdentityHttpTest.kt); [IncarnationIdTruncateCrashOrderTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/IncarnationIdTruncateCrashOrderTest.java) **Planned:** SidecarIdentityConformance: the same matrix over XML resources and the query diff route.
 - **Evidence class:** code+test (focused execution of the mapped suites)
-- **Gap/note:** Added for the stale-sidecar defect found on 26 November 2026: truncate left the sidecars above the new frontier in place, their file name identified only `(resource, old revision, new revision)`, and a reissued revision whose commit published no sidecar of its own was therefore served the destroyed timeline's diff. The identity checks, both cache forms, removals and retained-pair restamps are implemented; focused core and offline REST regressions pass; the full conformance matrices remain planned. A sidecar of a restored resource is removed by the restore rather than refused per read, so core reads recompute diffs for copied history; REST repopulates its enriched cache on the first miss. Repopulating core sidecars for copied history is not specified. XML resources store no sidecars today (`storeDiffs` drives the JSON writer only), and the query diff route is covered only through the core reader it shares.
+- **Gap/note:** Added for the stale-sidecar defect found on 26 November 2026: truncate left the sidecars above the new frontier in place, their file name identified only `(resource, old revision, new revision)`, and a reissued revision whose commit published no sidecar of its own was therefore served the destroyed timeline's diff. The identity checks, both cache forms, removals and retained-pair restamps are implemented; focused core and offline REST regressions pass; the full conformance matrices remain planned. A sidecar of a restored resource is removed by the restore rather than refused per read, so core reads recompute diffs for copied history; REST repopulates its enriched cache on the first miss. Repopulating core sidecars for copied history is not specified. XML resources store no sidecars today (`storeDiffs` drives the JSON writer only), and the query diff route is covered only through the core reader it shares. Decided by the maintainer on 2026-12-06: a sidecar fragment that carries `data` is refused like a foreign one, rather than accepted with its data stripped; the refusal is not yet implemented.
 
 The update-diff sidecar `update-operations/diffFromRev<old>toRev<new>.json` is a rebuildable cache of one revision pair's update operations and not authoritative history (TXN-616). Its name identifies a revision pair of a resource, and truncate reissues revision numbers over different content (TXN-404, VER-101), so the name cannot establish which content the sidecar describes.
 
 The REST-owned `diffFromRev<old>toRev<new>-enriched.json` cache is subject to the same incarnation identity and lifecycle rules. It persists `incarnation-id` without the three integrity members defined in the [sidecar envelope](../docs/DISK_FORMAT.md#json-revision-diff-sidecars). Both REST response representations MUST omit `incarnation-id` and the three internal integrity members; enriched cache reads MUST continue to reject the three integrity members.
 
-A sidecar MUST carry, beside `resource`, `old-revision` and `new-revision`, the member `incarnation-id`: the [CONF-102 encoding](CONF-configuration.md#conf-102--resource-settings-schema) of the resource incarnation whose revision pair it describes. A newly published sidecar uses the resource's live FMT-209 incarnation id; retained pairs migrate only through the restamping rule below. A reader MUST refuse a sidecar whose `incarnation-id` is absent, is not that encoding, or differs from the resource's current incarnation id, and MUST serve the computed diff of that revision pair instead. That refusal MUST NOT fail the request and MUST NOT depend on the sidecar's payload being damaged. No reader may accept the resource name and the two revision numbers alone as proof of identity. A sidecar written without the member is refused and recomputed, which is the ordinary cache-miss path; no compatibility reader is defined for one (FMT-401).
+A sidecar MUST carry, beside `resource`, `old-revision` and `new-revision`, the member `incarnation-id`: the [CONF-102 encoding](CONF-configuration.md#conf-102--resource-settings-schema) of the resource incarnation whose revision pair it describes. A newly published sidecar uses the resource's live FMT-209 incarnation id; retained pairs migrate only through the restamping rule below. A reader MUST refuse a sidecar whose `incarnation-id` is absent, is not that encoding, or differs from the resource's current incarnation id, and MUST serve the computed diff of that revision pair instead. That refusal MUST NOT fail the request and MUST NOT depend on the sidecar's payload being damaged. No reader may accept the resource name and the two revision numbers alone as proof of identity. A reader MUST also refuse a sidecar in which an inserted or replacing entry of type `jsonFragment` carries `data`, and serve the computed diff instead: the writer never records a fragment's content, which a reader that needs it serializes from the new revision. The REST-owned enriched cache below is not a sidecar in this sense; its fragments carry their data. A sidecar written without the member is refused and recomputed, which is the ordinary cache-miss path; no compatibility reader is defined for one (FMT-401).
 
 Publishing a fresh incarnation id for a resource directory that already holds sidecars MUST drop those the ending incarnation owns: truncate to r MUST remove every sidecar whose new revision is greater than r (TXN-404), and a backup restore MUST remove every sidecar of each restored resource (TXN-613, TXN-614). These rules apply to both file forms, leaving other names, including temporary files, untouched. Maintenance is per resource and never touches a sibling resource. Truncate MUST atomically restamp each retained pair at or below the frontier from the ending incarnation to the fresh incarnation; it MUST NOT restamp a file with absent, malformed or foreign identity. A reader sees either the complete restamp or a refused file, never a partial rewrite. Neither removal nor restamping needs a directory barrier and neither may fail the operation that performs it, including on directory-open, directory-iteration or individual-file I/O failures (TXN-616): a sidecar that survives a crash between the frontier publication and its removal is refused by the identity check above, so the removal is a cache invalidation and the identity check is the correctness guarantee.
 
 Diff admission and final result validation/publication MUST be coordinated with the whole truncate transition. Publishing the fresh id happens before data removal, so that id alone does not prove that the new frontier is installed. No diff may capture an incarnation during that intermediate state. Cache cleanup/restamping MUST run after installing the retained frontier and invalidating this resource's cached pages. A result computed across an incarnation change MUST NOT be published or served: recompute once against the completed current incarnation, or fail if the pair is no longer retained. Both representations, cache hits, filtered and computed results, and shared in-flight results follow this rule. Enriched-cache stamping MUST stream the internal member into the persisted document or use the producer's existing tree; it MUST NOT parse the completed public response into a second operation tree.
 
 **Acceptance criteria.** Serve the diff of a revision pair whose sidecar carries the live incarnation id and observe the sidecar's own operations. Truncate to r and reissue the removed revision numbers with commits that publish no sidecar, then observe the computed diff of the new timeline for every reissued pair, and the pairs at or below r still served from their sidecars. Restore the removed sidecar file byte for byte and observe the same computed diff, with the refusal counted and the request still answered. Corrupt only the `incarnation-id` member, by absence, wrong length, upper-case digits, a non-string type and a different id, and observe a refusal in each case. Repeat the truncate/reissue sequence through REST with `include-data=true`, including a byte-for-byte surviving enriched cache; observe the new timeline and no internal fields. Observe both cache forms removed on restore and above a truncate frontier, both retained forms restamped, retained sidecar operations served with one cache read and no identity refusal, and a foreign retained file left refused. Inject directory iteration failure after opening and observe the caller still succeeds. Deterministically change the incarnation after computing an old enriched diff but before publication; observe recomputation, no destroyed operations served or persisted, and failure when the pair no longer exists. At the physical truncate boundary, observe admission excluded and caches still awaiting final cleanup. Observe that a sibling resource's sidecars and the truncated resource's retained pairs survive a truncate.
+
+### FMT-219 — Number type tags
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NumberTypeTag.java](../bundles/sirix-core/src/main/java/io/sirix/node/NumberTypeTag.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serializeNumber`, `deserializeNumber`; [NumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/NumberNode.java):`writeNewRecord`, `deserializeNumberFromSegment`, `readPrimitiveNumber`; [ObjectNamedNumberNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedNumberNode.java):`writeNewRecord`, `getValue`, `readPayloadFromPage`, `readPrimitiveNumber`, `computeHash`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`getFusedObjectNamedNumberValueLongFromSlot`, `getFusedObjectNamedNumberValueDoubleFromSlot`, `getFusedObjectNamedNumberValueDecimalFromSlot`, `isFusedObjectNamedNumberDecimalSlot`, `isFusedObjectNamedNumberOverflowDescriptor`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) (value elision); [ElisionDeriver.java](../bundles/sirix-core/src/main/java/io/sirix/page/ElisionDeriver.java):`deriveTypeAndWidth`; [ColumnarPageExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/page/ColumnarPageExtractor.java):`extractNumbersFromPage`
+- **Verified by:** [NumberTypeTagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/NumberTypeTagConformanceTest.java); [ColumnarPageExtractorTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ColumnarPageExtractorTest.java):`numberValueRecordsDecodeWithTheOneTagTable`, `numberTagOutsideTheTableIsRefusedNamingIt`, `overflowDescriptorIsANullFusedRowAndOtherUnknownTagsAreRefused`; [DerivedElisionSectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DerivedElisionSectionTest.java) (the Integer and Long tags that value elision persists and restores, and the stored `Long.MIN_VALUE` slot it never elides); [NumberNodePrimitiveReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/NumberNodePrimitiveReadTest.java) (the `NUMBER_VALUE` primitive read in every representation); [NumberNodePrimitiveWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/NumberNodePrimitiveWireTest.java), [ObjectNamedNumberPrimitiveWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/ObjectNamedNumberPrimitiveWireTest.java) (each kind's primitive `int` and `long` writer byte-identical to its boxed writer at the type boundaries, and leaking no prior value or length into a reused frame). Written ahead of descendant-count step 2 and disabled until it lands in [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): the `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER` codec and heap images of [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java), whose every caller is skipped today, so they pin the tag of a golden image only once step 2 enables the FMT-501 tests. **Planned:** that step enables them.
+- **Evidence class:** code+test (focused execution of the six enabled suites; the golden images are mapped but disabled)
+- **Gap/note:** Decided by the maintainer on 2026-12-06, before the format freeze. Until then the slotted-heap image of `NUMBER_VALUE` numbered the types with a second table (Integer 0, Long 1, Float 2, Double 3, BigDecimal 4, BigInteger 5), while the record codec, the fused `OBJECT_NAMED_NUMBER` image and every page-level number reader used the table below. That second table is retired; under FMT-401 no reader exists for images written with it. The same image also laid out the `BigInteger` and `BigDecimal` bodies differently (a zigzag length, and the scale before the unscaled value); the maintainer decided the same day to make them the codec's bodies, so every number payload is one format. Noted, not required here: the columnar extractor's only caller, `ColumnarScanAxis` under `VectorizedPipelineExpr`, copies the extractor's `double` column into its batch and compares it against the predicate constant for integral predicates too, so a stored `Long` above 2^53 would decide such a predicate on the widened value rather than on the stored one. Both vectorized stages are commented out in `SirixOptimizer`, so no default query reaches that path; enabling it over `Long` columns that reach beyond 2^53 needs an exact integral column first.
+
+A number payload is the bytes that carry one JSON number of a record: the value of a
+`NUMBER_VALUE` record and the number of an `OBJECT_NAMED_NUMBER` record. Every number payload MUST
+begin with exactly one tag byte that names the payload's number type, and that byte MUST come from
+the table below. The same table MUST be used by every encoding of every record kind that carries a
+number payload: the record codec in `NodeKind`, the slotted-heap image of each kind, and every
+reader that decodes a number payload from either one, including the page-level region builders,
+value elision and the columnar extractor. No second numbering of these types may exist anywhere in
+a persisted image.
+
+| Tag | Number type | Body: the bytes after the tag |
+|---|---|---|
+| 0 | `Double` | 8 bytes: the raw IEEE 754 binary64 bits, little-endian (NaN payloads and negative zero preserved) |
+| 1 | `Float` | 4 bytes: the raw IEEE 754 binary32 bits, little-endian |
+| 2 | `Integer` | the zigzag form `(n << 1) ^ (n >> 31)`, read as an unsigned 32-bit value, as an unsigned varint |
+| 3 | `Long` | the zigzag form `(n << 1) ^ (n >> 63)`, read as an unsigned 64-bit value, as an unsigned varint |
+| 4 | `BigInteger` | the byte count of the minimal big-endian two's-complement form (`BigInteger.toByteArray()`, at least one byte) as an unsigned varint, then those bytes |
+| 5 | `BigDecimal` | a `BigInteger` body of the unscaled value, then the scale as an `Integer` body |
+| 0x7F | none: overflow descriptor | nothing; the number is stored in the record's same-key overflow page |
+
+An unsigned varint stores 7 bits per byte, least significant group first, with the high bit of
+every byte but the last set, and uses the fewest bytes that hold the value.
+
+The value 0x7F is not a number type. It is legal only in the slotted-heap image of
+`OBJECT_NAMED_NUMBER`, where it says that the record's number lives in the same-key overflow page;
+no number type may ever be assigned to it.
+
+A writer MUST choose the tag from the Java type of the value it stores and MUST NOT write any other
+tag value. A decoder that materializes the number — the record codec's decoder, the `NUMBER_VALUE`
+heap decoder and the fused record's value read — MUST refuse a payload whose tag names none of the
+six number types, with an error that names the tag, rather than decoding it as some other type
+(FMT-207). None of them may materialize 0x7F as a number either: only the overflow resolution of
+`OBJECT_NAMED_NUMBER` interprets that byte, so a materializing decoder that meets it inline MUST
+fail rather than return a value. The record codec's decoder and the `NUMBER_VALUE` heap decoder
+refuse it as the out-of-table tag it is there; the fused record's value read refuses it as a
+descriptor bound inline instead of resolved through its overflow page. A page-local scan that emits
+one row per record of a page — the columnar extractor is the only such reader here — MUST instead
+report 0x7F as a null row, because the number lives in the same-key overflow page that the scan does
+not read, and MUST still refuse every other tag outside the table. A reader free to decline a slot
+rather than emit a row for it, such as the page's slot readers, instead declines 0x7F together with
+every type it does not serve.
+
+A reader that decodes only some of the types, such as the integral or double number columns, MUST
+recognize them by these tag values and leave the other types to the full decoder. It returns the
+values of the types it serves in its own output domain, which need not hold every stored value
+exactly. The two readers whose domain is `double` show both ends of that: the page's double column
+carries only values with an exact double image, declining every other type and every inexact
+decimal; the columnar extractor also serves `Integer` and `Long`, widening them with Java's
+long-to-double conversion, so a `Long` above 2^53 comes back rounded.
+
+A partial reader also declines values its own domain could hold, which is always safe because the
+record path still answers the value. The page's double column turns a `BigDecimal` away when its
+unscaled two's-complement form needs more than twelve bytes, before it tests exactness, so a decimal
+as wide as 2^100 written with a fractional digit stays out although its double image is exact. The
+exact-decimal column turns away an unscaled value wider than a `long` or a scale outside its
+supported range, which is what keeps that same decimal out of a page's number region, since both
+region builders route a slot by its stored type and send every decimal to that column. The integral
+column answers `Long.MIN_VALUE` both for a type it does not serve and for a stored `Long` of that
+value, so such a slot joins no column and value elision never elides it.
+
+The table is frozen at 1.0: no value may be renumbered or reused, and a later number type needs an
+unassigned tag together with the FMT-204 feature rules.
+
+The body after each tag MUST be the bytes the table defines, and those bytes MUST be identical in
+the record codec and in the slotted-heap image of every record kind: a number payload is one byte
+sequence, whichever encoding carries it.
+
+**Acceptance criteria.** For each of the six types, with ordinary and edge values (zero, the
+minimum and maximum of `Integer` and `Long`, negative zero, NaN and the infinities for `Float` and
+`Double`, a `BigInteger` and a `BigDecimal` wider than 64 bits, a negative scale), write the value
+with the record codec and into the slotted-heap images of `NUMBER_VALUE` and `OBJECT_NAMED_NUMBER`,
+through both the boxed and the primitive `int` and `long` writers. The tag byte of each payload equals the
+table, written by hand in the test and not read from the encoder under test, and each payload decodes
+back to an equal value of the same Java type. The whole payload is the same bytes in all three
+encodings and ends the heap record. Hand-worked byte vectors match all three encodings for every
+type. They cover negative and zero values of each type, `Integer` and `Long` at their minimum and
+maximum, a `BigInteger` whose length needs a two-byte varint, a `BigDecimal` with the scale at
+`Integer.MIN_VALUE` and at `Integer.MAX_VALUE`, a negative scale, and an unscaled value of 64 and
+of 1,024 bits. A payload with tag 6, 0x7F or 255 is refused by the
+record codec's decoder and by the `NUMBER_VALUE` heap decoder, naming the tag; the fused record's
+value read refuses tag 6, 128 and 255 naming the tag too, and refuses 0x7F as a descriptor bound
+inline instead of resolved through its overflow page. Every partial
+reader agrees with the full decoder for every type: it returns the values of the types it serves,
+in its own output domain, and declines the others. These readers are the `NUMBER_VALUE` record's
+primitive read and the fused record's, each over a heap node, a lazily decoded record image and a
+page-bound image; the fused record's hash, which must equal the hash of the decoded record; the
+page's integral, double and exact-decimal slot readers; and the columnar extractor. The two readers
+whose domain is `double` differ there, and each difference is pinned: the page's double column
+carries a decimal with an exact double image, while the columnar extractor widens a `Long` of
+2^60 + 1 to the double Java's conversion of that value yields, which is not the stored value. The
+in-domain declines are pinned too: the double and the exact-decimal column both turn away
+`1267650600228229401496703205376.0`, whose exact double image the test takes from
+`Math.scalb(1.0, 100)` rather than from either column, and a stored `Long.MIN_VALUE` keeps its
+payload inline where its neighbours elide. The columnar extractor reads 0x7F on an
+`OBJECT_NAMED_NUMBER` record as a null row and refuses it on a `NUMBER_VALUE` record, while the
+page's slot readers decline a 0x7F slot with the same sentinels they give a type they do not serve.
+Every heap image is written into a reused frame that holds stale bytes.
+
+### FMT-220 — Reserved Zstandard codec ID
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_CODEC_ID_ZSTD`, `refusedCodecMessage`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeCompressedOverflowPayload` and the record-page body readers of `KEYVALUELEAFPAGE`; [LazyChunkedBody.java](../bundles/sirix-core/src/main/java/io/sirix/page/LazyChunkedBody.java):`decodeFrame`; [RegionTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/RegionTable.java):`unknownCodec`
+- **Verified by:** [ReservedFormatIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedFormatIdsConformanceTest.java) (the overflow payload and the region payload, each read route); [ReservedCodecIdRecordPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/chunked/ReservedCodecIdRecordPageTest.java) (the monolith, inline and chunked record-page bodies); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`. That no writer emits the ID follows from these refusals together with the round trips of every writer's output through the same readers: [ChunkedBodyConformanceSweepTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/chunked/ChunkedBodyConformanceSweepTest.java), [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java), [RegionTableCompressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/RegionTableCompressionTest.java) and the golden images of [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java). **Planned:** a frozen-corpus census (FMT-208) that reads the ID byte of every frame of the 1.0 corpus.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-15 (footprint plan item S5, decision F1a): reserve the ID before the freeze, ship Zstandard in 1.x as an opt-in setting for cold data. The value 5 is the lowest ID that no page-local codec field assigns; before this requirement every such field already refused it as unknown, so no stored byte and no accepted image changes. Nothing else is reserved: 1.0 has no Zstandard codec, dependency, setting or store-feature bit. The resource byte pipeline is a separate registry keyed by handler name (CONF) and has no numeric ID; kind 12 has no kind-local codec field (FMT-210).
+
+A *page-local codec ID field* is a one-byte field of a page image that names the byte codec of
+the frame that follows it. The 1.0 format has these:
+
+| Field | Page kind | IDs a 1.0 reader decodes |
+|---|---|---|
+| Monolith record-page body | 1 | `0` zero-run, `1` LZ4 block, `2` byte-run, `3` Sirix LZ77 |
+| Inline record-page body | 1 | `0`, `2`, `3` |
+| Chunked record-page body, the META frame and each chunk-table row | 1 | `0`, `2`, `3`, `4` stored |
+| Region payload of a record page's region table | 1 | `0` raw, `3` Sirix LZ77 |
+| Overflow payload (FMT-216) | 9 | `0`, `2`, `3` |
+
+ID `5` MUST be reserved for Zstandard in every page-local codec ID field. A 1.0 writer MUST NOT
+emit it, under any configuration. A 1.0 reader that decodes a frame MUST refuse a frame whose
+field holds `5` before it decodes any byte of that frame, with an error stating that the ID is
+reserved for Zstandard and is not supported by this version. A reader that only steps over a
+frame by its stored length decodes nothing and need not inspect the field. No release may give
+ID `5` another meaning in any of these fields, and no release may give Zstandard another ID in
+them. A codec field added to the format later MUST keep the same reservation.
+
+The reservation is not support (FMT-204): it does not make a 1.0 reader accept the ID. The
+release that first emits it MUST meet FMT-208 before emission and MUST decide the store-level
+negotiation of FMT-204 for stores that hold such frames. Every other unassigned ID stays unknown
+and MUST be refused as before.
+
+**Acceptance criteria.** For each field of the table, take an image a 1.0 reader accepts, replace
+the ID with `5` and require a refusal that names the reservation; replace it with another
+unassigned ID and require a refusal that does not. The region payload is checked on each of its
+read routes: a region that is materialised, one that is deferred and one that is stepped over
+because the reader does not want its kind. The chunked body is checked on the META frame and on a
+chunk-table row, and on a chunk that a lazy reader decodes only when a slot of it is first
+accessed. The overflow payload uses images written by hand from FMT-216. Pin the value 5.
+Every golden image stays byte-identical.
+
+### FMT-221 — Reserved indirect-page reference-form flag
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_INDIRECT_PAGE_FLAG_REFERENCE_FORM`, `refuseReservedIndirectPageFlags`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`INDIRECTPAGE`, `readIndirectPageVersionAndFlags`
+- **Verified by:** [ReservedFormatIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedFormatIdsConformanceTest.java) (the refusal for each reference layout, with and without an extension block, before the body is read; the flags byte of every written indirect page); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`; [PageEnvelopeContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PageEnvelopeContractTest.java) and [LegacyEnvelopeImagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LegacyEnvelopeImagesTest.java) (unchanged kind-4 images and extension handling). **Planned:** a paired timing of the cold indirect-page read under CONV-302, with [IndirectPageReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/IndirectPageReadBenchmark.java).
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-15 (footprint plan item S6, decision F1a). Indirect pages store every present child reference at a fixed width; a later release may want a denser reference form (varint and delta encoding of keys and offsets, or the fragment chain moved out of the parent reference), and an indirect page then has to say which form it carries. Before this requirement kind 4 assigned no flag in bits 0 to 6 and refused each of them as unknown, so no stored byte and no accepted image changes. The check lies behind the test for a nonzero flags byte that the kind-4 reader already made, once per page and outside the loop over references: a page with a zero flags byte, which is every page a 1.0 writer produces, executes the same instructions as before.
+
+Flag `0x01` of an indirect page (kind 4, FMT-201) MUST be reserved to announce a reference form
+other than the 1.0 form. A 1.0 writer MUST NOT set it: every indirect page it writes carries the
+flags byte `0x00`, or `0x80` alone when it carries a page-extension block (FMT-203). A 1.0 reader
+MUST refuse an indirect page with flag `0x01` set, before it reads an extension block or any byte
+of the body, with an error stating that the flag is reserved for a later reference form and is
+not supported by this version. No release may give flag `0x01` of kind 4 another meaning. Flags
+`0x02` through `0x40` of kind 4 stay unassigned and MUST be refused at the FMT-201 envelope.
+
+The reservation is not support (FMT-204), and it changes no other page kind: kind 13 (HOT
+indirect pages) assigns no envelope flag and refuses each of bits 0 to 6 as unknown, so its bit 0
+stays unassigned and unreserved. The release that first sets the flag MUST decide the store-level
+negotiation of FMT-204 for stores that hold such pages.
+
+**Acceptance criteria.** Write an indirect page in each of the three reference layouts and
+require the flags byte `0x00`. Set the flags byte of each image to
+`0x01` and require a refusal that names the reservation and leaves the reader positioned directly
+behind the flags byte; do the same for `0x81` followed by a well-formed extension block, and for
+an image that ends directly behind a flags byte of `0x01` or `0x81`. Require
+that `0x02` through `0x40` are refused without naming the reservation, and that `0x80` with an
+empty or optional extension block still reads the page. Pin the value `0x01`. The kind-4 golden
+and legacy images stay byte-identical.
+
+### FMT-222 — Reserved store feature bit for access-group encryption
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION`, `refusedIncompatFeaturesMessage`; [StoreFeatures.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoreFeatures.java):`requireReadable`
+- **Verified by:** [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [ReservedEncryptionIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedEncryptionIdsConformanceTest.java) (the feature words on each access level); [ReservedStoreFeatureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ReservedStoreFeatureConformanceTest.java) (a store whose beacons carry the bit is refused at open with its bytes unchanged; a store written through the API carries no incompat bit); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`; [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java):`everyUnknownBitFollowsTheAccessMatrix` (the unchanged access matrix)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Requested by the maintainer on 2026-12-11 with FMT-223, for a later feature that is not designed in detail: access groups whose members hold keys for single subtrees, a key generation per revision so that revoking a member starts a new generation while earlier revisions stay readable with the earlier keys, and group keys wrapped for each member with a post-quantum key-encapsulation mechanism (ML-KEM). Before this requirement incompat bit 0 was refused as unknown, so no stored byte and no accepted store changes. Nothing else of that feature exists in 1.0: no key hierarchy, no wrapped-key file, no setting. Not reserved, each for a stated reason: a key ID on every record (it would cost bytes on every record of every store; FMT-223 keeps the option open with a marker), a header on the frame the byte pipeline's encryptor writes (it would change every encrypted 1.0 page; a later handler is named in the settings and an unknown name is refused, CONF-102), and any algorithm identifier, wrapped-key layout or settings member (they belong to files the later release defines whole).
+
+In 1.0 encryption is one handler of the resource byte pipeline with one keyset for the resource
+(CONF). The files a resource keeps outside its pages (FMT-101) carry no extension point of their
+own: its key material, the update-diff sidecars, the index catalogues. A release that adds
+access-group encryption changes what those files mean, so the fence for them has to be at the
+store.
+
+Bit 0 (`0x00000001`) of the `incompat` store feature word (FMT-204) MUST be reserved for
+access-group encryption. A 1.0 writer MUST NOT set it. A 1.0 reader MUST refuse every access to a
+store whose `incompat` word has the bit set, as FMT-204 requires for an unknown `incompat` bit,
+with an error stating that the bit is reserved for access-group encryption and is not supported
+by this version. No release may give `incompat` bit 0 another meaning. The reservation applies to
+the `incompat` word only: bit 0 of `readOnlyCompat` is the FMT-209 conditional-write metadata and
+bit 0 of `compat` stays unassigned.
+
+The reservation is not support (FMT-204). The release that first sets the bit MUST define what
+the store then holds, MUST meet FMT-208 before it writes it, and MUST leave a store without the
+bit readable exactly as 1.0 reads it.
+
+**Acceptance criteria.** For every value of the `incompat` word with bit 0 set, alone and together
+with other bits, require that reading, writing and tool access are refused with an error that
+names the reservation; for every other single `incompat` bit require a refusal that does not name
+it; require that bit 0 of the other two words is judged as before. Install the bit in both
+beacons of a store on each persistent backend and require that opening the resource is refused
+naming the reservation and that the data file is byte-identical afterwards. Require that a store
+written through the public API, a revert included, carries no `incompat` bit. Pin the value.
+
+### FMT-223 — Reserved page-extension tags for key generation, access group and per-record key IDs
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_PAGE_EXTENSION_KEY_GENERATION`, `RESERVED_PAGE_EXTENSION_ACCESS_GROUP`, `RESERVED_PAGE_EXTENSION_RECORD_KEY_IDS`, `refusedPageExtensionMessage`, `refuseWritingReservedPageExtension`; [PageExtensions.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageExtensions.java):`readOrRefuse`, `readRevisionRootLastRevert`, `Builder`; [UberPageFormat.java](../bundles/sirix-core/src/main/java/io/sirix/page/UberPageFormat.java):`readFeatures`
+- **Verified by:** [ReservedEncryptionIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedEncryptionIdsConformanceTest.java) (the refusal at each reader of an extension block, the optional tags with the same low bits, the writer's refusal); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`. That no written page carries a reserved tag follows from the writer's refusal together with the byte pins of the only two blocks 1.0 writes: [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java) (the uber feature entry) and [LastRevertRevisionEntryTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LastRevertRevisionEntryTest.java) (the revision-root last-revert entry).
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Requested with FMT-222; see its note for the feature and for what is deliberately not reserved. The tags use the FMT-203 block that every page kind already accepts, so they add no byte to any 1.0 page, and before this requirement each was refused as an unknown required entry, so no accepted image changes. The third tag is a marker and not a field: record pages hold the records of many subtrees, and HOT leaves hold index keys taken from many subtrees, so one group and one key per page is not enough there, yet a key ID on every record would cost bytes in every store. Where the per-record IDs live, for instance in a region of the record page that exists only on pages that mix groups, is left to the release that implements them; the unknown-region rule of the region table (a reader skips a region kind it does not know) is the reason the marker has to be a required entry. In 1.0 the byte pipeline encrypts the whole page image, envelope included, so these entries are visible only after the pipeline has decoded the page; they are meant for encryption inside the page, under the pipeline.
+
+A *shared required tag* is a page-extension tag (FMT-203) with bit `0x80` set and bit `0x40`
+clear: it has one meaning in every page kind, and a reader that does not know it refuses the
+page.
+
+| Tag | Reserved for |
+|---|---|
+| `0x81` | the key generation the page is encrypted under |
+| `0x82` | the access group the page belongs to |
+| `0x83` | a marker that the page carries key IDs per record |
+
+Tags `0x81`, `0x82` and `0x83` MUST be reserved, in every page kind, with the meanings of the
+table. A 1.0 writer MUST NOT write them, and the writer interface for extension blocks MUST
+refuse them before it changes its state. A 1.0 reader MUST refuse a page whose extension block
+holds one of them, whatever its payload, before it reads any byte of the page body, with an error
+stating what the tag is reserved for and that it is not supported by this version. This holds for
+every reader of an extension block: the general envelope reader, the revision-root reader and the
+uber-page reader. No release may give these tags another meaning. The payload of each entry is
+defined by the release that first writes it.
+
+The reservation is not support (FMT-204). It changes no other tag: the optional tags `0x01`,
+`0x02` and `0x03` stay unassigned and are skipped (FMT-203), and every other unassigned required
+tag stays unknown and MUST be refused as before. A store that holds such entries MUST set the
+FMT-222 bit.
+
+**Acceptance criteria.** For each reader of an extension block take an image it accepts, add an
+entry with each reserved tag and a payload of zero, one and eight bytes, and require a refusal
+that names what the tag is reserved for; add another unassigned required tag and require a
+refusal that does not name a reservation; add the optional tags `0x01`, `0x02` and `0x03` and
+require that the general reader still reads the page. Require that the writer interface refuses
+each reserved tag and afterwards builds exactly the block it would have built without the
+attempt. Pin the three values.
 
 ### FMT-301 — HOT fanout legality
 
@@ -887,12 +1148,12 @@ Export MUST write every revision of a 1.0 resource with its committed content, c
 ### FMT-501 — Descendant-count field of container records
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeFieldLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java); [ObjectNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNode.java):`writeNewRecord`, `setDescendantCount`; [ArrayNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ArrayNode.java); [ObjectNamedObjectNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedObjectNode.java); [ObjectNamedArrayNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedArrayNode.java); [JsonDocumentRootNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/JsonDocumentRootNode.java); [ElementNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/ElementNode.java); [XmlDocumentRootNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/XmlDocumentRootNode.java); [PINode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/PINode.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serialize`, `deserialize` (including `PATH`); [PathNode.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathNode.java); [DeltaVarIntCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DeltaVarIntCodec.java):`writeVarLongToSegment`, `resizeField`
-- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [DescendantCountRecordLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountRecordLayoutConformanceTest.java); [DescendantCountSlottedRecordConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountSlottedRecordConformanceTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java), using the complete codec and heap literals in [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java) and its [field ledger](../bundles/sirix-core/src/test/java/io/sirix/format/descendant-count-golden-layout.md). No enabled test is mapped yet. **Planned:** DescendantCountRecordLayoutConformance: for every container kind listed below and each legal setting pair (`descendantCounts` true with `hashKind` NONE, true with ROLLING, false with NONE), write a record holding the counts 0, 127, 128, 16383, 16384 and 2^63 − 1 and compare its bytes with a golden vector written by hand from this requirement. The vector must not be produced by the encoder under test. Decode each image under its own setting and require every field to round-trip. Also cover each leaf kind and assert that its image carries no count field under either setting, so the images for true and false are byte-identical. Decoding must refuse a count varint of eleven bytes, one that runs past the record end, and one that encodes 2^63. The writer must refuse a negative count and leave the page unchanged. Growing a count in place from 127 to 128 and from 16383 to 16384 must preserve every other field and the neighbouring records, as in [ResizeFieldCorrectnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ResizeFieldCorrectnessTest.java). Do the same for a path-summary record (`NodeKind.PATH`), whose images for true and false must differ only by the count field, and whose image must be identical for `hashKind` NONE and ROLLING under the same `descendantCounts`. Last, create a resource under each setting, commit, close and reopen cold, and assert that every container reads back its expected count, or refuses under JAPI-112 when counts are off. The golden vectors join [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java).
-- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q2 A). At this baseline the slotted-heap image of every structural kind always carries a descendant count, as a zigzag-signed varint, whatever the hash setting, holding zero when counts are not maintained ([NodeFieldLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java) class comment). The record codec in `NodeKind` reads and writes it only when `hashKind` is not NONE. A processing-instruction image carries a child count and a descendant count, although a processing instruction has no children. This requirement replaces all three with one rule and changes the encoding to unsigned, which keeps counts up to 127 in one byte instead of 63. The 8-byte stored-hash field is not changed by this requirement. Today a path-summary record (`NodeKind.PATH`) carries a fixed 8-byte count only when `hashKind` is not NONE, and that count is never maintained: every path node is created with 0 and nothing updates it. The maintainer's review of 2026-11-28 decided that path-summary counts follow the same `descendantCounts` gate as document records, so no second format change is needed after the freeze. Their maintenance is in TXN-901.
+- **Code:** [NodeFieldLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java); [ObjectNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNode.java):`writeNewRecord`, `setDescendantCount`; [ArrayNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ArrayNode.java); [ObjectNamedObjectNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedObjectNode.java); [ObjectNamedArrayNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/ObjectNamedArrayNode.java); [JsonDocumentRootNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/json/JsonDocumentRootNode.java); [ElementNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/ElementNode.java); [XmlDocumentRootNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/XmlDocumentRootNode.java); [PINode.java](../bundles/sirix-core/src/main/java/io/sirix/node/xml/PINode.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serialize`, `deserialize` (including `PATH`); [PathNode.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathNode.java); [DeltaVarIntCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DeltaVarIntCodec.java):`writeVarLongToSegment`, `resizeField`; [CountedFlyweightNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/interfaces/CountedFlyweightNode.java) (the image of every counted kind carries the setting); [AbstractTrailingCountFlyweightNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/AbstractTrailingCountFlyweightNode.java) (the length of a record bound outside a page, where the count ends); [DescendantCountCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DescendantCountCodec.java):`requireStorable`, `encode`, `decode`, `write`, `writeInPlace`, `read`, `readField`
+- **Verified by:** [DescendantCountRecordLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountRecordLayoutConformanceTest.java):`containerImagesCarryTheHandWrittenField`, `countsOffDropsTheFieldAndLeavesNeverCarryIt`, `imagesRoundTrip`, `decoderRefusesMalformedCounts`, `writerRefusesNegativeCounts`, `inPlaceGrowthPreservesNeighbours`, `pathSummaryRecordsFollowTheSameGate`, `coldReopenRoundTrip`; [DescendantCountSlottedRecordConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountSlottedRecordConformanceTest.java):`slottedRecordsCarryTheGoldenVectors`, `slottedFieldOmission`, `malformedSlottedFieldsAreRefused`, `boundCountGrowthResizesTheSlot`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`descendantCountFieldVectorsArePinned`, using the complete codec and heap literals in [DescendantCountGoldenImages.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountGoldenImages.java) and its [field ledger](../bundles/sirix-core/src/test/java/io/sirix/format/descendant-count-golden-layout.md); enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). [DetachedCountFieldOverflowTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/DetachedCountFieldOverflowTest.java):`countGrowsOnAFullPage` always runs: a count that outgrows its bytes on a full page keeps the whole record. For every container kind listed below and each legal setting pair (`descendantCounts` true with `hashKind` NONE, true with ROLLING, false with NONE), a record holding the counts 0, 127, 128, 16383, 16384 and 2^63 − 1 is compared with a golden vector written by hand from this requirement, not produced by the encoder under test. Each image is decoded under its own setting and every field round-trips. Each leaf kind's image carries no count field under either setting, so the images for true and false are byte-identical. Decoding refuses a count varint of eleven bytes, one that runs past the record end, one that encodes 2^63 and a non-minimal zero. The writer refuses a negative count and leaves the page unchanged. Growing a count in place from 127 to 128 and from 16383 to 16384 preserves every other field and the neighbouring records, as in [ResizeFieldCorrectnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ResizeFieldCorrectnessTest.java). The same holds for a path-summary record (`NodeKind.PATH`), whose images for true and false differ only by the count field, and whose image is identical for `hashKind` NONE and ROLLING under the same `descendantCounts`. Last, a resource created under each setting, committed, closed and reopened cold reads back every container's expected count, or refuses under JAPI-112 when counts are off.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q2 A). Implemented since descendant-count step 2: the count is an unsigned LEB128 field of container records and of path-summary records exactly when `descendantCounts` is true, in the slotted-heap image and in the record codec of `NodeKind`, whatever the hash setting. Before, the slotted-heap image of every structural kind always carried a zigzag-signed count and the codec carried one only when `hashKind` was not NONE; the unsigned encoding keeps counts up to 127 in one byte instead of 63. A processing-instruction image carries no descendant count; it keeps its child-count field, although a processing instruction has no children. The 8-byte stored-hash field is not changed by this requirement. A path-summary record (`NodeKind.PATH`) carried a fixed 8-byte count only when `hashKind` was not NONE, and that count was never maintained. The maintainer's review of 2026-11-28 decided that path-summary counts follow the same `descendantCounts` gate as document records, so no second format change is needed after the freeze. Their maintenance is in TXN-901. The frozen-corpus members (FMT-208) are pending.
 
 A *container record* is a document record that can have children: JSON `OBJECT`, `ARRAY`,
 `OBJECT_NAMED_OBJECT`, `OBJECT_NAMED_ARRAY` and `JSON_DOCUMENT`, and XML `ELEMENT` and
@@ -966,7 +1227,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 - FMT-208: produce and check in the immutable 1.0-created feature/index/config corpus and CI coverage manifest; the compatibility policy is decided. The corpus MUST include a resource carrying the FMT-209 last-revert entry and one without it, and a resource whose incarnation id was regenerated by a truncate.
 - FMT-209: implementation evidence and remaining gaps are owned by [the requirement](#fmt-209--conditional-write-resource-metadata). Review its [tag and feature-bit assignments](#wire-tables-fmt-102-fmt-104-fmt-106-fmt-209) before the format freeze; TXN-311 cannot be retrofitted compatibly afterwards.
 - Node hash defaults are owned by [CONF-104](CONF-configuration.md#conf-104--current-creation-defaults).
-- FMT-501: the record layout is decided. Its encoders, decoders, golden vectors and the frozen-corpus members (FMT-208) are pending: one resource each with descendant counts on and hashing off, counts on with ROLLING hashes, and counts off. The path-summary record follows the same gate, and the corpus members exercise it.
+- FMT-501: the record layout, its encoders, its decoders and its golden vectors are implemented (descendant-count step 2). The frozen-corpus members (FMT-208) are pending: one resource each with descendant counts on and hashing off, counts on with ROLLING hashes, and counts off. The path-summary record follows the same gate, and the corpus members exercise it.
 
 ## Traceability
 
@@ -996,6 +1257,11 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-216 | See [FMT-216 evidence and remaining gaps](#fmt-216--projection-overflow-envelope-and-codecs). | partial |
 | FMT-217 | HOTLeafBodyEncodingTest, ProjectionOverflowEncodingTest and ProjectionSortedFullImagePackingTest. **Planned:** FrameSelectionConformance and paired latency, allocation and size gates. | partial |
 | FMT-218 | See [FMT-218 evidence and remaining gaps](#fmt-218--update-diff-sidecar-identity). | partial |
+| FMT-219 | See [FMT-219 evidence and remaining gaps](#fmt-219--number-type-tags). | partial |
+| FMT-220 | See [FMT-220 evidence and remaining gaps](#fmt-220--reserved-zstandard-codec-id). | partial |
+| FMT-221 | See [FMT-221 evidence and remaining gaps](#fmt-221--reserved-indirect-page-reference-form-flag). | partial |
+| FMT-222 | See [FMT-222 evidence and remaining gaps](#fmt-222--reserved-store-feature-bit-for-access-group-encryption). | partial |
+| FMT-223 | See [FMT-223 evidence and remaining gaps](#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |
@@ -1004,4 +1270,4 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-306 | [HOTSubInsertSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertSpineTest.java); [HOTOuterHeightMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTOuterHeightMaintenanceTest.java); [HOTConstructedShapeIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTConstructedShapeIntegrationTest.java); [HOTStoredHeightSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredHeightSpineTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java); injected off-by-one height rejected by the invariant validator in `aWrongStoredHeightMisroutesNothingAndIsStillRejected`. **Planned:** HOTStoredHeightConformance: exact stored heights and ancestor continuity after every subtree-replacing mutation shape, growing and shrinking, on every versioning strategy, live and after cold reopen. | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
-| FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | proposed |
+| FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |

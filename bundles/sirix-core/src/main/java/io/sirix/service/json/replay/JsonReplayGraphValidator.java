@@ -1,6 +1,5 @@
 package io.sirix.service.json.replay;
 
-import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.index.IndexType;
@@ -37,7 +36,7 @@ public final class JsonReplayGraphValidator {
         final long descendants = frames.getLong(offset + 4);
         if (node.getLastChildKey() != frames.getLong(offset + 2)
             || (config.storeChildCount() && node.getChildCount() != children)
-            || (config.hashType != HashType.NONE && node.getDescendantCount() != descendants)) {
+            || (config.hasDescendantCounts() && node.getDescendantCount() != descendants)) {
           throw new IllegalStateException("Replay child links or counts disagree at " + key + ": last="
               + node.getLastChildKey() + "/" + frames.getLong(offset + 2) + ", children=" + node.getChildCount() + "/"
               + children + ", descendants=" + node.getDescendantCount() + "/" + descendants);

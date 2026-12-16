@@ -78,8 +78,15 @@ For the current REST precondition mechanism and its planned replacement, see the
 
 ## Descendant counts
 
-The 1.0 specification decouples stored descendant counts from node hashes. **Not implemented
-yet:** at this code baseline, counts are still stored and maintained only when hashes are on.
+Stored descendant counts do not depend on node hashes. A resource stores them when it is created
+with `descendantCounts` true, which is the default, with or without hashes; created with
+`descendantCounts` false it stores none, and a count read is refused instead of answered with 0.
+Hashes still require counts. Choose the value at creation: `descendantCounts(false)` on the
+resource builder, the `descendantCounts` store option, `?descendantCounts=false` on REST resource
+creation, or `--descendant-counts false` on the CLI create commands. It cannot be changed
+afterwards. The streaming-import part of the maintenance
+([TXN-903 to TXN-905](../spec/TXN-transactions-durability.md#txn-903--close-time-computation-during-streaming-imports))
+and the write-path measurement gate (TXN-908) are still to come.
 The creation option and its default belong to
 [CONF-110](../spec/CONF-configuration.md#conf-110--descendant-count-setting), the record layout to
 [FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records), and the

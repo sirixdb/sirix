@@ -149,13 +149,12 @@ import java.util.function.BiFunction;
  * <ul>
  * <li><b>Reader ↔ reader.</b> Two readers simultaneously reading the same cached page's slot —
  * trivially safe (no mutation).</li>
- * <li><b>Reader ↔ evictor.</b> The ClockSweeper (or a reader triggering evict-on-over-budget)
- * releases a slot whose {@link FrameSlot} handle another reader may still be dereferencing. The
- * slot version counter closes this window: the release advances the version; a reader that
- * snapshotted the pre-eviction version observes a different post-eviction version and retries via
- * the cache, which re-resolves the {@code PageReference} to a fresh slot. The reader may have read
- * the next owner's bytes in between, but never an unmapped page: the slot's pages stay committed.
- * No SEGV.</li>
+ * <li><b>Reader ↔ evictor.</b> Allocator pressure relief (or eviction from a capped cache) releases
+ * a slot whose {@link FrameSlot} handle another reader may still be dereferencing. The slot version
+ * counter closes this window: the release advances the version; a reader that snapshotted the
+ * pre-eviction version observes a different post-eviction version and retries via the cache, which
+ * re-resolves the {@code PageReference} to a fresh slot. The reader may have read the next owner's
+ * bytes in between, but never an unmapped page: the slot's pages stay committed. No SEGV.</li>
  * </ul>
  *
  * In short: the allocator provides slot-level memory safety (version-checked reads, stable virtual
@@ -464,6 +463,14 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   @SuppressWarnings("java:S3077")
   private volatile FrameScratch scratch;
 
+  /**
+   * The compact-image pool of this initialization (MEM-301): created on first use, its slabs reserved
+   * from this budget, shut down with the allocator. Written under this monitor.
+   */
+  // Volatile publishes the pool; its operations synchronize their own mutable state.
+  @SuppressWarnings("java:S3077")
+  private volatile @Nullable CompactImagePool compactImages;
+
   /** Idle scratch buffers to keep per capacity; {@code 0} selects the configured default. */
   private final int scratchIdleBuffers;
 
@@ -491,7 +498,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   /**
    * Pressure listener — invoked on allocate-failure before the park-and-retry window. Production
    * implementation: {@link BufferManagerImpl} routes byte and slot shortfalls to eligible cache
-   * entries directly rather than waiting for the background {@link ClockSweeper} to catch up.
+   * entries synchronously. Uncapped frame caches have no background sweeper (MEM-201).
    *
    * <p>
    * Volatile write, atomic reference — zero-allocation on the hot path when no listener is
@@ -520,8 +527,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     pressureListener = listener;
   }
 
-  /** Test seam: the registered listener, so a test can restore it instead of dropping it. */
-  static PressureListener pressureListener() {
+  /**
+   * The registered listener, or {@code null}: what a caller that installs its own has to put back,
+   * like {@link CompactImagePool#engineRelief()}.
+   */
+  public static PressureListener pressureListener() {
     return pressureListener;
   }
 
@@ -1206,6 +1216,27 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     return scratchReserveBytes;
   }
 
+  /**
+   * The compact-image pool charged to this allocator, with the {@code HOT_IMAGES} share of the
+   * process heap-cache budget as its ceiling. Handing the pool out initializes nothing; its first
+   * slab reservation initializes this allocator, like any allocation.
+   */
+  CompactImagePool compactImages() {
+    final CompactImagePool pool = compactImages;
+    return pool != null
+        ? pool
+        : createCompactImages();
+  }
+
+  private synchronized CompactImagePool createCompactImages() {
+    CompactImagePool pool = compactImages;
+    if (pool == null) {
+      pool = new CompactImagePool(this, HeapCacheBudget.global().bytes(HeapCacheBudget.Pool.HOT_IMAGES));
+      compactImages = pool;
+    }
+    return pool;
+  }
+
   static VirtualMemory virtualMemory() {
     return VM;
   }
@@ -1528,11 +1559,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   private static final long MAX_WAIT_NANOS = 10_000_000_000L;
 
   /**
-   * A slot of class {@code classIdx}, asking the page caches for relief and waiting when the class is
-   * exhausted: the {@link ClockSweeper} runs on a daemon thread and continuously releases stale
-   * slots, so the typical exhaustion is a transient spike rather than a real limit. Parks 50 µs
-   * initially, exponentially up to 5 ms, 10 s in total. A mid-query OOM cascades into partial-page
-   * state downstream, so waiting is almost always the right call.
+   * A slot of class {@code classIdx}, asking the page caches for synchronous relief and waiting when
+   * the class stays exhausted. A reader releasing a guard or a writer releasing private frames can
+   * make a later retry succeed; uncapped frame caches have no background sweeper (MEM-201). Parks 50
+   * µs initially, exponentially up to 5 ms, 10 s in total. A mid-query OOM cascades into partial-page
+   * state downstream, so retries allow transient holders time to release their frames.
    *
    * @throws OutOfMemoryError when the class stays exhausted
    */
@@ -1549,8 +1580,7 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     long parkNanos = INITIAL_PARK_NANOS;
     long totalWaitedNanos = 0L;
     while (slotIdx < 0 && totalWaitedNanos < MAX_WAIT_NANOS) {
-      // The cache is the most likely owner of the bytes we need, so ask it to evict synchronously:
-      // this skips the 500 ms ClockSweeper cadence in the common hot-scan case.
+      // Relief is the uncapped frame caches' only eviction path (MEM-202); retry it as guards drop.
       fireFramePressure(c, slotIdx);
       slotIdx = acquireSlot(c);
       if (slotIdx < 0) {
@@ -2728,6 +2758,18 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
     if (liveSlabBytes != 0L) {
       throw new IllegalStateException("FrameSlotAllocator shutdown with " + liveSlabBytes
           + " live slab bytes; clear the derived caches that own them before shutdown");
+    }
+    // Compact images live in blocks of the pool's slabs; a leased block may still be read. The pool's
+    // slabs are refunded only once no image holds one (MEM-302: they stay charged until shutdown).
+    final CompactImagePool images = compactImages;
+    if (images != null) {
+      final int leasedImages = images.leasedBlockCount();
+      if (leasedImages != 0) {
+        throw new IllegalStateException("FrameSlotAllocator shutdown with " + leasedImages
+            + " compact images holding pool blocks; clear the HOT fragment cache that owns them before shutdown");
+      }
+      compactImages = null;
+      images.shutdown();
     }
   }
 

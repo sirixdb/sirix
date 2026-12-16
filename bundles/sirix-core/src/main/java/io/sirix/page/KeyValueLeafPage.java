@@ -21,6 +21,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.Arrays;
 import java.util.Objects;
 import io.sirix.node.NodeKind;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
@@ -1216,7 +1217,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long absOffset = PageLayout.heapAbsoluteOffset(heapEnd);
     final int recordBytes;
     try {
-      recordBytes = fn.serializeToHeap(slottedPage, absOffset);
+      recordBytes = fn.serializeToHeap(slottedPage, absOffset, resourceConfig.hasDescendantCounts());
     } catch (final IndexOutOfBoundsException e) {
       // A node type with an inaccurate estimateSerializedSize() outgrew the segment mid-write.
       // Nothing past this point ran, so heapEnd/directory/bitmap are untouched and the partial
@@ -1704,7 +1705,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return;
     }
 
-    retainResizedRecordForOverflow(fn, nodeKey, slotIndex, scratch, oldRecordBase, oldRecordOnlyLength, deweyIdLength);
+    retainResizedRecordForOverflow(fn, nodeKey, slotIndex, scratch, newRecordLength, oldRecordBase, oldRecordOnlyLength,
+        deweyIdLength);
   }
 
   /**
@@ -1713,7 +1715,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * carrier at commit.
    */
   private void retainResizedRecordForOverflow(final FlyweightNode fn, final long nodeKey, final int slotIndex,
-      final MemorySegment scratch, final long oldRecordBase, final int oldRecordOnlyLength, final int deweyIdLength) {
+      final MemorySegment scratch, final int newRecordLength, final long oldRecordBase, final int oldRecordOnlyLength,
+      final int deweyIdLength) {
     final byte[] deweyIdBytes;
     if (areDeweyIDsStored && deweyIdLength > 0) {
       deweyIdBytes = new byte[deweyIdLength];
@@ -1724,7 +1727,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
 
     try {
-      fn.bind(scratch, 0L, nodeKey, slotIndex);
+      // Off the page no slot directory states the record's length; the scratch is larger than it.
+      fn.bindDetached(scratch, newRecordLength, nodeKey, slotIndex);
       if (fn instanceof Node node) {
         node.setDeweyIDBytes(deweyIdBytes);
       }
@@ -2800,7 +2804,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
     final int recordBytes;
     try {
-      recordBytes = flyweight.serializeToHeap(scratch, 0L);
+      recordBytes = flyweight.serializeToHeap(scratch, 0L, resourceConfig.hasDescendantCounts());
     } catch (final IndexOutOfBoundsException ignored) {
       // Cold safety net for a broken estimator contract. This must not be the normal size probe.
       return -1;
@@ -3459,8 +3463,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /**
    * Decode the inline numeric value from an OBJECT_NAMED_NUMBER slot (kindId 49) directly off the
    * slotted page. Returns {@link Long#MIN_VALUE} if the payload's number type is not Integer or Long
-   * (e.g. float/double/BigDecimal) — caller falls back to the cursor path. Mirrors
-   * {@link #getNumberValueLongFromSlot} for the fused shape.
+   * (e.g. float/double/BigDecimal) — caller falls back to the cursor path. A stored {@code Long} of
+   * {@link Long#MIN_VALUE} answers the same value, so a caller reads it as a decline: such a slot
+   * never joins the integral column, and value elision therefore never elides it.
    *
    * <p>
    * Caller must verify the slot holds {@code OBJECT_NAMED_NUMBER}.
@@ -3475,22 +3480,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long dataStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT;
     final long payloadStart = dataStart + fieldOff;
     final byte numberType = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
-    if (numberType == NUMBER_TYPE_INTEGER) {
+    if (numberType == NumberTypeTag.INTEGER) {
       return DeltaVarIntCodec.decodeSignedFromSegment(sp, payloadStart + 1);
     }
-    if (numberType == NUMBER_TYPE_LONG) {
+    if (numberType == NumberTypeTag.LONG) {
       return DeltaVarIntCodec.decodeSignedLongFromSegment(sp, payloadStart + 1);
     }
     return Long.MIN_VALUE; // Sentinel: caller falls back to full path
   }
 
-  /**
-   * Decode the inline value from an OBJECT_NAMED_NUMBER slot as a double, or {@link Double#NaN} when
-   * the payload is not Double/Float-typed. NaN is a safe sentinel: JSON has no NaN literal, so no
-   * stored value can collide with it. The companion of
-   * {@link #getFusedObjectNamedNumberValueLongFromSlot}, for the values that method declines —
-   * together they cover every numeric type the double-region writer can column-ize.
-   */
   /** Written to {@code scaleOut[0]} when a slot holds no decimal this column can carry exactly. */
   public static final int DECIMAL_SCALE_UNAVAILABLE = Integer.MIN_VALUE;
 
@@ -3526,7 +3524,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
-    if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) != NUMBER_TYPE_BIG_DECIMAL) {
+    if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) != NumberTypeTag.BIG_DECIMAL) {
       scaleOut[0] = DECIMAL_SCALE_UNAVAILABLE;
       return 0L;
     }
@@ -3582,9 +3580,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
-    return sp.get(ValueLayout.JAVA_BYTE, payloadStart) == NUMBER_TYPE_BIG_DECIMAL;
+    return sp.get(ValueLayout.JAVA_BYTE, payloadStart) == NumberTypeTag.BIG_DECIMAL;
   }
 
+  /**
+   * Decode the inline value from an OBJECT_NAMED_NUMBER slot as a double, or {@link Double#NaN} when
+   * this column does not carry the payload: every type but Double, Float and BigDecimal, an inexact
+   * decimal, and a decimal whose unscaled two's-complement form needs more than twelve bytes, which
+   * is turned away before exactness is tested and so stays out even when its double image is exact.
+   * What the column does carry, it carries exactly. NaN is a safe sentinel: JSON has no NaN literal,
+   * so no stored value can collide with it. The companion of
+   * {@link #getFusedObjectNamedNumberValueLongFromSlot}, for the values that method declines —
+   * together they cover every numeric type the double-region writer can column-ize.
+   */
   public double getFusedObjectNamedNumberValueDoubleFromSlot(final int slotNumber) {
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
@@ -3594,13 +3602,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOff;
     final byte numberType = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
-    if (numberType == NUMBER_TYPE_DOUBLE) {
+    if (numberType == NumberTypeTag.DOUBLE) {
       return Double.longBitsToDouble(sp.get(LE.LONG, payloadStart + 1));
     }
-    if (numberType == NUMBER_TYPE_FLOAT) {
+    if (numberType == NumberTypeTag.FLOAT) {
       return Float.intBitsToFloat(sp.get(LE.INT, payloadStart + 1));
     }
-    if (numberType == NUMBER_TYPE_BIG_DECIMAL) {
+    if (numberType == NumberTypeTag.BIG_DECIMAL) {
       // jn:store parses every fractional JSON number into a BigDecimal, so WITHOUT this arm the
       // double column would only ever exist for shredder-ingested resources. A decimal joins the
       // column only when its double image is EXACT — `new BigDecimal(d)` is the exact-value
@@ -3617,7 +3625,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         shift += 7;
       } while ((b & 0x80) != 0);
       if (len <= 0 || len > 12) {
-        return Double.NaN; // an unscaled value this wide has no exact double image anyway
+        return Double.NaN;
       }
       final byte[] unscaled = new byte[(int) len];
       MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, pos, unscaled, 0, (int) len);
@@ -3904,22 +3912,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Read {@code descendantCount} from a fused {@code OBJECT_NAMED_OBJECT} or
-   * {@code OBJECT_NAMED_ARRAY} slot (kindIds 52/53).
-   */
-  public long getFusedObjectNamedStructuralDescendantCountFromSlot(final int slotNumber) {
-    final MemorySegment sp = scanRecordSegment(slotNumber);
-    if (sp == null) {
-      return -1L;
-    }
-    final long recordBase = scanRecordBase(sp, slotNumber);
-    final int fieldOff =
-        sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDOBJ_DESCENDANT_COUNT) & 0xFF;
-    final long dataStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_OBJECT_FIELD_COUNT;
-    return DeltaVarIntCodec.decodeSignedLongFromSegment(sp, dataStart + fieldOff);
-  }
-
-  /**
    * Compute the per-slot record nodeKey: pageKeyBase derived from {@link #recordPageKey} shifted by
    * the page-record exponent. Used by structural-fused getters that need the delta base to decode
    * delta-varint fields.
@@ -3989,12 +3981,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         : Arrays.copyOf(distinct, n);
   }
 
-  /** Number payload type code for Integer (varint). See NodeKind.serializeNumber. */
-  private static final byte NUMBER_TYPE_DOUBLE = 0;
-  private static final byte NUMBER_TYPE_FLOAT = 1;
-  private static final byte NUMBER_TYPE_BIG_DECIMAL = 5;
-  private static final byte NUMBER_TYPE_INTEGER = 2;
-  private static final byte NUMBER_TYPE_LONG = 3;
   private static final int NUMBER_VALUE_KIND_ID = 28;
   private static final int STRING_VALUE_KIND_ID = 30;
   /** {@link #STRING_VALUE_KIND_ID}, for the serializer in {@code PageKind}. */
@@ -5963,6 +5949,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * The part of {@link #getActualMemorySize()} that is no allocator frame (MEM-202): the chunks this
+   * page still holds encoded on the heap, and the region payloads its table took from an arena of its
+   * own. The sidecar's chunks and the table's allocator payloads are frames and are not here.
+   *
+   * @return bytes of this page's memory size that are no allocator frame
+   */
+  public long nonFrameRetainedBytes() {
+    final long pending = slottedPage != null
+        ? pendingChunkBytes()
+        : 0L;
+    final RegionTable regions = regionTable;
+    return regions == null
+        ? pending
+        : pending + regions.nonFrameRetainedBytes();
+  }
+
+  /**
    * Get the FSST symbol table for string compression.
    * 
    * @return the symbol table bytes, or null if FSST is not used
@@ -6495,40 +6498,47 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     } finally {
       releaseGuard();
     }
-    synchronized (this) {
-      if (isClosed()) {
-        return null;
-      }
-      if ((regionDeriveAttempted & NUMBER_DERIVE_MASK) != 0) {
-        return regionPayload(RegionTable.KIND_NUMBER); // a racing walk installed first
-      }
-      if (encoded == null) {
-        // No longs — but the page may still be ALL-double. Returning before installing the double
-        // column left such a page permanently failing the summed completeness oracle: every later
-        // scan fell back to record decoding over values sitting right there in the slotted page,
-        // the exact trap this rebuild exists to avoid.
-        if (doubles != null) {
-          regionTableForInstall().set(RegionTable.KIND_DOUBLE, doubles);
+    if (!acquireGuard()) {
+      return null;
+    }
+    try {
+      synchronized (this) {
+        if (isClosed()) {
+          return null;
         }
+        if ((regionDeriveAttempted & NUMBER_DERIVE_MASK) != 0) {
+          return regionPayload(RegionTable.KIND_NUMBER); // a racing walk installed first
+        }
+        if (encoded == null) {
+          // No longs — but the page may still be ALL-double. Returning before installing the double
+          // column left such a page permanently failing the summed completeness oracle: every later
+          // scan fell back to record decoding over values sitting right there in the slotted page,
+          // the exact trap this rebuild exists to avoid.
+          if (doubles != null) {
+            regionTableForInstall().set(RegionTable.KIND_DOUBLE, doubles);
+          }
+          regionDeriveAttempted |= NUMBER_DERIVE_MASK;
+          return null;
+        }
+        final RegionTable table = regionTableForInstall();
+        table.set(RegionTable.KIND_NUMBER, encoded);
+        final MemorySegment installed = table.payload(RegionTable.KIND_NUMBER);
+        // The writer emits an independently framed zone-map region alongside every number region; a
+        // region rebuilt here must carry one too. Narrow maps stay raw and wide maps may elect their
+        // own LZ77 frame, but neither form materializes the number column. Without it a page that went
+        // through versioning reconstruction would still answer correctly but would have to decompress
+        // its number column to find bounds every other page hands over for free. Set unconditionally,
+        // including to null: leaving a previous zone map beside a number column it no longer describes
+        // is the stale-bounds failure in its most direct form — and the same argument covers the double
+        // column below.
+        table.set(RegionTable.KIND_NUMBER_ZONEMAP,
+            NumberZoneMapRegion.encode(new NumberRegion.Header().parseInto(installed)));
+        table.set(RegionTable.KIND_DOUBLE, doubles);
         regionDeriveAttempted |= NUMBER_DERIVE_MASK;
-        return null;
+        return installed;
       }
-      final RegionTable table = regionTableForInstall();
-      table.set(RegionTable.KIND_NUMBER, encoded);
-      final MemorySegment installed = table.payload(RegionTable.KIND_NUMBER);
-      // The writer emits an independently framed zone-map region alongside every number region; a
-      // region rebuilt here must carry one too. Narrow maps stay raw and wide maps may elect their
-      // own LZ77 frame, but neither form materializes the number column. Without it a page that went
-      // through versioning reconstruction would still answer correctly but would have to decompress
-      // its number column to find bounds every other page hands over for free. Set unconditionally,
-      // including to null: leaving a previous zone map beside a number column it no longer describes
-      // is the stale-bounds failure in its most direct form — and the same argument covers the double
-      // column below.
-      table.set(RegionTable.KIND_NUMBER_ZONEMAP,
-          NumberZoneMapRegion.encode(new NumberRegion.Header().parseInto(installed)));
-      table.set(RegionTable.KIND_DOUBLE, doubles);
-      regionDeriveAttempted |= NUMBER_DERIVE_MASK;
-      return installed;
+    } finally {
+      releaseGuard();
     }
   }
 
@@ -6917,36 +6927,43 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (encoded == STRING_BUILD_RETRY) {
       return null; // undecodable FSST slot — retryable, deliberately unmemoized; see the walk
     }
-    synchronized (this) {
-      if (isClosed()) {
-        return null;
-      }
-      if ((regionDeriveAttempted & STRING_DERIVE_MASK) != 0) {
-        return regionPayload(RegionTable.KIND_STRING); // a racing walk installed first
-      }
-      if (encoded == null) {
+    if (!acquireGuard()) {
+      return null;
+    }
+    try {
+      synchronized (this) {
+        if (isClosed()) {
+          return null;
+        }
+        if ((regionDeriveAttempted & STRING_DERIVE_MASK) != 0) {
+          return regionPayload(RegionTable.KIND_STRING); // a racing walk installed first
+        }
+        if (encoded == null) {
+          regionDeriveAttempted |= STRING_DERIVE_MASK;
+          return null; // no strings on the page — a permanent refusal
+        }
+        final RegionTable table = regionTableForInstall();
+        table.set(RegionTable.KIND_STRING, encoded);
+        final MemorySegment installed = table.payload(RegionTable.KIND_STRING);
+        // The writer emits a dictionary sketch alongside every string region; a region rebuilt here
+        // must carry one too, or a page that went through versioning reconstruction would silently
+        // lose the ability to rule itself out of a string equality — correct answers, but every such
+        // page paying a dictionary decode forever after. The header is read from the installed
+        // segment; the entries are hashed from the array, which is what the sketch builder takes.
+        //
+        // A suppressed tag forfeits the sketch, exactly as it does on the writer: a sketch negative is
+        // exact and PAGE-wide, and the suppressed tag's strings are on the page but not in this
+        // dictionary.
+        final StringRegion.Header installedHeader = new StringRegion.Header().parseInto(installed);
+        if (installedHeader.suppressedTagCount == 0) {
+          table.set(RegionTable.KIND_STRING_DICT_SKETCH,
+              StringDictSketch.encodeFromStringRegion(encoded, installedHeader));
+        }
         regionDeriveAttempted |= STRING_DERIVE_MASK;
-        return null; // no strings on the page — a permanent refusal
+        return installed;
       }
-      final RegionTable table = regionTableForInstall();
-      table.set(RegionTable.KIND_STRING, encoded);
-      final MemorySegment installed = table.payload(RegionTable.KIND_STRING);
-      // The writer emits a dictionary sketch alongside every string region; a region rebuilt here
-      // must carry one too, or a page that went through versioning reconstruction would silently
-      // lose the ability to rule itself out of a string equality — correct answers, but every such
-      // page paying a dictionary decode forever after. The header is read from the installed
-      // segment; the entries are hashed from the array, which is what the sketch builder takes.
-      //
-      // A suppressed tag forfeits the sketch, exactly as it does on the writer: a sketch negative is
-      // exact and PAGE-wide, and the suppressed tag's strings are on the page but not in this
-      // dictionary.
-      final StringRegion.Header installedHeader = new StringRegion.Header().parseInto(installed);
-      if (installedHeader.suppressedTagCount == 0) {
-        table.set(RegionTable.KIND_STRING_DICT_SKETCH,
-            StringDictSketch.encodeFromStringRegion(encoded, installedHeader));
-      }
-      regionDeriveAttempted |= STRING_DERIVE_MASK;
-      return installed;
+    } finally {
+      releaseGuard();
     }
   }
 
@@ -7241,51 +7258,52 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Rebuild the field-name column from the slotted page. The counterpart of
-   * {@link #tryBuildNumberRegionFromSlottedPage} for {@link RegionTable#KIND_OBJECT_KEY_NAMEKEY}, and
-   * it must select exactly what the writer selects — the fused primitive OBJECT_NAMED_* kinds —
-   * because the scan's completeness oracle compares this column's slot count against a value region's
-   * tag count.
-   *
-   * @return the payload, or {@code null} when the page has no such slots or the dictionary exceeds
-   *         what the region can encode
+   * Build and install the field-name column and its record linkage when they are representable.
+   * Completed refusals are memoized; the dispatcher consumes the installed columns, not a return
+   * value.
    */
-  private byte[] tryBuildObjectKeyNameKeyRegionFromSlottedPage() {
+  private void tryBuildObjectKeyNameKeyRegionFromSlottedPage() {
     if ((regionDeriveAttempted & NAMES_DERIVE_MASK) != 0) {
-      return null; // completed once already; the installed payloads, if any, are in the table
+      return; // completed once already; the installed payloads, if any, are in the table
     }
     final byte[][] built; // {names payload, ordinals payload}, either possibly null
     if (!acquireGuard()) {
-      return null; // mid-close — nothing to derive from
+      return; // mid-close — nothing to derive from
     }
     try {
       if (slottedPage == null) {
-        return null; // deliberately unmemoized: there was nothing to walk
+        return; // deliberately unmemoized: there was nothing to walk
       }
       built = collectAndEncodeNameKeyRegion();
     } finally {
       releaseGuard();
     }
-    synchronized (this) {
-      if (isClosed()) {
-        return null;
-      }
-      if ((regionDeriveAttempted & NAMES_DERIVE_MASK) != 0) {
-        return null; // a racing walk installed first
-      }
-      final byte[] payload = built[0];
-      if (payload != null) {
-        final RegionTable table = regionTableForInstall();
-        table.set(RegionTable.KIND_OBJECT_KEY_NAMEKEY, payload);
-        // A reconstructed page's records are complete, so its linkage is derivable exactly as the
-        // writer derives it. Emitting it here is what lets a merged multi-fragment page serve a
-        // two-field predicate instead of dropping to records the moment any page was ever updated.
-        if (built[1] != null) {
-          table.set(RegionTable.KIND_RECORD_ORDINAL, built[1]);
+    if (!acquireGuard()) {
+      return;
+    }
+    try {
+      synchronized (this) {
+        if (isClosed()) {
+          return;
         }
+        if ((regionDeriveAttempted & NAMES_DERIVE_MASK) != 0) {
+          return; // a racing walk installed first
+        }
+        final byte[] payload = built[0];
+        if (payload != null) {
+          final RegionTable table = regionTableForInstall();
+          table.set(RegionTable.KIND_OBJECT_KEY_NAMEKEY, payload);
+          // A reconstructed page's records are complete, so its linkage is derivable exactly as the
+          // writer derives it. Emitting it here is what lets a merged multi-fragment page serve a
+          // two-field predicate instead of dropping to records the moment any page was ever updated.
+          if (built[1] != null) {
+            table.set(RegionTable.KIND_RECORD_ORDINAL, built[1]);
+          }
+        }
+        regionDeriveAttempted |= NAMES_DERIVE_MASK;
       }
-      regionDeriveAttempted |= NAMES_DERIVE_MASK;
-      return payload;
+    } finally {
+      releaseGuard();
     }
   }
 
@@ -7564,21 +7582,28 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     } finally {
       releaseGuard();
     }
-    synchronized (this) {
-      if (isClosed()) {
-        return null;
-      }
-      if ((regionDeriveAttempted & BOOL_DERIVE_MASK) != 0) {
-        return regionPayload(RegionTable.KIND_BOOLEAN); // a racing walk installed first
-      }
-      if (encoded == null) {
+    if (!acquireGuard()) {
+      return null;
+    }
+    try {
+      synchronized (this) {
+        if (isClosed()) {
+          return null;
+        }
+        if ((regionDeriveAttempted & BOOL_DERIVE_MASK) != 0) {
+          return regionPayload(RegionTable.KIND_BOOLEAN); // a racing walk installed first
+        }
+        if (encoded == null) {
+          regionDeriveAttempted |= BOOL_DERIVE_MASK;
+          return null; // no booleans, or a dictionary the region cannot encode — permanent
+        }
+        final RegionTable table = regionTableForInstall();
+        table.set(RegionTable.KIND_BOOLEAN, encoded);
         regionDeriveAttempted |= BOOL_DERIVE_MASK;
-        return null; // no booleans, or a dictionary the region cannot encode — permanent
+        return table.payload(RegionTable.KIND_BOOLEAN);
       }
-      final RegionTable table = regionTableForInstall();
-      table.set(RegionTable.KIND_BOOLEAN, encoded);
-      regionDeriveAttempted |= BOOL_DERIVE_MASK;
-      return table.payload(RegionTable.KIND_BOOLEAN);
+    } finally {
+      releaseGuard();
     }
   }
 

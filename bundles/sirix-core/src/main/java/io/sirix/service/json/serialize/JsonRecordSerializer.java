@@ -4,6 +4,7 @@ import io.sirix.utils.ChildCounts;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.node.NodeKind;
 import io.brackit.query.util.serialize.Serializer;
 import io.sirix.service.xml.serialize.XmlSerializerProperties;
 
@@ -754,6 +755,11 @@ public final class JsonRecordSerializer implements Callable<Void> {
     out.append('"').append(StringValue.escape(rtx.getName().stringValue())).append('"');
   }
 
+  private static boolean isCountedContainer(final NodeKind kind) {
+    return kind == NodeKind.OBJECT || kind == NodeKind.ARRAY || kind == NodeKind.OBJECT_NAMED_OBJECT
+        || kind == NodeKind.OBJECT_NAMED_ARRAY || kind == NodeKind.JSON_DOCUMENT;
+  }
+
   /**
    * Emit parent node metadata wrapper. Output format: {"metadata":{nodeKey:X,...},"value":[
    * 
@@ -785,7 +791,8 @@ public final class JsonRecordSerializer implements Callable<Void> {
         out.append("\"hash\":\"").append(String.format("%016x", rtx.getHash())).append("\",");
       }
       out.append("\"type\":\"").append(rtx.getKind().toString()).append('"');
-      if (rtx.getHash() != 0L) {
+      // REST-215: on every container exactly when the resource stores counts, never on a leaf.
+      if (isCountedContainer(rtx.getKind()) && rtx.getResourceSession().getResourceConfig().hasDescendantCounts()) {
         out.append(",\"descendantCount\":").append(String.valueOf(rtx.getDescendantCount()));
       }
     }

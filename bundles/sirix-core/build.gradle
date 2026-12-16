@@ -32,7 +32,7 @@ dependencies {
     // jackson-databind provides ObjectMapper/JsonNode for semantic round-trip comparison in
     // JsonCorrectnessSweepTest (key-order-insensitive objects, order-sensitive arrays, exact
     // BigInteger/BigDecimal numeric fidelity). Pinned to match the declared jackson-core 2.18.2.
-    testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.23.0'
+    testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.23.1'
     // Property-based testing (generative round-trip / revision-immutability / oracle properties).
     testImplementation testLibraries.jqwik
     // Already on the test RUNTIME classpath above; promoted to compile scope so a test can attach a
@@ -53,7 +53,7 @@ dependencies {
 apply plugin: 'info.solidsoft.pitest'
 
 pitest {
-    pitestVersion = '1.25.5'
+    pitestVersion = '1.30.2'
     junit5PluginVersion = '1.2.3'
     targetClasses = [
         'io.sirix.diff.JsonDiffSerializer',
@@ -372,11 +372,15 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
     }
     filter {
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.DiffReadWorkObservationAllocationTest'
+        includeTestsMatching 'io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.CommitTimestampProbeAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.InlineSlotCopyAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.LifecycleLockAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ValidTimeTimestampAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.cache.PressureReliefAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.pax.RegionTableInstallAllocationTest'
         includeTestsMatching 'io.sirix.cache.ScratchLeaseTest'
         includeTestsMatching 'io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest'
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
@@ -682,8 +686,12 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/PageEnvelopeAllocationTest*.class'
     exclude 'io/sirix/cache/FrameReuseAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/CompactImageAllocationBudgetTest*.class'
+    exclude 'io/sirix/cache/PressureReliefAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/pax/RegionTableInstallAllocationTest*.class'
     exclude 'io/sirix/budget/DescendantCountAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/ZeroAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/DiffReadWorkObservationAllocationTest*.class'
+    exclude 'io/sirix/service/json/serialize/DiffReadWireAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/ValidTimeTimestampAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/ScratchLeaseTest*.class'
     exclude 'io/sirix/diff/JsonDiffSidecarIdentityAllocationBudgetTest*.class'

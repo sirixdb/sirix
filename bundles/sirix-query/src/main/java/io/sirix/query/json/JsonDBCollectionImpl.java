@@ -155,14 +155,11 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
 
   private JsonDBItem getDocumentInternal(final String resName, final int revision) {
     final JsonResourceSession resource = database.beginResourceSession(resName);
+    final int version = revision == -1
+        ? implicitRevision(resource)
+        : revision;
     try {
-      final int version = revision == -1
-          ? resource.getMostRecentRevisionNumber()
-          : revision;
-
-      final JsonNodeReadOnlyTrx rtx = resource.beginNodeReadOnlyTrx(version);
-
-      return getItem(rtx);
+      return openDocument(resource, version);
     } catch (final Exception e) {
       resource.close();
       throw e;
@@ -190,15 +187,13 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     if (resources.size() > 1) {
       throw new DocumentException("More than one document stored in database/collection!");
     }
-    final JsonResourceSession resourceSession =
-        database.beginResourceSession(resources.get(0).getFileName().toString());
+    final String resourceName = resources.get(0).getFileName().toString();
+    final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
+    final int version = revision == -1
+        ? implicitRevision(resourceSession)
+        : revision;
     try {
-      final int version = revision == -1
-          ? resourceSession.getMostRecentRevisionNumber()
-          : revision;
-      final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(version);
-
-      return getItem(rtx);
+      return openDocument(resourceSession, version);
     } catch (final SirixException e) {
       resourceSession.close();
       throw new DocumentException(e.getCause());
@@ -206,6 +201,36 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       resourceSession.close();
       throw e;
     }
+  }
+
+  /**
+   * QRY-801: the revision a selection that names none reads, from this collection's store.
+   *
+   * <p>
+   * A refusal reaches the caller unchanged. The session this lookup opened stays on the database
+   * handle that owns its lifetime, as {@link Database#beginResourceSession(String)} defines.
+   * </p>
+   */
+  private int implicitRevision(final JsonResourceSession session) {
+    final JsonDBStore store = jsonDbStore;
+    return store == null
+        ? session.getMostRecentRevisionNumber()
+        : store.implicitRevisions().revision(session);
+  }
+
+  /**
+   * The document of {@code revision}, or none when the resource held none then.
+   *
+   * <p>
+   * QRY-801: revision 0 is the internal empty state a resource is created with, so no reader is
+   * opened for it.
+   * </p>
+   */
+  private @Nullable JsonDBItem openDocument(final JsonResourceSession session, final int revision) {
+    if (revision == 0) {
+      return null;
+    }
+    return getItem(session.beginNodeReadOnlyTrx(revision));
   }
 
   private JsonDBItem getItem(final JsonNodeReadOnlyTrx rtx) {
@@ -358,9 +383,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       if (reader != null) {
         wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
       }
-      if (resourceOptions.shouldAutoCreateValidTimeIndex()) {
-        ValidTimeIndexes.createValidTimeIndexesIfConfigured(resourceSession, wtx, name);
-      }
+      CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, name);
       wtx.commit(resourceOptions.commitMessage(), resourceOptions.commitTimestamp());
     } catch (final Exception e) {
       resourceSession.close();
@@ -414,8 +437,9 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     resources.forEach(resourcePath -> {
       final String resourceName = resourcePath.getFileName().toString();
       final JsonResourceSession resource = database.beginResourceSession(resourceName);
+      final int version = implicitRevision(resource);
       try {
-        final JsonDBItem item = getItem(resource.beginNodeReadOnlyTrx());
+        final JsonDBItem item = openDocument(resource, version);
         if (item != null)
           documents.add(item);
       } catch (final SirixException e) {

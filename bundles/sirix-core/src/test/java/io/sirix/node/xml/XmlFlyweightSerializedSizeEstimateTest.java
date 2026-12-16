@@ -78,7 +78,7 @@ public final class XmlFlyweightSerializedSizeEstimateTest {
   private static void assertEstimateCoversSerializedBytes(final FlyweightNode node) {
     final int estimate = node.estimateSerializedSize();
     try (Arena arena = Arena.ofConfined()) {
-      final int actual = node.serializeToHeap(arena.allocate(estimate), 0L);
+      final int actual = node.serializeToHeap(arena.allocate(estimate), 0L, true);
       assertTrue(node.getKind() + " wrote " + actual + " bytes with estimate " + estimate, actual <= estimate);
     }
   }

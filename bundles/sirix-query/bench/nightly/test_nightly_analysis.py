@@ -162,8 +162,11 @@ class ChangeTest(AnalysisTestCase):
     def analyse(self, ledger: Ledger, *, use_otava: bool = False) -> dict[str, Any]:
         return nightly_analysis.analyse(ledger.rows, use_otava=use_otava)
 
+    def analyse_rows(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        return nightly_analysis.analyse(rows, use_otava=False)
+
     def test_conv_304_reports_a_confirmed_step_with_its_commit_range(self) -> None:
-        ledger = self.ledger()
+        ledger = self.ledger(runner=None)
         ledger.history({self.KEY: stepped(20, 4, 1000.0, 1.05)})
         series = self.analyse(ledger)["series"][0]
         self.assertEqual(24, len(series["nights"]))
@@ -178,14 +181,14 @@ class ChangeTest(AnalysisTestCase):
         self.assertEqual(4, change["nights_at_new_level"])
 
     def test_a_steady_series_has_no_change_and_is_not_actionable(self) -> None:
-        ledger = self.ledger()
+        ledger = self.ledger(runner=None)
         ledger.history({self.KEY: quiet(30, 1000.0)})
         analysis = self.analyse(ledger)
         self.assertEqual([], analysis["series"][0]["changes"])
         self.assertEqual([], nightly_analysis.actionable(analysis))
 
     def test_a_confirmed_upward_step_is_actionable_once(self) -> None:
-        ledger = self.ledger()
+        ledger = self.ledger(runner=None)
         ledger.history({self.KEY: stepped(20, 4, 1000.0, 1.05)})
         found = nightly_analysis.actionable(self.analyse(ledger))
         self.assertEqual(1, len(found))
@@ -193,14 +196,14 @@ class ChangeTest(AnalysisTestCase):
         self.assertNotIn("nights", found[0]["series"])
 
     def test_one_night_at_a_new_level_is_unconfirmed_and_not_actionable(self) -> None:
-        ledger = self.ledger()
+        ledger = self.ledger(runner=None)
         ledger.history({self.KEY: stepped(20, 1, 1000.0, 1.05)})
         analysis = self.analyse(ledger)
         self.assertEqual("unconfirmed", analysis["series"][0]["nights"][-1]["state"])
         self.assertEqual([], nightly_analysis.actionable(analysis))
 
     def test_a_downward_step_is_a_change_but_never_an_issue(self) -> None:
-        ledger = self.ledger()
+        ledger = self.ledger(runner=None)
         ledger.history({self.KEY: stepped(20, 4, 1000.0, 0.9)})
         analysis = self.analyse(ledger)
         (change,) = analysis["series"][0]["changes"]
@@ -208,22 +211,39 @@ class ChangeTest(AnalysisTestCase):
         self.assertEqual([], nightly_analysis.actionable(analysis))
 
     def test_a_change_older_than_the_recent_nights_is_history(self) -> None:
-        ledger = self.ledger()
+        ledger = self.ledger(runner=None)
         ledger.history({self.KEY: stepped(20, nightly_analysis.RECENT_NIGHTS + 4, 1000.0, 1.05)})
         analysis = self.analyse(ledger)
         self.assertTrue(analysis["series"][0]["changes"])
         self.assertEqual([], nightly_analysis.actionable(analysis))
 
-    def test_a_hosted_wall_clock_series_is_analysed_but_never_acted_on(self) -> None:
+    def test_hosted_wall_clock_and_cpu_time_are_analysed_but_never_acted_on(self) -> None:
         ledger = self.ledger()
-        wall = ("AlphaBenchmark.encode", WALL)
-        ledger.history({self.KEY: quiet(24, 1000.0), wall: stepped(20, 4, 1000.0, 1.2)})
+        wall, alloc = ("AlphaBenchmark.encode", WALL), ("AlphaBenchmark.encode", ALLOC)
+        ledger.history({self.KEY: stepped(20, 4, 1000.0, 1.2), wall: stepped(20, 4, 1000.0, 1.2), alloc: quiet(24, 64.0)})
         analysis = self.analyse(ledger)
         by_metric = {series["metric"]: series for series in analysis["series"]}
         self.assertTrue(by_metric[WALL]["informational"])
-        self.assertFalse(by_metric[CPU]["informational"])
+        self.assertTrue(by_metric[CPU]["informational"])
+        self.assertFalse(by_metric[ALLOC]["informational"])
+        self.assertEqual((False, False, True), (by_metric[WALL]["pooled"], by_metric[CPU]["pooled"], by_metric[ALLOC]["pooled"]))
         self.assertTrue(by_metric[WALL]["changes"])
+        self.assertTrue(by_metric[CPU]["changes"])
         self.assertEqual([], nightly_analysis.actionable(analysis))
+
+    def test_a_step_in_hosted_allocation_is_actionable_across_cpu_classes(self) -> None:
+        alloc = ("AlphaBenchmark.encode", ALLOC)
+        one = self.ledger(conditions="class-a")
+        two = self.ledger(conditions="class-b", first_run=1000)
+        levels = stepped(20, 4, 64.0, 1.25)
+        for index, level in enumerate(levels):
+            (one if index % 2 else two).night(index, {alloc: level})
+        analysis = self.analyse_rows(one.rows + two.rows)
+        (series,) = analysis["series"]
+        self.assertEqual("pooled-github-ubuntu-24-04", series["conditions"])
+        self.assertEqual(["class-b", "class-a"] * 12, [night["conditions"] for night in series["nights"]])
+        (change,) = nightly_analysis.actionable(analysis)
+        self.assertEqual((night_name(19), night_name(20)), (change["previous_night"], change["night"]))
 
     def test_a_wall_clock_series_of_a_dedicated_machine_is_judged(self) -> None:
         ledger = self.ledger(runner=None)
@@ -263,7 +283,7 @@ class MergeTest(AnalysisTestCase):
     KEY = ("AlphaBenchmark.encode", CPU)
 
     def history(self, nights: int, before: int, factor: float) -> dict[str, Any]:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)
         ledger.history({self.KEY: stepped(before, nights - before, 1000.0, factor)})
         return {"rows": ledger.rows}
 
@@ -338,7 +358,7 @@ class OtavaTest(AnalysisTestCase):
 
     @unittest.skipUnless(otava_installed(), "apache-otava is not installed")
     def test_both_detectors_agree_on_a_real_step(self) -> None:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)
         ledger.history({("AlphaBenchmark.encode", CPU): stepped(24, 6, 1000.0, 1.06)})
         analysis = nightly_analysis.analyse(ledger.rows)
         (change,) = analysis["series"][0]["changes"]
@@ -346,7 +366,7 @@ class OtavaTest(AnalysisTestCase):
         self.assertEqual(1, len(nightly_analysis.actionable(analysis)))
 
     def test_a_missing_installation_is_reported_and_can_be_required_or_waived(self) -> None:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)
         ledger.history({("AlphaBenchmark.encode", CPU): quiet(16, 1000.0)})
         path = self.base / "ledger.jsonl"
         bench_ledger.append_rows(path, ledger.rows)
@@ -469,7 +489,7 @@ class ReleasesAndCommandLineTest(AnalysisTestCase):
         self.assertEqual([], nightly_analysis.read_releases(None))
 
     def test_the_command_writes_the_analysis_and_refuses_a_bad_ledger(self) -> None:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)
         ledger.history({("AlphaBenchmark.encode", CPU): quiet(16, 1000.0)})
         path = self.base / "ledger.jsonl"
         bench_ledger.append_rows(path, ledger.rows)
@@ -485,7 +505,7 @@ class ReleasesAndCommandLineTest(AnalysisTestCase):
             self.assertEqual(2, nightly_analysis.main(["--ledger", str(broken), "--out", str(self.base / "x.json")]))
 
     def test_two_runs_of_one_night_make_the_analysis_fail(self) -> None:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)
         key = ("AlphaBenchmark.encode", CPU)
         ledger.night(0, {key: 1000.0})
         ledger.night(0, {key: 1001.0})
@@ -499,7 +519,7 @@ class PolicyTest(AnalysisTestCase):
     KEY = ("AlphaBenchmark.encode", CPU)
 
     def history(self, nights: int, levels: list[float] | None = None) -> list[dict[str, Any]]:
-        ledger = Ledger(self.environment)
+        ledger = Ledger(self.environment, runner=None)
         ledger.history({self.KEY: levels or quiet(nights, 1000.0)})
         return ledger.rows
 

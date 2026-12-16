@@ -39,7 +39,8 @@ import java.nio.file.Path
  * stored count, 0 for an empty container, and is never emitted on a leaf. On a resource without
  * counts it is omitted on every node, not replaced by 0 or a traversal. The `nodeKey` and
  * `nodeKeyAndChildCount` modes are unchanged. This holds for plain, limited and record-paginated
- * serialization, revision envelopes and query results; the OpenAPI descriptions must say the field
+ * serialization and revision envelopes of resource reads (a read with `query` ignores
+ * `withMetaData` and is not covered); the OpenAPI descriptions must say the field
  * depends on descendant counts, not on hashes.
  *
  * Three JSON resources hold the same two revisions: counts on with `hashType` NONE, counts on with
@@ -103,9 +104,7 @@ class RestDescendantCountMetadataConformanceTest {
             Branch("withMetaData=true&nodeId={object}&nextTopLevelNodes=2", Coverage.FIRST_TWO),
             Branch("withMetaData=true&nodeId={object}&nextTopLevelNodes=2&startNodeKey={a}", Coverage.AFTER_A),
             Branch("withMetaData=true&nextTopLevelNodes=1&start-revision=1&end-revision=2",
-                Coverage.FIRST_CHILD, setOf(1, 2)),
-            Branch("withMetaData=true&query=%24%24"),
-            Branch("withMetaData=true&nodeId={c}&query=%24%24&startResultSeqIndex=0&endResultSeqIndex=0", Coverage.C_SUBTREE)
+                Coverage.FIRST_CHILD, setOf(1, 2))
         )
 
         val OTHER_MODES = listOf("nodeKey", "nodeKeyAndChildCount")

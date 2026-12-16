@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| Compact images moved from exact-size allocations into size-class pool blocks, and handing a page its whole block made eighteen existing tests fail: size-dependent decode checks, byte-identical reconstruction and cache charges all read the block's length, and a malformed image could read the slack an earlier image left in the block. | When storage is rounded up to a size class, hand its user an exact view of what it owns, and charge the rounding to the account that rounded, not to the user. Run the existing suites against the new storage before writing new tests: the old exact-size assumptions are the oracle that finds every place the rounding leaks. | [Compact-image arena resolution](postmortems/2026-11-compact-image-decode-arena.md#resolution-one-account-in-the-allocator-budget) |

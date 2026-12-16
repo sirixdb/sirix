@@ -1,6 +1,7 @@
 package io.sirix.query;
 
 import java.util.Map;
+import java.util.Objects;
 
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.compiler.optimizer.SirixOptimizer;
@@ -365,6 +366,20 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
   }
 
   /**
+   * An executor on {@link #autoExecutorSession} that answers sources naming no revision as the store
+   * does.
+   */
+  private SirixVectorizedExecutor newAutoExecutor(final int revision) {
+    final SirixVectorizedExecutor executor =
+        new SirixVectorizedExecutor(Objects.requireNonNull(autoExecutorSession), revision, executorLifecycle);
+    final JsonDBStore store = jsonItemStore;
+    if (store != null) {
+      executor.useImplicitRevisions(store.implicitRevisions());
+    }
+    return executor;
+  }
+
+  /**
    * Resolve the auto-executor, constructing it lazily against {@link #autoExecutorSession} if not yet
    * built. Callers must hold a happens-before guarantee against concurrent construction by the
    * volatile {@link #autoExecutor} write — a second invocation observes the published instance rather
@@ -385,7 +400,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
         }
         exec = autoExecutor;
         if (exec == null) {
-          exec = new SirixVectorizedExecutor(autoExecutorSession, autoExecutorRevision, executorLifecycle);
+          exec = newAutoExecutor(autoExecutorRevision);
           autoExecutor = exec;
         }
       }
@@ -411,7 +426,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
       exec = autoExecutor;
       if (exec == null || exec.getRevision() != mostRecent) {
         superseded = exec;
-        exec = new SirixVectorizedExecutor(autoExecutorSession, mostRecent, executorLifecycle);
+        exec = newAutoExecutor(mostRecent);
         autoExecutor = exec;
       }
     }

@@ -1,9 +1,8 @@
 package io.sirix.service.json.serialize;
 
 /**
- * Switch for the planned core boundary of the diff-annotated read, following the convention of the
- * REST conformance cases of the same requirements: the cases are authored and compiled, and stay
- * disabled until the boundary lands. Flip this to {@code true} with that change.
+ * Enables the spec-derived conformance cases now that the public core diff-read boundary is
+ * available.
  */
 final class CoreDiffReadFeature {
   private CoreDiffReadFeature() {
@@ -11,6 +10,6 @@ final class CoreDiffReadFeature {
   }
 
   static boolean implemented() {
-    return false;
+    return true;
   }
 }

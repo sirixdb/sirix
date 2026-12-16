@@ -23,12 +23,15 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
-### Diff-annotated resource read (planned)
+### Diff-annotated resource read
 
-The REST offline suite runs a pre-feature byte-compatibility check. The conformance cases compile
-in the same module. Set `DiffReadFeature.implemented()` to true when the diff read lands.
-`RetainedMemberRename.ownerPageFixLanded()` separately enables rename operations in the
-generated histories and the two rename-specific tests after the named-node owner-page fix.
+The REST offline suite runs the byte-compatibility check and the available conformance cases.
+`DiffReadFeature.implemented()` is enabled; cases requiring the independent CONF-110 count
+option remain separately gated for the approved staged delivery.
+The existing large-subtree HTTP allocation prototype also remains gated; the core
+scoped-work budgets and the dedicated UTF-8 writer allocation fork run independently.
+Rename operations run unconditionally, in the generated histories and in the two
+rename-specific tests.
 For request-level counters and holds, bind the test-only `DiffReadObservation` to real server
 events. The tests fail if enabled without a binding.
 `positionsByRevisionAndPurpose` retains each positioning's revision; `positionsByPurpose`
@@ -39,18 +42,18 @@ the work bounds and direct-list length reuse rule are owned by
 [REST-309](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
 The budget tests reconcile the purpose partition with total positions and record reads and use
 a plain expanded read as a serialization counter control. Their endpoint oracles enumerate
-physical links outside the measured request. These remain planned conformance tests, not runtime
-acceptance evidence.
+physical links outside the measured request. This counted-work evidence does not establish the
+separate timed acceptance of REST-311.
 
 The side-qualified range contract and moved-key drilling example are owned by
 [REST-307](../spec/REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range).
 
-Additional conformance cases exercise the planned public core serializer boundary without HTTP:
+Additional enabled conformance cases exercise the public core serializer boundary without HTTP:
 [CoreDiffReadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadConformanceTest.java),
 [CoreDiffReadWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadWorkTest.java)
 and
 [CoreDiffReadCancellationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadCancellationTest.java),
-each case marked with the requirements it verifies and gated by
+each case marked with the requirements it verifies and enabled by
 [CoreDiffReadFeature.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadFeature.java),
 the core counterpart of `DiffReadFeature.implemented()`. They bind the boundary by name, so they
 compile against a build without it and a case enabled without it fails naming the missing type
@@ -65,6 +68,12 @@ around each serializer call alone and reconciles the two exactly. Process-global
 [REST-309's gap note](../spec/REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read).
 The enabled [CoreDiffReadOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/CoreDiffReadOracleTest.java)
 checks the harness independently of the feature gate; it provides no runtime feature acceptance.
+`CoreDiffReadPayloadTest` checks inherited insertions and ghosts across JSON kinds, hash modes
+and stored-child-count settings; `CoreDiffReadFlatWorkTest` checks observed cursor motion and
+flat-diff cancellation. `DiffReadWireTest` runs wire spelling and numeric boundary assertions in
+the ordinary and PIT lanes; the exact-zero `DiffReadWireAllocationBudgetTest` stays in its
+dedicated JVM lane, where ASCII, multibyte and escape-heavy values, short and repeated long,
+exercise the writer's scalar emitter; the diff writer reaches no vector prescan.
 For the harness regressions and the history of its recovery, accounting and cancellation evidence,
 see the [diff-read oracle postmortem](postmortems/diff-read-test-oracles.md).
 
@@ -234,7 +243,15 @@ a short reason explaining the performance cost; do not weaken allocation or work
 `PIT changed-source mutation testing` in [gradle.yml](../.github/workflows/gradle.yml) runs
 independently of the test lanes after `Build` and the short `Python mutation tooling` job,
 and reuses that run's compiled output. It adds no dependency to the test, Sonar or deploy lanes.
-Its **55-minute job limit** outlives the analysis with margin; PIT processes share a **40-minute execution budget**, leaving
+It analyses every module except `sirix-rest-api` (`run --skip sirix-rest-api`). REST has a job of
+its own, `PIT changed-source mutation testing (REST with Keycloak)` (`run --only sirix-rest-api`):
+its Keycloak-backed tests are selected like any other, and Gradle starts the module's Docker Compose
+Keycloak before PIT and stops it afterwards
+([CONV-204](../spec/CONV-conventions.md#conv-204--lane-test-associations)). Each disposition entry
+is judged by exactly one job, the one that analyses the module whose compiled classes hold the
+entry's class; the job that skips REST also judges entries whose class no module compiles. The pull
+request needs both verdicts.
+Each job's **55-minute job limit** outlives its analysis with margin; within a job, PIT processes share a **40-minute execution budget**, leaving
 room for setup and report upload. Each module may use all the time still left except a
 `MIN_MODULE_SECONDS` floor for every module after it. Modules run in name order; a module that
 finishes early donates its remainder to those that follow. If the remaining budget cannot
@@ -244,7 +261,7 @@ artifact reads or the next module. Every invocation uses `--no-daemon`: its fres
 Gradle daemon is a descendant of that invocation's launcher. Daemon reuse was tried and dropped
 because a reused daemon could perform work outside the terminating launcher's ownership, including
 before publishing its identity during startup. The statuses of every class analysed before the kill
-survive: the lane's controlling-JVM agent drains PIT 1.25.5 analysis units in completion order,
+survive: the lane's controlling-JVM agent drains PIT 1.30.2 analysis units in completion order,
 then its `STREAM` listener flushes each delivered class. Without that adapter, PIT waits for
 earlier submitted units before invoking any result listener, even when later units have finished.
 Result interceptors and listeners still run serially on the reporting thread; the module remains
@@ -317,13 +334,14 @@ Mutants are generated **only on the PR's own lines**. The lane writes each modul
 map and activates `+CHANGEDLINES(file[...])`, the interceptor in
 [`tools/pit-changed-lines`](../tools/pit-changed-lines) on PIT's tool classpath, which removes
 every mutant of the analysed classes whose source file and line that map does not list. The
-feature takes that one parameter: PIT 1.25.5's parser reads a feature's first parameter and
-silently ignores the rest, so the census location is derived (`census.jsonl`, beside the map)
-rather than configured, and a test pins the parser behaviour that forced it. It runs
-before any sampling - PIT sorts a compound interceptor pipeline by `InterceptorType` and runs its
-`CLASSLIMIT` limit as a `FILTER`, and a test asserts that ordering against the pinned release - and
-the lane configures no per-class limit at all, so every mutant on a changed line is analysed and
-the changed-line counts are a complete measurement rather than a sample.
+feature takes that one parameter: CONV-205 derives the census location (`census.jsonl`, beside
+the map) rather than configuring a second one, so reporter and interceptor share one path. PIT
+1.30.2's parser reads comma-separated feature parameters, and a test pins that behaviour; the
+feature still does not take a census parameter. It runs before any sampling - PIT sorts a compound
+interceptor pipeline by `InterceptorType` and runs its `CLASSLIMIT` limit as a `FILTER`, and a
+test asserts that ordering against the pinned release - and the lane configures no per-class limit
+at all, so every mutant on a changed line is analysed and the changed-line counts are a complete
+measurement rather than a sample.
 [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns these rules.
 
 The interceptor records what it removed in `census.jsonl`, beside the map - identity, class,
@@ -333,6 +351,23 @@ index and **fails the run** when one of them is on a changed line, so a defect i
 cannot silently drop a mutant the verdict reads. Dispositions entries are matched against the
 census as well as the report, which keeps existence, staleness and re-identification after a
 refactor judgeable without running a single unchanged-line mutant (CONV-202).
+
+**Compiler-generated Kotlin instructions** are not part of the mutation domain. The lane also
+activates `+KOTLINGENERATED(file[...])`, a second interceptor in the same tool module, which removes
+the mutants of a closed list of instruction shapes the Kotlin compiler emits as null-safety and
+coroutine machinery: null-check intrinsic calls (K1), a state machine's entry `throwOnFailure` (K2),
+the `COROUTINE_SUSPENDED` comparison after a suspending call (K3) and a returned `Unit.INSTANCE`
+(K4). [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns the
+table and its limits. It removes a mutant only in a class compiled from a `.kt` source and only when
+every instruction of the mutant's identity lies on one listed shape, so the close call of `use`, the
+unlock of `withLock` and a `throwOnFailure` after a resumption all stay. It runs after the changed-line
+restriction and writes every mutant it removes, with its shape, to `generated-census.jsonl` beside
+the restriction's census. The reporter lists those mutants per module and per shape, never as
+detected or as a score, and fails the run on a record that names no listed shape or a class not
+compiled from Kotlin. A dispositions entry that matches such a mutant disposes of nothing: it is
+stale, and the action names the shape. `KotlinGeneratedInterceptorTest` compiles fixture sources
+with the build's pinned Kotlin release and mutates them with PIT's own engine. It asserts that each
+shape is removed and each neighbouring source construct is kept.
 
 This replaced per-class sampling, which cost almost the whole budget on mutants no verdict reads:
 on [PR 1353](https://github.com/sirixdb/sirix/pull/1353) 1,098 of 1,132 test-case executions served
@@ -359,9 +394,12 @@ baseline. This focused selection can omit integration assertions; if a survivor 
 already killed by a broader deterministic test, rerun with that test included and link the report.
 Random jqwik/property exploration, the random model oracle, HOT structural properties, soak
 suites and methods tagged `benchmark` are excluded from the PR mutation baseline; keep exploration in its normal test lane and
-promote discovered seeds to deterministic regressions. The weekly curated core PIT task is unchanged.
+promote discovered seeds to deterministic regressions. The reporter passes the excluded tags to
+Gradle (`-PprMutationExcludedTags`) and names them, and any service the module's analysis started,
+in each module's summary. No other tag is excluded: REST's Keycloak-backed tests run against the
+Keycloak its Docker Compose fixture starts. The weekly curated core PIT task is unchanged.
 
-The `pr-mutation` artifact contains source selection with its changed-line map, exact targets and
+The `pr-mutation` artifact (`pr-mutation-rest` for the REST job) contains source selection with its changed-line map, exact targets and
 test filters, every undetected mutant in `results.json`, HTML/XML reports, logs and `summary.md`.
 The job summary shows, per module, the state, the number of mutated classes and test patterns, the
 unmapped sources, the changed-line counts that decide the outcome (changed lines, mutants on them,
@@ -370,8 +408,9 @@ score (which includes timed-out mutants), status counts, up to 100 failing chang
 and - separately and never as a score - how many mutants the restriction removed, with a pointer to
 the [scheduled full-scope report](#scheduled-full-scope-mutation-report) that measures them; the
 artifact retains the full census. `results.json` holds `modules` (one
-result per module, with that split under `changed` and `unchanged`), `dispositions` and
-`associations`; each module's `changed` lists its `failing`, `dispositioned_equivalent` and
+result per module, with that split under `changed` and `unchanged`, its `generated` per-shape counts,
+`excluded_tags` and `services`), `dispositions` (with `elsewhere`, the entries the other job judges),
+`associations` and `partition` (the modules this job analyses, or null for an unsplit run); each module's `changed` lists its `failing`, `dispositioned_equivalent` and
 `dispositioned_out_of_lane` mutants. Each module's `unattributed` counts mutants whose source file
 never mapped to a changed source (normally zero, since `targetClasses` holds only changed classes).
 Setup failures, malformed XML, timeouts and unexplained empty or missing reports are incomplete,
@@ -462,7 +501,8 @@ dispositions file.
 # Judge entries against local PIT reports as the lane would (stale, re-confirmation, unconfirmed).
 python3 .github/scripts/pr_mutation.py dispositions --check --base "$(git rev-parse origin/main)" \
   --report /tmp/pr-mutation/sirix-core/report/mutations.xml \
-  --census /tmp/pr-mutation/sirix-core/census.jsonl
+  --census /tmp/pr-mutation/sirix-core/census.jsonl \
+  --census /tmp/pr-mutation/sirix-core/generated-census.jsonl
 # Propose new identities for entries a rename, move or edit left stale; review before using.
 python3 .github/scripts/pr_mutation.py dispositions --remap \
   --report /tmp/pr-mutation/sirix-core/report/mutations.xml
@@ -529,8 +569,8 @@ is a heuristic that can legitimately find no test. It stays visibly informationa
 the [CONV-202 verdict](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)
 fails its analysis step. Once representative PRs meet that criterion, maintainers can set the
 repository Actions variable
-**`MUTATION_BLOCKING=true`** and require `PIT changed-source mutation testing` in branch
-protection. That single switch removes job-level tolerance; the reporter already applies the
+**`MUTATION_BLOCKING=true`** and require both `PIT changed-source mutation testing` and
+`PIT changed-source mutation testing (REST with Keycloak)` in branch protection. That single switch removes job-level tolerance; the reporter already applies the
 CONV-202 verdict. Revert the variable to restore informational rollout while investigating an
 infrastructure failure.
 
@@ -542,6 +582,9 @@ python3 .github/scripts/pr_mutation.py select \
   --base "$(git rev-parse origin/main)" --head "$(git rev-parse HEAD)" --output /tmp/pr-mutation
 python3 .github/scripts/pr_mutation.py run --output /tmp/pr-mutation --seconds 2400
 # Add --blocking to enforce the clean-run criterion locally (CONV-202, CONV-204).
+# Without --only/--skip one run analyses every module and judges every entry. The REST module
+# needs Docker for its Keycloak; a machine without Docker can rerun REST's offline tests alone
+# by adding -PprMutationOfflineOnly=true to a Gradle rerun as below. The lane never does that.
 ```
 
 For a broader deterministic test selection, reuse the artifact's `targets.txt` and run:
@@ -646,6 +689,81 @@ python3 -B -m unittest discover -s .github/scripts/tests -p 'test_private_text_g
 python3 .github/scripts/private_text_gate.py check --base-sha "$(git rev-parse origin/main)"
 ```
 
+## Evidence manifest
+
+`Evidence manifest` in [gradle.yml](../.github/workflows/gradle.yml) binds evidence that is not a
+CI check to the commit it was produced on. A pull request may carry manifests under
+`.github/evidence/`: JSON files whose entries each name a command (with its exit status), a timed
+run of the results ledger, or a fail-before proof, and the full commit it ran on. The job judges
+the manifests the pull request adds or changes against the pull request's **head** (not the merge
+revision): an entry is fresh when it was produced on the head, or on a commit that differs from it
+only in neutral paths - `docs/`, `changelog.d/`, `.github/evidence/`, Markdown outside source
+trees, and Java or Python files whose tokens without comments are unchanged. Anything else makes
+the entry stale and the job red, naming every path that is not neutral. A pull request without a
+manifest passes.
+
+[`evidence_manifest.py`](../.github/scripts/evidence_manifest.py) implements
+[CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check), and
+[`fail_before.py`](../.github/scripts/fail_before.py) implements
+[CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof): a named regression
+test must pass at the head and fail at the merge base with only the head's test sources applied, and
+a run that leaves no JUnit results (a compile failure, a filter that matches nothing) is no
+failure. The job executes nothing from a manifest; cheap commands are re-run by `check --rerun` on
+the operator's machine - it executes the commands the manifest names, so run it only where you
+would build the change itself - and timed runs are never re-run, only compared by commit and, where the
+ledger is readable, against its run row. Both scripts fail closed (exit 2) on input they cannot
+judge, and treat their command line as untrusted
+([CONV-309](../spec/CONV-conventions.md#conv-309--command-line-input-of-the-evidence-scripts)): a
+revision must be a commit ID or an allow-listed ref name and reaches git after `--end-of-options`, a
+manifest must lie inside the repository, and a ledger inside the repository or the ledger state
+directory `${XDG_STATE_HOME:-$HOME/.local/state}/sirix-bench/`, each judged after links resolve. Their tests run in the `Python mutation tooling` lane, and both are mutation-tested with
+mutmut; the record is
+[`MUTATION_DISPOSITIONS_EVIDENCE.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_EVIDENCE.md).
+The workflow for contributors is in
+[DEVELOPMENT.md](DEVELOPMENT.md#evidence-that-is-not-a-ci-check). Locally:
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_evidence_manifest.py'
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_fail_before.py'
+python3 .github/scripts/evidence_manifest.py check --base-sha "$(git rev-parse origin/main)"
+```
+
+## DCO sign-off check
+
+`DCO sign-off` in [dco.yml](../.github/workflows/dco.yml) requires every commit of a pull request
+to carry a `Signed-off-by: Name <email>` trailer whose email is the commit's author email, compared
+case-insensitively. The sign-off certifies the [Developer Certificate of Origin](../DCO) for that
+commit; [Sign your work](../CONTRIBUTING.md#sign-your-work) explains it to contributors. The rules
+are DCO-2 to DCO-8 in the docstring of
+[`dco_signoff.py`](../.github/scripts/dco_signoff.py).
+
+The check reads every commit reachable from the pull request's head and not from its base, with
+git's own trailer parser, so a sign-off counts only where `git commit -s` puts it: in the trailer
+block at the end of the message. Merge commits are skipped and counted. Commits by the maintainer
+and by the dependency and automation bots are exempt: by author email, or by the GitHub account the
+API attributes the commit to, which is looked up only for a commit that is otherwise failing.
+Exemption follows attribution, which whoever writes a commit controls, so it spares the
+maintainer's and the bots' own work and is not a security boundary; review decides who wrote a
+commit, and a `.mailmap` in the pull request is never applied. Each failing commit is reported as an
+annotation with its short SHA, subject and reason, followed by the commands that fix it. Input the
+check cannot judge - a malformed commit ID, a failing git call, an unanswered account lookup - fails
+closed with status 2, and every run prints how many commits it checked and how each was judged.
+
+The job runs on `pull_request` only, never `pull_request_target`, with `contents: read` and no
+persisted checkout credentials; its read-only token is used only for the account lookup. Like every
+check that runs on `pull_request`, a pull request can change the check itself: such a change is a
+change to the rule and is reviewed as one. Its tests run in the `Python mutation tooling` lane with
+every other repository Python suite, and the script is mutation-tested with mutmut under the rules
+of [CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record); the per-mutant
+record is [`MUTATION_DISPOSITIONS_DCO_SIGNOFF.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_DCO_SIGNOFF.md).
+Locally:
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_dco_signoff.py'
+python3 .github/scripts/dco_signoff.py check --base-sha "$(git rev-parse origin/main)" \
+  --head-sha "$(git rev-parse HEAD)" --repository sirixdb/sirix
+```
+
 ## HOT leaf encoding release acceptance
 
 Use the [paired read and allocation gate](../bundles/sirix-benchmarks/scripts/HOT_LEAF_CODEC_GATE.md)
@@ -697,7 +815,7 @@ why, and its instrument refuses any other JVM, so a suite run outside its fork f
 For only the HOT commit allocation checks, add
 `:sirix-core:topTierAllocationBudgetTest --tests 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'`;
 the [HOT specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing) owns their
-allocation contract. The zero-allocation fork also selects the planned MEM allocation suite; the
+allocation contract. The zero-allocation fork also selects the MEM allocation suite; the
 [MEM chapter](../spec/MEM-memory-pool.md) owns its evidence status and
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns its enablement.
 Both forks' JVM arguments pin the object layout required by
@@ -782,10 +900,10 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # either task alone to isolate it. See CONV-306 for the lane each budget names and checks.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
-# The core test task runs the planned TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
-# way, via :sirix-core:descendantCountAllocationTest. The descendant-count work budgets
-# (DescendantCountWorkBudgetTest, StreamingImportReReadBudgetTest) are planned until their
-# CountSteps step lands; -Dsirix.counts.planned=run runs them now.
+# The core test task runs the TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
+# way, via :sirix-core:descendantCountAllocationTest, and DescendantCountWorkBudgetTest with the
+# other count tests. StreamingImportReReadBudgetTest (TXN-904) is planned until step 3 of
+# CountSteps lands; -Dsirix.counts.planned=run runs it now.
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
@@ -798,6 +916,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
           :sirix-query:bitemporalLoaderAllocationTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'
+./gradlew :sirix-rest-api:offlineTest --tests 'io.sirix.budget.*'
 
 # Timed acceptance verdict, results ledger, nightly trend and the kits' run record (CONV-302 to
 # CONV-304). Standard-library Python, nothing timed; the `Benchmark protocol tooling` CI job runs it.

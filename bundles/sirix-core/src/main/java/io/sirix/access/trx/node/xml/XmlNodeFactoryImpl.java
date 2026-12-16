@@ -54,6 +54,12 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
   private final int revisionNumber;
 
   /**
+   * The resource's descendantCounts setting: container records get their count field only with it
+   * (FMT-501).
+   */
+  private final boolean storeDescendantCounts;
+
+  /**
    * Transaction-local reusable proxies for non-structural XML hot paths.
    */
   private final AttributeNode reusableAttributeNode;
@@ -80,6 +86,7 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
     this.storageEngineWriter.createNameKey("xs:untyped", NodeKind.PROCESSING_INSTRUCTION);
     this.hashFunction = requireNonNull(hashFunction);
     this.revisionNumber = storageEngineWriter.getRevisionNumber();
+    this.storeDescendantCounts = storageEngineWriter.getResourceSession().getResourceConfig().hasDescendantCounts();
     this.reusableElementAttributeKeys = new LongArrayList();
     this.reusableElementNamespaceKeys = new LongArrayList();
     this.reusableElementNode =
@@ -190,9 +197,10 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
       kvl.setRecord(node);
       return node;
     }
-    final int recordBytes = ElementNode.writeNewRecord(kvl.getSlottedPage(), absOffset,
-        reusableElementNode.getHeapOffsets(), nodeKey, parentKey, rightSibKey, leftSibKey, NULL_KEY, NULL_KEY,
-        pathNodeKey, prefixKey, localNameKey, uriKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0, 0, 0);
+    final int recordBytes =
+        ElementNode.writeNewRecord(kvl.getSlottedPage(), absOffset, reusableElementNode.getHeapOffsets(), nodeKey,
+            parentKey, rightSibKey, leftSibKey, NULL_KEY, NULL_KEY, pathNodeKey, prefixKey, localNameKey, uriKey,
+            Constants.NULL_REVISION_NUMBER, revisionNumber, 0, 0, 0, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.ELEMENT.getId(), nodeKey, slotOffset, recordBytes, deweyIdBytes);
     reusableElementNode.bind(kvl.getSlottedPage(), absOffset, nodeKey, slotOffset);
     reusableElementNode.setOwnerPage(kvl);

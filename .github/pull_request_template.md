@@ -5,7 +5,7 @@ Keep the PR focused — smaller PRs get reviewed faster.
 
 ## What does this PR do?
 
-<!-- A short summary of the change and the motivation behind it. -->
+What problem does this solve, and what does the caller observe now?
 
 ## Related issue
 
@@ -52,10 +52,14 @@ observable acceptance checks for non-code changes).
 ## Bug learning (when fixing a bug)
 
 Link the root-cause write-up, failing-before regression test and lesson fragment
-(`docs/lessons.d/<topic>.md`, see [`changelog.d/README.md`](../changelog.d/README.md)).
+(`docs/lessons.d/<topic>.md`, see [`changelog.d/README.md`](../changelog.d/README.md)). Record the
+failing-before run with `.github/scripts/fail_before.py` in the evidence manifest
+([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)).
 
 ## Checklist
 
+- [ ] Every commit is signed off (`git commit -s`), certifying the [DCO](../DCO)
+      ([how](../CONTRIBUTING.md#sign-your-work)).
 - [ ] `./gradlew build` passes locally (JDK 25)
 - [ ] Added or updated tests covering the change
 - [ ] For behavioral changes to the storage engine: the relevant invariant in
@@ -96,7 +100,10 @@ A verdict of **does not align** or **cannot tell**, or a contract class of **new
 
 ## Validation
 
-Commands/checks and results, including required allocation/work budgets for hot-path changes:
+Commands/checks and results, including required allocation/work budgets for hot-path changes.
+Evidence that is not a CI check (timed gate rows, local mutation re-proofs, clean-JVM allocation
+runs) is recorded in `.github/evidence/<topic>.json`
+([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)).
 
 ## Notes for reviewers
 

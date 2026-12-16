@@ -263,8 +263,10 @@ public interface Cache<K, V> {
    * This is the preferred method for page access when a loader is available.
    *
    * @param key the page reference key
-   * @param loader function to load page on cache miss (may return null)
-   * @return guarded page, or null if not found and loader returns null
+   * @param loader function to load page on cache miss (may return null). The cache owns what it
+   *        returns: the page is either published or, when a live mapping published meanwhile wins,
+   *        retired
+   * @return guarded page, or null if no live page can be guarded
    * @throws UnsupportedOperationException if V is not KeyValueLeafPage
    */
   default V getOrLoadAndGuard(K key, Function<K, V> loader) {

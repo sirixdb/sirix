@@ -50,7 +50,8 @@ final class UberPageFormat {
         }
         features = new StoreFeatures(source.readInt(), source.readInt(), source.readInt());
       } else if ((tag & 0x80) != 0) {
-        throw new UnsupportedStoreFeatureException("Unknown required uber extension 0x" + Integer.toHexString(tag));
+        throw new UnsupportedStoreFeatureException(FormatReservations.refusedPageExtensionMessage(tag,
+            "Unknown required uber extension 0x" + Integer.toHexString(tag)));
       } else {
         source.skip(payloadLength);
       }

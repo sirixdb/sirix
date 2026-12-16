@@ -13,7 +13,6 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -154,7 +153,7 @@ final class CoreDiffRead {
 
   record Observed(Map<Purpose, Map<Long, Long>> byPurpose,
       Map<Integer, Map<Purpose, Map<Long, Long>>> byRevisionAndPurpose, Map<Long, Long> positions, long unattributed,
-      List<Integer> absentOperations, int comparisons) {
+      int comparisons) {
     long reads() {
       long total = 0;
       for (final long count : positions.values()) {
@@ -235,7 +234,6 @@ final class CoreDiffRead {
     private final Map<Purpose, Map<Long, Long>> byPurpose = new EnumMap<>(Purpose.class);
     private final Map<Integer, Map<Purpose, Map<Long, Long>>> byRevisionAndPurpose = new LinkedHashMap<>();
     private final Map<Long, Long> positions = new LinkedHashMap<>();
-    private final List<Integer> absent = new ArrayList<>();
     private long unattributed;
     private int comparisons;
 
@@ -262,10 +260,6 @@ final class CoreDiffRead {
         comparisons++;
         return null;
       }
-      if ("absentOperation".equals(name)) {
-        absent.add((Integer) arguments[0]);
-        return null;
-      }
       if ("hashCode".equals(name)) {
         return System.identityHashCode(proxy);
       }
@@ -288,7 +282,7 @@ final class CoreDiffRead {
         sides.put(revision, Collections.unmodifiableMap(side));
       });
       return new Observed(Collections.unmodifiableMap(copy), Collections.unmodifiableMap(sides), Map.copyOf(positions),
-          unattributed, List.copyOf(absent), comparisons);
+          unattributed, comparisons);
     }
   }
 
@@ -355,9 +349,9 @@ final class CoreDiffRead {
       } else {
         final Class<?> candidatesType = required(CANDIDATES, "DiffReadCandidates");
         final Object candidates = candidatesType.getConstructor().newInstance();
-        final Method addStep = candidatesType.getMethod("addStep", JsonArray.class, work);
+        final Method addStep = candidatesType.getMethod("addStep", JsonArray.class);
         for (final JsonArray step : request.steps) {
-          addStep.invoke(candidates, step, counters);
+          addStep.invoke(candidates, step);
         }
         final Class<?>[] extended = Arrays.copyOf(types, types.length + 1);
         extended[types.length] = candidatesType;

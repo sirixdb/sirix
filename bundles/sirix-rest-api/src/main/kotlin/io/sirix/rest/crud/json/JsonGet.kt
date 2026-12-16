@@ -9,6 +9,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.sirix.query.SirixCompileChain
 import io.sirix.query.function.sdb.explain.QueryPlanSerializer
@@ -16,6 +17,8 @@ import io.sirix.service.json.serialize.JsonRecordSerializer
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.query.JsonDBSerializer
 import io.sirix.rest.crud.AbstractGetHandler
+import io.sirix.rest.crud.DiffReadObservers
+import io.sirix.service.json.serialize.DiffReadWork
 import io.sirix.rest.crud.OutputWrapper
 import io.sirix.query.SirixQueryContext
 import io.sirix.query.json.JsonDBCollection
@@ -44,8 +47,9 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
     ): Buffer {
         val stringBuilder = (out as OutputWrapper.StringBuilderWrapper).sb
 
-        // Parse plan parameters from request
         val jsonBody = routingContext.body().asJsonObject()
+        val includeNodeIdentity = routingContext.queryParam("nodeIdentity").firstOrNull()?.toBoolean()
+            ?: (jsonBody?.getValue("nodeIdentity") == true)
         val includePlan = routingContext.queryParam("plan").firstOrNull()?.toBoolean()
             ?: jsonBody?.getBoolean("plan")
             ?: false
@@ -58,17 +62,18 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
             .use { sirixCompileChain ->
             if (startResultSeqIndex == null) {
-                val serializer = JsonDBSerializer(stringBuilder, false)
-                permissionCheckingQuery = PermissionCheckingQuery(
+                val serializer = JsonDBSerializer(stringBuilder, false, includeNodeIdentity)
+                val unpagedQuery = PermissionCheckingQuery(
                     sirixCompileChain,
                     query,
                     keycloak,
                     routingContext.get("user")!!,
                     authz
                 )
-                permissionCheckingQuery.prettyPrint().serialize(queryCtx, serializer)
+                permissionCheckingQuery = unpagedQuery
+                unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
             } else {
-                QuerySerializer.serializePaginated(
+                val more = QuerySerializer.serializePaginated(
                     sirixCompileChain,
                     query,
                     queryCtx,
@@ -77,8 +82,9 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     keycloak,
                     authz,
                     routingContext.get("user")!!,
-                    JsonDBSerializer(stringBuilder, true)
+                    JsonDBSerializer(stringBuilder, true, includeNodeIdentity)
                 ) { serializer, startItem -> serializer.serialize(startItem) }
+                routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
             }
         }
 
@@ -161,11 +167,14 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                 val resourceName = routingContext.pathParam("resource")
                 if (databaseName != null && resourceName != null) {
                     val revision = revisionNumber[0]
-                    // jn:doc always opens the MOST RECENT revision — when the request pins
-                    // an older one, only pure context-item queries may be served.
-                    val latest = revision == manager.mostRecentRevisionNumber
+                    // Only a context-item-only query needs this chain: it names no jn:doc, so no
+                    // other executor can serve it, and proving that resolves no revision - and so
+                    // records no pin for a resource the query never selects (REST-403).
+                    // A query that does name jn:doc('database','resource') without a revision makes
+                    // an implicit selection, which the store's own executor serves at the revision
+                    // it resolves - the most recent one, or the one a snapshot pins (QRY-801).
                     if (revision >= 1 && VectorizedServingGate.targetsOnlyResource(
-                            query, databaseName, resourceName, requireContextItemOnly = !latest
+                            query, databaseName, resourceName, requireContextItemOnly = true
                         )
                     ) {
                         return SirixCompileChain.createWithNodeAndJsonStore(
@@ -207,31 +216,50 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
             // string values bulk-copy from storage), so the body never round-trips through a
             // String before hitting the wire.
             val out = ByteArrayOutputStream()
-            val serializerBuilder = JsonSerializer.newBuilder(manager, out).revisions(revisions)
-
-            nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
-
-            withMetaData?.let {
-                when (it) {
-                    "nodeKeyAndChildCount" -> serializerBuilder.withNodeKeyAndChildCountMetaData(true)
-                    "nodeKey" -> serializerBuilder.withNodeKeyMetaData(true)
-                    else -> serializerBuilder.withMetaData(true)
+            // A process-local registered observer may measure an actual plain read as
+            // a positive control. Unobserved requests retain the original builder and
+            // execute no diff code per cursor positioning.
+            val observer = DiffReadObservers.lookup(ctx)?.takeIf { revisions.size == 1 && revisions[0] > 0 }
+            var tracked: JsonNodeReadOnlyTrx? = null
+            observer?.plainSerializationStarted()
+            observer?.workerStarted()
+            try {
+                val serializerBuilder = if (observer == null) {
+                    JsonSerializer.newBuilder(manager, out).revisions(revisions)
+                } else {
+                    val reader = DiffReadWork({ false }, observer)
+                        .track(manager.beginNodeReadOnlyTrx(revisions[0]), DiffReadWork.Purpose.SERIALIZATION)
+                    tracked = reader
+                    JsonSerializer.newBuilder(reader, out)
                 }
+
+                nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
+
+                withMetaData?.let {
+                    when (it) {
+                        "nodeKeyAndChildCount" -> serializerBuilder.withNodeKeyAndChildCountMetaData(true)
+                        "nodeKey" -> serializerBuilder.withNodeKeyMetaData(true)
+                        else -> serializerBuilder.withMetaData(true)
+                    }
+                }
+
+                maxLevel?.let { serializerBuilder.maxLevel(it.toLong()) }
+
+                maxChildren?.let { serializerBuilder.maxChildren(it) }
+
+                if (prettyPrint != null) {
+                    serializerBuilder.prettyPrint()
+                }
+
+                numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
+
+                val serializer = serializerBuilder.build()
+
+                return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
+            } finally {
+                tracked?.close()
+                observer?.workerFinished()
             }
-
-            maxLevel?.let { serializerBuilder.maxLevel(it.toLong()) }
-
-            maxChildren?.let { serializerBuilder.maxChildren(it) }
-
-            if (prettyPrint != null) {
-                serializerBuilder.prettyPrint()
-            }
-
-            numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
-
-            val serializer = serializerBuilder.build()
-
-            return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
         } else {
             // Byte pipeline (like the non-paginated branch): the record serializer and its inner
             // per-record serializers share one UTF-8 sink straight into the stream.

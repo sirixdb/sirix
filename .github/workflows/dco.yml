@@ -1,0 +1,40 @@
+name: DCO
+
+# Every commit of a pull request carries a "Signed-off-by: Name <email>" trailer with its author's
+# email, certifying the Developer Certificate of Origin in the DCO file; the maintainer's and the
+# bots' own commits are exempt. Rules DCO-2 to DCO-8: .github/scripts/dco_signoff.py and
+# docs/VERIFICATION.md#dco-sign-off-check.
+#
+# Read-only by design: the `pull_request` event gives fork pull requests a read-only token and no
+# secrets, and the job asks for nothing beyond reading contents. It never uses
+# `pull_request_target`.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout PR merge revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history so every commit of the pull request and its merge base are present.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a sign-off on every commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+          # Read-only; used only to ask the API which account an unsigned commit belongs to.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/dco_signoff.py check --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" --repository "$REPOSITORY"

@@ -5,6 +5,7 @@ package io.sirix.access.trx.node.xml;
 
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -50,7 +52,7 @@ final class DensePageDirectCreationFallbackTest {
     final KeyValueLeafPage page = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, REVISION, null, null);
     try {
       saturatePageHeap(page);
-      final XmlNodeFactoryImpl factory = newFactory(page, 700);
+      final XmlNodeFactoryImpl factory = newFactory(page, config, 700);
       final SirixDeweyID elementId = new SirixDeweyID("1.3.5");
       final QNm elementName = new QNm("urn:element", "p", "element");
 
@@ -81,7 +83,7 @@ final class DensePageDirectCreationFallbackTest {
         ResourceConfiguration.newBuilder("large-xml-factory-fallback").useDeweyIDs(true).build();
     final KeyValueLeafPage page = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, REVISION, null, null);
     try {
-      final XmlNodeFactoryImpl factory = newFactory(page, 1);
+      final XmlNodeFactoryImpl factory = newFactory(page, config, 1);
       assertEquals(0, PageLayout.getHeapEnd(page.getSlottedPage()));
 
       final byte[] textInput = payload((byte) 1);
@@ -138,8 +140,13 @@ final class DensePageDirectCreationFallbackTest {
     }
   }
 
-  private static XmlNodeFactoryImpl newFactory(final KeyValueLeafPage page, final long firstNodeKey) {
+  private static XmlNodeFactoryImpl newFactory(final KeyValueLeafPage page, final ResourceConfiguration config,
+      final long firstNodeKey) {
     final StorageEngineWriter writer = mock(StorageEngineWriter.class);
+    // The factory asks the writer's session whether the resource stores descendant counts.
+    final ResourceSession<?, ?> session = mock(ResourceSession.class);
+    when(session.getResourceConfig()).thenReturn(config);
+    doReturn(session).when(writer).getResourceSession();
     final long[] nextNodeKey = {firstNodeKey};
     final long[] allocatedNodeKey = {Constants.NULL_ID_LONG};
     when(writer.getRevisionNumber()).thenReturn(REVISION);

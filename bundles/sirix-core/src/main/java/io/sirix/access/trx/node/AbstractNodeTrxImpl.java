@@ -36,6 +36,7 @@ import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.page.UberPage;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.jspecify.annotations.Nullable;
@@ -248,6 +249,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   protected AbstractNodeHashing<N, R> nodeHashing;
 
   /**
+   * Descendant-count maintenance where no hash walk carries the counts (TXN-902). One instance for
+   * the transaction's lifetime; each node-hashing instance is bound to it.
+   */
+  protected final DescendantCountMaintenance countMaintenance;
+
+  /**
+   * Descendant-count maintenance of the path-summary nodes (TXN-901); each path writer is bound to
+   * it.
+   */
+  private final DescendantCountMaintenance pathCountMaintenance;
+
+  /**
    * The transaction states.
    */
   private enum State {
@@ -283,9 +296,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     this.storageEpochRotationSupported =
         supportsStorageEpochRotation(afterCommitState, resourceSession.getResourceConfig().getStorageType());
     this.nodeHashing = requireNonNull(nodeHashing);
+    final boolean storesCounts = resourceSession.getResourceConfig().hasDescendantCounts();
+    this.countMaintenance = DescendantCountMaintenance.forDocument(this, storesCounts, hashType);
+    this.pathCountMaintenance = DescendantCountMaintenance.forPathSummary(this, storesCounts);
+    this.nodeHashing.setCountMaintenance(countMaintenance);
     this.buildPathSummary = resourceSession.getResourceConfig().withPathSummary;
     this.nodeFactory = requireNonNull(nodeFactory);
     this.pathSummaryWriter = pathSummaryWriter;
+    if (pathSummaryWriter != null) {
+      pathSummaryWriter.setCountMaintenance(pathCountMaintenance);
+    }
     this.indexController =
         resourceSession.getWtxIndexController(nodeReadOnlyTrx.getStorageEngineReader().getRevisionNumber());
     this.nodeToRevisionsIndex = requireNonNull(nodeToRevisionsIndex);
@@ -399,16 +419,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @Override
   public W setBulkInsertion(final boolean bulkInsertion) {
     nodeHashing.setBulkInsert(bulkInsertion);
-    // When enabling bulk insertion with auto-committing transactions, we need to also
-    // enable autoCommit on nodeHashing so that hashes are computed during insertion.
-    // This is critical for the KotlinJsonStreamingShredder which calls setBulkInsertion(true)
-    // externally rather than going through insertSubtreeAsFirstChild().
-    if (bulkInsertion && isAutoCommitting) {
-      nodeHashing.setAutoCommit(true);
-    } else if (!bulkInsertion) {
-      // When disabling bulk insertion, also disable autoCommit on nodeHashing
-      nodeHashing.setAutoCommit(false);
-    }
+    // A caller that switches bulk insertion on itself (the REST streaming shredder) inserts record
+    // by record and runs no pass over its records afterwards. Hashes and counts therefore stay
+    // maintained per insert while the switch is on, with or without an auto-commit threshold:
+    // otherwise a transaction without one would commit zero hashes and counts (TXN-901).
+    nodeHashing.setAutoCommit(bulkInsertion);
     return self();
   }
 
@@ -455,6 +470,42 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
       moveTo(nodeKey);
     }
+  }
+
+  /**
+   * Counts without hashes, after a streaming import: stores the count of every container in the
+   * subtree at the cursor, in one postorder pass, and leaves the cursor on the subtree root. The
+   * records were inserted with count 0 while per-insert maintenance was switched off.
+   *
+   * @return the subtree's counted size: its root's count plus one
+   */
+  protected final long storeImportedSubtreeCounts() {
+    final long rootKey = nodeReadOnlyTrx.getNodeKey();
+    long size = 1;
+    // Counted records seen below each container whose own turn is still to come: at most one entry
+    // per level, and one map per imported subtree, so a pass that fails leaves nothing behind.
+    final Long2LongOpenHashMap importedCounts = new Long2LongOpenHashMap();
+    final PostOrderAxis axis = new PostOrderAxis(this, IncludeSelf.YES);
+    while (axis.hasNext()) {
+      final long key = axis.nextLong();
+      // Children come before their parent: the entry is complete when its container is reached.
+      final long count = importedCounts.remove(key);
+      if (key == rootKey) {
+        size = count + 1;
+      } else {
+        importedCounts.addTo(nodeReadOnlyTrx.getParentKey(), count + 1);
+      }
+      if (count != 0) {
+        // Prepared for modification, the record is changed in place and serialized with its page.
+        final StructNode container = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+        container.setDescendantCount(count);
+        DescendantCountDiagnostics.containerCountModified(key);
+        // The wider count field may have moved the record inside its page: bind the cursor anew.
+        nodeReadOnlyTrx.moveTo(key);
+      }
+    }
+    moveTo(rootKey);
+    return size;
   }
 
   @Override
@@ -612,6 +663,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         notifyAsyncCommitTestHook("predecessor-wait");
         awaitPendingAsyncCommit();
         assertNotTerminal();
+        applyCollectedCounts();
         if (pathSummaryWriter != null) {
           pathSummaryWriter.flushPendingStats();
         }
@@ -818,6 +870,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // prepareRecordForModification COW per insert; applying them all here
         // reduces per-shred PathSummary COW traffic by several orders of
         // magnitude on analytical workloads.
+        applyCollectedCounts();
         if (pathSummaryWriter != null) {
           pathSummaryWriter.flushPendingStats();
         }
@@ -939,12 +992,55 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   protected final void beginCompoundOperation() {
     compoundOperationDepth++;
+    beginCountedOperation();
   }
 
   /** Mark the end of a compound structural operation (see {@link #beginCompoundOperation()}). */
   protected final void endCompoundOperation() {
     assert compoundOperationDepth > 0 : "unbalanced endCompoundOperation()";
     compoundOperationDepth--;
+    endCountedOperation();
+  }
+
+  /**
+   * Whether a subtree import must maintain hashes and counts per inserted record instead of in one
+   * pass after the shredder. Every auto-commit boundary must hold exact hashes and counts: a pass
+   * after the shredder cannot repair an intermediate revision that is already published. The same
+   * holds inside a bulk mode the caller switched on (see {@link #setBulkInsertion(boolean)}), which
+   * inserts record by record and runs no pass afterwards. Both import paths ask here, so the rule has
+   * one definition for JSON and XML (TXN-901, TXN-902).
+   *
+   * @return {@code true} if this transaction commits on its own, by modification count or by time, or
+   *         its hashing was switched into a caller-driven bulk mode
+   */
+  protected final boolean maintainsPerInsert() {
+    return isAutoCommitting || nodeHashing.isAutoCommit();
+  }
+
+  /**
+   * Opens a count bracket: the count deltas of the steps up to the matching
+   * {@link #endCountedOperation()} are applied together, once per document container and once per
+   * path-summary node whose net count changes (TXN-901, TXN-902). Brackets nest.
+   */
+  protected final void beginCountedOperation() {
+    countMaintenance.begin();
+    pathCountMaintenance.begin();
+  }
+
+  /**
+   * Closes a count bracket and, if it is the outermost one, stores the collected counts. An operation
+   * that opens its bracket after its last refusal closes it on its normal path only: a failure inside
+   * leaves the operation half done, and the rollback that has to follow discards the bracket.
+   */
+  protected final void endCountedOperation() {
+    countMaintenance.end(storageEngineWriter);
+    pathCountMaintenance.end(storageEngineWriter);
+  }
+
+  /** A commit inside an open count bracket publishes exact counts: apply what was collected. */
+  private void applyCollectedCounts() {
+    countMaintenance.applyCollected(storageEngineWriter);
+    pathCountMaintenance.applyCollected(storageEngineWriter);
   }
 
   /**
@@ -1156,6 +1252,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         ? System.nanoTime()
         : 0L;
     try {
+      // An import collects its count deltas in one bracket. Store what this epoch collected while its
+      // records are still in the intent log: left to the end of the import, the collected deltas grow
+      // with the import and every container is read back from storage to store its count (TXN-907).
+      applyCollectedCounts();
       if (afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH) {
         // The async-flush import mode streams its index maintenance per epoch (a projection bulk load
         // drains the records it has closed so far; incremental maintenance publishes its dirty set)
@@ -1255,6 +1355,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       final boolean isBulkInsert = nodeHashing.isBulkInsert();
       final boolean autoCommitHashing = nodeHashing.isAutoCommit();
       nodeHashing = reInstantiateNodeHashing(storageEngineWriter);
+      nodeHashing.setCountMaintenance(countMaintenance);
       nodeHashing.setBulkInsert(isBulkInsert);
       nodeHashing.setAutoCommit(autoCommitHashing);
 
@@ -1312,6 +1413,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       pathSummaryWriter = preserveCurrentDefinitions
           ? PathSummaryWriter.createLazy(storageEngineWriter, resourceSession, nodeFactory, typeSpecificTrx)
           : new PathSummaryWriter<>(storageEngineWriter, resourceSession, nodeFactory, typeSpecificTrx);
+      pathSummaryWriter.setCountMaintenance(pathCountMaintenance);
     }
 
     // Recreate index listeners. Clear first: after rollback/revertTo the
@@ -1404,6 +1506,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       final boolean isBulkInsert = nodeHashing.isBulkInsert();
       final boolean autoCommitHashing = nodeHashing.isAutoCommit();
       nodeHashing = reInstantiateNodeHashing(storageEngineWriter);
+      // The discarded records took their counts with them (TXN-906); nothing collected survives.
+      countMaintenance.discard();
+      pathCountMaintenance.discard();
+      nodeHashing.setCountMaintenance(countMaintenance);
       nodeHashing.setBulkInsert(isBulkInsert);
       nodeHashing.setAutoCommit(autoCommitHashing);
 
@@ -1480,6 +1586,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       resourceSession.setNodePageWriteTransaction(getId(), storageEngineWriter);
 
       nodeHashing = reInstantiateNodeHashing(storageEngineWriter);
+      // Deliberately redundant today (TXN-906): only the removals leave a count bracket open, they
+      // mark the transaction rollback-only, a revert keeps that marker and the rollback discards.
+      // The discard stays as a guard for a later bracket site that fails without marking.
+      countMaintenance.discard();
+      pathCountMaintenance.discard();
+      nodeHashing.setCountMaintenance(countMaintenance);
 
       // Reset node factory.
       nodeFactory = reInstantiateNodeFactory(storageEngineWriter);

@@ -4,6 +4,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.index.IndexType;
 import io.sirix.node.DeltaVarIntCodec;
+import io.sirix.node.DescendantCountCodec;
 import io.sirix.node.json.ObjectNode;
 import io.sirix.settings.Fixed;
 import net.openhft.hashing.LongHashFunction;
@@ -124,7 +125,7 @@ class ResizeFieldCorrectnessTest {
         Arguments.of(NodeFieldLayout.OBJECT_PREV_REVISION, 100_000L, "previousRevision"),
         Arguments.of(NodeFieldLayout.OBJECT_LAST_MOD_REVISION, 100_000L, "lastModifiedRevision"),
         // Hash: fixed 8 bytes, no width change — test that it survives resize of OTHER field
-        // childCount/descendantCount: signed long varint
+        // childCount: signed long varint; descendantCount: unsigned LEB128
         Arguments.of(NodeFieldLayout.OBJECT_CHILD_COUNT, 100_000L, "childCount"),
         Arguments.of(NodeFieldLayout.OBJECT_DESCENDANT_COUNT, 100_000L, "descendantCount"));
   }
@@ -404,8 +405,11 @@ class ResizeFieldCorrectnessTest {
         DeltaVarIntCodec.writeLongToSegment(target, offset, newValue);
         return Long.BYTES;
       };
-      case NodeFieldLayout.OBJECT_CHILD_COUNT, NodeFieldLayout.OBJECT_DESCENDANT_COUNT ->
+      case NodeFieldLayout.OBJECT_CHILD_COUNT ->
         (target, offset) -> DeltaVarIntCodec.writeSignedLongToSegment(target, offset, newValue);
+      // The descendant count is an unsigned LEB128 field (FMT-501), not a signed varint.
+      case NodeFieldLayout.OBJECT_DESCENDANT_COUNT ->
+        (target, offset) -> DescendantCountCodec.write(target, offset, newValue);
       default -> throw new IllegalArgumentException("Unknown field index: " + fieldIndex);
     };
   }

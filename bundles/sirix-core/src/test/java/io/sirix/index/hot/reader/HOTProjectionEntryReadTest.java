@@ -426,7 +426,9 @@ final class HOTProjectionEntryReadTest {
         fixture.chain.setPage(stale);
         if (retainedGuard)
           assertTrue(stale.acquireGuard());
-        stale.markOrphaned();
+        // retire(), not markOrphaned(): dropping a page is mark PLUS the guard-aware close, so the
+        // unguarded variant is closed here and the guarded one closes on its own last release.
+        stale.retire();
         assertEquals(!retainedGuard, stale.isClosed());
         fixture.add(5).put(KEY, VALUE);
         clearInvocations(stale);

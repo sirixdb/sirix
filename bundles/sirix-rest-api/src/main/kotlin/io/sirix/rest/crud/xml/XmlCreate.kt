@@ -16,6 +16,7 @@ import io.sirix.api.Database
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.AbstractCreateHandler
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.Revisions
@@ -44,11 +45,13 @@ class XmlCreate(
             val sirixDBUser = SirixDBUser.create(ctx)
             Databases.openXmlDatabase(dbFile, sirixDBUser).use { database ->
                 val hashKind = requestedHashKind(ctx)
+                val descendantCounts = requestedDescendantCounts(ctx)
                 val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
                 val resConfigOf: (String) -> ResourceConfiguration = { name ->
                     ResourceConfiguration.Builder(name)
                         .hashKind(hashKind)
+                        .descendantCounts(descendantCounts)
                         .useDeweyIDs(useDeweyIDs)
                         .customCommitTimestamps(commitTimestampAsString != null).build()
                 }

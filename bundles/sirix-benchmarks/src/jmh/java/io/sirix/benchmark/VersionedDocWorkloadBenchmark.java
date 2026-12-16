@@ -40,21 +40,24 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
- * The versioned-document workloads of {@code docs/COMPARISON_POSTGRES.md} (W1-W4, W6) as proper
- * JMH benchmarks.
+ * The versioned-document workloads of {@code docs/COMPARISON_POSTGRES.md} (W1-W4, W6) as proper JMH
+ * benchmarks.
  *
- * <p><b>Why this exists.</b> {@link PostgresComparisonBench} times these workloads with a
- * hand-rolled loop, and got warm-up wrong: it ran ONE untimed pass and reported the median of three
- * timed ones, which were still falling steeply (96 → 80 → 73 µs/read). Every W2 figure it produced
- * was ~30 % overstated — see §0.9 of the comparison document. Warm-up, forking, dead-code
- * elimination and honest error bars are exactly what JMH does; this class is the fix, and the other
- * driver is kept only for W5 (a storage measurement, not a latency one) and for the
- * PostgreSQL-facing cross-checks.
+ * <p>
+ * <b>Why this exists.</b> {@link PostgresComparisonBench} times these workloads with a hand-rolled
+ * loop, and got warm-up wrong: it ran ONE untimed pass and reported the median of three timed ones,
+ * which were still falling steeply (96 → 80 → 73 µs/read). Every W2 figure it produced was ~30 %
+ * overstated — see §0.9 of the comparison document. Warm-up, forking, dead-code elimination and
+ * honest error bars are exactly what JMH does; this class is the fix, and the other driver is kept
+ * only for W5 (a storage measurement, not a latency one) and for the PostgreSQL-facing
+ * cross-checks.
  *
- * <p>W5 is deliberately absent: bytes on disk is not a per-operation latency and JMH has nothing to
+ * <p>
+ * W5 is deliberately absent: bytes on disk is not a per-operation latency and JMH has nothing to
  * add to it. Run {@code :sirix-benchmarks:postgresComparison} for that number.
  *
- * <p>The 5,001-revision history is built ONCE per trial in {@link #setup()} (~15 s), so a fork
+ * <p>
+ * The 5,001-revision history is built ONCE per trial in {@link #setup()} (~15 s), so a fork
  * amortizes it over every iteration. Keep the fork count low for that reason.
  *
  * <pre>
@@ -65,9 +68,8 @@ import java.util.stream.Stream;
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
 @Warmup(iterations = 5, time = 2)
 @Measurement(iterations = 10, time = 2)
-@Fork(value = 1,
-    jvmArgs = {"--add-modules=jdk.incubator.vector", "--enable-preview", "--enable-native-access=ALL-UNNAMED",
-        "-Xms1g", "-Xmx4g"})
+@Fork(value = 1, jvmArgs = {"--add-modules=jdk.incubator.vector", "--enable-preview",
+    "--enable-native-access=ALL-UNNAMED", "-Xms1g", "-Xmx4g"})
 public class VersionedDocWorkloadBenchmark {
 
   private static final String RESOURCE = "versioned-doc";
@@ -97,8 +99,7 @@ public class VersionedDocWorkloadBenchmark {
 
     @Setup(Level.Trial)
     public void setup() throws Exception {
-      ((Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)).setLevel(
-          ch.qos.logback.classic.Level.WARN);
+      ((Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)).setLevel(ch.qos.logback.classic.Level.WARN);
       databasePath = Files.createTempDirectory("sirix-w16-jmh");
       Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
       database = Databases.openJsonDatabase(databasePath);
@@ -184,9 +185,10 @@ public class VersionedDocWorkloadBenchmark {
   /**
    * W1 — one durable single-field commit.
    *
-   * <p>Note this GROWS the history as it runs, unlike the other probes: a commit that did not
-   * commit would not be W1. Over a full run that adds tens of thousands of revisions, which is
-   * why the read probes draw revisions from the range that existed at trial start.
+   * <p>
+   * Note this GROWS the history as it runs, unlike the other probes: a commit that did not commit
+   * would not be W1. Over a full run that adds tens of thousands of revisions, which is why the read
+   * probes draw revisions from the range that existed at trial start.
    */
   @Benchmark
   public long w1DurableCommit(final HistoryState state) {
@@ -219,7 +221,14 @@ public class VersionedDocWorkloadBenchmark {
     return state.session.getHistory().size();
   }
 
-  /** W4 — one field's value across every version, via the native temporal axis. */
+  /**
+   * W4 — one field's value across every version, via the native temporal axis.
+   *
+   * <p>
+   * The axis hands every revision's transaction to its caller, so each is closed here: left open, the
+   * 5,001 transactions of one call stay registered with the session, and about the fourteenth call
+   * finds no free revision-epoch slot (65,536).
+   */
   @Benchmark
   public long w4FieldHistoryAxis(final HistoryState state) {
     long sum = 0;
@@ -227,9 +236,10 @@ public class VersionedDocWorkloadBenchmark {
       rtx.moveTo(state.counterNodeKey);
       final var axis = new AllTimeAxis<>(state.session, rtx);
       while (axis.hasNext()) {
-        final JsonNodeReadOnlyTrx trx = axis.next();
-        if (trx.moveTo(state.counterNodeKey)) {
-          sum += (long) trx.getNumberValue().doubleValue();
+        try (final JsonNodeReadOnlyTrx trx = axis.next()) {
+          if (trx.moveTo(state.counterNodeKey)) {
+            sum += (long) trx.getNumberValue().doubleValue();
+          }
         }
       }
     }

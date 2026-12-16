@@ -128,6 +128,9 @@ public final class Diff extends AbstractFunction {
     final var startNodeKey = FunUtil.getInt(args, 4, "startNodeKey", 0, null, false);
     final var maxLevel = FunUtil.getInt(args, 5, "maxLevel", 0, null, false);
     final var document = collection.getDocument(resourceName);
+    if (document == null) {
+      throw new QueryException(new QNm("Resource not found: " + resourceName));
+    }
     final var resourceSession = document.getResourceSession();
 
     // The Dewey-ID fast path reads the pre-computed per-revision diff sidecar. Its core reader does

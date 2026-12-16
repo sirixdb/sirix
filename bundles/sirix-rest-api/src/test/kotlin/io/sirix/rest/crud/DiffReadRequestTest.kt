@@ -39,8 +39,22 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             assertEquals(200, flat.statusCode(), flat.bodyAsString())
             assertNull(flat.getHeader("Sirix-Diff-Source"))
             val json = flat.bodyAsJsonObject()
-            assertEquals(1, json.getJsonArray("diffs").size())
+            assertEquals(1, json!!.getJsonArray("diffs").size())
             assertTrue(json.getJsonArray("diffs").getJsonObject(0).containsKey("update"))
+        }
+    }
+
+    /** REST-208: the flat diff refuses every pair outside `1 <= first-revision < second-revision`. */
+    @Test
+    fun flatDiffRefusesRevisionPairsOutOfOrder() {
+        pair()
+        http {
+            for (pair in listOf("first-revision=2&second-revision=2", "first-revision=2&second-revision=1",
+                "first-revision=0&second-revision=2", "first-revision=1&second-revision=0")) {
+                val response = get("/db/res/diff?$pair")
+                assertEquals(400, response.statusCode(), pair)
+                assertFalse(requireNotNull(response.bodyAsString()).contains("\"diffs\""), pair)
+            }
         }
     }
 
@@ -55,7 +69,7 @@ internal class DiffReadRequestTest : DiffReadFixture() {
                 val root = read(resource = hash.name)
                 assertEquals(setOf("metadata", "value", "diff"), root.fieldNames())
                 assertEquals(root, latest.bodyAsJsonObject())
-                assertArrayEquals(latest.body().bytes, get("$path&revision=2").body().bytes)
+                assertArrayEquals(latest.body()!!.bytes, get("$path&revision=2").body()!!.bytes)
                 assertEquals(JsonObject().put("version", 1).put("database", "db").put("resource", hash.name)
                     .put("old-revision", 1).put("new-revision", 2).put("hashed", hash != HashType.NONE)
                     .put("grouped", false).put("totalChanges", 1).put("totalChangeCounts", counts(u = 1)), root.diff)
@@ -131,6 +145,28 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             assertEquals(400, head.statusCode())
             assertNull(head.getHeader("Sirix-Diff-Source"))
             assertTrue(get(base + valid + "&revision=999").statusCode() in 400..599)
+        }
+    }
+
+    /**
+     * REST-301 on HEAD (pending decision): without `diffAgainst`, a diff-only parameter, `startNodeSide`
+     * `old` or `startNodeSide` without `startNodeKey` is refused. A HEAD response has no body, so only
+     * the status is observable; the plain HEAD and the explicit default side are the controls.
+     */
+    @PlannedDiffRead
+    @Test
+    fun headRefusesDiffOnlyParametersWithoutDiffAgainst() {
+        pair()
+        http {
+            suspend fun head(query: String) = client.head(port, "127.0.0.1", "/db/res?withMetaData=all$query")
+                .putHeader("Accept", "application/json").send().coAwait()
+            for (query in listOf("", "&startNodeSide=new&startNodeKey=2")) {
+                assertEquals(200, head(query).statusCode(), query)
+            }
+            for (query in listOf("&rootSide=old", "&lastChildKey=2", "&lastChildSide=new", "&changeBudget=4",
+                "&runMin=8", "&startNodeSide=old&startNodeKey=2", "&startNodeSide=new")) {
+                assertEquals(400, head(query).statusCode(), query)
+            }
         }
     }
 

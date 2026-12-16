@@ -59,7 +59,11 @@ public record JsonReplayRecord(long key, NodeKind kind, long parent, long left, 
         (kind == NodeKind.BOOLEAN_VALUE || kind == NodeKind.OBJECT_NAMED_BOOLEAN) && reader.getBooleanValue();
     return new JsonReplayRecord(reader.getNodeKey(), kind, reader.getParentKey(), reader.getLeftSiblingKey(),
         reader.getRightSiblingKey(), reader.getFirstChildKey(), reader.getLastChildKey(), reader.getChildCount(),
-        reader.getDescendantCount(), reader.getPathNodeKey(), name == null
+        // JAPI-112: a resource without counts has none to capture, and its getter refuses.
+        reader.getResourceSession().getResourceConfig().hasDescendantCounts()
+            ? reader.getDescendantCount()
+            : 0,
+        reader.getPathNodeKey(), name == null
             ? -1
             : reader.getNameKey(),
         reader.getPreviousRevisionNumber(), reader.getNode().getLastModifiedRevisionNumber(), reader.getHash(),
