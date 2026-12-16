@@ -488,7 +488,7 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
 
   private void resizeDescendantCount(final long descendantCount) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.JDOCROOT_DESCENDANT_COUNT, FIELD_COUNT,
-        (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
+        DescendantCountCodec.widthChangeEncoder(descendantCount));
   }
 
   @Override

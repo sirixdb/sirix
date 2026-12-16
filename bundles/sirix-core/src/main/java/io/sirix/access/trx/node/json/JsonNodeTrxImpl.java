@@ -64,6 +64,7 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathStatsAccumulator;
+import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.index.path.summary.PathSummaryWriter.OPType;
 import io.sirix.node.Bytes;
@@ -4595,11 +4596,15 @@ final class JsonNodeTrxImpl extends
     }
     final var diffSerializer = new JsonDiffSerializer(this.databaseName, (JsonResourceSession) resourceSession,
         oldRevisionNumber, revisionNumber, updateOperationsUnordered.values());
+    // After the commit this transaction's path summary still is the new revision's: lend it rather
+    // than have the serializer decode every path node of the revision again. The old revision's
+    // paths come from that revision's own summary, opened once for the whole sidecar.
+    final PathSummaryReader heldSummary = pathSummaryWriter == null
+        ? null
+        : pathSummaryWriter.getPathSummaryIfHeld();
     final var jsonDiff = revisionNumber > resourceSession.getMostRecentRevisionNumber()
         ? diffSerializer.serializeSidecarFromFrozenEpoch(this, ingestArrayPositions)
-        : ingestArrayPositions == null
-            ? diffSerializer.serializeSidecar()
-            : diffSerializer.serializeSidecar(ingestArrayPositions);
+        : diffSerializer.serializeSidecarAfterCommit(ingestArrayPositions, heldSummary);
     final Path diff = resourceSession.getResourceConfig()
                                      .getResource()
                                      .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())
@@ -4780,6 +4785,11 @@ final class JsonNodeTrxImpl extends
       moveToDocumentRoot();
       replayCheckpoint("links-installed");
       JsonReplayTransitionValidator.validate(this, delta);
+      if (pathSummaryWriter != null) {
+        // The import writes path records itself. From here this epoch reads its summary from the
+        // storage, and so does the epoch after it.
+        pathSummaryWriter.pathRecordsWrittenDirectly();
+      }
       final var importedPaths = JsonReplayPaths.importChanges(source, storageEngineWriter, manifest);
       JsonReplayHistory.importChanges(source, storageEngineWriter, manifest);
       if (pathSummaryWriter != null) {

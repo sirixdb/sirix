@@ -439,6 +439,7 @@ def descendantCountAllocationTest = tasks.register('descendantCountAllocationTes
     useJUnitPlatform()
     filter {
         includeTestsMatching 'io.sirix.budget.DescendantCountAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.DescendantCountWidthChangeAllocationBudgetTest'
     }
 }
 
@@ -689,6 +690,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/cache/PressureReliefAllocationBudgetTest*.class'
     exclude 'io/sirix/page/pax/RegionTableInstallAllocationTest*.class'
     exclude 'io/sirix/budget/DescendantCountAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/DescendantCountWidthChangeAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/ZeroAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/DiffReadWorkObservationAllocationTest*.class'
     exclude 'io/sirix/service/json/serialize/DiffReadWireAllocationBudgetTest*.class'

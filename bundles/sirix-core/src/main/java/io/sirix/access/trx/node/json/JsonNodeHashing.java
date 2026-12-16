@@ -36,4 +36,10 @@ final class JsonNodeHashing extends AbstractNodeHashing<ImmutableNode, JsonNodeR
     return nodeReadOnlyTrx.getStructuralNodeView();
   }
 
+  @Override
+  protected StructNode structuralNodeViewOrNull() {
+    // Every JSON record is a structural node.
+    return nodeReadOnlyTrx.getStructuralNodeView();
+  }
+
 }

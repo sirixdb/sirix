@@ -50,6 +50,21 @@ public final class DescendantCountMaintenance {
     void countStored(StructNode container);
   }
 
+  /**
+   * Hands out the object the owner of the maintained tree already holds for a record, so the chain
+   * modifies that object instead of having a second one decoded.
+   */
+  @FunctionalInterface
+  public interface KnownRecords {
+    /**
+     * @param key a record key on a chain
+     * @return an object equal to the stored record that only the owning transaction modifies, or
+     *         {@code null} if none is held (the record is then decoded)
+     */
+    @Nullable
+    StructNode known(long key);
+  }
+
   private static final int NO_ENTRY = -1;
 
   /** {@code true} if counts are stored and no hash walk maintains them. */
@@ -67,6 +82,8 @@ public final class DescendantCountMaintenance {
   private final long topKey;
 
   private @Nullable Listener listener;
+
+  private @Nullable KnownRecords knownRecords;
 
   /** The transaction to mark rollback-only when a count would become negative. */
   private final NodeTrx trx;
@@ -126,6 +143,37 @@ public final class DescendantCountMaintenance {
    */
   public void setListener(final @Nullable Listener listener) {
     this.listener = listener;
+  }
+
+  /**
+   * @param knownRecords the source of record objects already in memory, or {@code null}
+   */
+  public void setKnownRecords(final @Nullable KnownRecords knownRecords) {
+    this.knownRecords = knownRecords;
+  }
+
+  /** The record at {@code key}, prepared for modification; the owner's object where it holds one. */
+  private DataRecord prepare(final StorageEngineWriter writer, final long key) {
+    final KnownRecords source = knownRecords;
+    if (source != null) {
+      final StructNode known = source.known(key);
+      if (known != null) {
+        return writer.prepareKnownRecordForModification(key, indexType, index, known);
+      }
+    }
+    return writer.prepareRecordForModification(key, indexType, index);
+  }
+
+  /** The record at {@code key} for reading its parent; the owner's object where it holds one. */
+  private @Nullable DataRecord read(final StorageEngineWriter writer, final long key) {
+    final KnownRecords source = knownRecords;
+    if (source != null) {
+      final StructNode known = source.known(key);
+      if (known != null) {
+        return known;
+      }
+    }
+    return writer.getRecord(key, indexType, index);
   }
 
   /** @return {@code true} if this transaction maintains counts here, without a hash walk */
@@ -243,7 +291,7 @@ public final class DescendantCountMaintenance {
   private void applyChain(final StorageEngineWriter writer, final long start, final long delta) {
     long key = start;
     while (key >= topKey) {
-      final DataRecord record = writer.prepareRecordForModification(key, indexType, index);
+      final DataRecord record = prepare(writer, key);
       if (!(record instanceof StructNode container)) {
         // Only the start can be gone: the operation removed it after reporting, and the removal
         // already subtracted its subtree as stored. Nothing flows to its former ancestors.
@@ -285,7 +333,7 @@ public final class DescendantCountMaintenance {
         }
         if (delta != 0) {
           final long key = entryKeys.getLong(entry);
-          final StructNode container = writer.prepareRecordForModification(key, indexType, index);
+          final StructNode container = (StructNode) prepare(writer, key);
           store(container, key, delta);
         }
       }
@@ -316,7 +364,7 @@ public final class DescendantCountMaintenance {
       final boolean known = entry != NO_ENTRY;
       long parent = -1;
       if (!known) {
-        final DataRecord record = writer.getRecord(key, indexType, index);
+        final DataRecord record = read(writer, key);
         entry = entryKeys.size();
         entryOf.put(key, entry);
         entryKeys.add(key);

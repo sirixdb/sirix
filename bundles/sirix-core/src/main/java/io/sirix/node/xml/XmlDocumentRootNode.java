@@ -499,7 +499,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
 
   private void resizeDescendantCount(final long descendantCount) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.XDOCROOT_DESCENDANT_COUNT, FIELD_COUNT,
-        (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
+        DescendantCountCodec.widthChangeEncoder(descendantCount));
   }
 
   @Override

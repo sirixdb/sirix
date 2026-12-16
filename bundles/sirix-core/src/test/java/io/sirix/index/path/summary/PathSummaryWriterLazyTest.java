@@ -21,8 +21,8 @@ final class PathSummaryWriterLazyTest {
     final JsonResourceSession session = mock(JsonResourceSession.class);
     when(session.getResourceConfig()).thenReturn(
         ResourceConfiguration.newBuilder("data").buildPathSummary(true).buildPathStatistics(true).build());
-    final PathSummaryWriter<JsonNodeReadOnlyTrx> writer =
-        PathSummaryWriter.createLazy(storage, session, mock(NodeFactory.class), mock(JsonNodeReadOnlyTrx.class));
+    final PathSummaryWriter<JsonNodeReadOnlyTrx> writer = PathSummaryWriter.createSuccessor(null, storage, session,
+        mock(NodeFactory.class), mock(JsonNodeReadOnlyTrx.class));
     assertFalse(writer.isClosed());
     writer.flushPendingStats();
     writer.close();

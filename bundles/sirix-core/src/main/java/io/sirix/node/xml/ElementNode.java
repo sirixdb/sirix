@@ -1117,7 +1117,7 @@ public final class ElementNode extends AbstractFlyweightNode
 
   private void resizeDescendantCount(final long descendantCount) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ELEM_DESCENDANT_COUNT,
-        NodeFieldLayout.ELEMENT_FIELD_COUNT, (target, off) -> DescendantCountCodec.write(target, off, descendantCount));
+        NodeFieldLayout.ELEMENT_FIELD_COUNT, DescendantCountCodec.widthChangeEncoder(descendantCount));
   }
 
   @Override

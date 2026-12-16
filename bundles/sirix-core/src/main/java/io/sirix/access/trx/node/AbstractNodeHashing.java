@@ -9,10 +9,10 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
-import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import org.jspecify.annotations.Nullable;
 
 public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends NodeCursor & NodeReadOnlyTrx> {
 
@@ -79,35 +79,44 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
 
   /**
    * Adapting the structure with a hash for all ancestors only with insert. Uses the current cursor
-   * position as the start node.
+   * position as the start node. With hash kind NONE this maintains the ancestors' descendant counts
+   * alone, so a counted resource without hashes is served by the same call; the subtree's parent and
+   * size are then taken from the cursor, which the caller has just placed on the subtree's root.
    *
    * @throws SirixIOException if an I/O error occurs
    */
   public void adaptHashesWithAdd() {
-    adaptHashesWithAdd(nodeReadOnlyTrx.getNodeKey());
+    if (!bulkInsert || autoCommit) {
+      switch (hashType) {
+        case ROLLING -> rollingAdd(nodeReadOnlyTrx.getNodeKey());
+        case NONE -> countsAddAtCursor();
+      }
+    }
   }
 
   /**
-   * Adapting the structure with a hash for all ancestors only with insert. Accepts the start node key
-   * directly, avoiding a moveTo to position the cursor. With hash kind NONE this maintains the
-   * ancestors' descendant counts alone, so a counted resource without hashes is served by the same
-   * call.
+   * Adapting the structure with a hash for all ancestors after the insert of one record that has no
+   * descendants yet: a leaf or an empty container the transaction has just created below
+   * {@code parentKey}. The cursor need not stand on it. With hash kind NONE this adds the one record
+   * to the ancestors' descendant counts without reading it back.
    *
-   * @param startNodeKey the node key to start hashing from
+   * @param nodeKey the key of the created record
+   * @param parentKey the key of its parent
    * @throws SirixIOException if an I/O error occurs
    */
-  public void adaptHashesWithAdd(final long startNodeKey) {
+  public void adaptHashesWithAddedLeaf(final long nodeKey, final long parentKey) {
     if (!bulkInsert || autoCommit) {
       switch (hashType) {
-        case ROLLING -> rollingAdd(startNodeKey);
-        case NONE -> countsAdd(startNodeKey);
+        case ROLLING -> rollingAdd(nodeKey);
+        case NONE -> countsAddLeaf(parentKey);
       }
     }
   }
 
   /**
    * Adapting the structure with a hash for all ancestors only with remove. With hash kind NONE this
-   * maintains the ancestors' descendant counts alone, as the insert counterpart does.
+   * maintains the ancestors' descendant counts alone, as the insert counterpart does; the removed
+   * subtree's parent and size are taken from the cursor, which stands on the subtree's root.
    *
    * @throws SirixIOException if an I/O error occurs
    */
@@ -115,7 +124,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     if (!bulkInsert || autoCommit) {
       switch (hashType) {
         case ROLLING -> rollingRemove();
-        case NONE -> countsRemove();
+        case NONE -> countsRemoveAtCursor();
       }
     }
   }
@@ -139,6 +148,13 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   protected abstract StructNode getStructuralNode();
 
   /**
+   * The record at the cursor as a live view when it is a structural node, without a snapshot.
+   *
+   * @return the view, or {@code null} at an attribute or a namespace
+   */
+  protected abstract @Nullable StructNode structuralNodeViewOrNull();
+
+  /**
    * Binds the owning transaction's count maintenance.
    *
    * @param countMaintenance the transaction's count maintenance
@@ -148,29 +164,45 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   /**
-   * Counts without hashes, insert: the subtree at {@code startNodeKey} joined its parent's chain.
-   * Attributes and namespaces are not counted (TXN-901) and report nothing.
+   * Counts without hashes, insert: the subtree at the cursor joined its parent's chain. Attributes
+   * and namespaces are not counted (TXN-901) and report nothing.
    */
-  private void countsAdd(final long startNodeKey) {
+  private void countsAddAtCursor() {
     final DescendantCountMaintenance counts = countMaintenance;
     if (counts == null || !counts.isEnabled()) {
       return;
     }
-    final DataRecord start = storageEngineWriter.getRecord(startNodeKey, IndexType.DOCUMENT, -1);
-    if (start instanceof StructNode subtreeRoot) {
-      counts.add(storageEngineWriter, subtreeRoot.getParentKey(), subtreeRoot.getDescendantCount() + 1);
+    final StructNode subtreeRoot = structuralNodeViewOrNull();
+    if (subtreeRoot != null) {
+      // Read before anything else touches a record: the view is live and not ours to keep.
+      final long parentKey = subtreeRoot.getParentKey();
+      final long descendantCount = subtreeRoot.getDescendantCount();
+      counts.add(storageEngineWriter, parentKey, descendantCount + 1);
     }
   }
 
-  /** Counts without hashes, remove: the subtree at the cursor leaves its parent's chain. */
-  private void countsRemove() {
+  /**
+   * Counts without hashes, insert: one created record without descendants joined its parent's chain.
+   */
+  private void countsAddLeaf(final long parentKey) {
     final DescendantCountMaintenance counts = countMaintenance;
     if (counts == null || !counts.isEnabled()) {
       return;
     }
-    final DataRecord start = storageEngineWriter.getRecord(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
-    if (start instanceof StructNode subtreeRoot) {
-      counts.add(storageEngineWriter, subtreeRoot.getParentKey(), -(subtreeRoot.getDescendantCount() + 1));
+    counts.add(storageEngineWriter, parentKey, 1);
+  }
+
+  /** Counts without hashes, remove: the subtree at the cursor leaves its parent's chain. */
+  private void countsRemoveAtCursor() {
+    final DescendantCountMaintenance counts = countMaintenance;
+    if (counts == null || !counts.isEnabled()) {
+      return;
+    }
+    final StructNode subtreeRoot = structuralNodeViewOrNull();
+    if (subtreeRoot != null) {
+      final long parentKey = subtreeRoot.getParentKey();
+      final long descendantCount = subtreeRoot.getDescendantCount();
+      counts.add(storageEngineWriter, parentKey, -(descendantCount + 1));
     }
   }
 

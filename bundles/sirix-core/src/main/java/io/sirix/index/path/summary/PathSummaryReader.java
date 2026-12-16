@@ -30,6 +30,9 @@ import io.sirix.cache.PathSummaryCacheKey;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesOut;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.NodeKind;
 import io.sirix.node.NullNode;
 import io.sirix.node.SirixDeweyID;
@@ -49,6 +52,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,7 +62,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -89,9 +93,9 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
   private StructNode currentNode;
 
   /**
-   * Storage engine reader.
+   * Storage engine reader. It changes only in {@link #continueOn(StorageEngineReader)}.
    */
-  private final StorageEngineReader storageEngineReader;
+  private StorageEngineReader storageEngineReader;
 
   /**
    * {@link ResourceSession} reference.
@@ -189,7 +193,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
           pathNodeMapping[(int) pathNode.getNodeKey()] = pathNode;
           moveTo(pathNode.getNodeKey());
           assert this.getNodeKey() == pathNode.getNodeKey();
-          qnmMapping.computeIfAbsent(this.getName(), (unused) -> new HashSet<>()).add(pathNode);
+          qnmMapping.computeIfAbsent(this.getName(), (unused) -> new ObjectOpenHashSet<>()).add(pathNode);
 
           // Populate parent-child lookup cache for O(1) lookups
           childLookupCache.put(pathNode.getParentKey(), this.getName(), pathNode.getPathKind(), pathNode.getNodeKey());
@@ -222,6 +226,58 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     }
 
     init = false;
+  }
+
+  /**
+   * A second cursor over the path nodes of {@code source}, reading names and the document root from
+   * {@code committed}.
+   */
+  private PathSummaryReader(final PathSummaryReader source, final StorageEngineReader committed) {
+    pathCache = new HashMap<>();
+    storageEngineReader = committed;
+    resourceSession = source.resourceSession;
+    pathNodeMapping = source.pathNodeMapping;
+    qnmMapping = source.qnmMapping;
+    childLookupCache = source.childLookupCache;
+    currentNode = committed.getRecord(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), IndexType.PATH_SUMMARY, 0);
+    if (currentNode == null) {
+      throw new IllegalStateException("Node couldn't be fetched from persistent storage!");
+    }
+    init = false;
+  }
+
+  /**
+   * Lends the path nodes of a write transaction's summary to a reader of the revision that
+   * transaction has just committed, so that reading the new revision's paths right after the commit
+   * does not decode the summary a second time. Between its commit and its next modification the
+   * transaction's nodes are the committed revision's nodes.
+   *
+   * <p>
+   * The returned reader has its own cursor and closes {@code committed}, and nothing else, when it is
+   * closed. The caller closes it before the transaction modifies the summary again and hands it to
+   * nobody: the nodes stay the transaction's, which changes them in its next epoch.
+   *
+   * @param committed a read-only storage reader of the revision the transaction committed
+   * @return a reader of that revision's path summary over this reader's nodes
+   * @throws IllegalArgumentException if {@code committed} belongs to a write transaction
+   */
+  public PathSummaryReader lendTo(final StorageEngineReader committed) {
+    assertNotClosed();
+    if (requireNonNull(committed).hasTrxIntentLog()) {
+      throw new IllegalArgumentException("The borrower must read a committed revision");
+    }
+    return new PathSummaryReader(this, committed);
+  }
+
+  /** Appends the step of a named path node; an array step has no name and is not appended here. */
+  private static void appendStep(final Path<QNm> path, final NodeKind kind, final QNm name) {
+    if (kind == NodeKind.ATTRIBUTE) {
+      path.attribute(name);
+    } else if (kind == NodeKind.OBJECT_NAMED_OBJECT) {
+      path.childObjectField(name);
+    } else {
+      path.child(name);
+    }
   }
 
   /**
@@ -331,6 +387,95 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     return new PathSummaryReader(requireNonNull(storageEngineReader), requireNonNull(resourceSession));
   }
 
+  /**
+   * Carries this reader over a successful commit of its write transaction, onto the storage of the
+   * transaction's next epoch. Called by the next epoch's first path operation, so a commit itself
+   * reads nothing. An epoch that writes path records to the storage itself, as the revision import
+   * does, gives the carried reader up first (see
+   * {@link PathSummaryWriter#pathRecordsWrittenDirectly}), so this is only ever called while the
+   * storage still holds the committed summary. The transaction keeps every path node this reader
+   * holds: it has put each node it modified back into the mapping, and the commit serialized the
+   * stored records from those same objects, so the mapping equals the committed summary and decoding
+   * it again would only produce copies. No other transaction has seen these objects (a committed page
+   * drops its record objects when it is serialized, and a read-only reader decodes its own).
+   *
+   * <p>
+   * Not for a rollback, a revert or a failed commit: there the mapping no longer equals the storage
+   * and the summary has to be read again.
+   *
+   * @param successor the storage writer of the next epoch, based on the committed revision
+   */
+  void continueOn(final StorageEngineReader successor) {
+    assertNotClosed();
+    storageEngineReader = requireNonNull(successor);
+    if (pathNodeMapping.length > 0) {
+      // The document root is read through the storage on every move; an instance left here may be
+      // bound to page memory of the closed epoch.
+      pathNodeMapping[0] = null;
+    }
+    assert !importedPathExpressions
+        : "a reader whose path expressions an import left memoized is never carried over a commit";
+    pathCache.clear();
+    currentNode = null;
+    if (!moveToDocumentRoot()) {
+      throw new IllegalStateException("Node couldn't be fetched from persistent storage!");
+    }
+    assert ReplayWorkDiagnostics.uncounted(this::differenceFromStoredSummary) == null
+        : "the carried path summary differs from the committed one: " + differenceFromStoredSummary();
+  }
+
+  /**
+   * Closes this reader without closing its storage: for a reader carried over a commit that no path
+   * operation took over, whose storage belongs to the committed epoch.
+   */
+  void discard() {
+    currentNode = null;
+    isClosed = true;
+  }
+
+  /**
+   * Assertion only: every path node of the mapping serializes to the bytes of the stored record with
+   * its key, and the storage holds no path node the mapping lacks. Decoding the stored summary is
+   * what carrying the reader over avoids, so this never runs in production.
+   *
+   * @return the first difference, or {@code null} if the mapping equals the stored summary
+   */
+  private @Nullable String differenceFromStoredSummary() {
+    final ResourceConfiguration config = resourceSession.getResourceConfig();
+    final long maxNodeKey =
+        storageEngineReader.getPathSummaryPage(storageEngineReader.getActualRevisionRootPage()).getMaxNodeKey(0);
+    final long end = Math.max(maxNodeKey + 1, pathNodeMapping.length);
+    for (long key = 1; key < end; key++) {
+      final DataRecord stored = key <= maxNodeKey
+          ? storageEngineReader.getRecord(key, IndexType.PATH_SUMMARY, 0)
+          : null;
+      final StructNode mapped = key < pathNodeMapping.length
+          ? pathNodeMapping[(int) key]
+          : null;
+      final boolean isStored = stored instanceof PathNode;
+      final boolean isMapped = mapped instanceof PathNode;
+      if (!isStored && !isMapped) {
+        continue;
+      }
+      if (isStored != isMapped) {
+        return "path node " + key + " is " + (isStored
+            ? "stored but not held: " + stored
+            : "held but not stored: " + mapped);
+      }
+      final BytesOut<?> storedBytes = Bytes.elasticOffHeapByteBuffer();
+      final BytesOut<?> mappedBytes = Bytes.elasticOffHeapByteBuffer();
+      config.recordPersister.serialize(storedBytes, stored, config);
+      config.recordPersister.serialize(mappedBytes, mapped, config);
+      final byte[] storedRecord = storedBytes.toByteArray();
+      final byte[] mappedRecord = mappedBytes.toByteArray();
+      if (!Arrays.equals(storedRecord, mappedRecord)) {
+        return "path node " + key + " is stored as " + stored + " (" + HexFormat.of().formatHex(storedRecord)
+            + ") but held as " + mapped + " (" + HexFormat.of().formatHex(mappedRecord) + ")";
+      }
+    }
+    return null;
+  }
+
   // package private, only used in writer to keep the mapping always up-to-date
   void putMapping(final long pathNodeKey, final StructNode node) {
     if (DEBUG_PATH_SUMMARY) {
@@ -348,6 +493,13 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
           ? (int) pathNodeKey * 2
           : nodeCountTimes2);
     }
+    if (pathNodeMapping[(int) pathNodeKey] instanceof final PathNode previous
+        && node instanceof final PathNode replacement && previous != replacement) {
+      final Set<PathNode> named = qnmMapping.get(nameOf(previous));
+      if (named != null && named.remove(previous)) {
+        named.add(replacement);
+      }
+    }
     pathNodeMapping[(int) pathNodeKey] = node;
   }
 
@@ -358,19 +510,16 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
 
   // package private, only used in writer to keep the mapping always up-to-date
   void putQNameMapping(final PathNode node, final QNm name) {
-    final Set<PathNode> pathNodes = qnmMapping.computeIfAbsent(this.getName(), (unused) -> new HashSet<>());
+    final Set<PathNode> pathNodes = qnmMapping.computeIfAbsent(name, (unused) -> new ObjectOpenHashSet<>());
     pathNodes.add(node);
-    qnmMapping.put(name, pathNodes);
     localNameIndex.invalidate();
   }
 
   // package private, only used in writer to keep the mapping always up-to-date
   void removeQNameMapping(final PathNode node, final QNm name) {
-    final Set<PathNode> pathNodes = qnmMapping.computeIfAbsent(this.getName(), (unused) -> new HashSet<>());
-    if (pathNodes.size() == 1) {
+    final Set<PathNode> pathNodes = qnmMapping.get(name);
+    if (pathNodes != null && pathNodes.remove(node) && pathNodes.isEmpty()) {
       qnmMapping.remove(name);
-    } else {
-      pathNodes.remove(node);
     }
     localNameIndex.invalidate();
   }
@@ -940,14 +1089,10 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     final Path<QNm> path = new Path<>();
     for (final PathNode pathNode : paths) {
       moveTo(pathNode.getNodeKey());
-      if (pathNode.getPathKind() == NodeKind.ATTRIBUTE) {
-        path.attribute(getName());
-      } else if (pathNode.getPathKind() == NodeKind.ARRAY) {
+      if (pathNode.getPathKind() == NodeKind.ARRAY) {
         path.childArray();
-      } else if (pathNode.getPathKind() == NodeKind.OBJECT_NAMED_OBJECT) {
-        path.childObjectField(getName());
       } else {
-        path.child(getName());
+        appendStep(path, pathNode.getPathKind(), getName());
       }
     }
     moveTo(nodeKey);
@@ -1290,7 +1435,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
         putMapping(key, node);
         if (node instanceof final PathNode path) {
           final QNm name = nameOf(path);
-          qnmMapping.computeIfAbsent(name, ignored -> new HashSet<>()).add(path);
+          qnmMapping.computeIfAbsent(name, ignored -> new ObjectOpenHashSet<>()).add(path);
           childLookupCache.put(path.getParentKey(), name, path.getPathKind(), key);
         }
       }

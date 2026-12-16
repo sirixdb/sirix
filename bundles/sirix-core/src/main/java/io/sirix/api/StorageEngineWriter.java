@@ -106,6 +106,32 @@ public interface StorageEngineWriter extends StorageEngineReader {
   <V extends DataRecord> V prepareRecordForModification(long key, IndexType indexType, int index);
 
   /**
+   * Prepare a record for modification when the caller already holds an object equal to the stored
+   * record, as the path summary does for every path node. Where the modified page holds no object for
+   * the record yet, a writer may install {@code known} as that object in place of decoding a second
+   * one, so the first modification of such a record in a commit allocates nothing. The caller must
+   * modify the returned record, which is {@code known} only when the writer installed it.
+   *
+   * <p>
+   * The caller guarantees that {@code known} equals the record as stored in this transaction and that
+   * it alone modifies the object. A writer that does not install it decodes the record as
+   * {@link #prepareRecordForModification(long, IndexType, int)} does; that is the default.
+   *
+   * @param key key of the record to be modified
+   * @param indexType the index type
+   * @param index the index number
+   * @param known an object equal to the stored record, with the same key
+   * @param <V> the record's type
+   * @return the record to modify
+   * @throws SirixIOException if an I/O-error occurs
+   * @throws IllegalArgumentException if {@code key < 0} or {@code known} has another key
+   */
+  default <V extends DataRecord> V prepareKnownRecordForModification(final long key, final IndexType indexType,
+      final int index, final DataRecord known) {
+    return prepareRecordForModification(key, indexType, index);
+  }
+
+  /**
    * Fast-path variant of {@link #prepareRecordForModification} for the DOCUMENT index type. Skips
    * assertNotClosed(), argument validation, and the IndexType switch in pageKey(). Used on the insert
    * hot path where keys are always valid and indexType is always DOCUMENT.
