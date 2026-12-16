@@ -143,11 +143,8 @@ public class RollingHashMoveBenchmark {
 
   /**
    * Two parents of {@link #CHILDREN} children each, elements with a text child alternating with
-   * comments:
-   * 
-   * <pre>{@code
-   * <r><d>...<d><p>(<e>t</e><!--c-->)*</p><q>(<e>t</e><!--c-->)*</q></d>...</d></r>
-   * }</pre>
+   * comments. The parents {@code p} and {@code q} sit below nested {@code d} elements inside
+   * {@code r}; each repeats {@code <e>t</e><!--c-->}.
    */
   public static class XmlDocument extends Document {
 

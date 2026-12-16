@@ -78,17 +78,8 @@ final class XmlHashedDiffReorderTest {
   // ------------------------------------------------------------------ the defect
 
   /**
-   * Trigger:
-   * 
-   * <pre>{@code
-   * <p><a/>t<b/><c/></p>
-   * }</pre>
-   * 
-   * becomes
-   * 
-   * <pre>{@code
-   * <p><a/><b/>t<c/></p>
-   * }</pre>
+   * Within parent {@code p}, move text {@code t} from between elements {@code a} and {@code b} to
+   * between {@code b} and {@code c}, leaving the element order unchanged.
    */
   @Test
   void hashedDiffReportsATextNodeMovedAmongItsSiblings() {
