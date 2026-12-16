@@ -482,7 +482,7 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   }
 
   private int revisionCount() {
-    return revisions.length == 1 && revisions[0] < 0
+    return revisions.length == 1 && revisions[0] == -1
         ? session.getMostRecentRevisionNumber()
         : revisions.length;
   }
@@ -563,7 +563,7 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
       if (serializeRest || serializeRestSequence) {
         namespaceScope.putIfAbsent(rtx.keyForName("rest"), (long) uriKey);
       }
-      if (!serializeRestSequence && revisionCount() > 1) {
+      if (!serializeRestSequence && revisionCount() != 1) {
         namespaceScope.putIfAbsent(rtx.keyForName("sdb"), (long) uriKey);
       }
       namespaceScopeInitialized = true;
@@ -601,9 +601,6 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   @Override
   protected void emitRevisionStartNode(final XmlNodeReadOnlyTrx rtx) {
     namespaceScope.clear();
-    namespaceUndoPrefixes.clear();
-    namespaceUndoValues.clear();
-    namespaceFrames.clear();
     namespaceScopeInitialized = false;
     try {
       final int length = (revisions.length == 1 && revisions[0] < 0)

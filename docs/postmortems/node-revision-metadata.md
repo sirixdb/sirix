@@ -4,8 +4,8 @@
 - A rename at revision 2 left a field at (1, 1). Inserting a child left the parent at its creation revision. Two writes to the same value at revision 5 produced (5, 5), so a history reader could loop indefinitely.
 - To reproduce, commit a JSON object with a number and an array. Rename the number, append to the array and edit the number twice, committing between operations but only once for the two edits. Reopen the resource before inspecting the records.
 - Value setters copied the current stamp on every call. Rename and structural writers followed separate paths, including page-bound updates that bypass ordinary persistence. Synthetic document key 0 intentionally has no modification chain and retains its base zero getters and encoding. Revision stamping now runs once per writing revision at semantic record updates and direct writes. Derived hash and count maintenance stays independent.
-- A latent second defect came from the stamp's placement. Stamping is the first write of the insert fixups and of the bulk fixups, and moving `previousRevision` off its -1 sentinel widens the varint. When a field resize cannot stay inline, `retainResizedRecordForOverflow` snapshots the record and unbinds the write singleton; every later write of the same fixup then lands only on the detached instance, so a sibling or child link would be dropped with no error raised. The fixups now install the completed record at the end of each phase, which is a no-op while the singleton is still page-bound.
-- That conversion was not reachable from the public API here, so the defect stayed latent and has no regression test: a value large enough to approach the record ceiling is diverted to an overflow page at creation and is never a bound singleton, and a page filled to the 256 KiB ceiling still had room to append the one grown byte. Guard the ordering instead of the trigger — a future field layout or size class can make the same resize fall to retention.
+- A latent second defect came from the stamp's placement. Stamping is the first write of the insert fixups, and moving `previousRevision` off its -1 sentinel widens the varint. When a field resize cannot stay inline, `retainResizedRecordForOverflow` snapshots the record and unbinds the write singleton; every later write of the same fixup then lands only on the detached instance, so a sibling or child link would be dropped with no error raised. The insert fixups now install the completed record at the end of each phase, which is a no-op while the singleton is still page-bound.
+- Page-pressure regression coverage uses the executable page API to fill the heap before insert and bulk fixups. `RevisionFixupPagePressureTest` checks the resulting neighbour links, child counts and descendant counts through the cursor and committed reader; the ordinary document remains the oracle, while unreachable filler records create the storage-pressure precondition.
 - Existing content checks could pass with broken revision links. Replay validates structural document state while excluding synthetic document revision fields.
 - Both cases in `NodeRevisionTest` observed revision 1 where 2 was required before the fix. Run `./gradlew :sirix-core:test --tests '*NodeRevisionTest' --tests '*NodeRevisionPropertyTest'` to exercise cold reads, multiple edits, and history traversal.
 - [Lesson](../LESSONS.md) — derive each key's change history from operations and check the stored predecessor at every snapshot.
@@ -18,3 +18,21 @@
   affected writer and leaf representation. `NodeRevisionTest` now also checks the public cursor
   getters against its operation-derived expected revisions, before materializing a node snapshot;
   this rejects a cursor that exposes a different pair from the stored record.
+
+- Further CI follow-up: the completed changed-source report exposed decimal boundary and
+  namespace-contract gaps. Decimal examples now include the first two-digit boundary on both
+  sinks. `XmlRevisionMetadataNamespaceTest` checks addressed leaves, generated-binding reuse,
+  inherited scope across revisions and zero attribute/namespace visits on namespace-free input.
+  The existing general XML serializer suite is associated with PIT as well. Leaf representation
+  tests check supplied revision pairs across field-width changes, snapshots and optional Dewey
+  IDs; path-summary tests check the unsupported history interface without mocking its result.
+- XML revision traversal already empties its undo stacks on exit; only inherited namespace
+  bindings need clearing at revision boundaries. Insert and bulk-container persistence fixups
+  remain necessary when a write singleton detaches, including the bulk document root. Page-pressure
+  fixtures explicitly start each target inline so a pre-existing materialized record cannot hide
+  a missing persistence call.
+
+- A wrong field address can still produce correct revisions by taking the resize fallback.
+  The VER-206 same-width page-heap budget rejects that extra work. Final local PIT evidence
+  detects the field-address counterfactual and all five insert/bulk persistence removals;
+  the four existing arithmetic/decimal equivalent dispositions remain unchanged.

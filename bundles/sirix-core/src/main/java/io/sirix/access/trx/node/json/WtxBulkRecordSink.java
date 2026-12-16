@@ -3,7 +3,6 @@
  */
 package io.sirix.access.trx.node.json;
 
-import io.sirix.access.trx.node.NodeRevisions;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.StructNode;

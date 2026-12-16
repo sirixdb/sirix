@@ -17,7 +17,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Forwards all methods to the delegate.
+ * Forwards cursor operations to the delegate; document-node revision history is unsupported.
  *
  * @author Johannes Lichtenberger, University of Konstanz
  *
@@ -294,11 +294,11 @@ public abstract class AbstractForwardingPathSummaryReader extends ForwardingObje
 
   @Override
   public int getPreviousRevisionNumber() {
-    return delegate().getPreviousRevisionNumber();
+    throw new UnsupportedOperationException();
   }
 
   @Override
   public int getLastModifiedRevisionNumber() {
-    return delegate().getLastModifiedRevisionNumber();
+    throw new UnsupportedOperationException();
   }
 }

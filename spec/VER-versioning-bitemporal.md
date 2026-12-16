@@ -139,6 +139,11 @@ Identity replay MUST preserve source pairs in destination revision numbers.
 For a copied suffix, live records already present start at destination revision 1 and earlier predecessors become -1. Document-node replay preserves the existing zero semantics.
 Stamping MUST use the writable record directly, without a per-record allocation or history lookup.
 
+For a page-bound record, updating either revision field without changing its encoded width
+MUST reuse its existing page-heap space. [LeafRevisionRepresentationTest](../bundles/sirix-core/src/test/java/io/sirix/node/LeafRevisionRepresentationTest.java) checks this work
+budget for boolean, null and namespace records with and without Dewey IDs, alongside exact
+values through widening, shrinking and materialization.
+
 ### VER-301 — Versioning-strategy equivalence
 
 - **Level:** MUST
