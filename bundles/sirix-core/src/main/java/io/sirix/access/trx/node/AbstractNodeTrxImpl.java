@@ -437,42 +437,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   /**
-   * Modifying hashes in a postorder-traversal.
-   *
-   * @throws SirixIOException if an I/O error occurs
-   */
-  protected void postOrderTraversalHashes() {
-    final var axis = new PostOrderAxis(this, IncludeSelf.YES);
-
-    while (axis.hasNext()) {
-      axis.nextLong();
-      nodeHashing.addHashAndDescendantCount();
-    }
-  }
-
-  @Override
-  public void adaptHashesInPostorderTraversal() {
-    if (hashType != HashType.NONE) {
-      final long nodeKey = nodeReadOnlyTrx.getNodeKey();
-      postOrderTraversalHashes();
-      final ImmutableNode startNode = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
-      // Pre-capture all values from startNode before traversing ancestors.
-      // Each ancestor's prepareRecordForModification may overwrite the singleton if same kind.
-      final long hashToAdd = startNode.computeHash(nodeHashing.getBytes());
-      final boolean startIsStruct = startNode instanceof StructNode;
-      final long startDescendantCount = startIsStruct
-          ? ((StructNode) startNode).getDescendantCount()
-          : 0;
-      moveToParent();
-      while (nodeReadOnlyTrx.hasParent()) {
-        moveToParent();
-        nodeHashing.addParentHash(hashToAdd, startIsStruct, startDescendantCount);
-      }
-      moveTo(nodeKey);
-    }
-  }
-
-  /**
    * Counts without hashes, after a streaming import: stores the count of every container in the
    * subtree at the cursor, in one postorder pass, and leaves the cursor on the subtree root. The
    * records were inserted with count 0 while per-insert maintenance was switched off.

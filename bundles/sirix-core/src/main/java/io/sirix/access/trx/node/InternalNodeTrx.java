@@ -16,6 +16,4 @@ public interface InternalNodeTrx<N extends NodeTrx> extends NodeTrx {
   void runStorageMaintenance(Runnable maintenance);
 
   N setBulkInsertion(boolean bulkInsertion);
-
-  void adaptHashesInPostorderTraversal();
 }

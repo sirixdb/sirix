@@ -1168,9 +1168,9 @@ inserted one at a time in document order: identical counts on every container an
 identical hashes from the fields of that boundary's content, including corrected sibling links.
 A resource's hashes and counts therefore do not depend on how its content arrived. The import MUST
 NOT run a separate pass over the imported content after it ends. In particular, close-time
-computation replaces the postorder traversal (`adaptHashesInPostorderTraversal`,
-`postOrderTraversalHashes`) and the JSON repair walk (`JsonHashingMutation.addNewSubtree`). A
-record page the import wrote MUST NOT be read back for structural, count or hash work while its
+computation replaces separate hash traversals and the JSON repair walk
+(`JsonHashingMutation.addNewSubtree`). A record page the import wrote MUST NOT be read back for
+structural, count or hash work while its
 live pages fit within the reservation of TXN-904. If that reservation is exhausted, the additional
 reads follow TXN-904 and MUST be counted and reported under TXN-907.
 

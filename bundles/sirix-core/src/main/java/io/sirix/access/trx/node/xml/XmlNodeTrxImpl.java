@@ -2103,32 +2103,6 @@ final class XmlNodeTrxImpl extends
     }
   }
 
-  /**
-   * Modifying hashes in a postorder-traversal.
-   *
-   * @throws SirixIOException if an I/O error occurs
-   */
-  @Override
-  protected void postOrderTraversalHashes() {
-    new PostOrderAxis(this, IncludeSelf.YES).forEach((unused) -> {
-      final StructNode node = nodeReadOnlyTrx.getStructuralNode();
-      if (node.getKind() == NodeKind.ELEMENT) {
-        final ElementNode element = (ElementNode) node;
-        for (int i = 0, nspCount = element.getNamespaceCount(); i < nspCount; i++) {
-          moveToNamespace(i);
-          nodeHashing.addHashAndDescendantCount();
-          moveToParent();
-        }
-        for (int i = 0, attCount = element.getAttributeCount(); i < attCount; i++) {
-          moveToAttribute(i);
-          nodeHashing.addHashAndDescendantCount();
-          moveToParent();
-        }
-      }
-      nodeHashing.addHashAndDescendantCount();
-    });
-  }
-
   @Override
   protected void serializeUpdateDiffs(int revisionNumber) {
 
