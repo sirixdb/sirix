@@ -271,10 +271,7 @@ public enum NodeKind implements DeweyIdSerializer {
   },
 
   /**
-   * Node kind is text. Note: Hash is NOT serialized for text nodes. A record that cannot have
-   * children stores no hash (TXN-909 clause 3): its hash covers its left sibling key and its value,
-   * and is computed on-the-fly from the present fields, so a changed link cannot leave a stale stored
-   * value behind.
+   * Node kind is text. Its hash is derived, never serialized (TXN-909 clause 3).
    */
   TEXT((byte) 3) {
     @Override
@@ -389,10 +386,7 @@ public enum NodeKind implements DeweyIdSerializer {
   },
 
   /**
-   * Node kind is comment. Note: Hash is NOT serialized for comment nodes. A record that cannot have
-   * children stores no hash (TXN-909 clause 3): its hash covers its left sibling key and its value,
-   * and is computed on-the-fly from the present fields, so a changed link cannot leave a stale stored
-   * value behind.
+   * Node kind is comment. Its hash is derived, never serialized (TXN-909 clause 3).
    */
   COMMENT((byte) 8) {
     @Override

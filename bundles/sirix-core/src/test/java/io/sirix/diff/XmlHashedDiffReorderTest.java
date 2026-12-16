@@ -78,19 +78,17 @@ final class XmlHashedDiffReorderTest {
   // ------------------------------------------------------------------ the defect
 
   /**
-   * Trigger: {@code 
+   * Trigger:
    * 
-  <p>
-   * <a/>t<b/><c/>
+   * <pre>{@code
+   * <p><a/>t<b/><c/></p>
+   * }</pre>
    * 
-  </p>
-   * } becomes {@code 
+   * becomes
    * 
-  <p>
-   * <a/><b/>t<c/>
-   * 
-  </p>
-   * }.
+   * <pre>{@code
+   * <p><a/><b/>t<c/></p>
+   * }</pre>
    */
   @Test
   void hashedDiffReportsATextNodeMovedAmongItsSiblings() {

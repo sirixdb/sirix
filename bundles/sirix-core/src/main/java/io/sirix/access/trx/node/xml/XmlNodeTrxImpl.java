@@ -520,10 +520,10 @@ final class XmlNodeTrxImpl extends
    * <p>
    * A move that removes no record alters the moved node (parent key, left sibling key), the two
    * records that get a new left sibling, and the former and the new parent with their ancestors below
-   * their lowest common ancestor (first and last child key, child and descendant count). Above the
-   * two parents every count and link is the same after the move as before it. The hashing captures
-   * exactly those records and nothing is detached here: the finish walks each path once (TXN-910
-   * clause 6).
+   * their lowest common ancestor (first and last child key, child and descendant count). Above that
+   * common ancestor every count and link is the same after the move as before it. The hashing
+   * captures exactly those records and nothing is detached here: the finish walks each path once
+   * (TXN-910 clause 6).
    *
    * <p>
    * A move that merges two adjacent texts removes one of them: the descendant count then changes up
@@ -1075,14 +1075,6 @@ final class XmlNodeTrxImpl extends
     return pi(target, content, InsertPosition.AS_FIRST_CHILD);
   }
 
-  /**
-   * Processing instruction.
-   *
-   * @param target target PI
-   * @param content content of PI
-   * @param insert insertion location
-   * @throws SirixException if any unexpected error occurs
-   */
   private record PositionKeys(long parentKey, long leftSibKey, long rightSibKey, SirixDeweyID id) {
   }
 
@@ -1098,6 +1090,14 @@ final class XmlNodeTrxImpl extends
     };
   }
 
+  /**
+   * Processing instruction.
+   *
+   * @param target target PI
+   * @param content content of PI
+   * @param insert insertion location
+   * @throws SirixException if any unexpected error occurs
+   */
   private XmlNodeTrx pi(final String target, final String content, final InsertPosition insert) {
     final byte[] targetBytes = getBytes(target);
     if (!XMLToken.isNCName(requireNonNull(targetBytes))) {

@@ -498,8 +498,8 @@ fail-fast lookups, never ordinals.
 - **Node records**: structural keys as zigzag varint deltas against the own node key
   (`DeltaVarIntCodec`), varint revisions and typed number payloads (Double/Float fixed,
   Int/Long zigzag varint). Kinds with a stored hash use a fixed 8-byte rolling hash (elided
-  page-wide when all zero): containers, document roots and the XML namespace record. A record that
-  cannot have children carries no hash field at all — a JSON scalar, fused or not, and an XML text,
+  page-wide when all zero): containers, document roots and the XML namespace record. The following
+  leaf records carry no hash field at all: a JSON scalar, fused or not, and an XML text,
   comment, processing instruction or attribute; its hash is derived from its present fields
   ([TXN-909](../spec/TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) clause 3),
   and the fused leaves' V0 change is the note above.
