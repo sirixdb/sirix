@@ -132,6 +132,7 @@ paths:
       operationId: listDatabasesOrQuery
       parameters:
         - $ref: '#/components/parameters/query'
+        - $ref: '#/components/parameters/nodeIdentity'
         - name: withResources
           in: query
           description: Include each database's resource names in the listing (ignored when `query` is given).
@@ -140,10 +141,16 @@ paths:
             default: false
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
           description: |
             Database listing (no `query` given) or query result (`query` given).
+          headers:
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
@@ -157,6 +164,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [server]
@@ -174,9 +182,21 @@ paths:
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
 
+        Paging (REST-401 to REST-404): `startResultSeqIndex` /
+        `endResultSeqIndex` select a window of the result sequence; the
+        response tells in `Sirix-Result-More` whether an item follows it and
+        returns a `Sirix-Snapshot` token. Send the token as `snapshot` with
+        the next window: every `jn:doc` / `xn:doc` without a revision then
+        reads the revision the first window read, whatever was committed
+        since. The server keeps no state between pages. A token pins the
+        window it continues, so `snapshot` without `startResultSeqIndex` is
+        refused (400). Updating queries are refused (400) on paged requests.
+
         Quirk (as implemented): a missing or empty `query` falls back to the
         database listing, exactly like `GET /`.
       operationId: executeQuery
+      parameters:
+        - $ref: '#/components/parameters/nodeIdentity'
       requestBody:
         required: true
         content:
@@ -194,6 +214,13 @@ paths:
                   query: 'jn:doc("mydb","myresource").items[]'
                   startResultSeqIndex: 0
                   endResultSeqIndex: 19
+              nextWindow:
+                summary: Next window, at the revisions the first one read
+                value:
+                  query: 'jn:doc("mydb","myresource").items[]'
+                  startResultSeqIndex: 20
+                  endResultSeqIndex: 39
+                  snapshot: 'eyJ2IjoxLCJ0IjoiMjAyNi0xMi0wOVQxNjozMDo0NS4xMjM0NTZaIiwiciI6eyJteWRiIjp7Im15cmVzb3VyY2UiOnsibiI6MywiaSI6IjVmMWMyZTlhN2IzZDRjNjAifX19fQ'
               plan:
                 summary: Include the compiled query plan (JSON output only)
                 value:
@@ -208,6 +235,11 @@ paths:
             request: with `startResultSeqIndex` the plan parameters are ignored
             and the response is the plain result envelope. See the referenced
             result schemas for empty-result handling.
+          headers:
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
@@ -221,6 +253,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [server]
@@ -447,6 +480,11 @@ paths:
         the request fails on the first file that cannot be imported. A failed
         import removes its half-built resource; files imported before the
         failure remain.
+        This operation builds no name index, so a `nameIndex` query parameter
+        (REST-221) is rejected with 400 naming it, before any upload file is
+        staged and before the database is created, rather than silently
+        ignored; name indexes at creation are built only by
+        `PUT /{database}/{resource}`.
         See [REST-210](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-210--resource-creation-and-query-import-boundaries)
         for document validation and upload cleanup.
       operationId: createMultipleResources
@@ -533,7 +571,9 @@ paths:
         With `query`: evaluates the expression with the resource (at the
         selected single revision, positioned on `nodeId` if given) as the
         initial context item; pagination via
-        `startResultSeqIndex`/`endResultSeqIndex`.
+        `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
+        revisions with `snapshot` (see `POST /`; without `revision` or
+        `revision-timestamp` the context item is pinned too).
 
         JSON-only serialization parameters: `maxChildren`, `withMetaData`,
         `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
@@ -578,6 +618,7 @@ paths:
           description: Maximal unchanged sibling sequences longer than this value are represented as one run. Requires diffAgainst.
           schema: { type: integer, minimum: 0, default: 8 }
         - $ref: '#/components/parameters/query'
+        - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/revision'
         - $ref: '#/components/parameters/revisionTimestamp'
         - $ref: '#/components/parameters/startRevision'
@@ -594,6 +635,7 @@ paths:
         - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
           description: |
@@ -607,6 +649,10 @@ paths:
               schema: { type: string, enum: [recorded, accumulated, computed] }
             ETag:
               $ref: '#/components/headers/ETag'
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
@@ -625,6 +671,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [resource]
@@ -678,6 +725,14 @@ paths:
           in: query
           description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision).'
           schema: { type: boolean, default: true }
+        - name: nameIndex
+          in: query
+          description: 'JSON only (REST-221): repeatable; each value names one object field that gets a name index restricted to it, built in the same transaction as the document, so the revision that stores the document also stores its indexes. An empty or repeated value, or the parameter on an XML body, is a 400 and nothing is created or changed. A replacement builds exactly the indexes its request names.'
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, minLength: 1 }
         - name: If-None-Match
           in: header
           required: false
@@ -761,6 +816,7 @@ paths:
         changed the resource in the meantime."`.
       operationId: updateOrQueryResource
       parameters:
+        - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
@@ -772,6 +828,7 @@ paths:
             enum: [asFirstChild, asLeftSibling, asRightSibling, replace]
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
+        - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header
           description: The target node's hash (from a previous `ETag`); required for updates when the resource stores hashes.
@@ -796,6 +853,10 @@ paths:
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema: {}
@@ -805,6 +866,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [resource]
@@ -1026,6 +1088,20 @@ components:
       description: Keycloak-issued access token (`POST /token`).
 
   headers:
+    SirixResultMore:
+      description: |
+        Queries with `startResultSeqIndex` only (REST-401): `true` when the
+        result sequence has an item after `endResultSeqIndex`, `false`
+        otherwise (also without `endResultSeqIndex` and for a single-item
+        result). Request the next window from `endResultSeqIndex + 1`.
+      schema: { type: string, enum: ['true', 'false'] }
+    SirixSnapshot:
+      description: |
+        Queries with `startResultSeqIndex` only (REST-402): an opaque
+        token naming the revision each resource was read at. Send it
+        back as `snapshot` with the next window; it never expires and grants
+        no access. Unchanged when the request read no new resource.
+      schema: { type: string }
     ETag:
       description: |
         The stable hash of the serialized node — pass it back via `If-Match`
@@ -1052,6 +1128,14 @@ components:
       in: query
       description: JSONiq / XQuery expression to evaluate.
       schema: { type: string }
+    nodeIdentity:
+      name: nodeIdentity
+      in: query
+      description: |
+        Include database, resource and nodeKey in each stored node's JSON query result wrapper,
+        including in paged results. The first URL value takes precedence over the JSON body member.
+        Only true enables it (case-insensitive in the URL). XML ignores this option.
+      schema: { type: boolean, default: false }
     revision:
       name: revision
       in: query
@@ -1172,6 +1256,11 @@ components:
       in: query
       description: 'Queries: 0-based inclusive index of the last result-sequence item to return. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.'
       schema: { type: integer, format: int64, minimum: 0 }
+    snapshot:
+      name: snapshot
+      in: query
+      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. Wins over a `snapshot` body field. Must be sent together with `startResultSeqIndex`, the window it continues: on its own it is refused (400), as it is on updating queries. A read without `query` ignores this parameter and is served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent one; it answers no `Sirix-Snapshot` header.'
+      schema: { type: string }
     commitMessage:
       name: commitMessage
       in: query
@@ -1242,6 +1331,16 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    SnapshotGone:
+      description: |
+        The `snapshot` token names a resource that was replaced or removed
+        since, or the request reads a revision that retention pruned
+        (REST-403). Nothing was serialized. Starting a new snapshot recovers a
+        pruned pin; a revision the request named explicitly stays pruned, as it
+        does without a token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     ServerError:
       description: Unexpected server-side failure (details are logged, not returned).
       content:
@@ -1300,6 +1399,10 @@ components:
         query:
           type: string
           description: The JSONiq / XQuery expression.
+        nodeIdentity:
+          type: boolean
+          default: false
+          description: Include database, resource and nodeKey for stored JSON result nodes. The URL parameter takes precedence. Only a JSON boolean true enables it in the body.
         startResultSeqIndex:
           type: integer
           format: int64
@@ -1308,6 +1411,9 @@ components:
           type: integer
           format: int64
           description: 0-based inclusive index of the last result item. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.
+        snapshot:
+          type: string
+          description: A `Sirix-Snapshot` token from an earlier response; see the `snapshot` parameter. Must be sent with `startResultSeqIndex`; refused with 400 on its own and on a query that changes data.
         commitMessage:
           type: string
           description: Commit message, when the query is updating.
@@ -1330,7 +1436,12 @@ components:
         JSON query results: the result-sequence items in serialization order.
         JSON document nodes are serialized from storage (annotated with
         `revisionNumber`/`revisionTimestamp` when they stem from a versioned
-        resource). Atomics are serialized as JSON scalars. Empty result
+        resource). With `nodeIdentity=true`, these wrappers also include the
+        node's `database` and `resource` as strings and its `nodeKey` as an
+        integer, in that order between `revisionTimestamp` and `revision`.
+        The key is the value of `sdb:nodekey` for that item. Computed results
+        and array slices keep their existing shape. Atomics are serialized as
+        JSON scalars. Empty result
         sequences, including a window that excludes every item of a query that
         changes nothing, and an updating query with no result, produce
         `{"rest":[]}`.
@@ -1348,6 +1459,13 @@ components:
         - rest:
             - revisionNumber: 1
               revisionTimestamp: '2024-01-09T15:30:00Z'
+              revision: { foo: bar }
+        - rest:
+            - revisionNumber: 1
+              revisionTimestamp: '2024-01-09T15:30:00Z'
+              database: mydb
+              resource: myresource
+              nodeKey: 3
               revision: { foo: bar }
 
     QueryResultWithPlan:

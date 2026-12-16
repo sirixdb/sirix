@@ -37,6 +37,6 @@ public final class Last extends AbstractFunction {
 
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
-    return TemporalNavigation.step(LAST, TemporalNavigation.Step.LAST, args[0]);
+    return TemporalNavigation.last(LAST, args[0], ctx);
   }
 }

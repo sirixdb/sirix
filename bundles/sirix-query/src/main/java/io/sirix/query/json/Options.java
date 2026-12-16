@@ -6,6 +6,7 @@ import io.sirix.io.StorageType;
 import io.sirix.settings.VersioningType;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
  * Resolved resource-creation options for the JSONiq store layer.
@@ -27,11 +28,18 @@ import java.time.Instant;
  *        resource has no valid-time support
  * @param autoCreateValidTimeIndex whether the valid-time interval index is created automatically
  *        when {@code validTimeConfig} is set (default {@code true})
+ * @param nameIndexes fields that each get a name index built before the content's commit, in order;
+ *        empty for none
  */
 public record Options(String commitMessage, Instant commitTimestamp, boolean useTextCompression,
     boolean buildPathSummary, boolean buildPathStatistics, StorageType storageType, boolean useDeweyIDs,
     HashType hashType, boolean descendantCounts, VersioningType versioningType, int numberOfNodesBeforeAutoCommit,
-    boolean storeNodeHistory, ValidTimeConfig validTimeConfig, boolean autoCreateValidTimeIndex) {
+    boolean storeNodeHistory, ValidTimeConfig validTimeConfig, boolean autoCreateValidTimeIndex,
+    List<String> nameIndexes) {
+
+  public Options {
+    nameIndexes = List.copyOf(nameIndexes);
+  }
 
   /**
    * Whether the valid-time interval index should be auto-created for a resource built from these
@@ -41,5 +49,15 @@ public record Options(String commitMessage, Instant commitTimestamp, boolean use
    */
   public boolean shouldAutoCreateValidTimeIndex() {
     return autoCreateValidTimeIndex && validTimeConfig != null;
+  }
+
+  /**
+   * Whether a resource built from these options gets indexes before its content's commit: the
+   * valid-time indexes or at least one name index.
+   *
+   * @return {@code true} if creation builds any index
+   */
+  public boolean createsIndexes() {
+    return shouldAutoCreateValidTimeIndex() || !nameIndexes.isEmpty();
   }
 }

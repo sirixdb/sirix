@@ -9,6 +9,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.sirix.query.SirixCompileChain
 import io.sirix.query.function.sdb.explain.QueryPlanSerializer
@@ -46,8 +47,9 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
     ): Buffer {
         val stringBuilder = (out as OutputWrapper.StringBuilderWrapper).sb
 
-        // Parse plan parameters from request
         val jsonBody = routingContext.body().asJsonObject()
+        val includeNodeIdentity = routingContext.queryParam("nodeIdentity").firstOrNull()?.toBoolean()
+            ?: (jsonBody?.getValue("nodeIdentity") == true)
         val includePlan = routingContext.queryParam("plan").firstOrNull()?.toBoolean()
             ?: jsonBody?.getBoolean("plan")
             ?: false
@@ -60,17 +62,18 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
             .use { sirixCompileChain ->
             if (startResultSeqIndex == null) {
-                val serializer = JsonDBSerializer(stringBuilder, false)
-                permissionCheckingQuery = PermissionCheckingQuery(
+                val serializer = JsonDBSerializer(stringBuilder, false, includeNodeIdentity)
+                val unpagedQuery = PermissionCheckingQuery(
                     sirixCompileChain,
                     query,
                     keycloak,
                     routingContext.get("user")!!,
                     authz
                 )
-                permissionCheckingQuery.prettyPrint().serialize(queryCtx, serializer)
+                permissionCheckingQuery = unpagedQuery
+                unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
             } else {
-                QuerySerializer.serializePaginated(
+                val more = QuerySerializer.serializePaginated(
                     sirixCompileChain,
                     query,
                     queryCtx,
@@ -79,8 +82,9 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     keycloak,
                     authz,
                     routingContext.get("user")!!,
-                    JsonDBSerializer(stringBuilder, true)
+                    JsonDBSerializer(stringBuilder, true, includeNodeIdentity)
                 ) { serializer, startItem -> serializer.serialize(startItem) }
+                routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
             }
         }
 
@@ -163,11 +167,14 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                 val resourceName = routingContext.pathParam("resource")
                 if (databaseName != null && resourceName != null) {
                     val revision = revisionNumber[0]
-                    // jn:doc always opens the MOST RECENT revision — when the request pins
-                    // an older one, only pure context-item queries may be served.
-                    val latest = revision == manager.mostRecentRevisionNumber
+                    // Only a context-item-only query needs this chain: it names no jn:doc, so no
+                    // other executor can serve it, and proving that resolves no revision - and so
+                    // records no pin for a resource the query never selects (REST-403).
+                    // A query that does name jn:doc('database','resource') without a revision makes
+                    // an implicit selection, which the store's own executor serves at the revision
+                    // it resolves - the most recent one, or the one a snapshot pins (QRY-801).
                     if (revision >= 1 && VectorizedServingGate.targetsOnlyResource(
-                            query, databaseName, resourceName, requireContextItemOnly = !latest
+                            query, databaseName, resourceName, requireContextItemOnly = true
                         )
                     ) {
                         return SirixCompileChain.createWithNodeAndJsonStore(

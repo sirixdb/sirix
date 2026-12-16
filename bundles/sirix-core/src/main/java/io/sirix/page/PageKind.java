@@ -598,7 +598,8 @@ public enum PageKind {
             final byte codec = source.readByte();
             validateEncodedLength(recordPageKey, "inline encoded body", compressedLen, source);
             if (codec != 0 && codec != 2 && codec != 3) {
-              throw new SirixIOException("unknown inline-body codec: " + codec);
+              throw new SirixIOException(
+                  FormatReservations.refusedCodecMessage(codec, "unknown inline-body codec: " + codec));
             }
 
             blobStaging = v1StagingScratch(totalBlobBytes);
@@ -783,7 +784,7 @@ public enum PageKind {
             final byte codec = source.readByte();
             validateEncodedLength(recordPageKey, "deduplicated encoded body", compressedLen, source);
             if (codec != 0 && codec != 1 && codec != 2 && codec != 3) {
-              throw new SirixIOException("unknown body codec: " + codec);
+              throw new SirixIOException(FormatReservations.refusedCodecMessage(codec, "unknown body codec: " + codec));
             }
 
             // Two-phase decompress: we don't know the parentKey column bytes
@@ -5486,7 +5487,7 @@ public enum PageKind {
     @Override
     public Page deserializePage(final ResourceConfiguration resourceConfiguration, final BytesIn<?> source,
         final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
-      final BinaryEncodingVersion binaryVersion = readVersionAndFlags(source);
+      final BinaryEncodingVersion binaryVersion = readIndirectPageVersionAndFlags(source);
 
       switch (binaryVersion) {
         case V0 -> {
@@ -6397,6 +6398,22 @@ public enum PageKind {
     final BinaryEncodingVersion version = BinaryEncodingVersion.fromByte(source.readByte());
     final byte flags = source.readByte();
     if (flags != 0) {
+      PageExtensions.readOrRefuse(source, flags, (byte) 0);
+    }
+    return version;
+  }
+
+  /**
+   * The envelope of an indirect page (FMT-221): {@link #readVersionAndFlags(BytesIn)}, except that a
+   * nonzero flags byte is first checked for the reserved reference-form flag, so that page is refused
+   * naming the reservation. A zero flags byte, which every 1.0 writer emits, takes the same single
+   * test as before; nothing here runs per reference.
+   */
+  static BinaryEncodingVersion readIndirectPageVersionAndFlags(final BytesIn<?> source) {
+    final BinaryEncodingVersion version = BinaryEncodingVersion.fromByte(source.readByte());
+    final byte flags = source.readByte();
+    if (flags != 0) {
+      FormatReservations.refuseReservedIndirectPageFlags(flags);
       PageExtensions.readOrRefuse(source, flags, (byte) 0);
     }
     return version;
@@ -9123,7 +9140,8 @@ public enum PageKind {
           + remaining + " bytes remain in the source)");
     }
     if (codec != 0 && codec != 2 && codec != 3) {
-      throw new IllegalStateException("Unknown OverflowPage payload codec " + codec);
+      throw new IllegalStateException(
+          FormatReservations.refusedCodecMessage(codec, "Unknown OverflowPage payload codec " + codec));
     }
     // The LZ77 decoder's native fast path reads past the frame, so its input buffer carries the tail
     // slack the codec documents; the RLE decoders ignore it.

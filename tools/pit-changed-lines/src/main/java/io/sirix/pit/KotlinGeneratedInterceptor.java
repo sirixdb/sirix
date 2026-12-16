@@ -107,7 +107,7 @@ public final class KotlinGeneratedInterceptor implements MutationInterceptor {
   }
 
   /**
-   * The instruction a PIT 1.25.5 mutant with this index changes, or {@code null} when the index names
+   * The instruction a PIT 1.30.2 mutant with this index changes, or {@code null} when the index names
    * none. PIT's mutation pass counts every node it visits, labels and line numbers included, and
    * counts before it visits, so index {@code i} is list position {@code i - 1}; PIT's own
    * {@code MethodTree.realInstructionBefore} reads the same position. A position that holds no real

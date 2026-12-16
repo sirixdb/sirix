@@ -1548,8 +1548,8 @@ def prepare_analysis(root, directory, module, sources, result, associations=None
         if not index:
             # Restricting to an empty map would mutate nothing and report success (CONV-205).
             raise ValueError('No changed-line map for this module; refusing to restrict the scope')
-        # The interceptor writes its census beside the map (CONV-205): PIT 1.25.5's feature
-        # parser reads only a feature's first parameter, so the census has no knob of its own.
+        # The interceptor writes its census beside the map (CONV-205): reporter and interceptor
+        # share one path, so the census has no knob of its own.
         command.append(f'-PprMutationChangedLinesFile='
                        f'{write_changed_lines(directory / CHANGED_LINES_FILE, index)}')
         # CONV-205: the lane's domain excludes the closed list of compiler-generated shapes; a

@@ -83,7 +83,7 @@ final class HOTStructuralChildEvictionTest {
             (ShardedPageCache<HOTLeafPage>) wtx.getStorageEngineWriter().getBufferManager().getHOTLeafPageCache();
         AbstractHOTIndexWriter.setMergeOverflowBeforeIntegrateTestHook(() -> {
           splits.incrementAndGet();
-          cache.evictUnderPressure();
+          cache.evictBytesUnderPressure(cache.getCurrentWeightBytes() / 4);
         });
         try {
           final HOTIndexWriter<CASValue> writer = writer(wtx);

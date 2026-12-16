@@ -72,7 +72,7 @@ class PutPreconditionHttpTest {
             assertEquals(201, put(client, port, xml, body(xml), "If-None-Match" to "*").statusCode())
             val refused = put(client, port, xml, replacement(xml), "If-None-Match" to "*")
             assertEquals(412, refused.statusCode(), refused.bodyAsString())
-            assertTrue(refused.bodyAsString().contains("If-None-Match"), refused.bodyAsString())
+            assertTrue(refused.bodyAsString()!!.contains("If-None-Match"), refused.bodyAsString())
             assertPersisted(xml, body(xml), revisions = 1)
         }
     }
@@ -101,7 +101,7 @@ class PutPreconditionHttpTest {
             val refused =
                 put(client, port, xml, replacement(xml), "If-None-Match" to "*", "If-Match" to "*")
             assertEquals(412, refused.statusCode(), refused.bodyAsString())
-            assertTrue(refused.bodyAsString().contains("If-None-Match"), refused.bodyAsString())
+            assertTrue(refused.bodyAsString()!!.contains("If-None-Match"), refused.bodyAsString())
             assertPersisted(xml, body(xml), revisions = 1)
         }
     }

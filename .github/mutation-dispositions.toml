@@ -684,7 +684,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [19]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "6dcef79b897bf35be99aef75331873f5bbef21e4"
+checked_at = "a297554c255b97b248b9c4a8640fb7902088625b"
 justification = """storedLength <= 0 becomes storedLength < 0; the only input that changes arm is a stored length of zero.
 The mutant reads no frame bytes. validateOverflowHeader refuses a stale scratch marker mismatch,
 an invalid count or a size that differs from decodedLength. If the stale header matches, a payload
@@ -1071,29 +1071,93 @@ frames take identical steps. Cost differs only on such corrupt frames, by the fe
 inside the frame before the refusal. Same bound and same argument as the SirixLZ77Codec entries
 above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
-# PR #1527: individually reviewed resumed-state checks at the staged publication boundary.
+# PR #1562: Auth.handle's unused Route return, required so Kotlin 2.5.0 compiles
+# RoutingContext.currentRoute() as Route rather than Route?.
 
 [[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResource$2$3$result$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [47]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [65]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
 kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-217 / TXN-405 generic writer result and Kotlin Result protocol: this exact resumed-state check is immediately followed by returning the same resume value from a private runBlocking adapter, with no intervening mutation, publication, cleanup or cast. A successful resume value is returned unchanged. At the sole differing protocol boundary input, Result.Failure, the original throws its existing exception and BaseContinuationImpl catches it and reboxes the same failure; the mutant forwards that same boxed failure to the blocking continuation, which unwraps and throws the identical exception before createAndWriteResource can publish or return. Creation cleanup and replacement use/close remain outside runBlocking and therefore execute on the same exception. This is CONV-201's constant boundary-step exception: only that failure input can differ in cost, by at most one constant-time reboxing step; success costs and storage/cache/IO work are unchanged. This is not a waiver for resumed checks that discard or consume their result. The deterministic suspended writer tests observe original exception identity, old history, creation cleanup and returned values for both branches. The complete 99-mutant REST report measured this exact identity."
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
 
 [[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResource$2$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [43]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [124]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
 kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-217 / TXN-405 generic writer result and Kotlin Result protocol: this exact resumed-state check is immediately followed by returning the same resume value from a private runBlocking adapter, with no intervening mutation, publication, cleanup or cast. A successful resume value is returned unchanged. At the sole differing protocol boundary input, Result.Failure, the original throws its existing exception and BaseContinuationImpl catches it and reboxes the same failure; the mutant forwards that same boxed failure to the blocking continuation, which unwraps and throws the identical exception before createAndWriteResource can publish or return. Creation cleanup and replacement use/close remain outside runBlocking and therefore execute on the same exception. This is CONV-201's constant boundary-step exception: only that failure input can differ in cost, by at most one constant-time reboxing step; success costs and storage/cache/IO work are unchanged. This is not a waiver for resumed checks that discard or consume their result. The deterministic suspended writer tests observe original exception identity, old history, creation cleanup and returned values for both branches. The complete 99-mutant REST report measured this exact identity."
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [229]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [363]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [387]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
 
 [[mutant]]
 class = "io.sirix.cache.FrameSlotAllocator"
@@ -1507,24 +1571,26 @@ kind = "equivalent"
 checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
 justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA counter that the compare-and-set only compares for equality. Stepping it down by 2^32 instead of up changes it on every push and pop just the same and wraps after the same 2^32 operations, while the low word naming the top block is unchanged. Results, errors and allocation are identical; concurrentLeasesAreExclusive exercises the stack under contention."""
 
-# MEM-301 compact-image pool: a warning arm a request of zero bytes cannot reach
-
+# QRY-801: jn:last-existing reads the record's revision list at the resolved revision.
 [[mutant]]
-class = "io.sirix.cache.BufferManagerImpl"
-method = "<init>"
-descriptor = "(JJJIIILio/sirix/cache/HeapCacheBudget;Z)V"
+class = "io.sirix.query.function.jn.temporal.LastExisting"
+method = "execute"
+descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [84]
+indexes = [126]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "6b9e36bae299bc61ec0bd8a7519df257824017c5"
-justification = """MEM-301 sub-slab share warning: this conditional renders the requested value of
-sirix.hotHeapCache.maxBytes, and `configuredBytes() < 0` versus `<= 0` differs only for a request of
-exactly 0 B, which cannot reach the line. HeapCacheBudget rejects a negative property value and
-records -1 for an absent one, so a request is -1 or a non-negative byte count, and the effective
-share is min(request, ceiling); a request of 0 therefore makes the share 0, and the warning's guard
-`effectiveShareBytes(share) != share` is false for a zero share, which already equals its own usable
-part. The line runs only for -1 or at least 1 B, where both forms choose the same arm, so the
-message, the caches built from the share and the allocation are identical, as is the one comparison
-each form performs. BufferManagerImplPressureTest#theCompactShareWarningPrintsTheShareTheRequestAndTheCeiling
-reads both arms and kills the negated-conditional mutant of this same instruction."""
+checked_at = "94dafb946322d8c5d97fd2c46f0c9c23fa2abff0"
+justification = """Boundary exception of CONV-201. The revision list is read through a
+storage reader opened at the resolved revision, so its last entry is never above it: the
+mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
+single boundary input revision == mostRecent with the record present. There the original
+branch moves its open read transaction (at revision == mostRecent) to the item's node key
+and returns JsonItemFactory.getSequence(that transaction, item.getCollection()); the mutant
+closes it and getJsonItem opens a read transaction at mostRecent, moves to the same node key
+and returns getSequence of it with the same collection. Both answer the same node of the
+same revision with the same collection; no error or persisted state differs. The only
+difference is one extra read-only transaction close and open at that one boundary input,
+which reads the revision root and costs the same at any data size: one extra constant-time
+step."""
+

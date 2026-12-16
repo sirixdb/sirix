@@ -522,8 +522,9 @@ serialisation across a fork-join pool, and the REST layer runs on Vert.x event l
 pushed to a worker pool. \textbf{Caching} is centralised in one JVM-wide buffer manager, sized like a
 relational engine's shared buffer pool: a large record-page cache for leaf data, a fragment cache for
 versioning reconstruction, and smaller caches for metadata pages, names, path summaries, and revision
-roots, all evicted by background clock-sweeper threads that respect the oldest revision any live reader
-still needs. Above them sit the query planner's plan and statistics caches (Ch.~\ref{ch:query}).
+roots. The caches of page frames give memory back when the allocator refuses a request; a cache with a
+cap of its own is also trimmed by a background clock-sweeper thread. Neither evicts a page a live reader
+has guarded. Above them sit the query planner's plan and statistics caches (Ch.~\ref{ch:query}).
 
 \section{Concepts and terminology}
 
@@ -801,7 +802,8 @@ flyweight nodes of the previous section are thin cursors bound to a live segment
 state of their own.
 
 Native frames are obtained through the process-wide \code{Allocators} entry point and returned when
-their pages are evicted. The clock-sweeper and Transaction Intent Log manage that manual lifecycle;
+their pages are evicted. The pressure relief of \S\ref{sec:buffering}, the clock-sweeper of a capped
+cache and the Transaction Intent Log manage that manual lifecycle;
 \S\ref{sec:allocator} describes the stable-address recycling that protects optimistic page readers.
 The \href{operations.md\#4-cache-budgets}{operations guide's cache-budget contract} owns allocator
 configuration. Derived numeric lanes and transient buffers share that allocator's budget; their
@@ -2218,8 +2220,8 @@ override precedence are owned by \code{docs/operations.md}, section 4 (Cache bud
 \dcap{The buffer pool: what is cached, and roughly how much}
 \begin{diagramS}
 cache                        holds                                             rough share / cap
-  record-page cache          KeyValueLeafPages (the primary data)              ~50 % of budget
-  record-page-fragment cache single fragments, for sliding-snapshot rebuild    ~18.75 %
+  record-page cache          KeyValueLeafPages (the primary data)              shared frame budget
+  record-page-fragment cache single fragments, for sliding-snapshot rebuild    shared frame budget
   page cache (Caffeine)      metadata pages: uber, revision-root, indirect, …   entry cap; see owner
   revision-root cache        RevisionRootPage by (resource, revision)           entry cap; see owner
   index-node cache           secondary-index tree nodes                         50 000 entries
@@ -2233,30 +2235,36 @@ cache                        holds                                             r
   c/.style={draw=slate!55,fill=layerbg,rounded corners=2pt,minimum width=2.8cm,minimum height=0.75cm,align=center},
   sw/.style={draw=ember!70!black,fill=ember!10,rounded corners=2pt,align=center}]
   \node[font=\bfseries\color{ember}] at (3.4,2.55) {JVM-wide buffer pool};
-  \node[c] (rp) at (0,1.55)   {record-page\\$\sim$50\%};
-  \node[c] (fr) at (3.4,1.55) {fragment\\$\sim$19\%};
+  \node[c] (rp) at (0,1.55)   {record-page\\shared frames};
+  \node[c] (fr) at (3.4,1.55) {fragment\\shared frames};
   \node[c] (pc) at (6.8,1.55) {metadata page\\entry cap};
   \node[c] (rr) at (0,0.45)   {revision-root};
   \node[c] (ix) at (3.4,0.45) {index-node};
   \node[c] (nm) at (6.8,0.45) {names + path-summary};
-  \node[sw] (cs) at (3.4,-1.15) {clock-sweeper threads\\(second chance; skip guarded pages)};
-  \draw[->,ember!70!black,dashed] (cs.north) -- (ix.south);
+  \node[sw] (cs) at (3.4,-1.15) {allocator pressure relief\\(in proportion; second chance;\\skip guarded pages)};
   \draw[->,ember!70!black,dashed] (cs.north) to[bend left=11] (rp.south);
   \draw[->,ember!70!black,dashed] (cs.north) -- (fr.south);
 \end{tikzpicture}
-\caption{The buffer pool is shared by all resources. Record caches use allocator memory and background
-clock sweeping; metadata uses a Caffeine entry cap. A sweeper skips any page a live reader has
+\caption{The buffer pool is shared by all resources. Record caches share the allocator's frame budget
+and evict in clock order; metadata uses a Caffeine entry cap. Eviction skips any page a live reader has
 \emph{guarded} (\S\ref{sec:reclaim}), so the lock-free read guarantee holds under memory pressure.}
 \label{fig:bufferpool}
 \end{figure}
 
-Eviction runs in the background, PostgreSQL-bgwriter style. A set of \textbf{clock-sweeper} threads
-(one per sharded page cache) wake every 100\,ms, scan about a tenth of their entries per cycle from a
-persistent clock hand, and give each frame a second chance, clearing a \emph{hot} bit on the first pass
-and reclaiming the frame on the second; a synchronous pressure listener evicts on the spot if the
-off-heap allocator is exhausted. What keeps this safe under a concurrent reader is the subject of the
-next section. Because pages are keyed by offset and not by revision, a fragment shared by many revisions
-is cached once and served to all of them.
+The caches that hold page frames (record pages, record fragments, HOT leaves) have no size of their
+own: together they may fill the allocator's frame budget, in whatever proportion the workload reads.
+Eviction is on demand. When the allocator refuses a request, a synchronous \textbf{pressure listener}
+evicts only as much as the request is short of, rounded up to one 2\,MiB batch, and takes it from
+every frame cache in proportion to the frame bytes that cache holds --- no cache has priority over
+another, so a small cache in use is not emptied for a large cold one. Within a cache it walks a
+persistent clock hand and gives each frame a second chance, clearing a \emph{hot} bit on the first
+visit and reclaiming the frame on the next. This relief is the frame caches' only reclamation: a
+cache without a cap has nothing for a background sweep to defend. The heap-only caches that do keep a
+cap evict on their own, PostgreSQL-bgwriter style: a \textbf{clock-sweeper} thread wakes every
+100\,ms once such a cache nears its cap and scans about a tenth of its entries per cycle. What keeps
+this safe under a concurrent reader is the subject of the next section. Because pages are keyed by
+offset and not by revision, a fragment shared by many revisions is cached once and served to all of
+them.
 
 A few sweep cycles show the second-chance rule, where \emph{hot} means ``touched since the hand last
 passed'':
@@ -2276,20 +2284,20 @@ cycle 3  hand at A, visits the survivors A,C,E:
 a guarded page (a live reader is inside it, §\ref{sec:reclaim}) is SKIPPED on every visit, hot bit aside
 \end{diagramS}
 
-\noindent A page survives a pass only if it was used since the hand last swept it, so frequently-read
-pages keep resetting their hot bit and stay resident while cold pages fall on the second visit --- an
-$O(1)$-per-page approximation of LRU that needs no per-access bookkeeping, only a bit flip on read.
+\noindent The hot bit approximates LRU with only a bit flip on read. It is a reprieve, not a pin:
+frame-cache relief can ignore hot bits after a full revolution to ensure progress. The exact
+second-chance and progress contract is MEM-108 in \code{spec/MEM-memory-pool.md}.
 
-\section{Safe reclamation: page guards and the epoch watermark}
+\section{Safe reclamation: page guards}
 \label{sec:reclaim}
 
-A background sweeper that frees off-heap frames and a lock-free reader that holds raw pointers into them
-are on a collision course: nothing in the type system stops the sweeper from recycling a
+A thread that evicts off-heap frames and a lock-free reader that holds raw pointers into them
+are on a collision course: nothing in the type system stops eviction from recycling a
 \code{MemorySegment} while a reader is mid-traversal. SirixDB resolves this with a \textbf{page guard},
 the LeanStore/Umbra discipline~\cite{leanstore} made explicit. Before a reader touches a leaf it calls
 \code{acquireGuard}, which increments an \code{AtomicInteger guardCount} and records the page's current
 \emph{frame version}; the work happens inside a \code{PageGuard} \code{AutoCloseable} that releases the
-count on close. The sweeper's rule is then simple: \textbf{a page with \code{guardCount > 0} is skipped},
+count on close. The eviction rule is then simple: \textbf{a page with \code{guardCount > 0} is skipped},
 so no frame is ever reclaimed while a reader is inside it.
 
 \dcap{The page-guard lifecycle: pin, read, validate-on-release}
@@ -2298,9 +2306,7 @@ reader:   try (PageGuard g = page.acquireGuard()) {        // guardCount++ ; rec
               … traverse the leaf's MemorySegment …
           }                                                 // close: guardCount-- ; check version
 
-sweeper:  if (page.hot)        clear hot bit ; keep            // second chance
-          else if (guardCount>0) skip                         // a reader is inside — never reclaim
-          else                 close frame ; version++ ; uncharge weight
+evictor:  skips guarded pages; detach and retirement follow MEM-202 (spec/MEM-memory-pool.md)
 
 race caught: if versionAtFix != page.version on release → throw FrameReusedException → reader reloads
 orphaned page (evicted while guarded): marked ORPHANED, torn down deterministically at the last release
@@ -2313,41 +2319,28 @@ bytes, a belt-and-braces check on top of the skip rule. And a page removed from 
 guarded is not freed but \textbf{marked orphaned}, then torn down deterministically when its last guard
 releases, so eviction never races teardown.
 
-A concrete interleaving shows the guard rule holding under sweeper pressure:
+A concrete interleaving shows the guard rule holding under eviction pressure:
 
-\dcap{A reader and the sweeper racing on one page P (guardCount + frame version)}
+\dcap{A reader and an evictor racing on one page P (guardCount + frame version)}
 \begin{diagramS}
 t0  reader R1:  acquireGuard(P)   guardCount 0->1 ; versionAtFix = 7     R1 now traversing P's segment
-t1  sweeper:    visits P:  guardCount = 1 > 0  -> SKIP   (P stays live, its frame is not freed)
+t1  evictor:    visits P:  guardCount = 1 > 0  -> SKIP   (P stays live, its frame is not freed)
 t2  reader R1:  still reading P   (the t1 skip kept its bytes valid)
 t3  reader R1:  close guard       guardCount 1->0 ; version still 7 == 7  -> clean release
-t4  sweeper:    visits P:  not hot, guardCount = 0  -> close frame ; version 7->8 ; uncharge weight
+t4  evictor:    visits P:  not hot, guardCount = 0  -> eligible for eviction under MEM-202
 
 belt-and-braces, had a frame somehow been recycled mid-read:
    on release  versionAtFix 7 != P.version 8  ->  throw FrameReusedException  ->  R1 reloads (cache miss),
    never reading stale bytes
 \end{diagramS}
 
-\noindent The skip at \code{t1} is the whole safety argument: a frame is freed only at \code{t4}, after
+\noindent The skip at \code{t1} is the whole safety argument: a frame can be freed only after
 the reader has left, so a lock-free reader's raw pointer is never dangling. The version re-check is the
 second line of defence, converting any hypothetical violation into a clean reload rather than a corrupt
 read.
 
-Independently, a \code{RevisionEpochTracker} maintains the \textbf{oldest-active-revision watermark}:
-each read transaction registers its revision in one of 65{,}536 packed \code{long} slots (an active bit
-plus the revision number, written through a \code{VarHandle}), and \code{minActiveRevision} scans them
-lock-free in tens of microseconds to find the lowest revision any reader still needs. A per-resource
-sweeper consults this watermark to avoid reclaiming a fragment below it.
-
-\begin{honesty}
-\small\textbf{Caveat.} The watermark and the guard count are two protections of different maturity. The
-\emph{guard count} is the one the system actually relies on: it is checked by every sweeper and is what
-makes lock-free reads safe today. The \emph{epoch watermark} is consulted only by \emph{per-resource}
-sweepers, and the sweepers are currently constructed in their global form, so in practice guards, not the
-revision watermark, carry the correctness weight; the code's own header flags closing that gap (a
-per-resource watermark registry keyed by \code{(databaseId, resourceId)}) as the intended fix. The
-report says ``guarded,'' not ``below the watermark,'' wherever it describes what keeps a read safe.
-\end{honesty}
+Revision tracking is described in \code{docs/formal-verification.md}, \S9. Its watermark does not
+pin cached frames; MEM-202 in \code{spec/MEM-memory-pool.md} owns the reclamation contract.
 
 \section{The off-heap frame-slot allocator}
 \label{sec:allocator}
@@ -6112,7 +6105,7 @@ handling --- runs concurrently around that serial spine.
 \endhead
 Write serialization & per-resource \code{Semaphore(1)} & the single-writer spine; a second writer waits 5\,s then fails fast (this chapter)\\
 Readers & caller threads & any number, lock-free, revision-pinned; register in the epoch tracker (\S\ref{sec:reclaim})\\
-Cache eviction & clock-sweeper threads (one per page cache) & wake every 100\,ms, second-chance sweep $\sim$10\% of entries, skip guarded pages (\S\ref{sec:reclaim})\\
+Cache eviction & the refused thread for a frame cache, a clock-sweeper thread per capped cache & relief in proportion to frames held, or a sweep of $\sim$10\% of entries every 100\,ms; both second-chance and skip guarded pages (\S\ref{sec:reclaim})\\
 Commit serialisation & a parallel pool & dirty \code{KeyValueLeafPage}s serialise in parallel when more than four (\S\ref{sec:commit})\\
 Async bulk flush & background thread & \code{KEEP\_OPEN\_ASYNC} flushes the rotated TIL off the writer thread (this chapter)\\
 Timed auto-commit & a scheduled executor & flushes a time-bounded writer on its interval (this chapter)\\
@@ -6986,7 +6979,7 @@ Path-summary lookup & $O(p)$ & descend the summary trie one node per path segmen
 DeweyID order comparison & $O(\min\text{ divisions})$ & lexicographic over tier-encoded divisions; siblings differ in the last (\S\ref{sec:deweyids})\\
 Vectorised aggregate / count & $O(n/W + n\bmod W)$ & $\lfloor n/W\rfloor$ SIMD steps plus a scalar tail; the projection-index fast path is an $O(n)$ byte-scan ($\sim$1\,ms for $10^8$ rows) (Ch.~\ref{ch:vector})\\
 FMES import match & $O(ND)$ \dots\ $O(n^2)$ & Myers $O(ND)$ LCS per same-kind bucket then a greedy sweep; near-linear when most nodes match, quadratic in the unmatched leaves (\S\ref{sec:diff})\\
-Buffer-pool hit / eviction & $O(1)$ & concurrent-map probe; MVCC-aware clock-sweep eviction is amortised $O(1)$ (\S\ref{sec:buffering})\\
+Buffer-pool hit / eviction & $O(1)$ & concurrent-map probe; guard-aware clock eviction is amortised $O(1)$ (\S\ref{sec:buffering})\\
 \bottomrule
 \end{xltabular}}
 
@@ -8463,19 +8456,9 @@ combineRecordPages(chain F = [f0 (newest) … f_m], window R):   // the READ pat
   return complete                          // fully materialised; Property 3.1 guarantees ≤ R reads
 \end{diagramS}
 
-\dcap{MVCC-aware clock-sweep eviction (\texttt{ClockSweeper}); cf.\ \S\ref{sec:buffering}}
-\begin{diagramS}
-evict(targetBytes):
-  watermark ← epochTracker.oldestLiveReaderRevision()      // global MVCC epoch
-  freed ← 0
-  while freed < targetBytes:
-      e ← hand.advance()                   // circular scan over resident fragments
-      if e.referenced:                     // second-chance bit set by the last hit
-          e.referenced ← false ;  continue // spare it for one sweep
-      if liveReaderCouldNeed(e, watermark): // a snapshot ≤ watermark may still read e
-          continue                         // MVCC-safe: never reclaim below the watermark
-      reclaim(e) ;  freed += e.size         // free the off-heap MemorySegment
-\end{diagramS}
+Frame-cache eviction is described in \S\ref{sec:buffering}; its authoritative contract is
+MEM-201 and MEM-202 in \code{spec/MEM-memory-pool.md}. The revision watermark does not pin cached
+frames; guards protect a page while a reader uses it (\S\ref{sec:reclaim}).
 
 \dcap{DeweyID careting insert (\texttt{SirixDeweyID}); cf.\ \S\ref{sec:deweyids}, default distance 16}
 \begin{diagramS}

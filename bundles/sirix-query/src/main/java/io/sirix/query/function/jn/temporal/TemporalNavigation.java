@@ -1,5 +1,6 @@
 package io.sirix.query.function.jn.temporal;
 
+import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Item;
@@ -17,8 +18,8 @@ import io.sirix.axis.temporal.PrefetchedAllTimeAxis;
 import io.sirix.axis.temporal.PrefetchedFutureAxis;
 import io.sirix.axis.temporal.PrefetchedPastAxis;
 import io.sirix.axis.temporal.PreviousAxis;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.function.jn.JNFun;
-import io.sirix.query.json.FieldNameJsonDBItem;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonItemFactory;
 import io.sirix.query.json.TemporalJsonDBItem;
@@ -36,12 +37,21 @@ import io.sirix.query.stream.json.TemporalSirixJsonItemStream;
  * re-materialized per revision by {@link JsonItemFactory}, so a value comes back with the type and
  * value it has in that revision. Items not backed by a store node raise
  * {@link JNFun#ERR_NOT_A_STORED_ITEM}.
+ * </p>
+ *
+ * <p>
+ * A navigation forward in time stops at the query's implicit revision for the item's resource
+ * (QRY-801): the store's resolver answers the most recent revision by default, so an unpinned query
+ * walks to the real head as it always did, while a REST snapshot (REST-403) answers the revision it
+ * pins and no later revision becomes reachable. Navigating backwards needs no ceiling - the first,
+ * previous and past axes never reach a revision later than the item's own.
+ * </p>
  */
 final class TemporalNavigation {
 
   /** A navigation to at most one other revision. */
   enum Step {
-    FIRST, LAST, PREVIOUS, NEXT
+    FIRST, PREVIOUS, NEXT
   }
 
   /** A navigation over a run of revisions. */
@@ -78,30 +88,53 @@ final class TemporalNavigation {
    * @param function the function name, for the error message
    * @param step which revision
    * @param argument the function argument
+   * @param context the query context, for the implicit revision a forward step stops at
    * @return the node's item in that revision, or {@code null} (empty) if the node is absent there
    */
-  static Sequence step(final QNm function, final Step step, final Sequence argument) {
-    if (requireStored(function, argument) instanceof TemporalJsonDBItem<?> temporal) {
+  static Sequence step(final QNm function, final Step step, final Sequence argument, final QueryContext context) {
+    final JsonDBItem item = (JsonDBItem) requireStored(function, argument);
+    if (step == Step.NEXT && item.getTrx().getRevisionNumber() >= ImplicitRevisionResolver.forItem(context, item)) {
+      return null;
+    }
+    if (item instanceof TemporalJsonDBItem<?> temporal) {
       return switch (step) {
         case FIRST -> temporal.getFirst();
-        case LAST -> temporal.getLast();
         case PREVIOUS -> temporal.getPrevious();
         case NEXT -> temporal.getNext();
       };
     }
-    final JsonDBItem item = (JsonDBItem) argument;
     final JsonNodeReadOnlyTrx rtx = positionedTrx(item);
     final JsonResourceSession session = rtx.getResourceSession();
     final AbstractTemporalAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = switch (step) {
       case FIRST -> new FirstAxis<>(session, rtx);
-      case LAST -> new LastAxis<>(session, rtx);
       case PREVIOUS -> new PreviousAxis<>(session, rtx);
       case NEXT -> new NextAxis<>(session, rtx);
     };
     if (axis.hasNext()) {
-      return JsonItemFactory.INSTANCE.getSequence(axis.next(), item.getCollection(), isFieldName(item));
+      return TemporalSirixJsonItemStream.materialize(item, axis.next());
     }
     return null;
+  }
+
+  /**
+   * The item's node in the last revision the query may read, the resolved implicit revision
+   * (QRY-801), or {@code null} (empty) when the node does not exist there.
+   *
+   * <p>
+   * The resolved revision is the ceiling, so the most recent revision is never read: reading it to
+   * decide whether the ceiling binds would let a commit between that read and the axis' own read of
+   * it escape the pin. When the resolver answers the most recent revision this is what
+   * {@link LastAxis} does, the revision it opens included.
+   * </p>
+   *
+   * @param function the function name, for the error message
+   * @param argument the function argument
+   * @param context the query context, for the resolved revision
+   * @return the node's item in the resolved revision, or {@code null} (empty) if absent there
+   */
+  static Sequence last(final QNm function, final Sequence argument, final QueryContext context) {
+    final JsonDBItem item = (JsonDBItem) requireStored(function, argument);
+    return inRevision(item, ImplicitRevisionResolver.forItem(context, item));
   }
 
   /**
@@ -111,17 +144,15 @@ final class TemporalNavigation {
    * @param argument the function argument, already checked by {@link #requireStored}
    * @param includeSelf whether {@link Range#PAST}/{@link Range#FUTURE} include the item's own
    *        revision; ignored for {@link Range#ALL_TIMES}
+   * @param context the query context, for the implicit revision a forward run stops at
    * @return a stream of the node's items, one per revision
    */
   // Producer covariance preserves each structural view without an adapter or unchecked cast.
   @SuppressWarnings("java:S1452")
-  static Stream<? extends Item> range(final Range range, final Sequence argument, final boolean includeSelf) {
-    if (argument instanceof TemporalJsonDBItem<?> temporal) {
-      return switch (range) {
-        case PAST -> temporal.getEarlier(includeSelf);
-        case FUTURE -> temporal.getFuture(includeSelf);
-        case ALL_TIMES -> temporal.getAllTimes();
-      };
+  static Stream<? extends Item> range(final Range range, final Sequence argument, final boolean includeSelf,
+      final QueryContext context) {
+    if (range == Range.PAST && argument instanceof TemporalJsonDBItem<?> temporal) {
+      return temporal.getEarlier(includeSelf);
     }
     final JsonDBItem item = (JsonDBItem) argument;
     final JsonNodeReadOnlyTrx rtx = positionedTrx(item);
@@ -131,10 +162,26 @@ final class TemporalNavigation {
         : IncludeSelf.NO;
     final AbstractTemporalAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = switch (range) {
       case PAST -> new PrefetchedPastAxis<>(session, rtx, include);
-      case FUTURE -> new PrefetchedFutureAxis<>(session, rtx, include);
-      case ALL_TIMES -> new PrefetchedAllTimeAxis<>(session, rtx);
+      case FUTURE -> new PrefetchedFutureAxis<>(session, rtx, include, ImplicitRevisionResolver.forItem(context, item));
+      case ALL_TIMES -> new PrefetchedAllTimeAxis<>(session, rtx, ImplicitRevisionResolver.forItem(context, item));
     };
-    return new TemporalSirixJsonItemStream(axis, item.getCollection(), isFieldName(item));
+    return new TemporalSirixJsonItemStream(axis, item);
+  }
+
+  /**
+   * The item's node in {@code revision}: {@code null} (empty) when the node does not exist there.
+   */
+  private static Sequence inRevision(final JsonDBItem item, final int revision) {
+    if (revision == 0) {
+      return null;
+    }
+    final long nodeKey = item.getNodeKey();
+    final JsonNodeReadOnlyTrx rtx = item.getTrx().getResourceSession().beginNodeReadOnlyTrx(revision);
+    if (!rtx.moveTo(nodeKey)) {
+      rtx.close();
+      return null;
+    }
+    return TemporalSirixJsonItemStream.materialize(item, rtx);
   }
 
   /**
@@ -142,10 +189,8 @@ final class TemporalNavigation {
    * value item's {@code getTrx()} moves the shared cursor back to the item's node.
    */
   private static JsonNodeReadOnlyTrx positionedTrx(final JsonDBItem item) {
-    return item.getTrx();
-  }
-
-  private static boolean isFieldName(final JsonDBItem item) {
-    return item instanceof FieldNameJsonDBItem;
+    final JsonNodeReadOnlyTrx rtx = item.getTrx();
+    rtx.moveTo(item.getNodeKey());
+    return rtx;
   }
 }

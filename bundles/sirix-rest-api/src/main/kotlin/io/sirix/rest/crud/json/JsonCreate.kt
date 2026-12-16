@@ -20,7 +20,8 @@ import io.sirix.access.User
 import io.sirix.api.Database
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.json.JsonResourceSession
-import io.sirix.query.json.ValidTimeIndexes
+import io.sirix.query.json.CreationIndexes
+import io.sirix.query.json.NameIndexes
 import io.sirix.rest.KotlinJsonStreamingShredder
 import io.sirix.rest.crud.AbstractCreateHandler
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
@@ -147,6 +148,17 @@ class JsonCreate(
         }
     }
 
+    /**
+     * REST-221: every `nameIndex` value names one field that gets a name index; an empty value and
+     * a value given twice are refused naming the parameter and the value.
+     */
+    override fun requireSupportedNameIndexes(ctx: RoutingContext) {
+        requestedNameIndexFields(ctx)
+    }
+
+    private fun requestedNameIndexFields(ctx: RoutingContext): List<String> =
+        NameIndexes.requireValidFields(ctx.queryParam(NAME_INDEX_PARAMETER), NAME_INDEX_PARAMETER)
+
     override fun openDatabase(dbFile: Path, user: User): Database<JsonResourceSession> =
         Databases.openJsonDatabase(dbFile, user)
 
@@ -201,6 +213,8 @@ class JsonCreate(
         databaseName: String?
     ): Long {
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
+        // Validated by handle before anything was touched (REST-221).
+        val nameIndexFields = requestedNameIndexFields(ctx)
         val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
         val commitTimestamp = if (commitTimestampAsString == null) {
             null
@@ -238,15 +252,14 @@ class JsonCreate(
             // #region debug trace
             debugLog("shredder_completed")
             // #endregion
-            // Auto-create the valid-time interval index in the SAME transaction as the shred (data
-            // and index land in one revision), mirroring the JSONiq jn:store behavior. No-op when
-            // the resource has no valid-time configuration or the index already exists; opt out
-            // with ?autoCreateValidTimeIndex=false.
+            // Auto-create the valid-time interval index and the requested name indexes (REST-221)
+            // in the SAME transaction as the shred, so the commit below stores
+            // the document and its indexes in one revision — as the JSONiq jn:store path does. The
+            // valid-time part is a no-op when the resource has no valid-time configuration or the
+            // index already exists; opt out with ?autoCreateValidTimeIndex=false.
             val autoCreateValidTimeIndex =
                 ctx.queryParam("autoCreateValidTimeIndex").getOrNull(0)?.toBoolean() ?: true
-            if (autoCreateValidTimeIndex) {
-                ValidTimeIndexes.createValidTimeIndexesIfConfigured(manager, wtx, databaseName)
-            }
+            CreationIndexes.createBeforeCommit(manager, wtx, databaseName, autoCreateValidTimeIndex, nameIndexFields)
             wtx.commit(commitMessage, commitTimestamp)
             return@use wtx.maxNodeKey
         }

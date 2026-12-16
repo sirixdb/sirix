@@ -135,7 +135,8 @@ class PermissionCheckingQuery {
 
     /**
      * Mark this query as evaluated for a window of its result sequence: an updating query is then
-     * refused with 400 before evaluation (REST-219).
+     * refused with 400 before evaluation (REST-219). A `snapshot` is accepted only together with a
+     * window (REST-403), so this marker refuses an updating query under one too (REST-404).
      */
     fun inResultWindow(): PermissionCheckingQuery {
         this.isResultWindow = true
@@ -144,13 +145,15 @@ class PermissionCheckingQuery {
 
     companion object {
         /**
-         * The one refusal message of REST-219, shared with [SessionMutationAuthorizer]: it must
-         * hold for a mutating function call too, so it states what the caller did — asked for a
-         * window on a query that changes data — rather than claiming the query is updating.
+         * The one refusal message of REST-219 and REST-404, shared with [SessionMutationAuthorizer]:
+         * it must hold for a mutating function call too, so it states what the caller did — asked
+         * for a window or a snapshot on a query that changes data — rather than claiming the query
+         * is updating.
          */
         internal const val RESULT_WINDOW_MUTATION_MESSAGE =
-            "A result window (startResultSeqIndex) cannot be used with a query that changes data or " +
-                "commits: every page re-evaluates the query, so the change would be applied once per " +
-                "page. Send the query without startResultSeqIndex."
+            "A result window (startResultSeqIndex) or a snapshot cannot be used with a query that changes " +
+                "data or commits: every page re-evaluates the query, so the change would be applied once per " +
+                "page, and a snapshot reads the database as of an earlier instant. Send the query without " +
+                "startResultSeqIndex or snapshot."
     }
 }

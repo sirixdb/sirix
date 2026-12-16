@@ -303,6 +303,25 @@ Unknown kind-specific flags and required entries still refuse loudly. The stable
 registry is defined by `PageKind` and pinned by `GoldenFormatTest.pageKindIdsArePinned`;
 retired ids 7 and 14 are rejected.
 
+**Reserved values.** These values are reserved for a later release, so that it can add them without
+a second format generation. A 1.0 writer never emits them and a 1.0 reader refuses them, naming
+the reservation. All are constants of
+[`FormatReservations`](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java),
+pinned by `GoldenFormatTest.reservedFormatIdsArePinned`.
+
+| Value | Where | Reserved for | Requirement |
+|---|---|---|---|
+| codec ID `5` | every page-local codec ID field: the monolith, inline and chunked record-page bodies, region payloads, overflow payloads | Zstandard | [FMT-220](../spec/FMT-disk-format.md#fmt-220--reserved-zstandard-codec-id) |
+| flag `0x01` | indirect pages (kind 4) | a reference form other than the 1.0 form, such as varint and delta encoded references | [FMT-221](../spec/FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag) |
+| `incompat` bit 0 (`0x00000001`) | the store feature words of the uber page | access-group encryption: the store holds group-encrypted content | [FMT-222](../spec/FMT-disk-format.md#fmt-222--reserved-store-feature-bit-for-access-group-encryption) |
+| extension tag `0x81` | the page-extension block of every page kind | the key generation a page is encrypted under | [FMT-223](../spec/FMT-disk-format.md#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids) |
+| extension tag `0x82` | the page-extension block of every page kind | the access group a page belongs to | FMT-223 |
+| extension tag `0x83` | the page-extension block of every page kind | a marker that the page carries key IDs per record | FMT-223 |
+
+A reservation is not support: 1.0 has no Zstandard codec, one indirect-page reference form, and
+no access groups, key generations or wrapped keys. Its only encryption is the byte-pipeline handler
+with one keyset for the resource.
+
 Metadata readers require whole-image consumption after the body: Name, Uber, Indirect,
 RevisionRoot, PathSummary, CAS, Path, DeweyID, Vector, ProjectionIndex, ValidTimeIndex,
 TemporalAggregateIndex, ChangeLogIndex and HOTIndirect pages refuse trailing bytes. This is

@@ -105,7 +105,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath?hashType=ROLLING").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -117,7 +117,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -158,7 +158,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -188,7 +188,7 @@ class SirixVerticleXmlTest {
                 testContext.verify {
                     assertEquals(
                         expectDiffString.replace("\n", System.getProperty("line.separator")),
-                        responseBody.replace("\r\n", System.getProperty("line.separator"))
+                        responseBody!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                     testContext.completeNow()
                 }
@@ -238,7 +238,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -250,7 +250,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -263,7 +263,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                     testContext.completeNow()
                 }
@@ -313,7 +313,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath?hashType=ROLLING").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -325,7 +325,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -366,7 +366,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -401,7 +401,7 @@ class SirixVerticleXmlTest {
                 testContext.verify {
                     assertEquals(200, httpResponse.statusCode())
                     val result =
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                             .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
                     assertEquals(expectedResult.replace("\n", System.getProperty("line.separator")), result)
                     testContext.completeNow()
@@ -452,7 +452,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -464,7 +464,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -481,7 +481,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                     testContext.completeNow()
                 }
@@ -531,7 +531,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -543,7 +543,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -566,7 +566,7 @@ class SirixVerticleXmlTest {
                 testContext.verify {
                     assertEquals(200, httpResponse.statusCode())
                     val result =
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                             .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
                     assertEquals(expectedResult.replace("\n", System.getProperty("line.separator")), result)
                     testContext.completeNow()
@@ -621,7 +621,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -633,7 +633,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -662,7 +662,7 @@ class SirixVerticleXmlTest {
                 testContext.verify {
                     assertEquals(200, httpResponse.statusCode())
                     val result =
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                             .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
                     assertEquals(expectedResult.replace("\n", System.getProperty("line.separator")), result)
                     testContext.completeNow()
@@ -713,7 +713,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -725,7 +725,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -751,7 +751,7 @@ class SirixVerticleXmlTest {
                 testContext.verify {
                     assertEquals(200, httpResponse.statusCode())
                     val result =
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                             .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
                     assertEquals(expectedResult.replace("\n", System.getProperty("line.separator")), result)
                     testContext.completeNow()
@@ -802,7 +802,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath?hashType=ROLLING").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -814,7 +814,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -855,7 +855,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                     testContext.completeNow()
                 }
@@ -905,7 +905,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -917,7 +917,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -1006,7 +1006,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1018,7 +1018,7 @@ class SirixVerticleXmlTest {
                     assertEquals(201, httpResponse.statusCode())
                     assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                 }
 
@@ -1045,7 +1045,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     assertEquals(
                         expectQueryResult.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                     )
                     testContext.completeNow()
                 }

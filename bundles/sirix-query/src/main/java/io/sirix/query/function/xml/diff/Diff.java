@@ -113,6 +113,9 @@ public final class Diff extends AbstractFunction implements DiffObserver {
     final int revision1 = FunUtil.getInt(args, 2, "revision1", -1, null, false);
     final int revision2 = FunUtil.getInt(args, 3, "revision2", -1, null, false);
     final XmlDBNode doc = collection.getDocument(resourceName);
+    if (doc == null) {
+      throw new QueryException(new QNm("Resource not found: " + resourceName));
+    }
 
     diffs.clear();
     buffer.setLength(0);

@@ -6,8 +6,10 @@ Code baseline: `bf3e95c7fbb61c2a054d0af90da3c3f20f6bd64c`
 conformance. Step 1 (MEM-101 to MEM-109, MEM-401, MEM-402) is implemented and `partial`: its
 acceptance tests in [the cache test package](../bundles/sirix-core/src/test/java/io/sirix/cache) are
 enabled and pass, and the status stays below `enforced` until the trace tooling of CONV-104 records a
-default-lane result. Step 3 (MEM-301, MEM-302) is implemented and `partial` on the same terms.
-Step 2 remains `proposed`; its planned scenarios still await implementation and passing evidence.
+default-lane result. Step 2's MEM-201 and MEM-202 are implemented and `partial` on the same terms;
+MEM-203, the step's acceptance, is recorded with one verdict that the maintainer accepted on
+2026-12-09; its note says which and why. Step 3
+(MEM-301, MEM-302) is implemented and `partial` on the same terms.
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their step
 enablement and forced-execution option; test-source presence alone establishes no conformance.
 
@@ -15,11 +17,12 @@ enablement and forced-execution option; test-source presence alone establishes n
 
 How memory freed in one place becomes usable in another without a restart: page frames give their
 budget back on demand across size classes (step 1), the buffer-manager caches share one frame
-budget with priority eviction (step 2), and the compact-image pool is charged as a reservation of
+budget with proportional eviction (step 2), and the compact-image pool is charged as a reservation of
 that budget (step 3). The design follows Umbra (one pool, `MADV_DONTNEED` on eviction), vmcache
-(batched release, optimistic readers detect release by version) and CedarDB (one budget, per-part
-caps only as optional overrides), adapted so that same-class reuse keeps its current zero-syscall
-path. Decisions Q1–Q5 of 2026-11-25 are binding here.
+(batched release, optimistic readers detect release by version), LeanStore (one replacement policy
+over the whole pool) and CedarDB (one budget), adapted so that same-class reuse keeps its current
+zero-syscall path. Decisions Q1–Q5 of 2026-11-25 are binding here, except that the optional per-cache
+caps of Q3 are gone since the maintainer's direction of 2026-12-09 (MEM-201).
 
 **Terms.** *B*: the effective allocator budget (`sirix.allocator.maxSize` / persisted
 `maxSegmentAllocationSize`, clamped by `MemorySegmentAllocator.clampToPhysicalHeadroom`).
@@ -210,52 +213,127 @@ admitted bytes, preserving MEM-101.
 
 ## Requirements — step 2: one frame budget in the buffer manager
 
-### MEM-201 — One frame budget, optional caps
+### MEM-201 — One frame budget, no per-cache caps
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
-- **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) constructor; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`
-- **Verified by:** **Planned:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): with no cap properties set, the record-page cache alone can hold frames up to *L_f*, then the HOT leaf cache alone; MEM-109 verifies every class's address-space capacity for that promise. With `sirix.cache.recordPage` set, the record-page cache never holds more than that cap. Existing cache-budget tests that encode the 1/2, 3/16 and 1/8 shares are updated to the cap semantics, not deleted.
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) shared-budget constructors, `refuseRemovedCaps` and `FrameCacheCaps`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`; [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictIfOverBudget`
+- **Verified by:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): each of the four frame caches alone can hold frames up to *L_f* and reports no maximum; MEM-109 verifies every class's address-space capacity for that promise; `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set to any value, fail initialization with a message that names the property and `sirix.allocator.maxSize`. `MemoryConfigurationTest`: the two properties are no configuration any more. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds; the test seam caps a cache as an explicit weight does; the verification manager keeps its caps and is no pressure listener; and a manager whose sweepers are started gets one for each capped cache and none for an uncapped one. `ShardedPageCacheClockEvictionTest`: where a cap remains it is a maximum after every put, also when a concurrent put finds an eviction running. `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest` and `CacheSizeMetricsIntegrationTest` cover the test seam's caps and the gauges of a cache without one.
 - **Evidence class:** doc-only
-- **Gap/note:** Today: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16 (`Databases.java:863-865`, `BufferManagerImpl.java:302-331`).
+- **Gap/note:** Until step 2: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16. Between the first step-2 candidate and 2026-12-09 the two properties were optional caps; the maintainer removed them, following LeanStore and Umbra, which run one replacement policy over the whole pool. The heap-only HOT caches are still sized from the former record-page share, half of *B*. A cache without a cap reports a maximum of 0, also through its `_max_bytes` gauge. Open since 2026-12-09: removing the HOT cap left the heap that cached complete leaves retain with no bound of its own. `HOTLeafPage.estimatedRetainedHeapBytes` charges 4 KiB per leaf, 128 B more for a packed body and 144 B per side reference, so the 212,992 leaves a 13 GiB frame budget admits retain roughly 0.8 GiB of heap, and about 1.8 GiB at 32 side references each. Whether that heap gets a bound of its own, heap-derived as the heap-only caches have, is undecided; today the allocator allowance is the only setting over it.
 
 The frame-holding caches (record pages, record fragments, HOT leaves, the native half of the HOT
-fragment cache) MUST have no default weight cap; their joint frame use MUST be bounded only by *L_f*,
-and every size class MUST have address-space capacity for *L_f* as required by MEM-109.
-`sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set, MUST act as maximum caps for
-their cache. The HOT leaf and native HOT fragment caps MUST be derived from `sirix.cache.recordPage`
-as today when, and only when, it is set. Heap-only caches (page, revision root, HOT mini pages, projection blobs, compact HOT
-images) keep their current bounds.
+fragment cache) MUST have no weight cap, default or configured. Their joint frame use MUST be bounded
+only by *L_f*, each of them alone MUST be able to hold frames up to *L_f*, and only MEM-202 decides
+which of them gives frames back. Every size class MUST have address-space capacity for *L_f* as
+required by MEM-109. `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, the caps of
+earlier versions, MUST fail initialization explicitly as removed when set, with a message that names
+the property and `sirix.allocator.maxSize`: a cap that is set and silently ignored would let an
+operator believe a cache is bounded.
 
-### MEM-202 — Priority eviction up to the shortfall
+A background clock sweeper reclaims a cache below its cap, so a cache without a cap MUST NOT get
+one: the proportional relief of a refused request (MEM-202) is the only reclamation of the frame
+caches of a database's buffer manager, and `sirix.clockSweeper.highWaterPercent` does not reach
+them. Of the manager `Databases` starts sweepers for, every cache that keeps a cap MUST keep its
+sweeper. The verification buffer manager and a manager built through the explicit-weight constructor
+are started with none: for them a cap MUST hold where the cache itself enforces it, after every put
+and every load.
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
-- **Code:** `FrameSlotAllocator.PressureListener`, [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictUnderPressure`, [HOTFragmentCache.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/cache/HOTFragmentCache.java)
-- **Verified by:** **Planned:** `PriorityEvictionTest`: with all three tiers populated and a byte shortfall of one frame, only combined record pages are evicted; with a byte shortfall larger than the unguarded record pages, HOT leaves are evicted next, then fragments, the two fragment caches each shedding in proportion to its weight (within one entry); freed frame bytes are ≥ the byte shortfall and ≤ byte shortfall + one batch. With class *c* exhausted and budget left (bounded-capacity fake), only class-*c* frames are eligible in that tier order; eviction stops once one slot of *c* is recycled and other classes retain their frames. A guarded entry is never evicted; a cache under its cap is not shed by 25%. *Existing:* all work-budget tests (`docs/VERIFICATION.md` *Work budgets* block).
+The heap a cached complete HOT leaf retains beside its frame has no bound of its own in a database's
+buffer manager: it is bounded only by *L_f*, through the number of leaves the frame budget admits,
+and the relief of MEM-202 neither counts nor frees it except by evicting the leaf. The same holds
+for the native half of the HOT fragment cache as far as its entries retain heap.
+
+Three limits remain. None is a cap an operator can put on a frame cache:
+
+- **Heap-only caches** (page, revision root, names, path summary, HOT mini pages, projection blobs,
+  compact HOT images, HOT lookups, verdicts, dictionary records) hold no allocator frame, so no frame
+  relief can shrink them. They keep their bounds: entry counts and the `HeapCacheBudget` pools. The
+  heap-only HOT caches stay sized from a quarter of *B*/2.
+- **The verification buffer manager** of a backup check (`BufferManagerImpl.forVerification`) is
+  private to one check and is not the allocator's pressure listener, so the pool cannot ask it for
+  frames. Its record-page and record-fragment caches keep fixed caps of 1 MiB each; its HOT frame
+  caps derive from that record-page weight in `BufferManagerImpl.forVerification`.
+- **Test seams.** The allocator budget of a process is fixed by its first initialization, so a test
+  that needs eviction in a shared process cannot shrink the pool. The explicit-weight constructor of
+  `BufferManagerImpl` and `Databases.reinitializeBufferManagerForTesting` MAY cap a frame cache for
+  that; they are test seams and MUST NOT be reachable from configuration.
+
+### MEM-202 — Proportional eviction up to the shortfall
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `FrameSlotAllocator.PressureListener`, [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) `relievePressure`, [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictBytesUnderPressure`, [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java) region builders, [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java) slot growth, [HOTFragmentCache.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/cache/HOTFragmentCache.java)
+- **Verified by:** `PriorityEvictionTest`: with all four frame caches populated and a byte shortfall of one frame, each cache gives its share of one batch (within one entry); a cache with fewer unguarded frames than its share gives them all and the others give the rest in proportion to what they hold (within one entry); a small cache in use beside a large cold one loses only its share over a sequence of shortfalls several times its size; a cache whose share of one call is below one entry gives an entry every so many calls; one dominant cache beside three small comparable ones stays within two entries of its share after every call of a long sequence, and passes one entry at some of them; a cache that was guarded through several calls gives only its share of the later ones once its guards are released; caches equally far behind give in the stated order; a carried remainder stays the same bytes when the caches change size between calls; freed frame bytes are ≥ the byte shortfall and ≤ byte shortfall + one batch. With class *c* exhausted and budget left (bounded-capacity fake), only class-*c* frames are eligible, in the order record pages, HOT leaves, fragments; eviction stops once one slot of *c* is recycled and other classes retain their frames. A guarded entry is never evicted; a cache under its cap is not shed by 25%. `BufferManagerImplPressureTest`: byte relief leaves the heap-only caches alone, what one fragment cache cannot give the other gives, and a shortfall beyond every unguarded frame evicts them all. `ShardedPageCacheFrameBytesTest`: the frame bytes a cache reports exclude the heap its HOT leaves retain and follow every way a page enters, is replaced in and leaves the cache. `ChunkedPageFrameBytesTest`: of a lazily loaded record page that still holds encoded chunks, the cache's frame bytes are the page's allocator frame alone, and byte relief reports exactly that. `ReliefUnderRegionTableMonitorTest`: byte relief, slot relief and both admissions complete while another owner of a cached record page's region table holds that table's monitor, and what byte relief reports is the drop of the cache's frame bytes. `ReliefUnderPageMonitorTest`: with a second thread holding a cached record page's monitor, byte relief, slot relief and a displacing put each detach the page — mapping and charge — while the close still waits, a relieving thread is served meanwhile, and once the monitor is free the page is closed and its frames are back with the allocator. `RegionInstallEvictionGuardTest`: a real allocator refusal during number, double, string, names and boolean derivation, the number ensure entry point, and HOT slot growth cannot evict the installing page; the page stays cached, completes its install, releases its guards and leaves no live frame behind. `ReliefUnderPageMonitorTest` also checks private-candidate and racing-winner guard acquisition against relief of a colliding map entry. `ClockSweeperBudgetGateTest`: physical close waits for a page monitor without holding the eviction lock. `DetachedPageOrphanHandoffTest`: with a detached page's deferred retirement parked at its entry, the page relief detached and the page a displacing put detached are each already orphaned when `removePage` reports no mapping for them, and a page `removePage` takes out of a live mapping is handed over neither orphaned nor closed and stays guardable. `ShardedPageCacheTest`: a clear has detached, uncharged and orphan-marked every entry before the first page's frame is released, and leaves a guarded one to its holder; a removal whose key forget fails still drops the mapping and the charge and hands the page over neither orphaned nor closed. `ShardedPageCacheClockEvictionTest`: concurrent budget evictions detach and remove both excess charges before either physical close finishes. `CacheChargeLedgerTest`: the non-frame bytes a cache subtracts are the sum over its recorded charges after every change of them. `ShardedPageCacheClockEvictionTest`: the clock hand continues where the previous relief stopped and wraps, a recently used page gets one second chance, and pages kept hot cannot starve the request (MEM-108). `ShardedPageCacheLoadReliefTest`: relief requested by a page load evicts from the cache that is loading and keeps the loaded page, and relief by another thread does not wait for a running load. `PressureReliefAllocationBudgetTest`: inside a clock revolution that has already started, relief allocates nothing per evicted entry; the start of a revolution allocates one key iterator over the cache (CONV-306). *Existing:* all work-budget tests (`docs/VERIFICATION.md` *Work budgets* block).
 - **Evidence class:** doc-only
-- **Gap/note:** Replaces today's blanket shed of a quarter of every cache (`ShardedPageCache.java:1359-1367`).
+- **Gap/note:** Replaced the blanket shed of a quarter of every cache. Byte relief no longer clears the heap-only caches: they hold no frame, and relief is routine once the frame caches share one budget. Because a load's own refused allocation is relieved on the loading thread, a cache loads a page under a per-key lock outside its map ([write-up](../docs/postmortems/cache-load-relief-reentrancy.md)). Until 2026-12-08 byte relief had a strict priority (combined record pages, then HOT leaves, then fragments; decision Q3 A). The MEM-203 comparison showed it emptying the small HOT-leaf cache a load was using before a large cold fragment cache gave one entry ([write-up](../docs/postmortems/2026-12-08-strict-eviction-priority.md)); the maintainer replaced it with the proportional rule on that day. Advancing each clock by a scan budget instead of an eviction share, so that a cache in use gives less than its share, stays open as a refinement of the rule's first sentence; it would replace the "within two entries of its share" clause, which states the 1.0 form. Slot relief keeps its order: the comparison's loads saw no slot shortfall, so nothing was measured against it. The bound is two entries because the giver is the cache furthest behind its share: when a small cache gives a whole entry, the largest cache is credited almost all of that entry on top of the positive balance it already had, and a dominant cache works that balance off by only a fraction of an entry per entry it gives. Where only two caches hold frames the balances are mirror images and a cache gives only while it is the one behind, so a single gift moves it by less than an entry and it never leaves one entry of its share. The bound is per relieving thread: threads that are refused at the same time read the carried remainders independently and may each pick the same giver, so at an instant a cache can be as many as the concurrent relievers minus one entries further off its share. The remainders stay sum-zero, so the following rounds give it back, and relief is deliberately not serialised — a lock there would sit on the refusal path of every reader. Each round truncates a cache's credit to whole bytes, so a long enough sequence drifts past two entries: over the 212,992 rounds that evict a 13 GiB frame budget once, one per entry, the giver of an unequal split gives up to about three entries more than its exact share and the others that much less, a relative deviation of about 1.5e-4 (holdings whose share divides an entry exactly, as equal ones do, truncate nothing). Carrying the fraction instead of dropping it would change the rule, so it is not done. A region table that two cached pages retain counts its allocator frames in both of their caches: the single-fragment combine hands the combined record page the fragment's own table, and the fragment stays in the record-fragment cache while the combined page is in the record-page cache, so each of the two reports those frames as its own. While the table is shared, a relief call can therefore report up to that many bytes more than it freed, because evicting one holder only drops its reference and releases nothing. The allocator asks again while the pool still has no room, so the effect is a later relief and never a wrong result. Single ownership of a shared table's frames — charging them to one holder, or defining shared ownership in the metric — is an open point (2026-12-10). A cache charges an entry's frames when it admits it. Frames a cached record page takes afterwards — the number or string region a query builds on its first use of a combined page — are not added to the charge until the entry is replaced or evicted, so the cache's share can be understated by them. Relief then asks that cache for too little, the allocator refuses again and relief runs again, so the effect is a further relief call and never a wrong result. Charging a region installed after admission to the owning cache is an open point (2026-12-10). The close-side lock cycle is addressed at both boundaries (2026-12-10). Under the eviction lock and inside compute functions, the cache detaches entries, uncharges them and marks them orphaned; the physical close runs after those locks are released, before relief returns. The mark goes out with the detachment because the close no longer does: between the two the entry is unmapped, and only the mark tells a thread taking that page private that the cache is still about to close it ([write-up](../docs/postmortems/detached-page-orphan-handoff.md)). A last-owner close may take both the page monitor and the region-table monitor, so neither is acquired under those cache locks. Region builders guard the install before taking the page monitor and release the guard after leaving it; HOT slot-memory growth does the same. Slow guarded admissions acquire guards outside compute and retry publication when the observed mapping changes, so guard acquisition cannot hold a bin lock while waiting for an allocating thread's page monitor. The slot-relief and sweeper teardown hazard predates this change ([write-up](../docs/postmortems/cache-load-relief-reentrancy.md)).
 
 The pressure listener MUST receive the shortfall kind, byte amount or slot count, and requesting
-class for frame requests, and MUST evict unguarded entries in this order:
-combined record pages, then HOT leaves, then fragments. In the fragments tier, the record-fragment
-and native HOT fragment caches MUST be evicted in proportion to their current weights. For a byte
-shortfall, all classes are eligible and eviction MUST stop once freed bytes cover the shortfall
-rounded up to one batch. For a slot shortfall, only frames of the requesting class are eligible
-and eviction MUST stop once one slot of that class is recycled; other classes MUST retain their
-frames. It MUST NOT evict from a later tier while an earlier tier holds an eligible unguarded
-entry. Within a tier, the cache's existing clock order applies. Freed
-frames enter their class's recycled set; MEM-103 moves their budget across classes. FMT-304 holds
-unchanged.
+class for frame requests, and MUST evict only unguarded entries. It runs on whatever thread the
+allocator refused, so relief MUST NOT wait for a lock that a thread requesting a frame can hold. A
+region table is allocated from under its own monitor, so neither relief nor admission may read what
+a cached page holds under that monitor: both MUST complete while another owner of a cached page's
+region table holds it. A page's own monitor is such a lock as well, because a region is derived and
+its payload allocated under it. Under a cache's eviction lock and inside its map-compute functions,
+relief and admission MUST therefore do no more than detach an entry — its mapping, its charge and
+the orphan mark below — and MUST leave the physical close of the detached page to after both are
+released: that close takes the page's monitor, and the monitor of its region table when the page is
+the table's last owner. A detached page MUST be marked orphaned before the cache releases the lock
+that serialized its detachment, and marking MUST take no monitor. Otherwise the page is, for the
+length of the deferred close, unmapped and not yet dead, and a thread taking a cached page private —
+a copy-on-write asking the cache for exactly that page — cannot tell a transfer of ownership from a
+page the cache is still about to close, so it keeps one whose frames that close then frees
+underneath it. A
+relief call MUST retire every detached page before it returns; absent a racing guard or another
+owner of a shared table, the released frames are then available when the refused request retries. A thread that asks the allocator while holding a page's
+monitor MUST hold a guard on that page, so for that window the page is no eviction candidate and no
+region is installed into a closed page.
+
+For a byte shortfall, all classes are eligible and no frame cache has priority over another: the
+clock of each frame cache (record pages, HOT leaves, record fragments, native HOT fragments) MUST
+advance in proportion to the frame bytes that cache holds. The frame bytes of a cache are the
+allocator frames its entries hold, and the bytes a relief call reports as freed are the frame bytes
+charged for the entries it evicted: the figure recorded when each was admitted, which is the amount
+by which the cache's frame bytes drop. Two parts of an entry MUST NOT count towards them. The first is the Java
+heap it retains: a HOT leaf's estimate, and of a record page the chunks it has not expanded yet and
+the deferred region payloads it still holds as byte arrays. The second is native memory it holds
+that is no allocator frame: the payload bytes a region table took from an arena of its own. What a
+region table and an overflow-slot sidecar take from the allocator are frames and MUST count. Both
+excluded parts stay in the cache weight, which only the caps that MEM-201 leaves look at. A
+database's buffer manager keeps none of those caps on a frame cache, so the heap of its leaves is
+bounded only by the frame budget, through the leaves it admits (MEM-201).
+In 1.0 the proportion holds for the bytes evicted: each cache's evicted frame bytes MUST stay within
+two entries of its proportional share of the bytes evicted, within one relief call and over a
+sequence of them; where only two caches hold frames, within one entry of it. A remainder is carried
+per cache for that, so a cache whose share of one call is below one entry gives an entry every so
+many calls instead of one per call. What a cache cannot give because the rest of it is guarded MUST
+be given by the other caches in proportion to the frame bytes they hold, and MUST NOT remain a debt
+of that cache. Where caches are equally far behind their share, as
+all are before the first relief, they MUST give in the order record fragments, native HOT fragments,
+combined record pages, HOT leaves: a fragment is the input that a cached combined page or HOT leaf no
+longer needs. That order decides single entries and is no priority. Within a cache, its clock order
+with the second-chance reprieve applies (MEM-108). Eviction MUST stop once freed bytes cover the
+shortfall rounded up to one batch.
+
+For a slot shortfall, only frames of the requesting class are eligible and eviction MUST stop once
+one slot of that class is recycled; other classes MUST retain their frames. The caches are asked in
+the order combined record pages, HOT leaves, fragments, and a later one only when no earlier one
+holds an eligible unguarded entry.
+
+Freed frames enter their class's recycled set; MEM-103 moves their budget across classes. FMT-304
+holds unchanged.
 
 ### MEM-203 — Step-2 acceptance or fallback
 
-- **Level:** MUST · **Status:** proposed · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** —
 - **Verified by:** CONV-302 comparison (JVM and native image) on SH1, JSONBench and ClickBench subsets.
 - **Evidence class:** doc-only
-- **Gap/note:** Decision Q3.
+- **Gap/note:** Decision Q3. Two comparisons were run, eight runs each: SH1 queries and load, JSONBench and ClickBench subsets, JVM and native image. The first, on 2026-12-08, ended with one `regression`: the SH1 load on the JVM, median commit time +5.23% against a threshold of 3.44%. Part of it was the strict eviction priority MEM-202 then had, which made the large late commits of the load up to 37% slower; the rule was changed. The second, on 2026-12-09 on the changed candidate, no longer shows that growth (load time +0.28% on the JVM and +0.19% on the native image, both `unchanged`) and again ended with one `regression`, on the same figure: +6.46% against a threshold of 3.69%. Its other seven runs had none; JSONBench on the native image was not judged in either comparison, all its thresholds being above the floor. **2026-12-09, maintainer's decision: this verdict is accepted as explained, and step 2 lands.** The cause: with the frame caches sharing one budget, the apply of a small publication is about 13 ms faster, so its commit starts earlier, and its data-file sync then runs into the sync of the background derived-index maintainer in about 80% of those commits instead of 30 to 50%. A sync that collides takes 7 to 8 ms instead of 1 to 2 ms. The commit's own CPU time is unchanged, apply plus commit of such a publication is 5 ms shorter, and a candidate whose commit was started 14 ms later had the baseline's commit times. The collision is removed in a change of its own ([issue 1568](https://github.com/sirixdb/sirix/issues/1568)). The caps that MEM-201 removed afterwards were unset in the measured candidate, so its defaults are the measured ones.
 
-Step 2 MUST land only with no `regression` verdict under CONV-302 (4% floor) on those suites. If it
-fails, 1.0 ships step 1 with today's fixed shares; no runtime toggle between the two is required.
+Step 2 MUST land only with no `regression` verdict under CONV-302 (4% floor) on those suites, or
+with every `regression` verdict explained by a recorded cause and accepted by the maintainer in this
+requirement's note; an accepted verdict is recorded there with its cause, its evidence and the
+change that removes the cause. If it fails, 1.0 ships step 1 with today's fixed shares; no runtime
+toggle between the two is required.
 
 ## Requirements — step 3: compact-image pool as a reservation
 
@@ -291,14 +369,15 @@ Mapped pool slabs MUST stay reserved until shutdown; MEM-103 MUST NOT take budge
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) `SEGMENT_ALLOCATION_SIZE_PROPERTY`; `Databases`
-- **Verified by:** `MemoryConfigurationTest`: no new public property exists; the caps of MEM-201 apply only when set; the reserves keep their values for budgets of 256 MiB, 16 GiB and 64 GiB.
+- **Verified by:** `MemoryConfigurationTest`: no new public property exists; the removed caps of MEM-201 are refused when set; the reserves keep their values for budgets of 256 MiB, 16 GiB and 64 GiB.
 - **Evidence class:** doc-only
 - **Gap/note:** Decision Q4.
 
 The one budget setting stays `sirix.allocator.maxSize` / `maxSegmentAllocationSize` (CONF-103; the
 first initialization wins). The execution floor (*B*/8), oversized headroom (*B*/16, at most 1 GiB),
-scratch reserve and slab-recycle bound MUST keep their current values and properties. The only
-optional caps are those of MEM-201. There MUST be no property that restores permanent frames; a
+scratch reserve and slab-recycle bound MUST keep their current values and properties. The frame
+caches have no cap property (MEM-201): `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`
+are removed and refused when set. There MUST be no property that restores permanent frames; a
 faulty step is reverted instead. The worst-case switch of MEM-104 MUST be a test seam, not a
 configuration property.
 
@@ -343,3 +422,7 @@ lease (MEM-301); compact share stays the heap-derived `HOT_IMAGES` ceiling, rese
 capacity per class and class-specific slot relief (MEM-103, 108, 109, 201, 202). One open question
 remains: whether item (1) of MEM-106's Verified by mapping keeps its exact footprint bound or
 takes the same allowance as item (5); see that requirement's Gap/note.
+
+On 2026-12-09 the maintainer removed the optional caps of that review ("HOT caps derived only from a
+set `sirix.cache.recordPage`"): the frame caches have no cap at all, as LeanStore and Umbra run one
+replacement policy over the whole pool (MEM-201, MEM-401).

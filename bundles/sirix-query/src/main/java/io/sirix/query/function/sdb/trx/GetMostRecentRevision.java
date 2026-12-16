@@ -7,6 +7,7 @@ import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.StructuredDBItem;
 import io.sirix.query.function.sdb.SDBFun;
 
@@ -40,6 +41,7 @@ public final class GetMostRecentRevision extends AbstractFunction {
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
     final StructuredDBItem<?> document = ((StructuredDBItem<?>) args[0]);
 
-    return new Int32(document.getTrx().getResourceSession().getMostRecentRevisionNumber());
+    // QRY-801: the store's implicit revision is the most recent one this query sees.
+    return new Int32(ImplicitRevisionResolver.forItem(ctx, document));
   }
 }

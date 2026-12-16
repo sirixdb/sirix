@@ -78,7 +78,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.xml.XmlResourceSession` | stable | [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java) | `fa6715d6ca104bbfc1bd951386f07899f295ea20d728647fe8a613d60f5bbca3` |
 | `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `9d9e542a788d79d99fe64894c010e51beb45b324e20ca3cf589c94f6695cab21` |
 | `io.sirix.access.DatabaseConfiguration` | stable | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | `237b09ddb88b9d0c4e2bbc1fa11af6ae19f712dbdefbdccdb04d79bc524fab3e` |
-| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `b9cd4a05232ec8000e0623725bea0c385f6ccc7678ca53d4cfd4746a51b4824f` |
+| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `ccdbf2b9e964852bc20b3c1223dbd53ff062ecca283e1c2bbf04e13d7aaff49f` |
 | `io.sirix.access.DatabaseType` | stable | [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java) | `18193378a90740232020c9d63a3fde32e9da3a457512ffbdeac6ecd3d4699290` |
 | `io.sirix.access.User` | stable | [User.java](../bundles/sirix-core/src/main/java/io/sirix/access/User.java) | `641eff1314d825d395e9a5e8416fa4b5e1d404297179d6575f99460a75968857` |
 | `io.sirix.access.trx.node.AfterCommitState` | stable | [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java) | `d47399134850df4088e1c3b80289ca858cb3211a6862ebb5e46c55a451c6e681` |
@@ -91,11 +91,12 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.exception.SirixRevisionPrunedException` | stable | [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java) | `6c9334f9a82dde5bebc7659aa616465558342316594a0a6b66a6b941ff494265` |
 | `io.sirix.exception.UnsupportedStoreFeatureException` | stable | [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java) | `72e71d48acd6eb597490cee052fb1ee5097cb57e8b186cc1bc7791315ddb1ccb` |
 | `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `00781b3879734a6ec48eccbba7703803343534b7f91a55b03a5ae7ed047d6c1c` |
-| `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `4dc1e47daced4b045793a897b8afa1866357e42d3c6771e41567261533667607` |
-| `io.sirix.query.json.JsonDBStore` | stable | [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) | `8ff003ee1fc93a0823ccb4d39488eaf9a089c62e259a095962f13c2c2012de63` |
-| `io.sirix.query.node.XmlDBStore` | stable | [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java) | `a05ac9d6d162d62b408779fd54cd561fc42c7fa52dbb78bbeec62bd536ba2541` |
-| `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | `597db14717f1f2ee67fe4780c292333eeb5942e2d8ed1f6bba99833ce781bff0` |
-| `io.sirix.query.node.BasicXmlDBStore` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | `d0c07b02d3258bedb50f80e15f171c5fd61549e47031f0fe2e76ed45144d1cec` |
+| `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `28d22cfc64ca5f00e9d51e743960034bfdc28629ff739e0ea81e038ccaf887bf` |
+| `io.sirix.query.ImplicitRevisionResolver` | internal | [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java) | `d57c4f2eb923bb8e69ae86f84c009774372868e90a487cc0b84748bfcab87d3b` |
+| `io.sirix.query.json.JsonDBStore` | stable | [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) | `ecc4ecc8c8962467f476e1138ab703a3dd2bbbf167174adee4d0d48b8fa2e876` |
+| `io.sirix.query.node.XmlDBStore` | stable | [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java) | `e790314355737032a341ebb907486641fdf53a64a00dcbc1480a97bdb347e95d` |
+| `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | `db75837a00dddd0df110599fde9973ab45b478ac7df6558c337519f61f42d7c1` |
+| `io.sirix.query.node.BasicXmlDBStore` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | `5194bc99f78e439d6d615619716cc3f5af7c9d55d92f41bd42ac61cf4c02f30c` |
 | `io.sirix.query.json.JsonDBCollection` | stable | [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java) | `2a9e90c550a2db649caa7dd7d2ab5e8c6381f5e93565872397d12a992d86cfbc` |
 | `io.sirix.query.node.XmlDBCollection` | stable | [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java) | `60353dfdea1ca914aa94abd487c6df49f1a52258abf59cba0f8e6e4401d36f1c` |
 | `io.sirix.service.json.BasicJsonDiff` | stable | [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java) | `fd4b95eb523d61f4cf5ad8de1a0ea6eb45c395d07045a51f42ed2495dc9bfc98` |
@@ -1087,6 +1088,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [internal] public final ValidTimeConfig validTimeConfig;
 [internal] public final UUID resourceUuid;
 [stable] public static Builder newBuilder(final String resource);
+[internal] public static String canonicalResourceName(final String name);
 [internal] public long getIncarnationId();
 [internal] public static String formatIncarnationId(final long incarnationId);
 [internal] public void publishFreshIncarnationId();
@@ -1431,6 +1433,21 @@ Source: [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/q
 [stable] @Override public void close();
 ```
 
+### io.sirix.query.ImplicitRevisionResolver
+
+Source: [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java).
+
+The support type of the `implicitRevisions()` declarations below. It is inventoried so that its
+exclusion from the stable core is reviewable: the internal tier applies to it and to every
+member here, so no classified type promotes it through a signature (JAPI-109).
+
+```text
+[internal] @FunctionalInterface public interface ImplicitRevisionResolver
+[internal] ImplicitRevisionResolver MOST_RECENT = ResourceSession::getMostRecentRevisionNumber;
+[internal] int revision(ResourceSession<?, ?> session);
+[internal] static int forItem(final QueryContext context, final Item item);
+```
+
 ### io.sirix.query.json.JsonDBStore
 
 Source: [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java).
@@ -1438,6 +1455,7 @@ Source: [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/j
 ```text
 [stable] public interface JsonDBStore extends JsonStore, AutoCloseable
 [internal] default Path databaseDirectory(final String name);
+[internal] default ImplicitRevisionResolver implicitRevisions();
 [internal] JsonDBStore addDatabase(JsonDBCollection jsonDBCollection, Database<JsonResourceSession> database);
 [internal] JsonDBStore removeDatabase(Database<JsonResourceSession> database);
 [internal] void registerWriteSession(JsonResourceSession session);
@@ -1472,6 +1490,7 @@ Source: [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/no
 
 ```text
 [stable] public interface XmlDBStore extends NodeStore, AutoCloseable
+[internal] default ImplicitRevisionResolver implicitRevisions();
 [internal] default Path databaseDirectory(final String name);
 [stable] @Override XmlDBCollection lookup(String name);
 [stable] @Override XmlDBCollection create(String name);
@@ -1492,6 +1511,7 @@ Source: [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/qu
 ```text
 [stable] public final class BasicJsonDBStore implements JsonDBStore
 [stable] public static Builder newBuilder();
+[internal] @Override public ImplicitRevisionResolver implicitRevisions();
 [internal] public Path getLocation();
 [internal] public boolean hasOnlyStockCollections();
 [internal] @SuppressWarnings("NullAway") public long getCollectionClassificationCount();
@@ -1549,6 +1569,7 @@ Source: [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/qu
 [stable] public Builder versioningType(final VersioningType versioningType);
 [stable] public Builder numberOfNodesBeforeAutoCommit(final int numberOfNodesBeforeAutoCommit);
 [internal] public Builder useAsyncFlushForImports(final boolean useAsyncFlushForImports);
+[internal] public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions);
 [stable] public BasicJsonDBStore build();
 ```
 
@@ -1559,6 +1580,7 @@ Source: [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/que
 ```text
 [stable] public final class BasicXmlDBStore implements XmlDBStore
 [stable] public static Builder newBuilder();
+[internal] @Override public ImplicitRevisionResolver implicitRevisions();
 [internal] public Path getLocation();
 [stable] @Override public XmlDBCollection lookup(final String name);
 [stable] @Override public XmlDBCollection create(final String name);
@@ -1588,6 +1610,7 @@ Source: [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/que
 [stable] public Builder buildPathStatistics(final boolean buildPathStatistics);
 [stable] public Builder versioningType(final VersioningType versioningType);
 [stable] public Builder location(final Path location);
+[internal] public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions);
 [stable] public BasicXmlDBStore build();
 ```
 

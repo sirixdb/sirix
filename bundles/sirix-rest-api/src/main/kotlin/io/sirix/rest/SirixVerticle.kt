@@ -31,7 +31,9 @@ import io.vertx.kotlin.ext.auth.oauth2.oAuth2OptionsOf
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import io.sirix.access.DatabasesInternals
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requireNoNameIndexes
 import io.sirix.rest.crud.CreateMultipleResources
 import io.sirix.rest.crud.DeleteHandler
 import io.sirix.rest.crud.RevertHandler
@@ -65,7 +67,12 @@ class SirixVerticle : CoroutineVerticle() {
          * origin. Every response header `openapi.yaml` declares must be listed here: a new one is
          * added in the same change that documents it.
          */
-        private val EXPOSED_RESPONSE_HEADERS: Set<String> = setOf(HttpHeaders.ETAG.toString(), "Sirix-Diff-Source")
+        private val EXPOSED_RESPONSE_HEADERS: Set<String> = setOf(
+            HttpHeaders.ETAG.toString(),
+            "Sirix-Diff-Source",
+            QuerySnapshot.MORE_HEADER,
+            QuerySnapshot.SNAPSHOT_HEADER
+        )
     }
 
     /** User home directory. */
@@ -360,8 +367,10 @@ class SirixVerticle : CoroutineVerticle() {
                 val dataToAuthenticate: JsonObject =
                     when (rc.request().getHeader(HttpHeaders.CONTENT_TYPE)) {
                         "application/json" -> rc.body().asJsonObject()
+                            ?: throw IllegalArgumentException("A JSON object body is required")
                         "application/x-www-form-urlencoded" -> formToJson(rc)
                         else -> rc.body().asJsonObject()
+                            ?: throw IllegalArgumentException("A JSON object body is required")
                     }
 
                 when {
@@ -421,7 +430,12 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database")
             .consumes("multipart/form-data")
             .handler {
+                // REST-216, REST-214, REST-221: an unsupported hash kind, an unsupported
+                // descendantCounts value and a nameIndex this route cannot serve are refused before
+                // the body handler stages a single upload file. requestedDescendantCounts validates
+                // the hash kind first.
                 requestedDescendantCounts(it)
+                requireNoNameIndexes(it)
                 multipartBodyHandler.handle(it)
             }
             .coroutineHandler {

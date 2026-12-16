@@ -175,7 +175,7 @@ class UpdatingQueryResultWindowTest {
             val window = mapOf("startResultSeqIndex" to 1L, "endResultSeqIndex" to 2L)
             val response = query(client, port, route, "json", "body", read, window)
             assertEquals(200, response.statusCode(), response.bodyAsString())
-            val items = response.bodyAsJsonObject().getJsonArray("rest")
+            val items = response.bodyAsJsonObject()!!.getJsonArray("rest")
             // A stored item is wrapped as {"revisionNumber": …, "revisionTimestamp": …,
             // "revision": <value>}, so "revision" holds the item's value, not a revision number.
             assertEquals(listOf(2, 3), (0 until items.size()).map { items.getJsonObject(it).getInteger("revision") })
@@ -282,7 +282,7 @@ class UpdatingQueryResultWindowTest {
             val response =
                 query(client, port, "global", "json", "body", update, mapOf("startResultSeqIndex" to value))
             assertParameterRefusal(response, "startResultSeqIndex", "array")
-            val message = response.bodyAsJsonObject().getString("message")
+            val message = response.bodyAsJsonObject()!!.getString("message")
             assertFalse(
                 message.contains("echo-me-"),
                 "the refusal must not echo the request value, but was: $message"
@@ -304,7 +304,7 @@ class UpdatingQueryResultWindowTest {
             val response =
                 query(client, port, route, "json", "body", read, mapOf("startResultSeqIndex" to 3_000_000_000L))
             assertEquals(200, response.statusCode(), response.bodyAsString())
-            assertEquals(0, response.bodyAsJsonObject().getJsonArray("rest").size(), response.bodyAsString())
+            assertEquals(0, response.bodyAsJsonObject()!!.getJsonArray("rest").size(), response.bodyAsString())
             assertNothingMutated()
         }
     }
@@ -352,7 +352,7 @@ class UpdatingQueryResultWindowTest {
     private fun assertWindowRefusal(response: HttpResponse<Buffer>) {
         assertEquals(400, response.statusCode(), response.bodyAsString())
         val error = response.bodyAsJsonObject()
-        assertEquals(400, error.getInteger("statusCode"), response.bodyAsString())
+        assertEquals(400, error!!.getInteger("statusCode"), response.bodyAsString())
         val message = error.getString("message")
         for (token in listOf("startResultSeqIndex", "changes data or commits")) {
             assertTrue(
@@ -382,7 +382,7 @@ class UpdatingQueryResultWindowTest {
     ) {
         assertEquals(400, response.statusCode(), response.bodyAsString())
         val error = response.bodyAsJsonObject()
-        assertEquals(400, error.getInteger("statusCode"), response.bodyAsString())
+        assertEquals(400, error!!.getInteger("statusCode"), response.bodyAsString())
         val message = error.getString("message")
         for (token in listOfNotNull(parameter, jsonType)) {
             assertTrue(
@@ -404,7 +404,7 @@ class UpdatingQueryResultWindowTest {
     private fun assertWindowPairRefusal(response: HttpResponse<Buffer>) {
         assertEquals(400, response.statusCode(), response.bodyAsString())
         val error = response.bodyAsJsonObject()
-        assertEquals(400, error.getInteger("statusCode"), response.bodyAsString())
+        assertEquals(400, error!!.getInteger("statusCode"), response.bodyAsString())
         val message = error.getString("message")
         for (token in listOf("startResultSeqIndex", "endResultSeqIndex")) {
             assertTrue(

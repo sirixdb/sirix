@@ -255,9 +255,4 @@ public final class HOTFragmentCache implements Cache<PageReference, HOTLeafPage>
   public long size() {
     return nativeImages.size() + compactImages.size();
   }
-
-  public void evictUnderPressure() {
-    // Allocator pressure concerns the resident half only; a compact image holds no frame to release.
-    nativeImages.evictUnderPressure();
-  }
 }

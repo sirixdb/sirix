@@ -57,7 +57,7 @@ class DeleteNodeIdValidationTest {
             for (nodeId in listOf("abc", "1.5", "", "9223372036854775808", "%0A", "%0D", "%09", "%00", "%01", "%08", "%0C", "%22", "%5C")) {
                 val response = delete(client, port, "/db/res?nodeId=$nodeId")
                 assertError(response, 400, "nodeId='$nodeId'")
-                assertTrue(response.bodyAsJsonObject().getString("message").contains("nodeId"), response.bodyAsString())
+                assertTrue(response.bodyAsJsonObject()!!.getString("message").contains("nodeId"), response.bodyAsString())
             }
         }
         assertUnchanged(format, itemKey)
@@ -128,7 +128,7 @@ class DeleteNodeIdValidationTest {
         assertEquals(status, response.statusCode(), "$what: ${response.bodyAsString()}")
         val body = response.bodyAsJsonObject()
         assertNotNull(body, what)
-        assertEquals(status, body.getInteger("statusCode"), what)
+        assertEquals(status, body!!.getInteger("statusCode"), what)
     }
 
     private suspend fun delete(client: WebClient, port: Int, path: String): HttpResponse<Buffer> =

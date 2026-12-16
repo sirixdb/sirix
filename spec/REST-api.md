@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311), query result windows, cross-origin response headers and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
+P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311), query result windows, revision-pinned query result paging (REST-401 to REST-404), cross-origin response headers and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
 
 ## Requirements
 
@@ -392,6 +392,43 @@ A response to a cross-origin request, one whose `Origin` the configured `cors.al
 The preflight of a cross-origin request MUST carry `Access-Control-Allow-Headers` naming every request header that `openapi.yaml` declares as a header parameter (`in: header`), so a client can send the `If-Match` of REST-204 and the `If-None-Match` of REST-217 — the conditional requests the `ETag` it reads above exists for. That list is a superset of those parameters, not an exact match: the headers a request needs as transport rather than as a documented parameter — the `Authorization` bearer token of REST-201, `Content-Type`, `Accept` and the browser's own `Origin` — MUST stay allowed, so the list MUST NOT be pruned to the declared parameters.
 
 A change that declares a new header in `openapi.yaml` MUST add it to the matching list in the same change.
+
+### REST-221 — Name indexes built by the creating commit
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonCreate.kt):`insertJsonSubtreeAsFirstChild`, `requireSupportedNameIndexes`, `requestedNameIndexFields`; [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt):`handle`, `requireSupportedNameIndexes`, `requireNoNameIndexes`; [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt):the `post("/:database")` route; [NameIndexes.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/NameIndexes.java); [CreationIndexes.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/CreationIndexes.java); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`createResource`, `createMultipleResources`
+- **Verified by:** [RestNameIndexCreationParameterTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/json/RestNameIndexCreationParameterTest.kt): a creation and a replacement each leave exactly one revision holding the document and one name index per requested field, numbered as `jn:create-name-index` numbers them, that answers a lookup through `jn:find-name-index`/`jn:scan-name-index` after cold reopen (that a later update maintains indexes built this way is verified for the builder this route shares with `jn:store` by [StoreNameIndexOptionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/StoreNameIndexOptionTest.java)); a name index requested together with a valid-time configuration lands in the same single revision; an empty value, a repeated value and the parameter on an XML body are a 400 naming `nameIndex` against an absent target (nothing created) and against an existing one (content, history and settings unchanged); the parameter on `POST /{database}` is a 400 naming `nameIndex` and the route, with no database, resource or staged upload file created, while the same upload without it is imported; the bundled and served OpenAPI documents declare the repeatable parameter on `createResource` and on no other operation.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Asked for by the web GUI demo, whose resources each need one name index: before this requirement the index could only be added by a query, which committed it as a second revision beside the document or, with `jn:store`, after the document's own commit. `POST /{database}` refuses the parameter instead of serving a creation without the indexes it asks for; building them on that route is a possible follow-up. With `maxNodes` checkpoints (creation only) the checkpoint revisions hold data without the indexes, as they hold data without the valid-time indexes; the indexes are in the revision of the final commit. A resource has 1,021 name-index slots; a request naming more fields fails when the indexes are built, after the body is read.
+
+`PUT /{database}/{resource}` with a JSON body MUST accept the repeatable query parameter
+`nameIndex`, whose every value names one object field. For each value, in the order given, the
+server MUST create one name index restricted to that field, the definition
+`jn:create-name-index($doc, $field)` creates, numbered as that function numbers it, and MUST build
+it in the write transaction that shreds the body, before that transaction's final commit and
+together with any valid-time indexes the request configures. The commit that stores the document
+therefore stores its indexes: a creation without `maxNodes` checkpoints, and every replacement,
+leaves exactly one revision, which holds both, and no request on this route leaves a revision that
+holds an index without its data. The indexes MUST answer lookups of their field from that revision
+on and MUST be maintained by later updates. A replacement creates exactly the indexes its request
+names and MUST NOT inherit the replaced resource's. Without the parameter the route is unchanged.
+
+An empty value and a value given more than once (field names are compared exactly) MUST be
+answered with 400 naming `nameIndex` and the value. A request with an XML body that carries the
+parameter MUST be answered with 400 naming `nameIndex`, because XML resources do not take it; it
+MUST NOT be ignored. These refusals MUST precede any database, resource or body read, under
+REST-210, and leave an existing resource unchanged.
+
+`POST /{database}` creates resources from its uploads but builds no name index, and MUST NOT
+ignore a request for one: a request that carries `nameIndex` — for a JSON as for an XML upload —
+MUST be answered with 400 naming `nameIndex` and the route, before the database, any resource or
+any staged upload file exists, so that a refused request leaves nothing behind. On a route that
+creates no resource the parameter has no effect, as REST-214 specifies for creation parameters.
+The OpenAPI schema (REST-101) MUST declare the parameter on `createResource` as a repeatable
+string, MUST NOT declare it on any other operation, and MUST record the refusal on
+`createMultipleResources`.
 
 ### REST-301 — Diff-annotated read: request and envelope
 
@@ -1018,6 +1055,198 @@ A later change to the diff read is judged against its baseline by CONV-302 uncha
 benchmark's figures as judged benchmarks. A timed figure MUST NOT be asserted in an ordinary test
 (CONV-301); REST-309 is the part every CI machine checks.
 
+### REST-401 — Query result window and continuation signal
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [QuerySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySerializer.kt):`serializePaginated`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`
+- **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySerializerLifecycleTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySerializerLifecycleTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The window is offset-based, so every page re-evaluates the query up to its last item, and a blocking operator (`order by`, `group by`) re-reads its whole input on every page. No upper bound on the window size is imposed: a cap is a new default and needs the maintainer's decision. No total count is reported; computing it costs a full evaluation. The web GUI's "Load more" row is a separate change.
+
+A query request (`GET`/`POST /` with `query`, and `GET`/`POST /{database}/{resource}` with
+`query`, in JSON and in XML output) that carries `startResultSeqIndex` returns the items of the
+query's result sequence from index `startResultSeqIndex` to `endResultSeqIndex` inclusive, or to the
+end of the sequence when `endResultSeqIndex` is absent, in the existing JSON or XML query envelope.
+
+Every successful response to such a request MUST carry the header `Sirix-Result-More`, with the
+value `true` when the result sequence has an item at index `endResultSeqIndex + 1` and `false`
+otherwise. It is `false` when `endResultSeqIndex` is absent, when the window reaches or passes the
+last item, and when the result is a single item (which only index `0` includes, REST-203). To
+decide it, the server MUST evaluate at most one item beyond the window and MUST NOT serialize that
+item. A request without `startResultSeqIndex` MUST NOT carry the header. A client continues by
+requesting the next window, starting at `endResultSeqIndex + 1`, with the snapshot of REST-402.
+
+### REST-402 — Snapshot token of a query request
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [QuerySnapshot.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySnapshot.kt); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [GetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/GetHandler.kt):`executeGlobalQuery`
+- **Verified by:** [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Both headers are listed in `Access-Control-Expose-Headers` (REST-220), so a cross-origin browser can read them. A query that opens many resources makes a long token: send it in the JSON body, because a query string is bounded by the server's request-line limit.
+
+Every successful response to a query request that carries `startResultSeqIndex` MUST carry the
+header `Sirix-Snapshot`, an opaque token. `snapshot` is a parameter of a query request only: a read
+without `query` - a plain resource read, or a database or resource listing - MUST ignore it, MUST be
+served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent
+one, and MUST NOT carry the header, so those two parameters stay the way to pin such a read. On a
+query request a `snapshot` is accepted only together with `startResultSeqIndex` (REST-403), so every
+request that continues a snapshot carries the header too. The token records:
+
+- the *snapshot instant*: the instant the first request of the snapshot began, at microsecond
+  precision; a request without `snapshot` begins a new snapshot;
+- for every resource whose revision the request or an earlier request of the snapshot selected
+  implicitly (REST-403), the database, the resource, the revision an implicit selection of it reads
+  and the resource's incarnation id (FMT-209). A resource-scoped request records the resource it
+  addresses exactly when it names no `revision` and no `revision-timestamp` for it, because only
+  then is its context item such an implicit selection.
+
+A recorded database and resource MUST be named canonically
+([CONF-105](CONF-configuration.md#conf-105--input-bounds)) and as the engine opened them: the
+resource by its own name and its database by the directory the resource lies in, whatever spelling
+the request used - a query literal is not a path parameter and reaches the engine as written. One
+physical target therefore has one pin however the requests of a snapshot spell it, and every token
+this server issues is one it decodes again. A lookup that finds no database has none to take the
+name from and MUST resolve the name it was given to its canonical form to decide whether the
+snapshot records that database; a name with no canonical form names no database of the server's
+location, so it names no pin and its absence is answered as without a token.
+
+The server MUST NOT keep any state for a snapshot between requests: any server instance serving the
+same storage MUST continue a snapshot from the token alone, and a token never expires. The token
+returned for a request that selects no resource missing from the token it received MUST be
+identical to that token, byte for byte. The token grants nothing: every request is authorized as
+if it carried no token (REST-201). Clients MUST treat the token as opaque and send the one from the
+most recent response.
+
+### REST-403 — Revision pinning by a snapshot
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [QuerySnapshot.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySnapshot.kt); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`, which passes the snapshot to the query's stores as their QRY-801 resolver, and `openingPinned`; `requireRecordedDatabaseExists` and `requireRecordedResourcesExist` of `QuerySnapshot`, called from `lookup` of [JsonSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSessionDBStore.kt) and [XmlSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlSessionDBStore.kt). Which revision a pinned selection reads is owned by QRY-801 alone.
+- **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [PinnedJsonCollectionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/json/PinnedJsonCollectionTest.kt); [PinnedXmlCollectionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/PinnedXmlCollectionTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** A resource first selected after the first request resolves by its commit timestamps. A commit whose explicit `commitTimestamp` lies at or before the snapshot instant but which commits after it can therefore still enter a later page; revisions selected by an earlier request are not affected. Under a token the XQuery temporal axes on XML nodes read the head and not the pinned revision; that limitation, the axes it affects and its recorded follow-up are owned by [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)'s gap.
+
+A request selects a resource's revision *implicitly* when it names no revision for it: every
+selection QRY-801 lists (`jn:doc` and `xn:doc` without a revision argument or with `-1`, the
+collection's document sequence, the optimizer's index and vectorized routes, and the functions that
+start from the most recent revision, and the JSON temporal functions that navigate forward in
+time), and the context item of a resource-scoped query without `revision` or `revision-timestamp`.
+The server passes the snapshot to the query's stores as their QRY-801 resolver. Under a token,
+`sdb:most-recent-revision` therefore answers the pinned revision, `jn:last-existing` and
+`sdb:item-history` stop at it, and `jn:next`, `jn:last`, `jn:future` and `jn:all-times` reach no
+revision past it, even from an item the query selected at an explicit revision: a snapshot is the
+database as of its instant, and the real head stays reachable by a request without a token.
+Explicit selections, by a revision argument, a point in time or the
+`revision`/`revision-timestamp` parameters, MUST be served as without a snapshot. A resource-scoped
+request naming `revision` or `revision-timestamp` therefore MUST NOT add the resource it addresses
+to the response token, and neither MUST deciding whether an analytical executor may serve it:
+replacing that resource between windows leaves such a request served as the explicit read it is,
+never refused as a gone snapshot. Optimizer metadata probes for solely explicit document selections
+MUST NOT add a resource to the response token,
+even when optimization declines or the explicit operand is evaluated only at runtime. Replacing
+such a resource between windows must not cause a snapshot-incarnation failure solely because it
+was probed during compilation. Installing an executor provider for an explicit timestamp source
+is likewise a bootstrap hint, not an implicit read, and MUST NOT record a pin. Actual implicit reads, including runtime revision -1, still pin it.
+
+A query request may carry `snapshot`, a token from REST-402, as a query parameter or as a field of
+the JSON request body; the query parameter wins. With a token, every implicit selection MUST
+resolve to the revision the token records for that resource, or, for a resource the token does not
+record, to the revision valid at the snapshot instant (VER floor semantics), which the response
+token then records. Without a token, an implicit selection of a request carrying
+`startResultSeqIndex` resolves to the resource's most recent revision, as without paging, and is
+recorded. Consequently, two windows requested with the token of the first return the items that
+one evaluation of the query over the recorded revisions returns at those indexes, whatever is
+committed between or during the requests.
+
+A `snapshot` pins the revisions of the window it continues, and pins nothing on its own, so it MUST
+be sent together with `startResultSeqIndex`: a query request carrying `snapshot` without
+`startResultSeqIndex` MUST be refused with status 400 and the REST-209 error object, whose message
+names both parameters, before the query is evaluated and without any effect. A request without
+`query` has no window to continue and is not refused either: it ignores the parameter (REST-402).
+
+A resource whose implicit revision resolves to the internal empty revision 0, because no commit of
+it lies at or before the snapshot instant, held no document then: it contributes no document to the
+collection's document sequence, in the JSON and in the XML collection alike, a `jn:doc`/`xn:doc` of
+it answers the empty sequence, and a function that reads the resource's document fails as for a
+resource that is not there, all three by QRY-801's rule. For a resource-scoped query, that implicit
+revision supplies no context item, including with `nodeId=0`: `count($$)` raises the normal
+undefined-context query error (HTTP 400, XPDY0002) instead of counting a bootstrap document.
+Implicit temporal head navigation of an explicitly selected late resource MUST also return no item,
+even when that item names node key 0. Without a pin, its actual committed document remains visible.
+A context-independent query still executes, and invalid explicit node keys are still refused.
+Explicit `revision` and `revision-timestamp` selections retain their existing behavior.
+
+A token that is not one this server issued (not decodable, unknown version, a malformed field)
+MUST be refused with 400 before the query is evaluated. Decoding MUST check every recorded database
+and resource name against the canonical naming rule of
+[CONF-105](CONF-configuration.md#conf-105--input-bounds): a name that is
+not a canonical single relative name - empty, absolute, multipart, `..`, or any spelling that
+normalizes to a different string - addresses nothing this server issued a token for, and MUST make
+the token malformed and answer that same 400, so no name a client sends back is resolved against the
+file system unchecked. Every name the API accepts MUST keep round-tripping through the token. When
+the token records a resource whose
+incarnation id differs from the resource's current one, that no longer exists, or whose recorded
+revision was pruned, the request MUST fail with 410 Gone and serialize nothing. A recorded database
+or resource that no longer exists MUST answer that 410 before the request opens it, on the
+resource-scoped route as in a collection lookup: a request addressing it is refused as a gone
+snapshot, never as a failed open. That check belongs to the request: within one request each
+recorded resource MUST be checked for existence once, however many times the request looks its
+database up, and a resource the request records while it evaluates MUST be checked by the next
+lookup that covers it; every continued request MUST check afresh, so a resource removed between two
+pages makes the later page gone. A recorded revision
+beyond the resource's most recent revision MUST be refused with 400.
+
+A revision the request names explicitly that retention pruned answers the same 410 a pruned pin
+does - the status every pruned-revision route of this API answers - but its message MUST NOT state
+that the snapshot pinned the revision, because the failure does not say which of the two is gone
+and a client cannot recover an explicitly named revision by starting a new snapshot. One message
+covering both cases MUST name the pruned revision as one this request reads and MUST scope the
+new-snapshot guidance to a pinned one.
+
+### REST-404 — No snapshot on a mutating query
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`; [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt):`authorize`
+- **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Follows from REST-219 and REST-403's pair rule rather than adding a second refusal: a change made "at" pinned old revisions has no meaning, and a request carrying `snapshot` is a page of a paged read, which REST-219 already refuses. The refusal uses REST-219's two sites, the query-level check for an updating query and the request's marker at the mutation-authorization boundary for a mutating function call.
+
+A query request that carries `snapshot` MUST NOT mutate anything. REST-403 accepts `snapshot` only
+together with `startResultSeqIndex`, so such a request is one REST-219 refuses, whether the query
+is updating or mutates through a function call: status 400 with the REST-209 error object, whose
+message names `startResultSeqIndex` and `snapshot` and says that the query changes data or commits,
+after the role check the mutation passes first (REST-201) and before any effect, without applying
+any update, committing any revision or changing any database, resource or revision.
+
+### REST-405 — JSON query result node identity
+
+- **Level:** MUST
+- **Status:** implemented
+- **Since:** 1.0
+- **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`
+- **Verified by:** [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt)
+- **Evidence class:** code+test
+
+Global and resource-scoped JSON query routes MUST accept `nodeIdentity` in the URL or as a JSON
+body member. The first URL value takes precedence when present. A URL value of `true`
+(case-insensitive) or, in its absence, a JSON boolean `true` enables the option. All other values
+disable it and the response body MUST match the response with the option omitted.
+
+For a stored JSON node returned as a result item, the existing revision wrapper MUST include
+`database`, `resource` and `nodeKey`, in that order between `revisionTimestamp` and `revision`.
+Names are JSON strings from that node's resource, including for queries over multiple resources or
+revisions. `nodeKey` is the integer returned by `sdb:nodekey` for the item. These members apply to
+stored objects, arrays, named members and scalars. Computed values, including constructed objects
+and arrays, and slices retain their existing serialization. The option applies to both result
+windows and unpaged responses, including results inside a query-plan envelope. XML ignores it.
+
 ## Diff-annotated read example (informative)
 
 Revision 1 holds `{"a": 1, "b": [10, 20, 30], "c": "x"}` and revision 2
@@ -1173,6 +1402,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-218 | [MissingNodePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MissingNodePreconditionTest.kt); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt) | partial |
 | REST-219 | [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt) | partial |
 | REST-220 | [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt) | partial |
+| REST-221 | See [REST-221 verification](#rest-221--name-indexes-built-by-the-creating-commit). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java) **Planned:** RestDiffConformance: XML rejection, invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |
@@ -1192,3 +1422,8 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-309 | See [REST-309 verification](#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read). | partial |
 | REST-310 | See [REST-310 verification](#rest-310--diff-concurrency-and-cancellation). | partial |
 | REST-311 | See [REST-311 verification](#rest-311--timed-acceptance-of-the-diff-read). | proposed |
+| REST-401 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySerializerLifecycleTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySerializerLifecycleTest.kt) | partial |
+| REST-402 | [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
+| REST-403 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt) | partial |
+| REST-404 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
+| REST-405 | [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt) | implemented |

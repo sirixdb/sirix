@@ -93,7 +93,7 @@ class SirixVerticleJsonTest {
                 val admin = client.postAbs("$server/token")
                     .sendJsonObject(JsonObject().put("username", "admin").put("password", "admin")).coAwait()
                 assertEquals(200, admin.statusCode())
-                accessToken = admin.bodyAsJsonObject().getString("access_token")
+                accessToken = admin.bodyAsJsonObject()!!.getString("access_token")
                 val created = client.putAbs("$server$serverPath")
                     .putHeader(HttpHeaders.AUTHORIZATION.toString(), "Bearer $accessToken")
                     .putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/json")
@@ -105,7 +105,7 @@ class SirixVerticleJsonTest {
                 val viewer = client.postAbs("$server/token")
                     .sendJsonObject(JsonObject().put("username", "viewer").put("password", "viewer")).coAwait()
                 assertEquals(200, viewer.statusCode())
-                val viewerToken = viewer.bodyAsJsonObject().getString("access_token")
+                val viewerToken = viewer.bodyAsJsonObject()!!.getString("access_token")
                 for (query in listOf(
                     "jn:store('database','fresh','{}')",
                     "jn:load('database','fresh','file:///unreadable.json')",
@@ -116,7 +116,7 @@ class SirixVerticleJsonTest {
                         .putHeader(HttpHeaders.ACCEPT.toString(), "application/xml")
                         .sendJsonObject(JsonObject().put("query", query)).coAwait()
                     assertEquals(403, refused.statusCode(), refused.bodyAsString())
-                    assertEquals(403, refused.bodyAsJsonObject().getInteger("statusCode"))
+                    assertEquals(403, refused.bodyAsJsonObject()!!.getInteger("statusCode"))
                 }
                 val after = client.getAbs("$server$serverPath")
                     .putHeader(HttpHeaders.AUTHORIZATION.toString(), "Bearer $accessToken").send().coAwait()
@@ -160,7 +160,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse =
                     client.putAbs("$server$serverPath?commitTimestamp=2014-01-01T12:11:12&commitMessage=Initial+Commit")
@@ -174,7 +174,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, httpResponse.statusCode())
@@ -214,7 +214,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, httpResponse.statusCode())
@@ -258,7 +258,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -270,7 +270,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, httpResponse.statusCode())
@@ -304,7 +304,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, httpResponse.statusCode())
@@ -322,7 +322,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedHistoryJsonString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace(
+                        httpResponse.bodyAsString()!!.replace(
                             "\"revisionTimestamp\":\"(?!\").+?\"".toRegex(),
                             "\"revisionTimestamp\":\"2020-02-12T17:59:59.457Z\""
                         ),
@@ -361,7 +361,7 @@ class SirixVerticleJsonTest {
         }
 
         val user = response.bodyAsJsonObject()
-        accessToken = user.getString("access_token")
+        accessToken = user!!.getString("access_token")
 
         val httpPutResponseJson =
             client.putAbs("$server/database/resource").putHeader(
@@ -420,7 +420,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 // Enable DeweyIDs for this test since the diff functionality with update operations requires them
                 var httpResponse = client.putAbs("$server$serverPath?useDeweyIDs=true").putHeader(
@@ -433,7 +433,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, httpResponse.statusCode())
@@ -467,7 +467,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, httpResponse.statusCode())
@@ -550,7 +550,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 val httpPutResponseJson =
                     client.putAbs("$server/database/resource").putHeader(
@@ -601,7 +601,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 val httpPutResponseJson =
                     client.putAbs("$server/database/resource").putHeader(
@@ -627,7 +627,7 @@ class SirixVerticleJsonTest {
                     val responseJson = httpGetResponseJson.bodyAsJsonObject()
 
                     // Should have metadata with nodeKey=1 (root array) and childCount=10
-                    val metadata = responseJson.getJsonObject("metadata")
+                    val metadata = responseJson!!.getJsonObject("metadata")
                     assertEquals(1, metadata.getInteger("nodeKey"))
                     assertEquals(10, metadata.getInteger("childCount"))
 
@@ -638,7 +638,7 @@ class SirixVerticleJsonTest {
 
                 // Get the 5th element's nodeKey for pagination
                 val firstResponse = httpGetResponseJson.bodyAsJsonObject()
-                val firstBatchChildren = firstResponse.getJsonArray("value")
+                val firstBatchChildren = firstResponse!!.getJsonArray("value")
                 val fifthChild = firstBatchChildren.getJsonObject(4)
                 val fifthChildNodeKey = fifthChild.getJsonObject("metadata").getInteger("nodeKey")
 
@@ -657,7 +657,7 @@ class SirixVerticleJsonTest {
                     assertEquals(200, httpGetResponseJson.statusCode())
                     val responseJson = httpGetResponseJson.bodyAsJsonObject()
 
-                    println("Pagination response: ${responseJson.encode()}")
+                    println("Pagination response: ${responseJson!!.encode()}")
 
                     // Pagination response should have parent metadata (the array, nodeKey=1)
                     val metadata = responseJson.getJsonObject("metadata")
@@ -712,7 +712,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponseJson =
                     client.deleteAbs(server).putHeader(
@@ -762,7 +762,7 @@ class SirixVerticleJsonTest {
 
                 testContext.verify {
                     val result =
-                        httpResponseJson.bodyAsString().replace(
+                        httpResponseJson.bodyAsString()!!.replace(
                             "\r\n",
                             System.getProperty("line.separator")
                         )
@@ -809,7 +809,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponseJson =
                     client.deleteAbs(server).putHeader(
@@ -881,7 +881,7 @@ class SirixVerticleJsonTest {
 
                 testContext.verify {
                     val result =
-                        httpResponseJson.bodyAsString().replace(
+                        httpResponseJson.bodyAsString()!!.replace(
                             "\r\n",
                             System.getProperty("line.separator")
                         )
@@ -937,7 +937,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -949,7 +949,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, response.statusCode())
@@ -996,7 +996,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJsonAnswer.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1054,7 +1054,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.postAbs(server).putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1093,7 +1093,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJsonAnswer.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1141,7 +1141,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.postAbs(server).putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1179,7 +1179,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJsonAnswer.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1227,7 +1227,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.postAbs(server).putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1265,7 +1265,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJsonAnswer.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1320,7 +1320,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1332,7 +1332,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, response.statusCode())
@@ -1346,7 +1346,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1389,7 +1389,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 var httpResponse = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1401,7 +1401,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, httpResponse.statusCode())
@@ -1424,7 +1424,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedQueryResponse.replace("\n", System.getProperty("line.separator")),
-                        httpResponse.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, httpResponse.statusCode())
@@ -1478,7 +1478,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1490,7 +1490,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, response.statusCode())
@@ -1508,7 +1508,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1551,7 +1551,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1563,7 +1563,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, response.statusCode())
@@ -1595,7 +1595,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1617,7 +1617,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1639,7 +1639,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1661,7 +1661,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1683,7 +1683,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1718,7 +1718,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1738,7 +1738,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1760,7 +1760,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1782,7 +1782,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1804,7 +1804,7 @@ class SirixVerticleJsonTest {
                     """.trimIndent()
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1847,7 +1847,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1859,7 +1859,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, response.statusCode())
@@ -1922,7 +1922,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1934,7 +1934,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectedJson.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, response.statusCode())
@@ -1966,7 +1966,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectUpdatedString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -1983,9 +1983,9 @@ class SirixVerticleJsonTest {
                         """.trimIndent()
 
                 testContext.verify {
-                    println(response.bodyAsString().replace("\r\n", System.getProperty("line.separator")))
+                    println(response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")))
                     val result =
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator"))
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
                             .replace("\"revisionTimestamp\":\"(?!\").+?\",\"revision".toRegex(), "\"revision")
                     println(result)
                     JSONAssert.assertEquals(
@@ -2028,7 +2028,7 @@ class SirixVerticleJsonTest {
                 }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 response = client.putAbs("$server$serverPath").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -2040,7 +2040,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectString.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(201, response.statusCode())
@@ -2058,7 +2058,7 @@ class SirixVerticleJsonTest {
                 testContext.verify {
                     JSONAssert.assertEquals(
                         expectQueryResult.replace("\n", System.getProperty("line.separator")),
-                        response.bodyAsString().replace("\r\n", System.getProperty("line.separator")),
+                        response.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator")),
                         false
                     )
                     assertEquals(200, response.statusCode())
@@ -2089,7 +2089,7 @@ class SirixVerticleJsonTest {
                 testContext.verify { assertEquals(200, response.statusCode()) }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 // Create the resource
                 var httpResponse = client.putAbs("$server/pagination-test/array-resource")
@@ -2109,10 +2109,10 @@ class SirixVerticleJsonTest {
                 testContext.verify { assertEquals(200, httpResponse.statusCode()) }
 
                 val initialResult = httpResponse.bodyAsString()
-                println("Initial result (raw): ${initialResult.take(500)}...")
+                println("Initial result (raw): ${initialResult!!.take(500)}...")
 
                 val initialJson = httpResponse.bodyAsJsonObject()
-                val rootMetadata = initialJson.getJsonObject("metadata")
+                val rootMetadata = initialJson!!.getJsonObject("metadata")
                 val rootNodeKey = rootMetadata.getLong("nodeKey")
                 println("Root nodeKey: $rootNodeKey")
 
@@ -2137,7 +2137,7 @@ class SirixVerticleJsonTest {
                 val arrayResult = httpResponse.bodyAsJsonObject()
                 println("Array result: $arrayResult")
 
-                val arrayMetadata = arrayResult.getJsonObject("metadata")
+                val arrayMetadata = arrayResult!!.getJsonObject("metadata")
                 val dataArrayNodeKey = arrayMetadata.getLong("nodeKey")
                 val dataArrayChildCount = arrayMetadata.getLong("childCount")
                 println("Data array nodeKey: $dataArrayNodeKey, childCount: $dataArrayChildCount")
@@ -2164,7 +2164,7 @@ class SirixVerticleJsonTest {
 
                 // Parse the result
                 val paginationJson = httpResponse.bodyAsJsonObject()
-                val paginationMetadata = paginationJson.getJsonObject("metadata")
+                val paginationMetadata = paginationJson!!.getJsonObject("metadata")
                 val paginationParentNodeKey = paginationMetadata.getLong("nodeKey")
                 val paginationParentChildCount = paginationMetadata.getLong("childCount")
 
@@ -2203,7 +2203,7 @@ class SirixVerticleJsonTest {
                 testContext.verify { assertEquals(200, response.statusCode()) }
 
                 val user = response.bodyAsJsonObject()
-                accessToken = user.getString("access_token")
+                accessToken = user!!.getString("access_token")
 
                 // Create the resource (revision 1)
                 var httpResponse = client.putAbs("$server/historical-test/array-resource")
@@ -2218,7 +2218,7 @@ class SirixVerticleJsonTest {
                     .putHeader(HttpHeaders.AUTHORIZATION.toString(), "Bearer $accessToken")
                     .send().coAwait()
 
-                val history = httpResponse.bodyAsJsonObject().getJsonArray("history")
+                val history = httpResponse.bodyAsJsonObject()!!.getJsonArray("history")
                 val revision1 = history.getJsonObject(history.size() - 1).getInteger("revision")
                 println("Initial revision: $revision1")
 
@@ -2247,7 +2247,7 @@ class SirixVerticleJsonTest {
                 val arrayResult = httpResponse.bodyAsJsonObject()
                 println("Historical revision $revision1 array result: $arrayResult")
 
-                val arrayMetadata = arrayResult.getJsonObject("metadata")
+                val arrayMetadata = arrayResult!!.getJsonObject("metadata")
                 val dataArrayNodeKey = arrayMetadata.getLong("nodeKey")
                 val dataArrayChildCount = arrayMetadata.getLong("childCount")
                 println("Data array nodeKey: $dataArrayNodeKey, childCount: $dataArrayChildCount")
@@ -2268,7 +2268,7 @@ class SirixVerticleJsonTest {
                 val paginationResult = httpResponse.bodyAsJsonObject()
                 println("Historical pagination result: $paginationResult")
 
-                val paginationMetadata = paginationResult.getJsonObject("metadata")
+                val paginationMetadata = paginationResult!!.getJsonObject("metadata")
                 val paginationParentNodeKey = paginationMetadata.getLong("nodeKey")
 
                 testContext.verify {

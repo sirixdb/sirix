@@ -217,7 +217,7 @@ internal class DiffReadHistoryTest : DiffReadFixture() {
             val response = get(path)
             assertEquals(200, response.statusCode())
             assertEquals("computed", response.getHeader("Sirix-Diff-Source"))
-            response.bodyAsJsonObject().diff.assertFields("totalChanges" to 1, "totalChangeCounts" to counts(d = 1))
+            response.bodyAsJsonObject()!!.diff.assertFields("totalChanges" to 1, "totalChangeCounts" to counts(d = 1))
             assertArrayEquals(stale, Files.readAllBytes(file))
         }
     }

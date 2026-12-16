@@ -537,14 +537,11 @@ public final class JsonValidTimeStep extends Walker {
     if (databaseName == null || resourceName == null) {
       return null;
     }
-    int revision = -1;
-    if (docFn.getChildCount() > 2) {
-      final Object revVal = docFn.getChild(2).getValue();
-      if (revVal instanceof Number num) {
-        revision = num.intValue();
-      }
-    }
-    return new RevisionData(databaseName, resourceName, revision);
+    final AST operand = docFn.getChildCount() > 2
+        ? docFn.getChild(2)
+        : null;
+    return new RevisionData(databaseName, resourceName, RevisionData.revisionOf(operand), operand,
+        OPEN.equals(docFn.getValue()));
   }
 
   /**
@@ -568,9 +565,7 @@ public final class JsonValidTimeStep extends Walker {
       if (validTimeConfig == null) {
         return null;
       }
-      final int revision = revisionData.revision() == -1
-          ? resourceSession.getMostRecentRevisionNumber()
-          : revisionData.revision();
+      final int revision = revisionData.probeRevision(jsonDBStore.implicitRevisions(), resourceSession);
       final JsonIndexController controller = resourceSession.getRtxIndexController(revision);
       if (controller == null) {
         return null;

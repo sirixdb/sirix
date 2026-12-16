@@ -20,6 +20,7 @@ import io.sirix.index.path.summary.PathStats;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.page.CASPage;
+import io.sirix.page.FormatReservations;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageKind;
 import io.sirix.page.PagePersister;
@@ -256,6 +257,19 @@ public final class GoldenFormatTest {
     }
     assertEquals(GOLDEN_PAGE_KIND_IDS, joiner.toString());
     assertThrows(IllegalStateException.class, () -> PageKind.getKind((byte) 14));
+  }
+
+  /**
+   * FMT-220 to FMT-223: a reserved value is part of the format, so changing one is a format change.
+   */
+  @Test
+  public void reservedFormatIdsArePinned() {
+    assertEquals(5, FormatReservations.RESERVED_CODEC_ID_ZSTD);
+    assertEquals(0x01, FormatReservations.RESERVED_INDIRECT_PAGE_FLAG_REFERENCE_FORM);
+    assertEquals(0x00000001, FormatReservations.RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION);
+    assertEquals(0x81, FormatReservations.RESERVED_PAGE_EXTENSION_KEY_GENERATION);
+    assertEquals(0x82, FormatReservations.RESERVED_PAGE_EXTENSION_ACCESS_GROUP);
+    assertEquals(0x83, FormatReservations.RESERVED_PAGE_EXTENSION_RECORD_KEY_IDS);
   }
 
   private static final String GOLDEN_PATH_STATS_RECORD =

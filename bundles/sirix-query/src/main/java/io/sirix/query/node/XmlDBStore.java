@@ -30,6 +30,7 @@ package io.sirix.query.node;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.node.NodeStore;
 import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.query.ImplicitRevisionResolver;
 
 import java.time.Instant;
 import java.nio.file.Path;
@@ -41,6 +42,14 @@ import org.jspecify.annotations.Nullable;
  * @author Johannes Lichtenberger <a href="mailto:lichtenberger.johannes@gmail.com">mail</a>
  */
 public interface XmlDBStore extends NodeStore, AutoCloseable {
+
+  /**
+   * The revision a selection reads when the query names none (QRY-801): the most recent one unless
+   * this store was given another resolver.
+   */
+  default ImplicitRevisionResolver implicitRevisions() {
+    return ImplicitRevisionResolver.MOST_RECENT;
+  }
 
   /** Database path used to hold the mutation gate across creation/replacement and authorization. */
   default Path databaseDirectory(final String name) {

@@ -615,7 +615,14 @@ The path, CAS and name indexes are updated **synchronously** inside the writing 
 All three use one canonical [Height-Optimized Trie](docs/ARCHITECTURE.md#hot-height-optimized-trie-index)
 representation over off-heap leaf pages. Create an index before inserting nodes or over a populated
 resource, including nodes inserted in the current uncommitted transaction; both cover the same
-node kinds. Initial creation may bulk-build a virgin tree; later insert, update, and delete
+node kinds. A JSON resource can also get name indexes from the call that creates it — the
+repeatable `PUT /{database}/{resource}?nameIndex=<field>` parameter
+([REST-221](spec/REST-api.md#rest-221--name-indexes-built-by-the-creating-commit)) and the
+`nameIndexes` option of `jn:store`, `jn:load` and `jn:replace-resource(-from)`
+([JSON name-index option](docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)) — build one
+name index per named field in the same transaction that writes the content, so a name index
+requested at creation costs no extra index-only revision.
+Initial creation may bulk-build a virgin tree; later insert, update, and delete
 operations maintain the affected posting list. The authoritative
 [CAS/VALIDTIME posting layout](docs/DISK_FORMAT.md#cas-and-validtime-posting-chunks) describes delta
 updates and folded side pages. There is no per-resource backend selector or alternate mutation

@@ -68,6 +68,11 @@ public final class JsonCASSourceStep extends Walker {
     }
     final Str database = (Str) document.getChild(0).getValue();
     final Str resource = (Str) document.getChild(1).getValue();
+    final AST operand = document.getChildCount() == 3
+        ? document.getChild(2)
+        : null;
+    final RevisionData revisionData = new RevisionData(database.stringValue(), resource.stringValue(),
+        RevisionData.revisionOf(operand), operand, DocByPointInTime.OPEN.equals(document.getValue()));
     final AST equality = equality(predicate, variable);
     if (equality == null) {
       return node;
@@ -88,15 +93,15 @@ public final class JsonCASSourceStep extends Walker {
     // Borrow the store-owned session. Historical availability is checked again at execution.
     final var session = collection.getDatabase().beginResourceSession(resource.stringValue());
     final Type type = Type.INR;
-    final var definition =
-        session.getRtxIndexController(session.getMostRecentRevisionNumber()).getIndexes().findCASIndex(path, type);
+    final int revision = revisionData.probeRevision(store.implicitRevisions(), session);
+    final var definition = session.getRtxIndexController(revision).getIndexes().findCASIndex(path, type);
     if (definition.isEmpty() || !definition.get().hasNumericValuesOnly()) {
       return node;
     }
     final AST index = new AST(XQExt.IndexExpr, XQExt.toName(XQExt.IndexExpr));
     index.setProperty("databaseName", database.stringValue());
     index.setProperty("resourceName", resource.stringValue());
-    index.setProperty("revision", -1);
+    index.setProperty("revision", revisionData.revision());
     index.setProperty("indexType", IndexType.CAS);
     index.setProperty("casSourcePath", path);
     index.setProperty("casSourceType", type);

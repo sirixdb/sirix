@@ -127,7 +127,7 @@ the page requests nothing from another site; it falls back to the same font stac
 | Branch | Holds | Writer |
 |---|---|---|
 | `nightly-data` | `ledger.jsonl`, the append-only results ledger, one commit per night | the workflow only |
-| `gh-pages` | the generated dashboard, one commit that every night replaces | the workflow only |
+| `gh-pages` | the generated dashboard and `ledger.sha256`, one commit that every publication replaces | the workflow only |
 
 `https://sirix.io/dashboard/` is not served from this repository: the organisation site
 `sirixdb/sirixdb.github.io` copies `gh-pages` into its own build (`.github/workflows/jekyll.yml`). After
@@ -136,24 +136,21 @@ remains a fallback. The dashboard address is configured by `DASHBOARD_URL` in th
 [workflow](../../../../.github/workflows/nightly-bench.yml). The ledger on `nightly-data` is checked to be
 an append-only extension of the branch before it is pushed.
 
-### The token that deploys sirix.io/dashboard
+### The App that deploys sirix.io/dashboard
 
-`nightly_publish.py dispatch-site` sends a `workflow_dispatch` for `jekyll.yml` on `master` of
-`sirixdb/sirixdb.github.io` with the repository secret `SIRIXDB_IO_DISPATCH_TOKEN`. Without the secret
-the step prints a notice and the run still succeeds; the page then waits for the site's own schedule.
-To create it (an organisation owner of `sirixdb`):
+After both branches have been pushed, each publishing workflow mints a short-lived installation
+token for the organisation's **sirix-bot** GitHub App (App ID 6135848). Set the repository's Actions
+secrets `SIRIX_BOT_APP_ID` (the App ID) and `SIRIX_BOT_PRIVATE_KEY` (the App's private key). An
+organisation owner must install the App on `sirixdb/sirixdb.github.io`, give it **Actions: Read
+and write**, and approve that permission on the installation. Its existing Actions read permission
+alone cannot dispatch a workflow. The token is narrowed to that one repository and Actions write
+only; it is revoked when the job ends. It is not passed to the build, recorder or ledger publisher.
 
-1. GitHub, Settings, Developer settings, Personal access tokens, **Fine-grained tokens**, Generate new
-   token. Resource owner: **sirixdb** (the organisation may first have to allow fine-grained tokens
-   and approve the request). Repository access: **Only select repositories**, `sirixdb/sirixdb.github.io`
-   alone. Permissions, Repository: **Actions: Read and write** (Metadata: Read-only is added by itself);
-   nothing else. Expiration: up to a year (GitHub's maximum for an organisation unless its policy allows
-   longer); note the date, an expired token makes the step fail with HTTP 401.
-2. In `sirixdb/sirix`, Settings, Secrets and variables, Actions, New repository secret: name
-   `SIRIXDB_IO_DISPATCH_TOKEN`, value the token.
-
-A GitHub App installed on `sirixdb/sirixdb.github.io` alone with the Actions write permission works as
-well, with a step that mints its installation token into the same variable.
+`nightly_publish.py dispatch-site` uses the installation token in `SIRIX_BOT_SITE_TOKEN` to send a
+`workflow_dispatch` to `jekyll.yml` on `master` of the website repository. If either App secret
+is missing, the publishing workflow reports a notice and skips the token and dispatch steps
+without failing. The website's schedule remains a fallback. A configured App that lacks the
+required permission fails visibly; the organisation owner must approve Actions write.
 
 ## Running it by hand
 
@@ -205,11 +202,19 @@ not lost:
 - its rows stay in the run's artifact (kept 90 days);
 - every later nightly run downloads the artifacts of the latest runs (`download-pending.sh`) and merges
   the runs the branch lacks (`gather-pending`) before it records, so its own artifact carries them on;
-- [nightly-publish.yml](../../../../.github/workflows/nightly-publish.yml) does the same every six hours
-  without measuring, and publishes when the window allows.
+- [nightly-publish.yml](../../../../.github/workflows/nightly-publish.yml) schedules an hourly attempt
+  without measuring. It checks the window before downloading artifacts and installing the analyser.
+  If the dashboard has no digest or its digest differs from the merged ledger, it publishes even
+  when the ledger branch already holds every pending run. An explicit dispatch also republishes a
+  current dashboard and requests the site's deployment; it never measures or claims a night.
 
-A run is named by the cron firing it belongs to (`nightly_window.py night`), so a run that starts twenty
-hours late and the next evening's run never claim one night. `test_nightly_window.py` checks the
-publication path against the window on every day of three years, both clock changes included, with
-every start delay up to 20 hours: nothing is published inside the window and every night is published
-within 20 hours of its run.
+A run is named by the cron firing it belongs to (`nightly_window.py night`), using the workflow run's
+creation instant, not the later time when loading stores has finished. The manual dispatch date is
+also taken from creation. Thus a late start before the next firing and a setup that crosses that
+firing do not claim the following night. `test_nightly_window.py` checks the publication path against
+the window on every day of three years, both clock changes included, with the same start delay up to
+20 hours on all attempts; it also models a dropped evening attempt and independently delayed retry.
+GitHub does not guarantee delivery of scheduled events, so the simulation does not promise an actual
+publication deadline. If a night remains deferred after 17:30 Berlin, dispatch **Nightly benchmarks,
+deferred publication** on main (not the benchmark recorder). The workflow merges its artifact, and
+the site dispatch needs the token described above.

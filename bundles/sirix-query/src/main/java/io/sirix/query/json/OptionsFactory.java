@@ -13,7 +13,10 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.io.StorageType;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
+import io.brackit.query.jdm.json.Array;
 import io.brackit.query.jdm.json.Object;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.jn.JNFun;
@@ -38,6 +41,8 @@ class OptionsFactory {
   private static final QNm VALID_TO_PATH = new QNm("validToPath");
   private static final QNm USE_CONVENTIONAL_VALID_TIME = new QNm("useConventionalValidTime");
   private static final QNm AUTO_CREATE_VALID_TIME_INDEX = new QNm("autoCreateValidTimeIndex");
+  private static final QNm NAME_INDEXES = new QNm("nameIndexes");
+  private static final String NAME_INDEXES_OPTION = "nameIndexes";
 
   public static Options createOptions(Object providedOptions, Options defaultOptions) {
     final Sequence commitMessageSequence = providedOptions.get(COMMIT_MESSAGE);
@@ -79,10 +84,43 @@ class OptionsFactory {
         providedOptions.get(VALID_TO_PATH), providedOptions.get(USE_CONVENTIONAL_VALID_TIME), defaultOptions);
     final boolean autoCreateValidTimeIndex = toBoolean(providedOptions.get(AUTO_CREATE_VALID_TIME_INDEX),
         "autoCreateValidTimeIndex", defaultOptions.autoCreateValidTimeIndex());
+    // The store's own settings name no index, so an absent member means none.
+    final Sequence nameIndexesSequence = providedOptions.get(NAME_INDEXES);
+    final List<String> nameIndexes = nameIndexesSequence == null
+        ? List.of()
+        : toNameIndexes(nameIndexesSequence);
     return new Options(commitMessage, commitTimestamp, useTextCompression, buildPathSummary, buildPathStatistics,
         storageType, useDeweyIDs, hashType, descendantCounts, versioningType, numberOfNodesBeforeAutoCommit,
-        defaultOptions.storeNodeHistory(), validTimeConfig, autoCreateValidTimeIndex);
+        defaultOptions.storeNodeHistory(), validTimeConfig, autoCreateValidTimeIndex, nameIndexes);
   }
+
+  /**
+   * Interpret the {@code nameIndexes} option: an array of field names, each of which gets one name
+   * index built before the content's commit
+   * (docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option). A value that is not an array, a
+   * member that is not a non-empty string and a field named twice are refused by name, never ignored.
+   */
+  private static List<String> toNameIndexes(final Sequence sequence) {
+    if (!(sequence instanceof Array array)) {
+      throw new QueryException(new QNm("Option " + NAME_INDEXES_OPTION + " must be an array of field names."));
+    }
+    final int length = array.len();
+    final List<String> fields = new ArrayList<>(length);
+    for (int i = 0; i < length; i++) {
+      final Sequence member = array.at(i);
+      if (!(member instanceof Str field)) {
+        throw new QueryException(
+            new QNm("Option " + NAME_INDEXES_OPTION + " must contain only field-name strings, not: " + member));
+      }
+      fields.add(field.stringValue());
+    }
+    try {
+      return NameIndexes.requireValidFields(fields, NAME_INDEXES_OPTION);
+    } catch (final IllegalArgumentException refused) {
+      throw new QueryException(refused, new QNm("Option " + refused.getMessage()));
+    }
+  }
+
 
   /**
    * Interpret the {@code hashType} option. Its domain is NONE and ROLLING (CONF-111): any other value

@@ -775,7 +775,7 @@ jobs:
         uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
         with:
           # Toolchain rationale and support policy: docs/NATIVE_IMAGE.md, "Toolchain".
-          version: '25.5.5.0.3'
+          version: '25.6.5.1'
           java-version: '25'
           distribution: 'graalvm'
           github-token: ${{ secrets.GITHUB_TOKEN }}
