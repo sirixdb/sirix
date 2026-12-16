@@ -438,7 +438,7 @@ string, MUST NOT declare it on any other operation, and MUST record the refusal 
 - **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java), JsonLimitedSerializer, JsonRecordSerializer, DiffReadSerializer, [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java), [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt)
 - **Verified by:** [ReadNodeKindMatrixTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ReadNodeKindMatrixTest.kt), [NodeRevisionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/NodeRevisionPropertyTest.java), [NodeRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeRevisionTest.java).
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** No query-result metadata mode is introduced. XML namespace and collision regressions: `XmlRevisionMetadataNamespaceTest`; signed decimal emission: `JsonRevisionMetadataTest` and `XmlRevisionMetadataNamespaceTest`.
+- **Gap/note:** No query-result metadata mode is introduced. XML namespace, collision and linear-depth traversal regressions: `XmlRevisionMetadataNamespaceTest`; signed decimal emission: `JsonRevisionMetadataTest` and `XmlRevisionMetadataNamespaceTest`.
 
 On a resource GET without a query, full `withMetaData` (REST-215, including `true` and `all`) MUST expose the selected record's [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) pair.
 JSON MUST emit integer `lastModifiedRevision` and `previousRevision` in each real node's `metadata`, including named fields, limited reads, page parents, revision envelopes, character and UTF-8 output.
@@ -452,7 +452,9 @@ inherited bindings, shadowing and detached subtree roots MUST be respected. Stor
 attributes MUST remain intact. A stored attribute with the same REST namespace URI
 and local name as a generated attribute (`id`, `lastModifiedRevision`, or
 `previousRevision`) MUST cause a clear error before the conflicting start tag is
-emitted, regardless of its prefix. Cursor state MUST be restored after checks. Decimal emission MUST handle the full signed
+emitted, regardless of its prefix. Cursor state MUST be restored after checks. Namespace resolution MUST maintain effective
+scope on entry and exit, initialize inherited scope once per selected subtree, reset
+at revision boundaries, and use linear traversal work on namespace-free chains. Decimal emission MUST handle the full signed
 integer range, including -1, 0 and Integer.MIN_VALUE, without per-value strings or arrays.
 Absent metadata, ID-only output, `nodeKey`, `nodeKeyAndChildCount`, queries, HEAD, empty JSON and the flat diff MUST remain unchanged.
 

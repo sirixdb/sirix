@@ -58,6 +58,9 @@ import io.sirix.utils.SirixFiles;
 import io.sirix.utils.LogWrapper;
 import io.brackit.query.util.serialize.Serializer;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import org.slf4j.LoggerFactory;
 
@@ -128,6 +131,11 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   private final List<byte[]> metadataPrefixBytes = new ArrayList<>();
   private byte[] metadataPrefix;
   private boolean declareMetadataPrefix;
+  private final Int2LongOpenHashMap namespaceScope = new Int2LongOpenHashMap();
+  private final IntArrayList namespaceUndoPrefixes = new IntArrayList();
+  private final LongArrayList namespaceUndoValues = new LongArrayList();
+  private final IntArrayList namespaceFrames = new IntArrayList();
+  private boolean namespaceScopeInitialized;
 
   /**
    * Initialize XMLStreamReader implementation with transaction. The cursor points to the node the
@@ -259,6 +267,9 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
             out.write(CharsForSerializing.CLOSE.getBytes());
           } else {
             out.write(CharsForSerializing.SLASH_CLOSE.getBytes());
+            if (metaData) {
+              leaveNamespaceScope();
+            }
           }
           if (indent && !(rtx.getFirstChildKind() == NodeKind.TEXT && rtx.getChildCount() == 1)) {
             out.write(CharsForSerializing.NEWLINE.getBytes());
@@ -311,6 +322,9 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     try {
       if (indent && !(rtx.getFirstChildKind() == NodeKind.TEXT && rtx.getChildCount() == 1))
         indent();
+      if (metaData) {
+        leaveNamespaceScope();
+      }
       out.write(CharsForSerializing.OPEN_SLASH.getBytes());
       writeQName(rtx);
       out.write(CharsForSerializing.CLOSE.getBytes());
@@ -505,14 +519,17 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
         }
         rtx.moveTo(key);
       }
+      enterNamespaceScope(rtx);
       for (int candidate = 0; ; candidate++) {
         final byte[] bytes = prefixBytes(candidate);
         final int prefixKey = rtx.keyForName(metadataPrefixes.get(candidate));
-        final long binding = namespaceBinding(rtx, prefixKey);
+        final long binding = namespaceScope.get(prefixKey);
         if (binding == Long.MIN_VALUE || binding == uriKey) {
           metadataPrefix = bytes;
-          declareMetadataPrefix = binding == Long.MIN_VALUE
-              && !(candidate == 0 && (serializeRestSequence || revisionCount() > 1));
+          declareMetadataPrefix = binding == Long.MIN_VALUE;
+          if (declareMetadataPrefix) {
+            bindNamespace(prefixKey, uriKey);
+          }
           return;
         }
       }
@@ -521,30 +538,71 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     }
   }
 
-  private long namespaceBinding(final XmlNodeReadOnlyTrx rtx, final int prefixKey) {
+  private void enterNamespaceScope(final XmlNodeReadOnlyTrx rtx) {
     final long key = rtx.getNodeKey();
-    try {
-      do {
-        if (rtx.getKind() != NodeKind.ELEMENT) {
-          continue;
-        }
-        final long owner = rtx.getNodeKey();
-        for (int i = 0, count = rtx.getNamespaceCount(); i < count; i++) {
-          rtx.moveToNamespace(i);
-          if (rtx.getPrefixKey() == prefixKey) {
-            return rtx.getURIKey();
+    if (!namespaceScopeInitialized) {
+      namespaceScope.defaultReturnValue(Long.MIN_VALUE);
+      try {
+        while (rtx.moveToParent()) {
+          if (rtx.getKind() != NodeKind.ELEMENT) {
+            continue;
           }
-          rtx.moveTo(owner);
+          final long owner = rtx.getNodeKey();
+          for (int i = 0, count = rtx.getNamespaceCount(); i < count; i++) {
+            rtx.moveToNamespace(i);
+            namespaceScope.putIfAbsent(rtx.getPrefixKey(), (long) rtx.getURIKey());
+            rtx.moveTo(owner);
+          }
         }
-      } while (rtx.moveToParent());
-      return Long.MIN_VALUE;
+      } finally {
+        rtx.moveTo(key);
+      }
+      final int uriKey = rtx.keyForName(METADATA_URI);
+      if (serializeRest || serializeRestSequence) {
+        namespaceScope.putIfAbsent(rtx.keyForName("rest"), (long) uriKey);
+      }
+      if (!serializeRestSequence && revisionCount() > 1) {
+        namespaceScope.putIfAbsent(rtx.keyForName("sdb"), (long) uriKey);
+      }
+      namespaceScopeInitialized = true;
+    }
+    namespaceFrames.add(namespaceUndoPrefixes.size());
+    try {
+      for (int i = 0, count = rtx.getNamespaceCount(); i < count; i++) {
+        rtx.moveToNamespace(i);
+        bindNamespace(rtx.getPrefixKey(), rtx.getURIKey());
+        rtx.moveTo(key);
+      }
     } finally {
       rtx.moveTo(key);
     }
   }
 
+  private void bindNamespace(final int prefix, final long uri) {
+    namespaceUndoPrefixes.add(prefix);
+    namespaceUndoValues.add(namespaceScope.put(prefix, uri));
+  }
+
+  private void leaveNamespaceScope() {
+    final int start = namespaceFrames.removeInt(namespaceFrames.size() - 1);
+    while (namespaceUndoPrefixes.size() > start) {
+      final int prefix = namespaceUndoPrefixes.removeInt(namespaceUndoPrefixes.size() - 1);
+      final long previous = namespaceUndoValues.removeLong(namespaceUndoValues.size() - 1);
+      if (previous == Long.MIN_VALUE) {
+        namespaceScope.remove(prefix);
+      } else {
+        namespaceScope.put(prefix, previous);
+      }
+    }
+  }
+
   @Override
   protected void emitRevisionStartNode(final XmlNodeReadOnlyTrx rtx) {
+    namespaceScope.clear();
+    namespaceUndoPrefixes.clear();
+    namespaceUndoValues.clear();
+    namespaceFrames.clear();
+    namespaceScopeInitialized = false;
     try {
       final int length = (revisions.length == 1 && revisions[0] < 0)
           ? session.getMostRecentRevisionNumber()
