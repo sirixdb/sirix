@@ -297,10 +297,10 @@ final class NodeRevisionTest {
       final var bytes = new ByteArrayOutputStream();
       JsonSerializer.newBuilder(session, bytes).withMetaData(true).build().call();
       final var number = new JSONObject(bytes.toString(StandardCharsets.UTF_8)).getJSONArray("value")
-                                                                              .getJSONObject(0)
-                                                                              .getJSONArray("value")
-                                                                              .getJSONObject(0)
-                                                                              .getJSONObject("metadata");
+                                                                               .getJSONObject(0)
+                                                                               .getJSONArray("value")
+                                                                               .getJSONObject(0)
+                                                                               .getJSONObject("metadata");
       assertEquals(65, number.getInt("lastModifiedRevision"));
       assertEquals(64, number.getInt("previousRevision"));
     }

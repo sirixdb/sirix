@@ -36,8 +36,7 @@ final class XmlRevisionMetadataNamespaceTest {
   Path directory;
 
   @ParameterizedTest
-  @ValueSource(strings = {
-      "<r previousRevision=\"external\" lastModifiedRevision=\"domain\" id=\"user\"/>",
+  @ValueSource(strings = {"<r previousRevision=\"external\" lastModifiedRevision=\"domain\" id=\"user\"/>",
       "<r xmlns:rest=\"urn:user\"><rest:c xmlns:rest1=\"urn:other\"><d xmlns:rest=\"https://sirix.io/rest\"/></rest:c></r>",
       "<r xmlns:rest=\"https://sirix.io/rest\"><c xmlns:rest=\"urn:user\"><d/></c><e/></r>",
       "<r xmlns:sdb=\"urn:user\"><c/></r>"})
@@ -53,14 +52,18 @@ final class XmlRevisionMetadataNamespaceTest {
         }
         for (int mode = 0; mode < 3; mode++) {
           final var output = new ByteArrayOutputStream();
-          final var builder = XmlSerializer.newBuilder(session, output, mode == 2 ? new int[] {1, 2} : new int[] {1});
+          final var builder = XmlSerializer.newBuilder(session, output, mode == 2
+              ? new int[] {1, 2}
+              : new int[] {1});
           if (mode == 1) {
             builder.emitRESTful().emitRESTSequence();
           }
           builder.emitMetaData().build().call();
           final var document = parse(output.toString(StandardCharsets.UTF_8));
           final var roots = document.getElementsByTagName("r");
-          assertEquals(mode == 2 ? 2 : 1, roots.getLength());
+          assertEquals(mode == 2
+              ? 2
+              : 1, roots.getLength());
           for (int i = 0; i < roots.getLength(); i++) {
             final Element root = (Element) roots.item(i);
             assertElement(parse(input).getDocumentElement(), root, 3);
@@ -111,8 +114,9 @@ final class XmlRevisionMetadataNamespaceTest {
         }
         final String before = serialize(session, 0, false);
         for (int mode = 0; mode < 3; mode++) {
-          final var builder = XmlSerializer.newBuilder(session, new ByteArrayOutputStream(),
-              mode == 2 ? new int[] {1, 2} : new int[] {1});
+          final var builder = XmlSerializer.newBuilder(session, new ByteArrayOutputStream(), mode == 2
+              ? new int[] {1, 2}
+              : new int[] {1});
           if (mode == 1) {
             builder.emitRESTful().emitRESTSequence();
           }
@@ -142,14 +146,17 @@ final class XmlRevisionMetadataNamespaceTest {
             public XmlNodeReadOnlyTrx nodeReadOnlyTrxDelegate() {
               return reader;
             }
+
             @Override
             public int getLastModifiedRevisionNumber() {
               return value;
             }
+
             @Override
             public int getPreviousRevisionNumber() {
               return value;
             }
+
             @Override
             public void close() {}
           };
@@ -199,7 +206,9 @@ final class XmlRevisionMetadataNamespaceTest {
             };
           });
           final var output = new ByteArrayOutputStream();
-          final var builder = XmlSerializer.newBuilder(source, output, mode == 2 ? new int[] {1, 2} : new int[] {1});
+          final var builder = XmlSerializer.newBuilder(source, output, mode == 2
+              ? new int[] {1, 2}
+              : new int[] {1});
           if (mode == 1) {
             builder.emitRESTful().emitRESTSequence();
           }
@@ -209,7 +218,9 @@ final class XmlRevisionMetadataNamespaceTest {
           factory.setAttribute("jdk.xml.maxElementDepth", Integer.toString(depth + 8));
           final var document = factory.newDocumentBuilder().parse(new ByteArrayInputStream(output.toByteArray()));
           final var nodes = document.getElementsByTagName("n");
-          final int copies = mode == 2 ? 2 : 1;
+          final int copies = mode == 2
+              ? 2
+              : 1;
           assertEquals(depth * copies, nodes.getLength());
           for (int i = 0; i < nodes.getLength(); i++) {
             final Element element = (Element) nodes.item(i);
@@ -227,8 +238,7 @@ final class XmlRevisionMetadataNamespaceTest {
 
   @Test
   void truncatedAndSelfClosingElementsRestoreSiblingScope() throws Exception {
-    final String input = "<r><a xmlns:rest=\"urn:a\"><hidden/></a>"
-        + "<b xmlns:rest=\"urn:b\"><hidden/></b><c/></r>";
+    final String input = "<r><a xmlns:rest=\"urn:a\"><hidden/></a>" + "<b xmlns:rest=\"urn:b\"><hidden/></b><c/></r>";
     Databases.createXmlDatabase(new DatabaseConfiguration(directory));
     try (final var database = Databases.openXmlDatabase(directory)) {
       database.createResource(ResourceConfiguration.newBuilder("res").build());
