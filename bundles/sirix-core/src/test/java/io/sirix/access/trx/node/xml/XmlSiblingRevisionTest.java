@@ -26,13 +26,17 @@ final class XmlSiblingRevisionTest {
   Path directory;
 
   @ParameterizedTest
-  @CsvSource({"NONE,true,false", "NONE,false,false", "ROLLING,true,false", "ROLLING,false,false",
-      "NONE,true,true", "NONE,false,true", "ROLLING,true,true", "ROLLING,false,true"})
+  @CsvSource({"NONE,true,false", "NONE,false,false", "ROLLING,true,false", "ROLLING,false,false", "NONE,true,true",
+      "NONE,false,true", "ROLLING,true,true", "ROLLING,false,true"})
   void interiorRelinksPreserveCommittedAndHistoricalChains(final HashType hash, final boolean counts,
       final boolean removal) {
     Databases.createXmlDatabase(new DatabaseConfiguration(directory));
-    final long right = removal ? 4 : 3;
-    final long middle = removal ? 3 : 4;
+    final long right = removal
+        ? 4
+        : 3;
+    final long middle = removal
+        ? 3
+        : 4;
     try (final var database = Databases.openXmlDatabase(directory)) {
       database.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).storeChildCount(counts).build());
       try (final var session = database.beginResourceSession("res")) {
@@ -41,7 +45,9 @@ final class XmlSiblingRevisionTest {
               ? "<r><a/><x/><b/></r>"
               : "<r><a/><b/></r>"), XmlNodeTrx.Commit.No);
           writer.commit();
-          assertTrue(writer.moveTo(removal ? middle : 2));
+          assertTrue(writer.moveTo(removal
+              ? middle
+              : 2));
           if (removal) {
             writer.remove();
           } else {
@@ -62,10 +68,13 @@ final class XmlSiblingRevisionTest {
 
   private static void assertSnapshots(final XmlResourceSession session, final long right, final long middle,
       final boolean removal, final HashType hash) {
-    try (final var original = session.beginNodeReadOnlyTrx(1);
-        final var changed = session.beginNodeReadOnlyTrx(2)) {
-      assertNode(original, 2, 1, -1, -1, removal ? middle : right);
-      assertNode(original, right, 1, -1, removal ? middle : 2, -1);
+    try (final var original = session.beginNodeReadOnlyTrx(1); final var changed = session.beginNodeReadOnlyTrx(2)) {
+      assertNode(original, 2, 1, -1, -1, removal
+          ? middle
+          : right);
+      assertNode(original, right, 1, -1, removal
+          ? middle
+          : 2, -1);
       if (removal) {
         assertNode(original, middle, 1, -1, 2, right);
         assertFalse(changed.moveTo(middle));
@@ -73,8 +82,12 @@ final class XmlSiblingRevisionTest {
         assertFalse(original.moveTo(middle));
         assertNode(changed, middle, 2, -1, 2, right);
       }
-      assertNode(changed, 2, 2, 1, -1, removal ? right : middle);
-      assertNode(changed, right, 2, 1, removal ? 2 : middle, -1);
+      assertNode(changed, 2, 2, 1, -1, removal
+          ? right
+          : middle);
+      assertNode(changed, right, 2, 1, removal
+          ? 2
+          : middle, -1);
       assertTrue(changed.moveTo(1));
       assertEquals(2, changed.getLastModifiedRevisionNumber());
       assertEquals(1, changed.getPreviousRevisionNumber());
