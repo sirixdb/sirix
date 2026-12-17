@@ -4,6 +4,7 @@
 package io.sirix.access.trx.node.json;
 
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.settings.Fixed;
@@ -204,6 +205,7 @@ final class WtxBulkRecordSink implements BulkRecordSink {
     if (rightSibKey != NULL_KEY) {
       container.setRightSiblingKey(rightSibKey);
     }
+    storageEngineWriter.persistRecord(container, IndexType.DOCUMENT, -1);
   }
 
   @Override
@@ -218,6 +220,7 @@ final class WtxBulkRecordSink implements BulkRecordSink {
     if (storeDescendantCounts) {
       document.setDescendantCount(document.getDescendantCount() + addedDescendants);
     }
+    storageEngineWriter.persistRecord(document, IndexType.DOCUMENT, -1);
   }
 
   @Override

@@ -20,12 +20,13 @@
  */
 package io.sirix.access.trx.node.xml;
 
+import io.sirix.access.trx.node.NodeRevisions;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.exception.SirixException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
-import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.settings.Fixed;
@@ -50,7 +51,8 @@ public enum InsertPos {
       assert wtx != null;
 
       // Adapt childCount of parent where the subtree has to be inserted.
-      StructNode newParent = wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
+      StructNode newParent =
+          wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
       if (fromNode.getParentKey() != toNode.getNodeKey()) {
         newParent.incrementChildCount();
         persistUpdatedRecord(wtx, newParent);
@@ -99,7 +101,8 @@ public enum InsertPos {
         } else {
           // Adapt left sibling key of former first child.
           final StructNode oldFirstChild =
-              wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getFirstChildKey(), IndexType.DOCUMENT, -1);
+              wtx.getStorageEngineWriter()
+                 .prepareRecordForModification(toNode.getFirstChildKey(), IndexType.DOCUMENT, -1);
           oldFirstChild.setLeftSiblingKey(fromNode.getNodeKey());
           // Capture node key before the next prepareRecordForModification may alias the same singleton.
           final long oldFirstChildNodeKey = oldFirstChild.getNodeKey();
@@ -120,7 +123,8 @@ public enum InsertPos {
       }
 
       // Adapt first child key of parent where the subtree has to be inserted.
-      newParent = wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
+      newParent =
+          wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
       newParent.setFirstChildKey(fromNode.getNodeKey());
       persistUpdatedRecord(wtx, newParent);
 
@@ -181,7 +185,8 @@ public enum InsertPos {
         // Adapt left sibling key of former right sibling of first child.
         if (toNode.hasRightSibling()) {
           final StructNode rightSibling =
-              wtx.getStorageEngineWriter().prepareRecordForModification(wtx.getRightSiblingKey(), IndexType.DOCUMENT, -1);
+              wtx.getStorageEngineWriter()
+                 .prepareRecordForModification(wtx.getRightSiblingKey(), IndexType.DOCUMENT, -1);
           rightSibling.setLeftSiblingKey(fromNode.getNodeKey());
           persistUpdatedRecord(wtx, rightSibling);
         }
@@ -371,7 +376,8 @@ public enum InsertPos {
    */
   abstract void insertNode(final XmlNodeTrx wtx, final XmlNodeReadOnlyTrx rtx) throws SirixException;
 
-  private static void persistUpdatedRecord(final XmlNodeTrx wtx, final DataRecord record) {
+  private static void persistUpdatedRecord(final XmlNodeTrx wtx, final Node record) {
+    NodeRevisions.stamp(record, wtx.getStorageEngineWriter().getRevisionNumber());
     if (record instanceof FlyweightNode fn && fn.isWriteSingleton() && fn.getOwnerPage() != null) {
       return; // Bound write singleton — mutations already on heap via inlined setters
     }

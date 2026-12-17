@@ -512,9 +512,7 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_PREV_REVISION,
-        NodeFieldLayout.ARRAY_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.ARRAY_PREV_REVISION, revision);
   }
 
   @Override
@@ -536,9 +534,7 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ARRAY_LAST_MOD_REVISION,
-        NodeFieldLayout.ARRAY_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.ARRAY_LAST_MOD_REVISION, revision);
   }
 
   @Override

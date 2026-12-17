@@ -1622,7 +1622,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (SINGLETON_ENABLED && singletonMode && currentSingleton != null) {
       return currentSingleton;
     }
-    return getCurrentNode();
+    throw new IllegalStateException("An open cursor must have a current node");
   }
 
   @Override
@@ -1917,7 +1917,13 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   @Override
   public int getPreviousRevisionNumber() {
     assertNotClosed();
-    return getCurrentNode().getPreviousRevisionNumber();
+    return getCurrentNodeView().getPreviousRevisionNumber();
+  }
+
+  @Override
+  public int getLastModifiedRevisionNumber() {
+    assertNotClosed();
+    return getCurrentNodeView().getLastModifiedRevisionNumber();
   }
 
   @Override

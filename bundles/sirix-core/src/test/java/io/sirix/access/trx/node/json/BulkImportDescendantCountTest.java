@@ -13,6 +13,8 @@ import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.counts.CountModel;
 import io.sirix.io.StorageType;
 import org.junit.jupiter.api.DisplayName;
@@ -97,6 +99,14 @@ final class BulkImportDescendantCountTest {
         final ResourceSession<?, ?> session = CountModel.JSON.session(db);
         final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       assertEquals(values(json), reader.getDescendantCount(), name + ": the committed document root");
+      assertEquals(0, reader.getLastModifiedRevisionNumber());
+      assertEquals(0, reader.getPreviousRevisionNumber());
+      final var descendants = new DescendantAxis((JsonNodeReadOnlyTrx) reader);
+      while (descendants.hasNext()) {
+        descendants.nextLong();
+        assertEquals(1, reader.getLastModifiedRevisionNumber());
+        assertEquals(-1, reader.getPreviousRevisionNumber());
+      }
     }
   }
 

@@ -449,8 +449,7 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDARR_PREV_REVISION, FIELD_COUNT,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.OBJNAMEDARR_PREV_REVISION, revision);
       return;
     }
     this.previousRevision = revision;
@@ -468,8 +467,7 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDARR_LAST_MOD_REVISION, FIELD_COUNT,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.OBJNAMEDARR_LAST_MOD_REVISION, revision);
       return;
     }
     this.lastModifiedRevision = revision;

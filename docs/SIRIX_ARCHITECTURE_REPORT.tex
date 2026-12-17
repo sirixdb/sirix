@@ -877,9 +877,8 @@ resource's history is therefore a directed acyclic graph of immutable revisions,
 
 For a write touching $k$ pages of an $n$-page document, pages written $= O(k + \text{height})$
 and storage growth $= O(\text{actual delta})$, not $O(n)$. This is the cost-shape claim
-of Chapter~\ref{ch:intro} made concrete. Every record additionally carries
-\code{previousRevision} and \code{lastModifiedRevision}, enabling temporal predicates
-(``in which revisions did node 12345 exist or change?'') to be answered structurally.
+of Chapter~\ref{ch:intro} made concrete. Per-node revision metadata follows VER-206
+in \pp{spec/VER-versioning-bitemporal.md}.
 
 \begin{property}[Snapshot immutability]\label{prop:snapshot}
 For any committed revision $N$, the set of pages reachable from $\textit{Root}_N$ is fixed
@@ -3302,10 +3301,10 @@ node to the ascending list of revisions in which it was inserted, modified, or d
 \code{RevisionReferencesNode} (an \code{int[]} of revision numbers), written on \emph{every} insert and
 update by the write transaction and read back in one shot by \code{RecordRevisionsLookup}.
 \code{CHANGED\_NODES} records, per revision, the set of changed subtree-roots, maintained as its own
-copy-on-write trie hung off the \code{RevisionRootPage}. Independently, every node carries a
-\code{previousRevision}/\allowbreak\code{lastModifiedRevision} pair, forming a \textbf{back-pointer chain}: from any
-materialised node one walks straight back through exactly the revisions in which it changed, with no
-comparison.
+copy-on-write trie hung off the \code{RevisionRootPage}. The independent per-node
+modification chain, including the synthetic document-node exception, is defined by VER-206
+in \pp{spec/VER-versioning-bitemporal.md}; its REST representation is defined by REST-222
+in \pp{spec/REST-api.md}.
 
 \dcap{Change tracking: two internal indexes plus a per-node back-pointer chain}
 \begin{diagramS}

@@ -1999,7 +1999,7 @@ final class XmlNodeTrxImpl extends
 
           final long newPathNodeKey = node2.getPathNodeKey();
           nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node2);
-          persistUpdatedRecord(node2);
+          persistUpdatedRecord((Node) node2);
           finishRenameHashes(refreshOwnHash, savedNodeKey);
 
           // Hash propagation rebinds the write singleton to ancestors. The restored read cursor
@@ -2077,8 +2077,6 @@ final class XmlNodeTrxImpl extends
         final long oldHash = node.computeHash(bytes);
         final byte[] byteVal = getBytes(value);
         node.setRawValue(byteVal);
-        node.setPreviousRevision(node.getLastModifiedRevisionNumber());
-        node.setLastModifiedRevision(nodeReadOnlyTrx.getRevisionNumber());
 
         nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node);
         persistUpdatedRecord(node);
@@ -2136,24 +2134,27 @@ final class XmlNodeTrxImpl extends
     }
   }
 
-  // Prepared records are already writable in the modified page. The setters update them in place,
-  // just as the ancestor walk does, without a second persist or a read through the cursor.
   private long relinkRightSibling(final long rightKey, final long leftKey, final boolean rolling) {
     if (rightKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
       return 0;
     }
     final StructNode right = storageEngineWriter.prepareRecordForModificationDocument(rightKey);
+    final long delta;
     if (rolling) {
-      return xmlHashing().relinkLeft(right, leftKey);
+      delta = xmlHashing().relinkLeft(right, leftKey);
+    } else {
+      right.setLeftSiblingKey(leftKey);
+      delta = 0;
     }
-    right.setLeftSiblingKey(leftKey);
-    return 0;
+    persistUpdatedRecord(right);
+    return delta;
   }
 
   private void relinkLeftSibling(final long leftKey, final long rightKey) {
     if (leftKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
       final StructNode left = storageEngineWriter.prepareRecordForModificationDocument(leftKey);
       left.setRightSiblingKey(rightKey);
+      persistUpdatedRecord(left);
     }
   }
 

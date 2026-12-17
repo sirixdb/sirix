@@ -38,7 +38,7 @@ public final class XmlSerializationAssertions {
   }
 
   /** Compare names, effective namespace bindings, attributes and every text node. */
-  public static void assertElement(final Element expected, final Element actual, final boolean metadata) {
+  public static void assertElement(final Element expected, final Element actual, final int syntheticAttributes) {
     assertNotNull(actual);
     assertEquals(expected.getTagName(), actual.getTagName());
     assertEquals(expected.getNamespaceURI(), actual.getNamespaceURI());
@@ -67,16 +67,14 @@ public final class XmlSerializationAssertions {
         actualAttributes++;
       }
     }
-    assertEquals(persistentAttributes + (metadata
-        ? 1
-        : 0), actualAttributes);
+    assertEquals(persistentAttributes + syntheticAttributes, actualAttributes);
     Node expectedChild = expected.getFirstChild();
     Node actualChild = actual.getFirstChild();
     while (expectedChild != null) {
       assertNotNull(actualChild);
       assertEquals(expectedChild.getNodeType(), actualChild.getNodeType());
       if (expectedChild instanceof Element expectedElement) {
-        assertElement(expectedElement, (Element) actualChild, metadata);
+        assertElement(expectedElement, (Element) actualChild, syntheticAttributes);
       } else {
         assertEquals(expectedChild.getNodeValue(), actualChild.getNodeValue());
       }

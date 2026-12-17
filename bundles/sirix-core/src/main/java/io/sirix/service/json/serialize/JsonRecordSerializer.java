@@ -791,6 +791,12 @@ public final class JsonRecordSerializer implements Callable<Void> {
         out.append("\"hash\":\"").append(String.format("%016x", rtx.getHash())).append("\",");
       }
       out.append("\"type\":\"").append(rtx.getKind().toString()).append('"');
+      if (rtx.getNodeKey() != 0) {
+        out.append(',').append(JsonLiterals.QUOTED_LAST_MODIFIED_REVISION).append(':');
+        JsonRevisionMetadata.write(out, rtx.getLastModifiedRevisionNumber());
+        out.append(',').append(JsonLiterals.QUOTED_PREVIOUS_REVISION).append(':');
+        JsonRevisionMetadata.write(out, rtx.getPreviousRevisionNumber());
+      }
       // REST-215: on every container exactly when the resource stores counts, never on a leaf.
       if (isCountedContainer(rtx.getKind()) && rtx.getResourceSession().getResourceConfig().hasDescendantCounts()) {
         out.append(",\"descendantCount\":").append(String.valueOf(rtx.getDescendantCount()));

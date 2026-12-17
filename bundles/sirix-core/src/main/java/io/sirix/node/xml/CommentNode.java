@@ -535,9 +535,7 @@ public final class CommentNode extends AbstractFlyweightNode
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.COMMENT_PREV_REVISION,
-        NodeFieldLayout.COMMENT_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.COMMENT_PREV_REVISION, revision);
   }
 
   @Override
@@ -567,9 +565,7 @@ public final class CommentNode extends AbstractFlyweightNode
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.COMMENT_LAST_MOD_REVISION,
-        NodeFieldLayout.COMMENT_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.COMMENT_LAST_MOD_REVISION, revision);
   }
 
   @Override

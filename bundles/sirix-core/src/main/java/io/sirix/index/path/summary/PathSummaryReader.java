@@ -1245,6 +1245,11 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     throw new UnsupportedOperationException();
   }
 
+  @Override
+  public int getLastModifiedRevisionNumber() {
+    throw new UnsupportedOperationException();
+  }
+
   /**
    * Install changed cache entries after a private identity import. Null entries remove a path;
    * logical roots name renamed/reparented/created/deleted path classes, including their descendants.

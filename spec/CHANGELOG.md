@@ -2,6 +2,13 @@
 
 ## 1.0.0 (unreleased)
 
+VER-206 and REST-222: exclude synthetic document key 0 from node history, preserve base compact and slotted bytes, and make XML withMetaData=false match omission.
+
+REST-222: XML full metadata uses the existing REST namespace, resolves prefix bindings and refuses expanded-name conflicts before emitting the affected start tag.
+
+- Clarify [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) for direct child edits, repeated mutations, document roots and replay.
+  Add [REST-222](REST-api.md#rest-222--node-revision-metadata) for the corresponding JSON and XML metadata.
+
 - Scope [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
   [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) to query requests: `snapshot` is
   a parameter of a query, so a read without `query` ignores it, is served at the revision it selects

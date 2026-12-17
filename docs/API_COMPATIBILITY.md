@@ -42,7 +42,7 @@ The schema covers:
   `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`,
   `withMetaData=true|nodeKey|nodeKeyAndChildCount`, `prettyPrint`).
 * The wire formats: the metadata-wrapped node
-  (`{"key", "metadata": {nodeKey, hash?, type, descendantCount?, childCount?}, "value"}`),
+  (see the schema's `NodeMetadata` definition),
   the multi-revision envelope
   (`{"sirix": [{"revisionNumber", "revisionTimestamp", "revision"}, …]}`,
   XML: `<sdb:sirix>`), the history entries
@@ -116,8 +116,22 @@ Clients that send `lastTopLevelNodeKey` must send `startNodeKey` instead, retain
 `nextTopLevelNodes` as the page size. Verify that the client or SDK emits the new name
 before retrying.
 
+## Java source compatibility
+
+`NodeReadOnlyTrx.getLastModifiedRevisionNumber()` is abstract, like
+`getPreviousRevisionNumber()`. External implementations must implement the new
+accessor or inherit it from a reader implementation or forwarding reader.
+JSON and XML readers follow
+[VER-206](../spec/VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping);
+path-summary readers explicitly reject the operation with
+`UnsupportedOperationException`, as they do for the previous-revision accessor.
+
 ## Recent wire-format changes (already in effect)
 
+* **Per-node history.** Full resource-read metadata now exposes the node revision
+  pair. See [REST-222](../spec/REST-api.md#rest-222--node-revision-metadata)
+  for scope, history traversal and XML namespace/collision rules, including the
+  namespace change for standalone `emitMetaData()`.
 * **Concrete fused node-type names.** `withMetaData` now reports the stored
   node kind verbatim — object members fused with their value are
   `OBJECT_NAMED_OBJECT|ARRAY|STRING|NUMBER|BOOLEAN|NULL` (instead of the

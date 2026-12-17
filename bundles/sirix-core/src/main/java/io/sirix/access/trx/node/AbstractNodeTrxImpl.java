@@ -1134,7 +1134,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         && nodeReadOnlyTrx.getNodeKey() == nodeKey;
   }
 
-  protected final void persistUpdatedRecord(final DataRecord record) {
+  protected final void persistUpdatedRecord(final Node record) {
+    NodeRevisions.stamp(record, storageEngineWriter.getRevisionNumber());
+    installRecord(record);
+  }
+
+  protected final void installRecord(final DataRecord record) {
     if (record instanceof FlyweightNode fn && fn.isWriteSingleton() && fn.getOwnerPage() != null) {
       return; // Bound write singleton — mutations already on heap via inlined setters
     }

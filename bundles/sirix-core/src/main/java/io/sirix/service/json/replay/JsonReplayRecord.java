@@ -66,7 +66,7 @@ public record JsonReplayRecord(long key, NodeKind kind, long parent, long left, 
         reader.getPathNodeKey(), name == null
             ? -1
             : reader.getNameKey(),
-        reader.getPreviousRevisionNumber(), reader.getNode().getLastModifiedRevisionNumber(), reader.getHash(),
+        reader.getPreviousRevisionNumber(), reader.getLastModifiedRevisionNumber(), reader.getHash(),
         reader.getDeweyID(), name, string, number, bool);
   }
 }

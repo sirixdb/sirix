@@ -360,9 +360,7 @@ public final class AttributeNode extends AbstractFlyweightNode
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ATTR_PREV_REVISION,
-        NodeFieldLayout.ATTRIBUTE_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.ATTR_PREV_REVISION, revision);
   }
 
   @Override
@@ -392,9 +390,7 @@ public final class AttributeNode extends AbstractFlyweightNode
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.ATTR_LAST_MOD_REVISION,
-        NodeFieldLayout.ATTRIBUTE_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.ATTR_LAST_MOD_REVISION, revision);
   }
 
   @Override

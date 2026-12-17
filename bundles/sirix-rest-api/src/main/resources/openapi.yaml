@@ -575,9 +575,9 @@ paths:
         revisions with `snapshot` (see `POST /`; without `revision` or
         `revision-timestamp` the context item is pinned too).
 
-        JSON-only serialization parameters: `maxChildren`, `withMetaData`,
+        JSON-only serialization parameters: `maxChildren`,
         `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
-        (XML supports `maxLevel` and `nodeId` only and is always
+        (XML supports `maxLevel`, `nodeId` and `withMetaData` and is always
         pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
         node-key attributes).
         With `diffAgainst` and full `withMetaData`, returns the aggregated tree
@@ -1220,11 +1220,18 @@ components:
       name: withMetaData
       in: query
       description: |
-        JSON only: wrap every node as `{"key": …, "metadata": {…}, "value": …}`.
+        Full metadata adds two integers per node on resource reads without a
+        query. XML uses `rest:lastModifiedRevision` and `rest:previousRevision`
+        on ordinary elements and on the rest:item of an addressed ordinary non-element.
+        Synthetic document key 0 has no node modification chain and its wrapper
+        omits both fields. XML false behaves as omitted, retaining baseline IDs;
+        true/all enable full metadata in https://sirix.io/rest.
+        The two abbreviated modes keep the existing XML IDs alone.
+        JSON: wrap every node as `{"key": …, "metadata": {…}, "value": …}`.
         `nodeKey` → metadata = `{nodeKey}`; `nodeKeyAndChildCount` → metadata =
         `{nodeKey, childCount}` (childCount on structural nodes); any other
         value (canonically `true`) → full metadata `{nodeKey, hash?, type,
-        descendantCount?, childCount}`. `hash` on a container node — an object,
+        lastModifiedRevision, previousRevision, descendantCount?, childCount}`. `hash` on a container node — an object,
         an array, a fused named object or array, or the document root — is the
         stored subtree hash, and is present only when the resource stores
         hashes (`hashType` ≠ `NONE`); on a leaf value node it is computed from
@@ -1494,6 +1501,23 @@ components:
           type: integer
           format: int64
           description: The node's unique, stable key.
+        lastModifiedRevision:
+          type: integer
+          format: int32
+          minimum: 0
+          description: |
+            Revision of the latest change to this record at the selected snapshot,
+            including renames, moves, relinked siblings and direct child edits.
+            Diff ghosts use the old snapshot. Synthetic groups omit the pair.
+        previousRevision:
+          type: integer
+          format: int32
+          minimum: -1
+          description: |
+            Earlier revision in which the same key changed. Read the key at that
+            revision to continue its history. Stop at -1 (no earlier change).
+            Synthetic document key 0 has no modification chain and omits this field. Repeated edits in a commit
+            share one link.
         hash:
           type: string
           description: |

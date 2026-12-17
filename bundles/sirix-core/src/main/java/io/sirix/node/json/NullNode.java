@@ -437,9 +437,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NULLVAL_PREV_REVISION,
-        NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.NULLVAL_PREV_REVISION, revision);
   }
 
   @Override
@@ -461,9 +459,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.NULLVAL_LAST_MOD_REVISION,
-        NodeFieldLayout.NULL_VALUE_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.NULLVAL_LAST_MOD_REVISION, revision);
   }
 
   @Override

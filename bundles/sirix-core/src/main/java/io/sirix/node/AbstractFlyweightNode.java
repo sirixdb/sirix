@@ -29,23 +29,46 @@
 package io.sirix.node;
 
 import io.sirix.node.interfaces.FlyweightNode;
+import java.lang.foreign.MemorySegment;
 
 /**
  * Base class for flyweight (page-direct) node implementations, owning the field-offset scratch
  * array used when serializing a record to a page heap. The array is serialize-only state — reads
- * never touch it — so it is allocated lazily on first serialization instead of once per node
- * shell (which would cost an {@code int[]} on every record read).
+ * never touch it — so it is allocated lazily on first serialization instead of once per node shell
+ * (which would cost an {@code int[]} on every record read).
  *
  * @author Johannes Lichtenberger
  */
 public abstract class AbstractFlyweightNode implements FlyweightNode {
 
+  // Resize consumes the encoder synchronously. Share one primitive scratch value per
+  // thread instead of capturing a lambda on every record at revision 64, 8192, etc.
+  // Intentional thread-lifetime cache: one int, no node/page/session references. Removing it
+  // after each resize would reintroduce allocation at every revision-width transition.
+  @SuppressWarnings("java:S5164")
+  private static final ThreadLocal<RevisionEncoder> REVISION_ENCODER = ThreadLocal.withInitial(RevisionEncoder::new);
+
+  private static final class RevisionEncoder implements DeltaVarIntCodec.FieldEncoder {
+    private int revision;
+
+    @Override
+    public int encode(final MemorySegment target, final long offset) {
+      return DeltaVarIntCodec.writeSignedToSegment(target, offset, revision);
+    }
+  }
+
+  protected final void resizeRevisionField(final int field, final int revision) {
+    final RevisionEncoder encoder = REVISION_ENCODER.get();
+    encoder.revision = revision;
+    getOwnerPage().resizeRecordField(this, getNodeKey(), getSlotIndex(), field, heapOffsetFieldCount(), encoder);
+  }
+
   /** Offset array reused across serializations; lazily allocated because reads never need it. */
   private int[] heapOffsets;
 
   /**
-   * Number of entries in this record kind's field-offset table (the per-kind
-   * {@code FIELD_COUNT} from {@link io.sirix.page.NodeFieldLayout}).
+   * Number of entries in this record kind's field-offset table (the per-kind {@code FIELD_COUNT} from
+   * {@link io.sirix.page.NodeFieldLayout}).
    *
    * @return the field count
    */
