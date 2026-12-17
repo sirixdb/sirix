@@ -147,7 +147,11 @@ import static java.util.Objects.requireNonNull;
  *
  * @author Johannes Lichtenberger, University of Konstanz
  */
-@SuppressWarnings("resource")
+// java:S6539: the write transaction is the one place where the JSON editing API meets the hashing,
+// counting,
+// index and diff collaborators, and splitting it is a refactoring of its own, not part of a hashing
+// change
+@SuppressWarnings({"resource", "java:S6539"})
 final class JsonNodeTrxImpl extends
     AbstractNodeTrxImpl<JsonNodeReadOnlyTrx, JsonNodeTrx, JsonNodeFactory, ImmutableNode, InternalJsonNodeReadOnlyTrx>
     implements InternalJsonNodeTrx, ForwardingJsonNodeReadOnlyTrx {
@@ -579,7 +583,7 @@ final class JsonNodeTrxImpl extends
         final boolean repairForest = repairHashes || (!perInsertHashAdaptation && countMaintenance.isEnabled());
         if (repairHashes) {
           bulkHashes.capturePath(getNodeKey());
-          bulkHashes.capturePath(insertionBoundary(insertionPosition));
+          captureRightNeighbourPath(bulkHashes, insertionPosition);
         }
         mutationStarted = true;
         nodeHashing.setBulkInsert(true);
@@ -631,6 +635,17 @@ final class JsonNodeTrxImpl extends
       }
     });
     return this;
+  }
+
+  /**
+   * Captures the neighbour an import gives a new left sibling. Only a right neighbour gets one; no
+   * own hash covers a right sibling key (TXN-909), so the left neighbour at the other two positions
+   * keeps its hash.
+   */
+  private void captureRightNeighbourPath(final JsonHashingMutation bulkHashes, final InsertPosition insertionPosition) {
+    if (insertionPosition == InsertPosition.AS_FIRST_CHILD || insertionPosition == InsertPosition.AS_RIGHT_SIBLING) {
+      bulkHashes.capturePath(insertionBoundary(insertionPosition));
+    }
   }
 
   private void recordBulkInsertionBaseRevision(final boolean storeDiffs) {
@@ -2405,7 +2420,7 @@ final class JsonNodeTrxImpl extends
     // Old code did: moveTo(nodeKey) → adaptForInsert(getStructuralNodeView()) → moveTo(nodeKey) → hash.
     // New code: adaptForInsert(keys) → hash(nodeKey) → moveTo(nodeKey).
     // Net: eliminated 1 moveTo (the first one before adaptForInsert).
-    final JsonHashingMutation hashes = beginInsertHashes(parentKey, leftSibKey, rightSibKey);
+    final JsonHashingMutation hashes = beginInsertHashes(parentKey, rightSibKey);
     adaptForInsert(nodeKey, parentKey, leftSibKey, rightSibKey, false);
     if (hashes != null) {
       hashes.addNewLeaf(nodeKey);
@@ -2453,7 +2468,7 @@ final class JsonNodeTrxImpl extends
     }
   }
 
-  private @Nullable JsonHashingMutation beginInsertHashes(final long parent, final long left, final long right) {
+  private @Nullable JsonHashingMutation beginInsertHashes(final long parent, final long right) {
     if (nodeHashing.isBulkInsert() && !nodeHashing.isAutoCommit()) {
       return null;
     }
@@ -2461,8 +2476,8 @@ final class JsonNodeTrxImpl extends
     if (!hashes.begin()) {
       return null;
     }
+    // No own hash covers the right sibling key (TXN-909), so the left neighbour's hash stays as it is.
     hashes.capturePath(parent);
-    hashes.capturePath(left);
     hashes.capturePath(right);
     return hashes;
   }
@@ -2570,7 +2585,7 @@ final class JsonNodeTrxImpl extends
     final boolean notifyPrimitiveIndexes = indexController.hasAnyPrimitiveIndex();
     final boolean resolveParentPathNodeKey =
         useParentPathNodeKeyIfAvailable && notifyPrimitiveIndexes && buildPathSummary;
-    final JsonHashingMutation hashes = beginInsertHashes(parentKey, leftSibKey, rightSibKey);
+    final JsonHashingMutation hashes = beginInsertHashes(parentKey, rightSibKey);
     final long parentPathNodeKey =
         adaptForInsert(nodeKey, parentKey, leftSibKey, rightSibKey, resolveParentPathNodeKey);
     if (hashes != null) {
@@ -3269,7 +3284,6 @@ final class JsonNodeTrxImpl extends
     }
     final long movedKey = moved.getNodeKey();
     final long oldParent = moved.getParentKey();
-    final long left = moved.getLeftSiblingKey();
     final long right = moved.getRightSiblingKey();
     final long anchorKey = anchor.getNodeKey();
     final long newParent = position == MovePosition.AS_FIRST_CHILD
@@ -3279,7 +3293,6 @@ final class JsonNodeTrxImpl extends
         ? anchor.getFirstChildKey()
         : anchor.getRightSiblingKey();
     hashes.capturePath(movedKey);
-    hashes.capturePath(left);
     hashes.capturePath(right);
     hashes.capturePath(anchorKey);
     hashes.capturePath(boundary);

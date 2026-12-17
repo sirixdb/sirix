@@ -100,6 +100,31 @@
   opt-in setting for cold data and a denser indirect-page reference form without a second format
   generation.
 
+- Add [TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) and
+  [TXN-910](TXN-transactions-durability.md#txn-910--hash-maintenance-of-moves-and-renames), and
+  correct the rationale of TXN-311 and every echo of it that said a reorder or a same-depth move
+  leaves the rolling hash unchanged: the conditional-write-token paragraph and REST-204's gap note
+  in REST-api.md, REST-204's retirement reason in RETIRED.md and JAPI-111's planned-test prose. The
+  hash stays retired as a precondition in every hash mode, now on the reason that holds: a hash
+  exists only where `hashKind` is ROLLING and is a 64-bit non-cryptographic value, evidence of
+  equal content and not proof. TXN-909 states what a node's hash covers on a ROLLING resource:
+  every own hash covers the left sibling key and none the right one, so a
+  move of a JSON array scalar or of an XML text, comment or processing instruction among its
+  siblings now changes the hashes, and an append no longer changes the hash of the record before
+  it. Clause 6 requires XML and JSON inserts, removals, moves and imports to update the hashes
+  of relinked records and their ancestors through the document root (2026-12-14). The result
+  must equal a full recomputation in both models. Update the TXN-903 implementation note and
+  the CONV-306 inventory for the XML import fold and its allocation check. TXN-910 states how
+  a move and a rename maintain stored hashes. Own hashes are replaced, the
+  children's part stays, and an XML move that removes no record computes own hashes only up to the
+  lowest common ancestor of the former and the new parent, reads the records it rewrites through
+  the write path alone and writes each path record in one walk; an XML rename writes each ancestor
+  once and stores the name keys that a creation with that name stores, so a record renamed back has
+  the hash it had. Stored hash values of ROLLING resources
+  change, without a compatibility path; hashing stays off by default. Decided by the maintainer on
+  2026-12-11 (left sibling key only, before the 1.0 format freeze). Remove the unused JSON record
+  base classes `AbstractStringNode`, `AbstractBooleanNode` and `AbstractNullNode`.
+
 - Amend the Dashboard paragraph of
   [CONV-304](CONV-conventions.md#conv-304--nightly-trend-tier): a link within the page lands on an
   element of it, and a listed change of a metric its group does not draw links to the card of its

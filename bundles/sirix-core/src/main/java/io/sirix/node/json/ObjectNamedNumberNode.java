@@ -677,7 +677,6 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
          .writeLong(getParentKey())
          .writeByte(getKind().getId())
          .writeLong(getLeftSiblingKey())
-         .writeLong(getRightSiblingKey())
          .writeInt(getNameKey());
     // The inline number payload MUST participate in the hash — otherwise hash-based diff
     // cannot distinguish a value change (e.g. 10 → 99) on the same fused record, leading

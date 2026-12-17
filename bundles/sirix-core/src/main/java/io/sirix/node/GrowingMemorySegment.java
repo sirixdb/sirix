@@ -47,6 +47,14 @@ public class GrowingMemorySegment {
   private final @Nullable ScratchLease lease;
 
   private MemorySegment segment;
+
+  /**
+   * The array behind {@link #segment} of a heap-backed segment, {@code null} otherwise. Kept beside
+   * the segment because asking the segment for it allocates an {@code Optional} per call, which a
+   * hash computation would pay per record.
+   */
+  private byte @Nullable [] heapArray;
+
   private long position;
   private long capacity;
 
@@ -86,7 +94,8 @@ public class GrowingMemorySegment {
     this.heapBacked = true;
     this.capacity = initialCapacity;
     // Use heap-backed segment - no Arena needed, GC handles cleanup
-    this.segment = MemorySegment.ofArray(new byte[initialCapacity]);
+    this.heapArray = new byte[initialCapacity];
+    this.segment = MemorySegment.ofArray(heapArray);
     this.position = 0;
   }
 
@@ -124,7 +133,8 @@ public class GrowingMemorySegment {
     this.heapBacked = true;
     this.capacity = size;
     // Use heap-backed segment
-    this.segment = MemorySegment.ofArray(new byte[(int) size]);
+    this.heapArray = new byte[(int) size];
+    this.segment = MemorySegment.ofArray(heapArray);
     this.position = 0;
 
     // Copy data from existing segment
@@ -199,9 +209,11 @@ public class GrowingMemorySegment {
 
     // Allocate new larger segment
     MemorySegment newSegment;
+    byte[] newHeapArray = null;
     if (heapBacked) {
       // Use heap-backed segment - old segment is GC'd automatically
-      newSegment = MemorySegment.ofArray(new byte[(int) newCapacity]);
+      newHeapArray = new byte[(int) newCapacity];
+      newSegment = MemorySegment.ofArray(newHeapArray);
     } else {
       // Use arena-allocated segment with proper alignment
       newSegment = arena.allocate(newCapacity, ALIGNMENT);
@@ -213,6 +225,7 @@ public class GrowingMemorySegment {
 
     // Update references (old segment is GC'd for heap-backed, or stays in arena)
     this.segment = newSegment;
+    this.heapArray = newHeapArray;
     this.capacity = newCapacity;
     invalidateUsedViews();
   }
@@ -354,14 +367,8 @@ public class GrowingMemorySegment {
    *
    * @return heap backing byte array, or null for native segments
    */
-  public byte[] getBackingArrayUnsafe() {
-    if (!heapBacked) {
-      return null;
-    }
-    final Object heapBase = segment.heapBase().orElse(null);
-    return heapBase instanceof byte[] bytes
-        ? bytes
-        : null;
+  public byte @Nullable [] getBackingArrayUnsafe() {
+    return heapArray;
   }
 
   /**

@@ -82,7 +82,6 @@ public final class TextNode extends AbstractFlyweightNode
   // === LAZY FIELDS (Metadata) ===
   private int previousRevision;
   private int lastModifiedRevision;
-  private long hash;
 
   // === VALUE FIELD (Lazy) ===
   private byte[] value;
@@ -114,7 +113,7 @@ public final class TextNode extends AbstractFlyweightNode
 
   /**
    * Upper bound on the serialized size of everything except the value payload (kind byte + offset
-   * table + delta varints + hash + flags + payload-length varint). Used by
+   * table + delta varints + flags + payload-length varint). Used by
    * {@link #estimateSerializedSize()}.
    */
   private static final int SERIALIZED_METADATA_UPPER_BOUND = 55;
@@ -143,7 +142,7 @@ public final class TextNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.isCompressed = isCompressed;
     this.hashFunction = hashFunction;
@@ -164,7 +163,7 @@ public final class TextNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.isCompressed = isCompressed;
     this.hashFunction = hashFunction;
@@ -185,7 +184,6 @@ public final class TextNode extends AbstractFlyweightNode
     this.metadataParsed = true;
     this.valueParsed = false; // Payload still needs lazy parsing from page
     this.lazySource = null;
-    this.hash = 0;
   }
 
   @Override
@@ -198,7 +196,7 @@ public final class TextNode extends AbstractFlyweightNode
     this.leftSiblingKey = readDeltaField(NodeFieldLayout.TEXT_LEFT_SIB_KEY, nk);
     this.previousRevision = readSignedField(NodeFieldLayout.TEXT_PREV_REVISION);
     this.lastModifiedRevision = readSignedField(NodeFieldLayout.TEXT_LAST_MOD_REVISION);
-    // Hash is not stored on the slotted page; keep current in-memory value
+    // No hash to read back: a text node has none stored and derives it from its present fields
     // Payload needs to be read from page before unbinding
     if (!valueParsed) {
       readPayloadFromPage();
@@ -592,21 +590,14 @@ public final class TextNode extends AbstractFlyweightNode
 
   @Override
   public long getHash() {
-    if (hash != 0L) {
-      return hash;
-    }
-    // Hash not stored on page -- compute on demand from node fields
-    if (!metadataParsed)
-      parseMetadataFields();
-    if (hashFunction != null) {
-      return computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return 0L;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
   public void setHash(final long hash) {
-    this.hash = hash;
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
@@ -636,7 +627,6 @@ public final class TextNode extends AbstractFlyweightNode
       this.fixedValueLength = 0;
       this.fixedValueCompressed = false;
       this.isCompressed = false;
-      this.hash = 0L;
       owner.resizeRecord(this, nk, slot);
       return;
     }
@@ -647,7 +637,6 @@ public final class TextNode extends AbstractFlyweightNode
     this.fixedValueLength = 0;
     this.fixedValueCompressed = false;
     this.isCompressed = false;
-    this.hash = 0L;
   }
 
   public void setLazyRawValue(Object source, long valueOffset, int valueLength, boolean compressed) {
@@ -661,7 +650,6 @@ public final class TextNode extends AbstractFlyweightNode
     this.fixedValueCompressed = compressed;
     this.value = null;
     this.isCompressed = compressed;
-    this.hash = 0L;
   }
 
   public void setCompressed(boolean compressed) {
@@ -829,9 +817,14 @@ public final class TextNode extends AbstractFlyweightNode
     }
 
     bytes.clear();
-    bytes.writeLong(nodeKey).writeLong(getParentKey()).writeByte(NodeKind.TEXT.getId());
+    bytes.writeLong(nodeKey).writeLong(getParentKey()).writeByte(NodeKind.TEXT.getId()).writeLong(getLeftSiblingKey());
 
-    bytes.write(getRawValue());
+    // A bound record hashes the value its page stores, without copying it to the heap first.
+    if (page == null || !StoredValuePayload.appendUncompressed(page,
+        dataRegionStart + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.TEXT_PAYLOAD) & 0xFF),
+        bytes)) {
+      bytes.write(getRawValue());
+    }
 
     return bytes.hashDirect(hashFunction);
   }
@@ -868,7 +861,6 @@ public final class TextNode extends AbstractFlyweightNode
     // Initialize lazy fields
     this.previousRevision = 0;
     this.lastModifiedRevision = 0;
-    this.hash = 0;
     this.value = null;
     this.isCompressed = false;
   }
@@ -963,7 +955,7 @@ public final class TextNode extends AbstractFlyweightNode
       return new TextNode(nodeKey, readDeltaField(NodeFieldLayout.TEXT_PARENT_KEY, nodeKey),
           readSignedField(NodeFieldLayout.TEXT_PREV_REVISION), readSignedField(NodeFieldLayout.TEXT_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.TEXT_RIGHT_SIB_KEY, nodeKey),
-          readDeltaField(NodeFieldLayout.TEXT_LEFT_SIB_KEY, nodeKey), hash, value != null
+          readDeltaField(NodeFieldLayout.TEXT_LEFT_SIB_KEY, nodeKey), 0L, value != null
               ? value.clone()
               : null,
           isCompressed, hashFunction, getDeweyIDAsBytes() != null
@@ -977,8 +969,8 @@ public final class TextNode extends AbstractFlyweightNode
     if (!valueParsed) {
       parseValuePayload();
     }
-    return new TextNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
-        hash, value != null
+    return new TextNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey, 0L,
+        value != null
             ? value.clone()
             : null,
         isCompressed, hashFunction, getDeweyIDAsBytes() != null

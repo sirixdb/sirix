@@ -601,7 +601,7 @@ Array *elements* are unnamed (positional, not keyed), so they remain standalone 
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-Hash storage and primitive-leaf hash derivation follow the
+Hash storage and leaf hash derivation follow the
 [on-disk format contract](DISK_FORMAT.md#2-pages).
 
 ### Node Types

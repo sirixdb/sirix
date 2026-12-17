@@ -12,6 +12,8 @@ import io.sirix.node.interfaces.StructNode;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
+import static io.sirix.access.trx.node.AbstractNodeHashing.isValueNode;
+
 /**
  * Writer-local hash/count maintenance for a structural mutation. Capture only changed boundary
  * records and their ancestors before changing links, then propagate their final contributions.
@@ -69,8 +71,8 @@ final class JsonHashingMutation {
       final StructNode node = writer.getRecord(key, IndexType.DOCUMENT, -1);
       final long parent = node.getParentKey();
       final long hash = node.getHash();
-      final long ownHash = key == 0 && node.getFirstChildKey() == -1 && hash == 0
-          ? 0
+      final long ownHash = isValueNode(node.getKind()) || key == 0 && node.getFirstChildKey() == -1 && hash == 0
+          ? hash
           : node.computeHash(bytes);
       final int offset = states.size();
       offsets.put(key, offset);
@@ -89,11 +91,9 @@ final class JsonHashingMutation {
 
   void captureNeighborhood(final long key) {
     final StructNode node = writer.getRecord(key, IndexType.DOCUMENT, -1);
-    final long left = node.getLeftSiblingKey();
     final long right = node.getRightSiblingKey();
     final long first = node.getFirstChildKey();
     capturePath(key);
-    capturePath(left);
     capturePath(right);
     // Moving to first child changes the former first child's left link.
     capturePath(first);
@@ -176,38 +176,55 @@ final class JsonHashingMutation {
       completed++;
       final long key = states.getLong(offset + KEY);
       final var record = writer.getRecord(key, IndexType.DOCUMENT, -1);
-      if (!(record instanceof StructNode)) {
+      if (!(record instanceof StructNode original)) {
         continue;
       }
-      final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
       final long descendants = states.getLong(offset + OLD_COUNT) + states.getLong(offset + COUNT_DELTA);
       if (descendants < 0) {
         throw hashing.negativeCount(key, states.getLong(offset + OLD_COUNT), states.getLong(offset + COUNT_DELTA));
       }
-      node.setDescendantCount(descendants);
-      node.setHash(states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)
-          + states.getLong(offset + HASH_DELTA) * PRIME + node.computeHash(bytes));
-      writer.persistRecord(node, IndexType.DOCUMENT, -1);
-      final StructNode finished = writer.getRecord(key, IndexType.DOCUMENT, -1);
+      final long hash = finishedHash(offset, key, original, descendants);
       final long parent = states.getLong(offset + NEW_PARENT);
-      contribute(parent, finished.getHash(), descendants + 1);
-      final int parentOffset = offsets.get(parent);
-      if (parentOffset >= 0) {
-        final long pending = states.getLong(parentOffset + PENDING) - 1;
-        states.set(parentOffset + PENDING, pending);
-        if (pending == 0) {
-          ready.add(parentOffset);
-        }
-      }
+      contribute(parent, hash, descendants + 1);
+      releaseParent(parent);
     }
     if (completed != offsets.size()) {
       throw new IllegalStateException("Cyclic structural hash dependencies");
     }
   }
 
+  /** The hash of a finished boundary record; a container's is stored with its descendant count. */
+  private long finishedHash(final int offset, final long key, final StructNode original, final long descendants) {
+    if (isValueNode(original.getKind())) {
+      return original.computeHash(bytes);
+    }
+    final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+    node.setDescendantCount(descendants);
+    final long hash = states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE)
+        + states.getLong(offset + HASH_DELTA) * PRIME + node.computeHash(bytes);
+    node.setHash(hash);
+    writer.persistRecord(node, IndexType.DOCUMENT, -1);
+    return hash;
+  }
+
+  /** One child of a captured parent is finished; the parent is ready after its last one. */
+  private void releaseParent(final long parent) {
+    final int parentOffset = offsets.get(parent);
+    if (parentOffset >= 0) {
+      final long pending = states.getLong(parentOffset + PENDING) - 1;
+      states.set(parentOffset + PENDING, pending);
+      if (pending == 0) {
+        ready.add(parentOffset);
+      }
+    }
+  }
+
   /** Rebuild one new node after its children. */
   private void recompute(final long key) {
     final StructNode original = writer.getRecord(key, IndexType.DOCUMENT, -1);
+    if (isValueNode(original.getKind())) {
+      return;
+    }
     long child = original.getFirstChildKey();
     long descendants = 0;
     long aggregate = 0;

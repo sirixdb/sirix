@@ -67,10 +67,12 @@ final class HashDefaultOffTest {
    * because a container's hash is the aggregate that depends on its descendants' values.
    *
    * <p>
-   * A primitive leaf is different: {@code getHash()} <em>derives</em> a hash from the record's own
-   * content when none is stored (see {@code StringNode#getHash}), so it answers non-zero even here.
-   * That derivation is computed from the value a caller already holds, so it stores nothing and
-   * aggregates nothing; only the container's stored hash can confirm a guess at a deleted descendant.
+   * A record that cannot have children is different: it carries no hash field at all and
+   * {@code getHash()} <em>derives</em> one from its present fields on every read (TXN-909 clause 3;
+   * see {@code StringNode#getHash}). Every resource holds the node hash function whatever its hash
+   * kind, so such a record answers non-zero even here. That derivation is computed from the value a
+   * caller already holds, so it stores nothing and aggregates nothing; only the container's stored
+   * hash can confirm a guess at a deleted descendant.
    */
   @Test
   void noneResourceStoresNoHash() {

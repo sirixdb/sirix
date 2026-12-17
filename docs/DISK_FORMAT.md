@@ -19,8 +19,9 @@ deliberate (see §2, "PathStats trailer").
 The current V0 layout omits the eight-byte hash and its offset-table entry from fused JSON primitive leaves
 (`OBJECT_NAMED_BOOLEAN`, `OBJECT_NAMED_NUMBER`, `OBJECT_NAMED_STRING`, `OBJECT_NAMED_NULL`).
 Their hashes are computed on demand from the existing node identity, links, name, and typed
-payload inputs. Objects, arrays, and document roots retain stored subtree hashes. The page
-version byte remains 0; this unreleased layout changes in place without a migration reader.
+payload inputs, as for every other record that cannot have children; which kinds keep a stored
+hash is stated under §2, "Node records". The page version byte remains 0; this unreleased layout
+changes in place without a migration reader.
 File superblocks and independently versioned projection structures retain their versions.
 
 ## 1. Files
@@ -497,7 +498,11 @@ fail-fast lookups, never ordinals.
 - **Node records**: structural keys as zigzag varint deltas against the own node key
   (`DeltaVarIntCodec`), varint revisions and typed number payloads (Double/Float fixed,
   Int/Long zigzag varint). Kinds with a stored hash use a fixed 8-byte rolling hash (elided
-  page-wide when all zero); the primitive-leaf exception is specified in the V0 contract above.
+  page-wide when all zero): containers, document roots and the XML namespace record. The following
+  leaf records carry no hash field at all: a JSON scalar, fused or not, and an XML text,
+  comment, processing instruction or attribute; its hash is derived from its present fields
+  ([TXN-909](../spec/TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) clause 3),
+  and the fused leaves' V0 change is the note above.
   Per-kind field counts and indices are defined by
   [`NodeFieldLayout`](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java).
 - **Descendant count** ([FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records)):
