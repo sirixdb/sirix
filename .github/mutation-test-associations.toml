@@ -552,11 +552,11 @@ tests = ["io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.ser
 # The boolean and the null value have no test of their fields in a page under their own names.
 [[association]]
 class = "io.sirix.node.json.BooleanNode"
-tests = ["io.sirix.page.ScalarRecordFieldUpdateTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest"]
+tests = ["io.sirix.page.ScalarRecordFieldUpdateTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest", "io.sirix.node.LeafRevisionRepresentationTest", "io.sirix.node.json.BooleanNodeTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.service.json.serialize.NodeRevisionPropertyTest"]
 
 [[association]]
 class = "io.sirix.node.json.NullNode"
-tests = ["io.sirix.page.ScalarRecordFieldUpdateTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest"]
+tests = ["io.sirix.page.ScalarRecordFieldUpdateTest", "io.sirix.node.LeafHashTest", "io.sirix.access.trx.node.json.JsonLeafHashPersistenceTest", "io.sirix.node.LeafRevisionRepresentationTest", "io.sirix.node.json.NullNodeTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.service.json.serialize.NodeRevisionPropertyTest"]
 
 [[association]]
 class = "io.sirix.node.json.NumberNode"
@@ -1007,14 +1007,6 @@ tests = ["io.sirix.access.trx.node.json.JsonIdentityImportTest"]
 [[association]]
 class = "io.sirix.access.trx.node.xml.InsertPos"
 tests = ["io.sirix.access.trx.node.NodeRevisionTest"]
-
-[[association]]
-class = "io.sirix.node.json.BooleanNode"
-tests = ["io.sirix.node.LeafRevisionRepresentationTest", "io.sirix.node.json.BooleanNodeTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.service.json.serialize.NodeRevisionPropertyTest"]
-
-[[association]]
-class = "io.sirix.node.json.NullNode"
-tests = ["io.sirix.node.LeafRevisionRepresentationTest", "io.sirix.node.json.NullNodeTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.service.json.serialize.NodeRevisionPropertyTest"]
 
 [[association]]
 class = "io.sirix.node.xml.NamespaceNode"
