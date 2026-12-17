@@ -1023,7 +1023,8 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     }
 
     /**
-     * Emit metadata of element-nodes.
+     * Emit full node metadata. Namespace and collision rules are defined by REST-222 in
+     * {@code spec/REST-api.md}.
      *
      * @return this {@link XmlSerializerBuilder} instance
      */
