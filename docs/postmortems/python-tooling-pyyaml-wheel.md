@@ -24,5 +24,4 @@
   Run the Python tooling suite and branch-coverage threshold with the new dependency
   installed to check its consumers. No executable logic changed for mutation testing.
 - Lesson: verify wheel availability for the runner's interpreter when adding a binary-only
-  dependency pin; see the [lesson fragment](../lessons.d/python-tooling-pyyaml-wheel.md)
-  collected into [LESSONS.md](../LESSONS.md).
+  dependency pin; see [LESSONS.md](../LESSONS.md).

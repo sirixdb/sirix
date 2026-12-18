@@ -18,5 +18,5 @@
   commit recorded in the manifest. Gradle completed in 149 seconds including the
   rebuild; the report checker accepted the 3 power-loss, 1 injection and 20 derived
   cases. The earlier five runs remain historical runtime and flake evidence.
-- Lesson: [refresh every affected evidence entry after fixes and rebases](../lessons.d/durability-evidence-freshness.md),
-  collected into [LESSONS.md](../LESSONS.md).
+- Lesson: refresh every affected evidence entry after fixes and rebases; see
+  [LESSONS.md](../LESSONS.md).

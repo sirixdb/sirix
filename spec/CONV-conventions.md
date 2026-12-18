@@ -1128,8 +1128,8 @@ a passing assertion.
 
 ## Deferred work
 
-No new choice is needed to preserve the adopted process. Tool delivery, annotation migration
-and a weekly/RC crash lane are required follow-up work, not completed by Markdown.
+No new choice is needed to preserve the adopted process. Tool delivery and repository-wide
+annotation migration remain required follow-up work.
 
 ## Traceability
 
