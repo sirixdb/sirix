@@ -56,9 +56,8 @@ The schema covers:
   [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
   the response contract.
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
-  For a non-root node on a resource with stored hashes, a missing or stale
-  hash returns 400. The error names `If-Match`, distinguishes omission from
-  a mismatch and leaves the revision unchanged.
+  [REST-218](../spec/REST-api.md#rest-218--missing-node-hash-precondition)
+  owns the interim node-hash requirement and its error contract.
 * Content negotiation (`application/json` default, `application/xml` via
   `Accept`).
 * Cross-origin access: every documented response header is listed in

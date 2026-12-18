@@ -10,7 +10,7 @@ import io.vertx.ext.web.handler.HttpException
 
 /**
  * Shared parse-and-precondition helpers for the REST handlers. Error status mapping belongs
- * to RequestFailureHandling; REST-218 states the missing-header mapping.
+ * to RequestFailureHandling; REST-218 owns the node-hash precondition error contract.
  */
 
 /** Parse-or-400 for integer params. */
