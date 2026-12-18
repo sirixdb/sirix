@@ -12,6 +12,7 @@ import io.sirix.io.StorageType;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -93,6 +94,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * State count is bounded by -Dsirix.crash.powerloss.maxStates (default 320); subset choices are
  * seeded deterministically.
  */
+@Verifies("TXN-302")
+@Verifies("TXN-303")
 public final class PowerLossSimulationTest {
 
   private static final String RESOURCE = "powerloss-resource";

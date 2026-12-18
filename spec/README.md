@@ -25,9 +25,9 @@ pass claims; the trace tables are maintained manually until tooling lands. Follo
 [CONTRIBUTING](../CONTRIBUTING.md) and [VERIFICATION](../docs/VERIFICATION.md) for validation.
 See [changes](CHANGELOG.md) and [retired IDs](RETIRED.md).
 
-The P0 documentation slice intentionally leaves spec_trace.py, @Verifies, annotation
-migration, response validation, compiled API checking and the crash CI lane as planned
-work. This slice implements no product or CI behavior.
+The [durability workflow](../.github/workflows/durability.yml) runs the three core crash
+harnesses annotated with `@Verifies`. Repository-wide annotation migration, spec_trace.py,
+response validation and compiled API checking remain planned.
 Full MODEL/IDX/DIFF/LIM/SEC chapters, query execution beyond the [QRY scope](QRY-query-execution.md#scope),
 and broader valid-time semantics remain P1;
 MCP/OPS and formal models remain later work. Required cross-cutting decisions already

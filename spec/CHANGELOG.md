@@ -3,6 +3,7 @@
 ## 1.0.0 (unreleased)
 
 - Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
+- Require the existing TXN-302 and TXN-303 crash harnesses on each release candidate, weekly and on demand. Missing or skipped evidence blocks publication.
 
 VER-206 and REST-222: exclude synthetic document key 0 from node history, preserve base compact and slotted bytes, and make XML withMetaData=false match omission.
 

@@ -20,7 +20,14 @@ on:
         type: string
 
 jobs:
+  durability:
+    if: ${{ github.repository_owner == 'sirixdb' }}
+    uses: ./.github/workflows/durability.yml
+    permissions:
+      contents: read
+
   release:
+    needs: durability
     name: Publish to Maven Central
     if: ${{ github.repository_owner == 'sirixdb' }}
     runs-on: ubuntu-latest

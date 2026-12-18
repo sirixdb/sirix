@@ -15,13 +15,37 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Structural-invariant fuzzing | Every mutation keeps sibling/parent/child links, childCount, descendantCount and hashes mutually consistent | `sirix-core/src/test/java/io/sirix/access/node/json/JsonStructuralFuzzTest.java` |
 | Fixed-corpus sweeps | Adversarial shapes (control chars, astral pairs, 2^128 numbers, …) round-trip and serialize valid metadata | `JsonCorrectnessSweepTest`, `JsonUnicodeTest`, `JsonNumberEdgeCaseTest` |
 | Concurrency invariant harnesses | Eviction watermark safety, slot-allocation exclusivity, guard/close protocol, cache weight accounting and page-to-key cache ownership under contention | `RevisionEpochTrackerWatermarkSafetyTest`, `ShardedPageCacheInvariantStressTest` |
-| Crash injection / soak | Durability across simulated crashes; leak-free long-running bitemporal workloads | `crash/CrashRecoveryInjectionTest`, `stress/BitemporalSoakStressTest`, `stress.yml` workflow |
+| Crash recovery | Acknowledged revisions survive, visible revisions are complete, and derived indexes recover | `PowerLossSimulationTest`, `CrashRecoveryInjectionTest`, `DerivedIndexCrashRecoveryTest` in [durability.yml](../.github/workflows/durability.yml) |
+| Bitemporal soak | Long-running bitemporal workloads stay within the heap growth bound | `BitemporalSoakStressTest` in [stress.yml](../.github/workflows/stress.yml) |
 | Work-budget tests | A load or query does **no materially more work** than it should (leaves read, route taken, pages left pinned), where its answer would be identical either way | `sirix-query/src/test/java/io/sirix/query/budget/`, `sirix-core/.../index/projection/*WorkBudgetTest.java`; rules in `sirix-core/src/test/java/io/sirix/budget/README.md` |
 | Mutation testing (PIT) | The tests **assert** on behavior instead of merely executing it — a surviving mutant is a code change no test noticed | `:sirix-core:pitest`, `verification.yml` workflow |
 | REST authorization guards | Refused mutations through query entry points (execute/evaluate/serialize/paginate) and function calls preserve revision counts, pending edits, index catalogues, projection metadata and derived aggregate headers. Database-scoped roles use the full collection name; the permission contract is in the [OpenAPI specification](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) | `sirix-rest-api/src/test/kotlin/io/sirix/rest/**` (`QueryMutationAuthorizationTest`, `PermissionCheckingQueryTest`); `:sirix-rest-api:offlineTest` selects tests needing no Docker or Keycloak, and `gradle.yml`'s `TestRestApi` job gates `:sirix-rest-api:test` |
 | JUnit framework consistency | Query test classes do not mix standard JUnit 4 and Jupiter annotation markers, including inherited fixtures | `sirix-query/src/test/java/io/sirix/query/JUnitFrameworkConsistencyTest.java` (owns the guard's scope) |
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
+
+### Durability release checklist
+
+- [ ] Check the latest **Commit durability** run. Investigate any failure before releasing.
+      It runs on Sundays at 05:17 UTC. Use **Run workflow** to check a candidate branch or tag.
+- [ ] Require a successful **Crash recovery (TXN-302 and TXN-303)** job on the exact release
+      commit. [release.yml](../.github/workflows/release.yml) calls the same workflow before
+      signing or publishing on tag pushes, release branches and manual releases. A previous
+      weekly pass cannot substitute for this run.
+- [ ] If the job fails, inspect the uploaded reports. Missing or skipped cases block release,
+      including an absent opt-in flag. Fix the issue and rerun the gate before publishing.
+
+To reproduce the job locally with JDK 25, run both commands from the repository root.
+
+```bash
+./gradlew --no-daemon --max-workers=4 --no-build-cache :sirix-core:durabilityTest --rerun -Dsirix.crash.run=true
+python3 .github/scripts/durability.py bundles/sirix-core/build/test-results/durabilityTest
+```
+
+The [report checker](../.github/scripts/durability.py) defines the required harnesses and
+minimum case counts. These tests remain opt-in in the normal test task and exercise specific
+recovery scenarios. The remaining coverage gaps are listed
+under [TXN-302 and TXN-303](../spec/TXN-transactions-durability.md#txn-302--revision-record-commit-point-and-acknowledgement).
 
 ### Diff-annotated resource read
 
@@ -941,7 +965,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 
 CI: the `Deep verification` workflow (`.github/workflows/verification.yml`) runs PIT and Error
 Prone weekly and on demand; the soak workflow (`stress.yml`) runs the bitemporal leak-detecting
-soak weekly and on demand.
+soak weekly and on demand. Crash recovery has a separate
+[durability release gate](#durability-release-checklist).
 
 ## Bugs found by these layers (evidence they work)
 
