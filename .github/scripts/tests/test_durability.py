@@ -3,9 +3,12 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 from xml.etree import ElementTree as ET
+
+import yaml
 
 
 GITHUB = Path(__file__).resolve().parents[2]
@@ -69,12 +72,25 @@ class DurabilityTest(unittest.TestCase):
                 self.assertIn(outcome, str(error.exception))
 
     def test_workflow_explicitly_opts_in_and_checks_the_reports(self):
-        workflow = (GITHUB / 'workflows/durability.yml').read_text()
-        self.assertIn('-Dsirix.crash.run=true', workflow)
-        self.assertIn(':sirix-core:durabilityTest', workflow)
-        self.assertIn('python3 .github/scripts/durability.py', workflow)
+        workflow = self.workflow('durability')
+        self.assertTrue({'schedule', 'workflow_dispatch', 'workflow_call'} <= workflow['on'].keys())
+        job = workflow['jobs']['recovery']
+        commands = [shlex.split(line, comments=True) for step in job['steps']
+                    for line in step.get('run', '').splitlines()]
+        gradle, = [args for args in commands if args[:1] == ['./gradlew']]
+        self.assertIn(':sirix-core:durabilityTest', gradle)
+        self.assertEqual(['-Dsirix.crash.run=true'],
+                         [arg for arg in gradle if arg.startswith('-Dsirix.crash.run=')])
+        checker = ['python3', '.github/scripts/durability.py',
+                   'bundles/sirix-core/build/test-results/durabilityTest']
+        self.assertLess(commands.index(gradle), commands.index(checker))
 
     def test_publication_requires_the_reusable_job(self):
-        release = (GITHUB / 'workflows/release.yml').read_text()
-        self.assertIn('uses: ./.github/workflows/durability.yml', release)
-        self.assertIn('needs: durability', release)
+        jobs = self.workflow('release')['jobs']
+        self.assertEqual('./.github/workflows/durability.yml', jobs['durability']['uses'])
+        self.assertEqual('durability', jobs['release']['needs'])
+
+    @staticmethod
+    def workflow(name):
+        # BaseLoader keeps the Actions trigger key "on" a string.
+        return yaml.load((GITHUB / 'workflows' / f'{name}.yml').read_text(), Loader=yaml.BaseLoader)
