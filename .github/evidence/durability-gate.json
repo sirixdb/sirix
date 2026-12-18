@@ -4,7 +4,7 @@
     {
       "id": "crash-harnesses",
       "kind": "command",
-      "commit": "4923644a811d61af25c80a54dcce1435730fd86d",
+      "commit": "a6ea57043597b6af7f6245dd5312614cc4d693fa",
       "argv": [
         "./gradlew",
         "--no-daemon",
@@ -20,7 +20,7 @@
     {
       "id": "crash-results",
       "kind": "command",
-      "commit": "4923644a811d61af25c80a54dcce1435730fd86d",
+      "commit": "a6ea57043597b6af7f6245dd5312614cc4d693fa",
       "argv": [
         "python3",
         ".github/scripts/durability.py",
